@@ -520,6 +520,7 @@ export type FilterExpr =
 export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "date" | "timestamp";
 export interface TransformSortKey { column: string; descending: boolean }
 export type JoinKind = "inner" | "left";
+export type WindowFunction = "row_number" | "rank" | "dense_rank" | "lag" | "lead" | "running_sum" | "moving_average";
 export type AggregateFunction = "count" | "sum" | "average" | "min" | "max";
 export interface AggregateSpec { function: AggregateFunction; column: string | null; as_name: string }
 export type TransformStep =
@@ -530,6 +531,8 @@ export type TransformStep =
   | { type: "sort"; keys: TransformSortKey[] }
   | { type: "limit"; rows: number }
   | { type: "join"; table: string; left_column: string; right_column: string; kind: JoinKind; suffix: string }
+  | { type: "union"; table: string; all: boolean }
+  | { type: "window"; function: WindowFunction; column: string | null; partition_by: string[]; order_by: TransformSortKey[]; offset: number; as_name: string }
   | { type: "group_by"; columns: string[]; aggregates: AggregateSpec[] }
   | { type: "remove_duplicates"; columns: string[] }
   | { type: "fill_nulls"; column: string; value: TransformValue }
