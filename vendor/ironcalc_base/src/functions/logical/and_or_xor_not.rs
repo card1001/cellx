@@ -125,15 +125,19 @@ impl<'a> Model<'a> {
                 // Strings are ignored unless they are "TRUE" or "FALSE" (case insensitive). EXCEPT if the string value
                 // comes from a reference, in which case it is always ignored regardless of its value.
                 CalcResult::String(value) => {
-                    // Text returned by a cell reference is ignored, but a
-                    // non-empty text argument supplied directly must be a
-                    // logical value ("TRUE" or "FALSE"). Silently ignoring
-                    // an invalid direct argument makes AND("1", 1) return
-                    // TRUE instead of Excel's #VALUE!.
+                    // Text returned by a cell reference is ignored. Text given
+                    // directly counts when it is TRUE or FALSE; text that reads
+                    // as a number is #VALUE! (Excel: AND("1",1), Apache POI's
+                    // FormulaEvalTestData), and other text is ignored (Excel:
+                    // AND(FALSE,"text") is FALSE, IronCalc's AND_OR_issue_1675).
                     if !matches!(arg, Node::ReferenceKind { .. }) && !value.is_empty() {
                         match self.get_boolean(arg, cell) {
                             Ok(f) => result = Some(fold_fn(result, f)),
-                            Err(error) => return error,
+                            Err(error) => {
+                                if value.trim().parse::<f64>().is_ok() {
+                                    return error;
+                                }
+                            }
                         }
                     }
                 }

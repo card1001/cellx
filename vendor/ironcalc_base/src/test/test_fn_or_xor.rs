@@ -284,3 +284,15 @@ fn fn_and_rejects_non_logical_direct_text() {
     assert_eq!(model._get_text("A2"), *"TRUE");
     assert_eq!(model._get_text("A3"), *"TRUE");
 }
+
+#[test]
+fn fn_and_ignores_direct_text_that_is_not_a_number() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"=AND(FALSE, "text")"#);
+    model._set("A2", r#"=OR(TRUE, "text")"#);
+    model._set("A3", r#"=AND("text")"#);
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"FALSE");
+    assert_eq!(model._get_text("A2"), *"TRUE");
+    assert_eq!(model._get_text("A3"), *"#VALUE!", "no logical value at all");
+}
