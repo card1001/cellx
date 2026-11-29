@@ -15,10 +15,14 @@ impl<'a> Model<'a> {
         let mut count: u64 = 0;
 
         #[inline]
+        // Welford: `sum` holds the running mean and `sumsq` the sum of squared
+        // deviations from it. Summing x and x^2 and subtracting loses every
+        // digit for values like 1000000001..1000000004 (variance came out 0).
         fn accumulate(sum: &mut f64, sumsq: &mut f64, count: &mut u64, value: f64) {
-            *sum += value;
-            *sumsq += value * value;
             *count += 1;
+            let delta = value - *sum;
+            *sum += delta / *count as f64;
+            *sumsq += delta * (value - *sum);
         }
 
         for arg in args {
@@ -103,7 +107,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let mut var = (sumsq - (sum * sum) / n) / n;
+        let mut var = sumsq / n;
 
         // clamp tiny negatives from FP noise
         if var < 0.0 && var > -1e-12 {
@@ -123,10 +127,14 @@ impl<'a> Model<'a> {
         let mut count: u64 = 0;
 
         #[inline]
+        // Welford: `sum` holds the running mean and `sumsq` the sum of squared
+        // deviations from it. Summing x and x^2 and subtracting loses every
+        // digit for values like 1000000001..1000000004 (variance came out 0).
         fn accumulate(sum: &mut f64, sumsq: &mut f64, count: &mut u64, value: f64) {
-            *sum += value;
-            *sumsq += value * value;
             *count += 1;
+            let delta = value - *sum;
+            *sum += delta / *count as f64;
+            *sumsq += delta * (value - *sum);
         }
 
         for arg in args {
@@ -211,7 +219,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let mut var = (sumsq - (sum * sum) / n) / (n - 1.0);
+        let mut var = sumsq / (n - 1.0);
 
         if var < 0.0 && var > -1e-12 {
             var = 0.0;
@@ -230,10 +238,14 @@ impl<'a> Model<'a> {
         let mut count: u64 = 0;
 
         #[inline]
+        // Welford: `sum` holds the running mean and `sumsq` the sum of squared
+        // deviations from it. Summing x and x^2 and subtracting loses every
+        // digit for values like 1000000001..1000000004 (variance came out 0).
         fn accumulate(sum: &mut f64, sumsq: &mut f64, count: &mut u64, value: f64) {
-            *sum += value;
-            *sumsq += value * value;
             *count += 1;
+            let delta = value - *sum;
+            *sum += delta / *count as f64;
+            *sumsq += delta * (value - *sum);
         }
 
         for arg in args {
@@ -325,7 +337,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let mut var = (sumsq - (sum * sum) / n) / (n - 1.0);
+        let mut var = sumsq / (n - 1.0);
 
         if var < 0.0 && var > -1e-12 {
             var = 0.0;
@@ -344,10 +356,14 @@ impl<'a> Model<'a> {
         let mut count: u64 = 0;
 
         #[inline]
+        // Welford: `sum` holds the running mean and `sumsq` the sum of squared
+        // deviations from it. Summing x and x^2 and subtracting loses every
+        // digit for values like 1000000001..1000000004 (variance came out 0).
         fn accumulate(sum: &mut f64, sumsq: &mut f64, count: &mut u64, value: f64) {
-            *sum += value;
-            *sumsq += value * value;
             *count += 1;
+            let delta = value - *sum;
+            *sum += delta / *count as f64;
+            *sumsq += delta * (value - *sum);
         }
 
         for arg in args {
@@ -439,7 +455,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let mut var = (sumsq - (sum * sum) / n) / n;
+        let mut var = sumsq / n;
 
         if var < 0.0 && var > -1e-12 {
             var = 0.0;

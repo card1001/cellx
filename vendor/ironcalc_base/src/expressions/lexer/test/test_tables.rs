@@ -71,3 +71,26 @@ fn table_totals_no_reference() {
     );
     assert_eq!(lx.next_token(), EOF);
 }
+
+#[test]
+fn cellx_two_specifiers_with_and_without_columns() {
+    let cases = [
+        ("T[[#Headers],[#Data],[Amount]]", TableSpecifier::HeadersData, Some(TableReference::ColumnReference("Amount".to_string()))),
+        ("T[[#Data], [#Totals], [A]:[B]]", TableSpecifier::DataTotals, Some(TableReference::RangeReference(("A".to_string(), "B".to_string())))),
+        ("T[[#Headers],[#Data]]", TableSpecifier::HeadersData, None),
+        ("T[[#Data],[#Totals]]", TableSpecifier::DataTotals, None),
+        ("T[[#Totals]]", TableSpecifier::Totals, None),
+    ];
+    for (formula, specifier, reference) in cases {
+        let mut lx = new_lexer(formula);
+        assert_eq!(
+            lx.next_token(),
+            StructuredReference { table_name: "T".to_string(), specifier: Some(specifier), table_reference: reference },
+            "{formula}"
+        );
+        assert_eq!(lx.next_token(), EOF, "{formula}");
+    }
+    // Excel only combines neighbouring parts.
+    let mut lx = new_lexer("T[[#Headers],[#Totals]]");
+    assert!(!matches!(lx.next_token(), StructuredReference { .. }));
+}

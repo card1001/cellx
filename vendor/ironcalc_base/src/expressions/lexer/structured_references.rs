@@ -210,13 +210,38 @@ impl<'a> Lexer<'a> {
             });
         }
         self.expect(TokenType::LeftBracket)?;
-        let specifier = self.consume_table_specifier()?;
+        let mut specifier = self.consume_table_specifier()?;
         if specifier.is_some() {
-            let peek_token = self.peek_token();
+            let mut peek_token = self.peek_token();
             if peek_token == TokenType::Comma {
                 self.advance_token();
                 self.expect(TokenType::LeftBracket)?;
-            } else if peek_token == TokenType::RightBracket {
+                // CellX: two specifiers, as Excel allows them: [#Headers],[#Data]
+                // and [#Data],[#Totals].
+                self.consume_whitespace();
+                if self.peek_char() == Some('#') {
+                    let second = self.consume_table_specifier()?;
+                    specifier = match (specifier, second) {
+                        (Some(TableSpecifier::Headers), Some(TableSpecifier::Data)) => Some(TableSpecifier::HeadersData),
+                        (Some(TableSpecifier::Data), Some(TableSpecifier::Totals)) => Some(TableSpecifier::DataTotals),
+                        _ => {
+                            return Err(LexerError {
+                                position: self.position,
+                                message: "Invalid structured reference".to_string(),
+                            })
+                        }
+                    };
+                    peek_token = self.peek_token();
+                    if peek_token == TokenType::Comma {
+                        self.advance_token();
+                        self.expect(TokenType::LeftBracket)?;
+                    }
+                }
+            }
+            if peek_token == TokenType::RightBracket {
+                // The outer bracket of MyTable[[#Totals]] or
+                // MyTable[[#Headers],[#Data]] (CellX: it was left unread).
+                self.advance_token();
                 return Ok(TokenType::StructuredReference {
                     table_name: table_name.to_string(),
                     specifier,
