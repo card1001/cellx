@@ -238,6 +238,7 @@ export class SheetSource extends Emitter implements GridSource {
 const PAGE = 256;
 const MAX_CACHED_PAGES = 64;
 const MAX_CACHED_BYTES = 64 * 1024 * 1024;
+const MAX_CURSOR_CHECKPOINTS = 256;
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
