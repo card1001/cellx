@@ -73,3 +73,11 @@ fn whole_column_sees_a_spill_beyond_the_used_area() {
     assert_eq!(model._get_text("A1"), "1.2");
     assert_eq!(model.evaluation.restarts_in_last_evaluation, 0);
 }
+
+#[test]
+fn empty_range_returns_num_error() {
+    let mut model = new_empty_model();
+    model._set("A1", "=AVEDEV(Z99:Z100)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"#NUM!");
+}
