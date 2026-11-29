@@ -1199,6 +1199,43 @@ Object.assign(traditionalChinese, {
   "PostgreSQL 연결 및 가져오기":"連線 PostgreSQL 並匯入",
   "DB 연결 설정됨":"已設定資料庫連線",
 });
+// Refreshing saved connections on a schedule.
+Object.assign(english, {
+  "자동 새로 고침":"Auto refresh",
+  "자동 새로 고침 실패":"Auto refresh failed",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"the columns changed, so refresh it yourself",
+  "자동 새로 고침 간격":"Auto refresh interval",
+  "자동 새로 고침 안 함":"No auto refresh",
+  "분마다":" min",
+  "시간마다":" h",
+});
+Object.assign(japanese, {
+  "자동 새로 고침":"自動更新",
+  "자동 새로 고침 실패":"自動更新に失敗",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"列の構成が変わったため手動で更新してください",
+  "자동 새로 고침 간격":"自動更新の間隔",
+  "자동 새로 고침 안 함":"自動更新しない",
+  "분마다":" 分ごと",
+  "시간마다":" 時間ごと",
+});
+Object.assign(simplifiedChinese, {
+  "자동 새로 고침":"自动刷新",
+  "자동 새로 고침 실패":"自动刷新失败",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"列结构已更改，请手动刷新",
+  "자동 새로 고침 간격":"自动刷新间隔",
+  "자동 새로 고침 안 함":"不自动刷新",
+  "분마다":" 分钟一次",
+  "시간마다":" 小时一次",
+});
+Object.assign(traditionalChinese, {
+  "자동 새로 고침":"自動重新整理",
+  "자동 새로 고침 실패":"自動重新整理失敗",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"欄結構已變更，請手動重新整理",
+  "자동 새로 고침 간격":"自動重新整理間隔",
+  "자동 새로 고침 안 함":"不自動重新整理",
+  "분마다":" 分鐘一次",
+  "시간마다":" 小時一次",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
