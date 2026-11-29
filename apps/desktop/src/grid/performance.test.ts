@@ -21,22 +21,29 @@ describe("page request ownership", () => {
   });
 });
 
+
 describe("memory-budgeted page cache", () => {
-  it("estimates text payloads and row metadata without serializing JSON", () => {
+  it("estimates payload growth for longer text values", () => {
     const small = estimatePageBytes({ columns: ["a"], row_ids: [1], rows: [[{ t: "Text", v: "x" }]] });
     const large = estimatePageBytes({ columns: ["a"], row_ids: [1], rows: [[{ t: "Text", v: "x".repeat(1000) }]] });
     expect(large - small).toBe(1998);
   });
 
-  it("evicts least-recently-used pages until both budgets fit", () => {
+  it("evicts LRU pages until both page-count and byte limits fit", () => {
     const access = new Map([[0, 1], [1, 2], [2, 3]]);
     const sizes = new Map([[0, 40], [1, 40], [2, 40]]);
     expect(selectPagesToEvictByBudget(access, sizes, new Set([2]), 3, 50)).toEqual([0, 1]);
   });
 
-  it("keeps visible pages even when they temporarily exceed the byte budget", () => {
+  it("keeps visible pages even when they exceed the byte budget", () => {
     const access = new Map([[0, 1], [1, 2]]);
     const sizes = new Map([[0, 80], [1, 80]]);
     expect(selectPagesToEvictByBudget(access, sizes, new Set([0, 1]), 64, 64)).toEqual([]);
+  });
+
+  it("does not count orphan byte entries outside the page index", () => {
+    const access = new Map([[0, 1]]);
+    const sizes = new Map([[0, 10], [99, 1_000]]);
+    expect(selectPagesToEvictByBudget(access, sizes, new Set(), 1, 10)).toEqual([]);
   });
 });

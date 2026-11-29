@@ -23,9 +23,10 @@ export function isCurrentPageRequest(
   return currentGeneration === requestGeneration && activeToken === requestToken;
 }
 
+
 /**
- * Conservative, deterministic estimate of the retained page payload.
- * This is a budget estimate, not an exact measurement of JavaScript heap use.
+ * Deterministic estimate of retained page payload. This is deliberately an
+ * estimate, not an exact JavaScript heap measurement.
  */
 export function estimatePageBytes(page: {
   columns: string[];
@@ -50,7 +51,7 @@ export function estimatePageBytes(page: {
   return bytes;
 }
 
-/** Evict least-recently-used pages until both the page-count and byte budgets fit. */
+/** Evict LRU pages until both limits fit; visible pages are never evicted. */
 export function selectPagesToEvictByBudget(
   access: Map<number, number>,
   pageBytes: Map<number, number>,
@@ -59,13 +60,16 @@ export function selectPagesToEvictByBudget(
   maxBytes: number,
 ): number[] {
   let pages = access.size;
-  let bytes = [...pageBytes.values()].reduce((sum, value) => sum + value, 0);
+  let bytes = 0;
+  for (const page of access.keys()) bytes += pageBytes.get(page) ?? 0;
   const candidates = [...access.entries()]
     .filter(([page]) => !protectedPages.has(page))
     .sort((a, b) => a[1] - b[1]);
   const evicted: number[] = [];
+  const pageLimit = Math.max(0, maxPages);
+  const byteLimit = Math.max(0, maxBytes);
   for (const [page] of candidates) {
-    if (pages <= Math.max(0, maxPages) && bytes <= Math.max(0, maxBytes)) break;
+    if (pages <= pageLimit && bytes <= byteLimit) break;
     evicted.push(page);
     pages--;
     bytes -= pageBytes.get(page) ?? 0;

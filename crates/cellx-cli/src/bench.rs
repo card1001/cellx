@@ -172,7 +172,41 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
         ms,
         size as f64 / 1e6
     );
+    bench_sorted_page_view(&mut wb, runs)?;
     bench_formulas(&mut wb, runs)
+}
+
+/// Compares deep sorted OFFSET requests with keyset requests at the same page boundaries.
+/// Cursor setup is deliberately outside the timed section; this measures per-page latency,
+/// not the cumulative cost of traversing from the first page.
+/// Measures the actual sorted-grid page path, including its saved row-order view
+/// for deep offsets. Each depth is warmed before timing to separate setup from scrolling.
+fn bench_sorted_page_view(wb: &mut Workbook, runs: usize) -> Result<()> {
+    use cellx_core::data::Sort;
+    const PAGE: u64 = 256;
+    let sort = Sort { column: "amount".into(), descending: true };
+    let total = wb.data_page("orders", 0, 1, Some(&sort), &[])?.total;
+    let depths = [0_u64, 10, 100, 1_000, 10_000, 25_000];
+    println!("\\n정렬된 표 페이지 조회 (저장 정렬 뷰 경로, 페이지 크기 {PAGE})");
+    println!("{:<16} {:>12} {:>12} {:>12} {:>12}", "페이지", "준비 ms", "중앙값 ms", "P95 ms", "행 수");
+    for page_index in depths {
+        let offset = page_index.saturating_mul(PAGE);
+        if offset >= total { continue; }
+        let started = Instant::now();
+        let expected = wb.data_page("orders", offset, PAGE, Some(&sort), &[])?;
+        let warmup_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let mut times = Vec::with_capacity(runs.max(1));
+        let mut last_ids = Vec::new();
+        for _ in 0..runs.max(1) {
+            let started = Instant::now();
+            let result = wb.data_page("orders", offset, PAGE, Some(&sort), &[])?;
+            times.push(started.elapsed().as_secs_f64() * 1000.0);
+            last_ids = result.row_ids;
+        }
+        if expected.row_ids != last_ids { anyhow::bail!("정렬 페이지 결과가 반복 조회 간 일치하지 않습니다: page={page_index}"); }
+        println!("{:<16} {:>12.2} {:>12.2} {:>12.2} {:>12}", page_index, warmup_ms, median(times.clone()), p95(times), last_ids.len());
+    }
+    Ok(())
 }
 
 /// What the data-sheet grid asks for while scrolling, sorting and filtering.

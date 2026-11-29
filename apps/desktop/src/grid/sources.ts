@@ -386,21 +386,27 @@ export class DataSource extends Emitter implements GridSource {
   }
 
   /**
-   * Sequential unsorted navigation uses the previous page's `_rid` checkpoint.
-   * A random jump falls back to offset once, then seeds a cursor checkpoint so
-   * subsequent forward pages return to keyset pagination.
+   * Unsorted sequential navigation uses `_rid` checkpoints. Sorted navigation
+   * always uses DataStore::page so its saved sorted row-order view is reused.
    */
   private async fetchPage(p: number, gen: number, token: number) {
     try {
-      if (!this.sort && p > 0 && !this.pageCursors.has(p - 1)) {
+      if (p > 0 && !this.sort && !this.pageCursors.has(p - 1)) {
         await this.pagePromises.get(p - 1)?.catch(() => undefined);
       }
       if (!isCurrentPageRequest(this.generation, gen, this.inflight.get(p), token)) return;
       const started = performance.now();
       const cursor = p > 0 ? this.pageCursors.get(p - 1) : undefined;
-      const page = !this.sort && (p === 0 || cursor !== undefined)
-        ? await api.dataPageAfterRid(this.info.name, p === 0 ? null : cursor!, PAGE, this.filters)
-        : await api.dataPage(this.info.name, p * PAGE, PAGE, this.sort, this.filters);
+      let page: Page;
+      if (!this.sort && (p === 0 || cursor !== undefined)) {
+        page = await api.dataPageAfterRid(this.info.name, p === 0 ? null : cursor!, PAGE, this.filters);
+      } else {
+        // Sorted views must use DataStore::page: after TOP_N_ROWS it builds
+        // and reuses a saved row-order table, making deep scrolling O(page).
+        // A per-page keyset query re-runs DuckDB top-N over the full table
+        // when the sort column has no supporting index.
+        page = await api.dataPage(this.info.name, p * PAGE, PAGE, this.sort, this.filters);
+      }
       if (!isCurrentPageRequest(this.generation, gen, this.inflight.get(p), token)) return;
       this.lastQueryMs = performance.now() - started;
       this.applyPage(p, page);
@@ -414,12 +420,13 @@ export class DataSource extends Emitter implements GridSource {
       this.total = page.total;
       this.rows.count = Math.max(1, page.total);
     }
+    const estimatedBytes = estimatePageBytes(page);
+    this.cachedBytes += estimatedBytes - (this.pageBytes.get(p) ?? 0);
+    this.pageBytes.set(p, estimatedBytes);
     this.pages.set(p, page);
     this.pageAccess.set(p, ++this.accessClock);
-    this.pageBytes.set(p, estimatePageBytes(page));
-    this.cachedBytes = [...this.pageBytes.values()].reduce((sum, value) => sum + value, 0);
     const lastRid = page.row_ids[page.row_ids.length - 1];
-    if (lastRid !== undefined) {
+    if (!this.sort && lastRid !== undefined) {
       this.pageCursors.set(p, lastRid);
       while (this.pageCursors.size > MAX_CURSOR_CHECKPOINTS) {
         const oldest = this.pageCursors.keys().next().value;
@@ -432,7 +439,9 @@ export class DataSource extends Emitter implements GridSource {
   }
 
   private prunePages() {
-    const candidates = selectPagesToEvictByBudget(this.pageAccess, this.pageBytes, this.visiblePages, MAX_CACHED_PAGES, MAX_CACHED_BYTES);
+    const candidates = selectPagesToEvictByBudget(
+      this.pageAccess, this.pageBytes, this.visiblePages, MAX_CACHED_PAGES, MAX_CACHED_BYTES,
+    );
     for (const page of candidates) {
       this.pages.delete(page);
       this.pageAccess.delete(page);
