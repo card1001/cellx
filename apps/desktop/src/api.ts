@@ -194,6 +194,12 @@ export interface Chart {
   series_in_rows: boolean;
   legend: boolean;
   trendline?: boolean;
+  /** Per-series chart kind; absent entries inherit `kind`. */
+  series_kinds?: (ChartKind | null)[];
+  /** Zero-based series indexes drawn on the secondary value axis. */
+  secondary_axis_series?: number[];
+  secondary_axis_min?: number | null;
+  secondary_axis_max?: number | null;
   anchor: ChartAnchor;
 }
 

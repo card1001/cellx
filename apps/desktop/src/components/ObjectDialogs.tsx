@@ -358,23 +358,54 @@ export function PivotDialog(props: {
 // ---------------------------------------------------------------- 차트
 
 export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void }) {
-  const [c, setC] = useState(props.chart);
+  const [c, setC] = useState<Chart>(props.chart);
+  const [seriesNames, setSeriesNames] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api.chartData(props.chart.id).then((data) => {
+      if (alive) setSeriesNames(data.series.map((series) => series.name));
+    }).catch(() => {
+      if (alive) setSeriesNames([]);
+    });
+    return () => { alive = false; };
+  }, [props.chart.id]);
+  const comboKinds: ChartKind[] = ["Column", "Line", "Area"];
+  const seriesKind = (index: number) => c.series_kinds?.[index] ?? null;
+  const secondary = new Set(c.secondary_axis_series ?? []);
+  const updateSeriesKind = (index: number, value: string) => {
+    const kinds = [...(c.series_kinds ?? [])];
+    kinds[index] = value === "default" ? null : value as ChartKind;
+    setC({ ...c, series_kinds: kinds });
+  };
+  const updateSecondary = (index: number, checked: boolean) => {
+    const indexes = new Set(c.secondary_axis_series ?? []);
+    if (checked) indexes.add(index); else indexes.delete(index);
+    setC({ ...c, secondary_axis_series: [...indexes].sort((a, b) => a - b) });
+  };
+  const isCombo = seriesNames.length > 1 && comboKinds.includes(c.kind);
   return (
     <Modal title={tr("차트 편집")} onClose={() => props.onDone(null)}>
       <form
         className="modal-body"
         onSubmit={(e) => {
           e.preventDefault();
+          const activeKinds = (c.series_kinds ?? []).filter((k) => k != null);
+          if (activeKinds.some((k) => !comboKinds.includes(k as ChartKind))) {
+            window.alert(tr("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다."));
+            return;
+          }
+          if (c.secondary_axis_min != null && c.secondary_axis_max != null && c.secondary_axis_min >= c.secondary_axis_max) {
+            window.alert(tr("보조축 최소값은 최대값보다 작아야 합니다."));
+            return;
+          }
           props.onDone(c);
         }}
       >
         <label>
           {tr("차트 종류")}
-          <select value={c.kind} onChange={(e) => setC({ ...c, kind: e.target.value as ChartKind })}>
+          <select value={c.kind} onChange={(e) => setC({ ...c, kind: e.target.value as ChartKind, series_kinds: [], secondary_axis_series: [] })}>
             {CHART_KINDS.map((k) => (
-              <option key={k.kind} value={k.kind}>
-                {tr(k.label)}
-              </option>
+              <option key={k.kind} value={k.kind}>{tr(k.label)}</option>
             ))}
           </select>
         </label>
@@ -400,13 +431,33 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
             <input type="checkbox" checked={!!c.trendline} disabled={c.kind === "Pie" || c.kind === "Doughnut"} onChange={(e) => setC({ ...c, trendline: e.target.checked })} /> {tr("추세선(선형)")}
           </label>
         </div>
+        {isCombo && (
+          <section className="chart-series-editor">
+            <strong>{tr("계열별 차트 및 축 설정")}</strong>
+            {seriesNames.map((name, index) => (
+              <div className="cf-row" key={index}>
+                <span>{name}</span>
+                <select aria-label={`${name} ${tr("차트 종류")}`} value={seriesKind(index) ?? "default"} onChange={(e) => updateSeriesKind(index, e.target.value)}>
+                  <option value="default">{tr("기본 차트 종류")}</option>
+                  {comboKinds.map((kind) => <option key={kind} value={kind}>{tr(CHART_KINDS.find((x) => x.kind === kind)?.label ?? kind)}</option>)}
+                </select>
+                <label className="check">
+                  <input type="checkbox" checked={secondary.has(index)} onChange={(e) => updateSecondary(index, e.target.checked)} />
+                  {tr("보조축")}
+                </label>
+              </div>
+            ))}
+            {secondary.size > 0 && (
+              <div className="cf-row">
+                <label>{tr("보조축 최소값")}<input type="number" value={c.secondary_axis_min ?? ""} onChange={(e) => setC({ ...c, secondary_axis_min: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+                <label>{tr("보조축 최대값")}<input type="number" value={c.secondary_axis_max ?? ""} onChange={(e) => setC({ ...c, secondary_axis_max: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+              </div>
+            )}
+          </section>
+        )}
         <div className="actions">
-          <button type="submit" className="primary">
-            {tr("확인")}
-          </button>
-          <button type="button" onClick={() => props.onDone(null)}>
-            {tr("취소")}
-          </button>
+          <button type="submit" className="primary">{tr("확인")}</button>
+          <button type="button" onClick={() => props.onDone(null)}>{tr("취소")}</button>
         </div>
       </form>
     </Modal>

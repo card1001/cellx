@@ -467,3 +467,30 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 /* Selectable cell links in the formula dependency graph */
 .formula-graph-cell-link { border: 0; background: transparent; color: var(--accent, #4f46e5); text-decoration: underline; cursor: pointer; padding: 0; font: inherit; }
 .formula-graph-cell-link-node { min-width: 110px; }
+
+/* Combo chart editor */
+.chart-series-editor {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border, #d9d9d9);
+  border-radius: 6px;
+}
+.chart-series-editor > strong {
+  font-size: 12px;
+}
+.chart-series-editor .cf-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(130px, 1.2fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.chart-series-editor .cf-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chart-series-editor input[type="number"] {
+  width: 100%;
+  min-width: 80px;
+}

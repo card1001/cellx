@@ -442,6 +442,10 @@ impl Workbook {
             series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
             legend: true,
             trendline: false,
+            series_kinds: Vec::new(),
+            secondary_axis_series: Vec::new(),
+            secondary_axis_min: None,
+            secondary_axis_max: None,
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         };
@@ -454,6 +458,30 @@ impl Workbook {
     pub fn update_chart(&mut self, chart: Chart) -> Result<()> {
         if parse_range(&chart.range).is_none() {
             return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
+        }
+        let resolved = self.resolve_chart(&chart)?;
+        if chart.series_kinds.len() > resolved.series.len() {
+            return Err(CellxError::Calc("계열별 차트 설정 개수가 데이터 계열 수보다 많습니다".into()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if chart.secondary_axis_series.iter().any(|i| *i >= resolved.series.len() || !seen.insert(*i)) {
+            return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
+        }
+        let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
+        if has_combo {
+            let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
+            if !supported(chart.kind) || chart.series_kinds.iter().flatten().any(|kind| !supported(*kind)) {
+                return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
+            }
+        }
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar) {
+            return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
+        }
+        if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
+            || chart.secondary_axis_max.is_some_and(|v| !v.is_finite())
+            || matches!((chart.secondary_axis_min, chart.secondary_axis_max), (Some(min), Some(max)) if min >= max)
+        {
+            return Err(CellxError::Calc("보조축 범위가 올바르지 않습니다".into()));
         }
         let start = self.begin();
         match self.charts.iter_mut().find(|c| c.id == chart.id) {
@@ -625,6 +653,10 @@ impl Workbook {
                 original: c.original.as_ref().filter(|o| o.0.signature == c.signature(&own)).map(|o| o.0.clone()),
                 trendline: c.trendline,
                 kind: c.kind,
+                series_kinds: c.series_kinds.clone(),
+                secondary_axis_series: c.secondary_axis_series.clone(),
+                secondary_axis_min: c.secondary_axis_min,
+                secondary_axis_max: c.secondary_axis_max,
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
                 data,
@@ -757,6 +789,10 @@ impl Workbook {
                 series_in_rows: rows_wise,
                 legend: ic.legend,
                 trendline: ic.trendline,
+                series_kinds: ic.series_kinds,
+                secondary_axis_series: ic.secondary_axis_series,
+                secondary_axis_min: ic.secondary_axis_min,
+                secondary_axis_max: ic.secondary_axis_max,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
@@ -1529,6 +1565,83 @@ mod tests {
         wb.refresh_pivots().unwrap();
         assert_eq!(wb.value(0, 5, 9).unwrap(), Scalar::Number(220.0));
         assert!(wb.data().table_names().unwrap().is_empty());
+    }
+
+    #[test]
+    fn combo_chart_and_secondary_axis_round_trip_through_xlsx() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "월".into()), (1, 2, "매출".into()), (1, 3, "이익률".into()),
+            (2, 1, "1월".into()), (2, 2, "1200".into()), (2, 3, "12".into()),
+            (3, 1, "2월".into()), (3, 2, "1500".into()), (3, 3, "15".into()),
+            (4, 1, "3월".into()), (4, 2, "1800".into()), (4, 3, "18".into()),
+        ]).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }).unwrap();
+        chart.series_kinds = vec![None, Some(ChartKind::Line)];
+        chart.secondary_axis_series = vec![1];
+        chart.secondary_axis_min = Some(0.0);
+        chart.secondary_axis_max = Some(20.0);
+        wb.update_chart(chart).unwrap();
+
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("combo.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let imported = crate::ooxml::read_charts(&bytes);
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].kind, ChartKind::Column);
+        assert_eq!(imported[0].series_kinds, vec![None, Some(ChartKind::Line)]);
+        assert_eq!(imported[0].secondary_axis_series, vec![1]);
+        assert_eq!(imported[0].secondary_axis_min, Some(0.0));
+        assert_eq!(imported[0].secondary_axis_max, Some(20.0));
+        let xml = imported[0].raw.as_deref().unwrap();
+        assert!(xml.contains("<c:lineChart>"));
+        assert!(xml.contains("<c:valAx><c:axId val=\"333333333\"/>"));
+        assert!(xml.contains("<c:min val=\"0\"/>"));
+        assert!(xml.contains("<c:max val=\"20\"/>"));
+
+        let reopened = Workbook::open_xlsx(&path).unwrap();
+        let charts = reopened.charts(0);
+        assert_eq!(charts.len(), 1);
+        assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line)]);
+        assert_eq!(charts[0].secondary_axis_series, vec![1]);
+        assert_eq!(charts[0].secondary_axis_min, Some(0.0));
+        assert_eq!(charts[0].secondary_axis_max, Some(20.0));
+    }
+
+    #[test]
+    fn combo_series_keep_their_order_and_the_secondary_axis_has_its_own_category_axis() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "월".into()), (1, 2, "매출".into()), (1, 3, "이익률".into()), (1, 4, "비용".into()),
+            (2, 1, "1월".into()), (2, 2, "1200".into()), (2, 3, "12".into()), (2, 4, "900".into()),
+            (3, 1, "2월".into()), (3, 2, "1500".into()), (3, 3, "15".into()), (3, 4, "1000".into()),
+            (4, 1, "3월".into()), (4, 2, "1800".into()), (4, 3, "18".into()), (4, 4, "1100".into()),
+            (5, 1, "4월".into()), (5, 2, "1700".into()), (5, 3, "16".into()), (5, 4, "1050".into()),
+        ]).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 5, c1: 4 }).unwrap();
+        assert!(!chart.series_in_rows, "three series, one per column");
+        // The middle series is the odd one out, so the file groups it after the other two.
+        chart.series_kinds = vec![None, Some(ChartKind::Line), None];
+        chart.secondary_axis_series = vec![1];
+        wb.update_chart(chart).unwrap();
+
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("combo-order.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let imported = crate::ooxml::read_charts(&std::fs::read(&path).unwrap());
+        assert_eq!(imported[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
+        assert_eq!(imported[0].secondary_axis_series, vec![1]);
+        let xml = imported[0].raw.as_deref().unwrap();
+        assert!(xml.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
+        assert!(xml.contains(r#"<c:axId val="444444444"/><c:axId val="333333333"/></c:lineChart>"#));
+        assert!(xml.contains(r#"<c:catAx><c:axId val="444444444"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/>"#));
+        assert!(xml.contains(r#"<c:crossAx val="444444444"/><c:crosses val="max"/>"#));
+
+        let reopened = Workbook::open_xlsx(&path).unwrap();
+        let charts = reopened.charts(0);
+        assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
+        assert_eq!(charts[0].secondary_axis_series, vec![1]);
     }
 
     #[test]

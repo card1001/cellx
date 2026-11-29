@@ -40,8 +40,10 @@ function fmt(n: number): string {
 
 const FONT = '"맑은 고딕", "Malgun Gothic", sans-serif';
 
-export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: number; height: number; legend: boolean; trendline?: boolean; zoom?: number }) {
+export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: number; height: number; legend: boolean; trendline?: boolean; zoom?: number; seriesKinds?: (ChartKind | null)[]; secondaryAxisSeries?: number[]; secondaryAxisMin?: number | null; secondaryAxisMax?: number | null }) {
   const { kind, data, width: W, height: H } = props;
+  const kindFor = (index: number): ChartKind => props.seriesKinds?.[index] ?? kind;
+  const secondary = new Set(props.secondaryAxisSeries ?? []);
   const z = props.zoom ?? 1;
   const fs = 11 * z;
   const titleH = data.title ? 30 * z : 10 * z;
@@ -77,20 +79,32 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
     });
   } else {
     const horizontal = kind === "Bar";
-    const all = data.series.flatMap((s) => s.values.filter((v): v is number => v !== null));
-    const sc = niceScale(Math.min(0, ...all), Math.max(0, ...all));
+    const primaryValues = data.series.flatMap((series, i) => secondary.has(i) ? [] : series.values.filter((v): v is number => v !== null));
+    const secondaryValues = data.series.flatMap((series, i) => secondary.has(i) ? series.values.filter((v): v is number => v !== null) : []);
+    const sc = niceScale(Math.min(0, ...primaryValues), Math.max(0, ...primaryValues));
+    const autoSecondary = niceScale(Math.min(0, ...secondaryValues), Math.max(0, ...secondaryValues));
+    const secondaryMin = props.secondaryAxisMin ?? autoSecondary.min;
+    const secondaryMax = props.secondaryAxisMax ?? autoSecondary.max;
+    // Fixed bounds get a step of their own; reusing the automatic step would
+    // draw thousands of ticks when the bounds are far wider than the data.
+    const secondaryScale = secondaryValues.length && secondaryMax > secondaryMin
+      ? { min: secondaryMin, max: secondaryMax, step: niceScale(0, secondaryMax - secondaryMin).step }
+      : null;
     const labelW = Math.max(...[sc.min, sc.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
+    const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z : 0;
     const catLabelW = horizontal ? Math.min(W * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
     const left = horizontal ? catLabelW : labelW;
-    const plot = { x: left, y: titleH, w: Math.max(10, W - left - 14 * z), h: Math.max(10, H - titleH - legendH - 24 * z) };
+    const plot = { x: left, y: titleH, w: Math.max(10, W - left - rightLabelW - 14 * z), h: Math.max(10, H - titleH - legendH - 24 * z) };
     const n = Math.max(1, data.categories.length);
     const ticks: number[] = [];
     for (let v = sc.min; v <= sc.max + sc.step / 2; v += sc.step) ticks.push(v);
     const scatter = kind === "Scatter";
     const xs = scatter ? (data.x_values ?? data.categories.map((_, i) => i + 1)).map((v) => v ?? 0) : [];
     const xsc = scatter ? niceScale(Math.min(...xs), Math.max(...xs)) : null;
-    const valuePos = (v: number) =>
-      horizontal ? plot.x + ((v - sc.min) / (sc.max - sc.min)) * plot.w : plot.y + plot.h - ((v - sc.min) / (sc.max - sc.min)) * plot.h;
+    const valuePos = (v: number, useSecondary = false) => {
+      const scale = useSecondary && secondaryScale ? secondaryScale : sc;
+      return horizontal ? plot.x + ((v - scale.min) / (scale.max - scale.min)) * plot.w : plot.y + plot.h - ((v - scale.min) / (scale.max - scale.min)) * plot.h;
+    };
     // Gridlines and value labels.
     ticks.forEach((t, i) => {
       const p = valuePos(t);
@@ -151,25 +165,37 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
       ),
     );
     const ns = Math.max(1, data.series.length);
+    if (secondaryScale && !horizontal) {
+      const rightTicks: number[] = [];
+      for (let v = secondaryScale.min; v <= secondaryScale.max + secondaryScale.step / 2; v += secondaryScale.step) rightTicks.push(v);
+      rightTicks.forEach((tick, i) => {
+        const p = valuePos(tick, true);
+        out.push(<g key={`rt${i}`}><line x1={plot.x + plot.w} x2={plot.x + plot.w + 3 * z} y1={p} y2={p} stroke="#808080"/><text x={plot.x + plot.w + 5 * z} y={p + fs * 0.35} textAnchor="start" fontSize={fs} fill="#595959" fontFamily={FONT}>{fmt(tick)}</text></g>);
+      });
+    }
     data.series.forEach((s, si) => {
       const color = SERIES_COLORS[si % SERIES_COLORS.length];
-      if (kind === "Column" || kind === "Bar") {
+      const seriesKind = kindFor(si);
+      const useSecondary = secondary.has(si);
+      const seriesValuePos = (v: number) => valuePos(v, useSecondary);
+      if (seriesKind === "Column" || seriesKind === "Bar") {
         const inner = band * 0.62;
         const bw = inner / ns;
         s.values.forEach((v, i) => {
           if (v === null) return;
           const start = catPos(i) - inner / 2 + bw * si;
-          const p = valuePos(v);
+          const p = seriesValuePos(v);
+          const seriesZero = seriesValuePos(0);
           out.push(
             horizontal ? (
-              <rect key={`b${si}-${i}`} x={Math.min(p, zero)} y={start} width={Math.abs(p - zero)} height={bw * 0.92} fill={color} />
+              <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={bw * 0.92} fill={color} />
             ) : (
-              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, zero)} width={bw * 0.92} height={Math.abs(p - zero)} fill={color} />
+              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, seriesZero)} width={bw * 0.92} height={Math.abs(p - seriesZero)} fill={color} />
             ),
           );
         });
-      } else if (kind === "Line" || kind === "Area") {
-        const pts = s.values.map((v, i) => (v === null ? null : [catPos(i), valuePos(v)] as const));
+      } else if (seriesKind === "Line" || seriesKind === "Area") {
+        const pts = s.values.map((v, i) => (v === null ? null : [catPos(i), seriesValuePos(v)] as const));
         const segs: string[] = [];
         let cur = "";
         pts.forEach((p) => {
@@ -179,16 +205,17 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
           } else cur += `${cur ? "L" : "M"}${p[0]},${p[1]}`;
         });
         if (cur) segs.push(cur);
-        if (kind === "Area") {
+        if (seriesKind === "Area") {
           const valid = pts.filter((p): p is readonly [number, number] => !!p);
           if (valid.length) {
-            const d = `M${valid[0][0]},${zero}` + valid.map((p) => `L${p[0]},${p[1]}`).join("") + `L${valid[valid.length - 1][0]},${zero}Z`;
+            const seriesZero = seriesValuePos(0);
+            const d = `M${valid[0][0]},${seriesZero}` + valid.map((p) => `L${p[0]},${p[1]}`).join("") + `L${valid[valid.length - 1][0]},${seriesZero}Z`;
             out.push(<path key={`a${si}`} d={d} fill={color} opacity={0.85} />);
           }
         } else {
           segs.forEach((d, k) => out.push(<path key={`l${si}-${k}`} d={d} fill="none" stroke={color} strokeWidth={2.25 * z} strokeLinejoin="round" />));
         }
-      } else if (scatter) {
+      } else if (seriesKind === "Scatter" && scatter) {
         s.values.forEach((v, i) => {
           if (v === null) return;
           out.push(<circle key={`s${si}-${i}`} cx={xPos(xs[i] ?? 0)} cy={valuePos(v)} r={3.5 * z} fill={color} />);
@@ -206,7 +233,7 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
           const x0 = scatter ? Math.min(...pts.map((p) => p[0])) : 1;
           const x1 = scatter ? Math.max(...pts.map((p) => p[0])) : n;
           const pos = (x: number) => (scatter ? xPos(x) : catPos(x - 1));
-          const [a, b] = [x0, x1].map((x) => (horizontal ? [valuePos(at(x)), pos(x)] : [pos(x), valuePos(at(x))]));
+          const [a, b] = [x0, x1].map((x) => (horizontal ? [seriesValuePos(at(x)), pos(x)] : [pos(x), seriesValuePos(at(x))]));
           out.push(<line key={`tr${si}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={1.5 * z} strokeDasharray={`${2 * z} ${2 * z}`} />);
         }
       }
@@ -358,7 +385,7 @@ export function ChartLayer(props: {
             }}
           >
             {d ? (
-              <ChartSvg kind={c.kind} data={d} width={w} height={h} legend={c.legend} trendline={c.trendline} zoom={z} />
+              <ChartSvg kind={c.kind} data={d} width={w} height={h} legend={c.legend} trendline={c.trendline} zoom={z} seriesKinds={c.series_kinds} secondaryAxisSeries={c.secondary_axis_series} secondaryAxisMin={c.secondary_axis_min} secondaryAxisMax={c.secondary_axis_max} />
             ) : (
               <div className="chart-empty">{tr("데이터 없음")}</div>
             )}

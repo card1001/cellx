@@ -44,6 +44,16 @@ pub struct Chart {
     /// 추세선 (선형) on every series.
     #[serde(default)]
     pub trendline: bool,
+    /// Per-series chart kind; absent entries inherit the chart default.
+    #[serde(default)]
+    pub series_kinds: Vec<Option<ChartKind>>,
+    /// Zero-based series indexes drawn on the secondary value axis.
+    #[serde(default)]
+    pub secondary_axis_series: Vec<usize>,
+    #[serde(default)]
+    pub secondary_axis_min: Option<f64>,
+    #[serde(default)]
+    pub secondary_axis_max: Option<f64>,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
@@ -73,7 +83,7 @@ impl PartialEq for ChartOriginal {
 impl Chart {
     /// What decides how the chart looks in CellX, with the name of its sheet.
     pub(crate) fn signature(&self, sheet_name: &str) -> String {
-        format!("{:?}|{}|{}|{}|{}|{}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, sheet_name)
+        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, sheet_name)
     }
 }
 
