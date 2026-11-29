@@ -2488,6 +2488,58 @@ mod tests {
     }
 
     #[test]
+    fn union_and_window_pipeline_executes_against_duckdb() {
+        use crate::transform::{SortKey, TransformPipeline, TransformStep, WindowFunction};
+
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES ('a', 10.0::DOUBLE, 1), ('a', 20.0, 2), ('b', 7.0, 1)) AS t(region, amount, day)",
+        ).unwrap();
+        store.create_table_from_sql(
+            "archive",
+            "SELECT * FROM (VALUES ('a', 5.0::DOUBLE, 0), ('c', 2.0, 1)) AS t(region, amount, day)",
+        ).unwrap();
+
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Union { table: "archive".into(), all: true },
+                TransformStep::Window {
+                    function: WindowFunction::RunningSum,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "day".into(), descending: false }],
+                    offset: 0,
+                    as_name: "running_amount".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::Lag,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "day".into(), descending: false }],
+                    offset: 1,
+                    as_name: "previous_amount".into(),
+                },
+            ],
+        };
+        assert!(store.execute_transform("archive", &pipeline).is_err(), "union input cannot be overwritten");
+        let result = store.execute_transform("combined", &pipeline).unwrap();
+        assert_eq!(result.rows, 5);
+        let (_, rows, _) = store.rows(
+            "SELECT region, amount, running_amount, previous_amount FROM combined ORDER BY region, day",
+            &[],
+            10,
+        ).unwrap();
+        let number = |value| Scalar::Number(value);
+        assert_eq!(rows[0], vec![Scalar::Text("a".into()), number(5.0), number(5.0), Scalar::Empty]);
+        assert_eq!(rows[1], vec![Scalar::Text("a".into()), number(10.0), number(15.0), number(5.0)]);
+        assert_eq!(rows[2], vec![Scalar::Text("a".into()), number(20.0), number(35.0), number(10.0)]);
+        assert_eq!(rows[3], vec![Scalar::Text("b".into()), number(7.0), number(7.0), Scalar::Empty]);
+        assert_eq!(rows[4], vec![Scalar::Text("c".into()), number(2.0), number(2.0), Scalar::Empty]);
+    }
+
+    #[test]
     fn transform_pipeline_cannot_overwrite_its_source() {
         use crate::transform::TransformPipeline;
 
