@@ -169,7 +169,7 @@ mod tests {
         query_to_csv(
             &source,
             password.as_deref(),
-            "SELECT 1 AS id, '서울' AS region, CAST('12.50' AS DECIMAL(10,2)) AS amount, DATE '2026-01-31' AS day, NULL AS empty, 'a,\"b\"' AS quoted \
+            "SELECT 1 AS id, '서울' AS region, CAST('12.50' AS DECIMAL(10,2)) AS amount, DATE '2026-01-31' AS day, NULL AS blank, 'a,\"b\"' AS quoted \
              UNION ALL SELECT 2, 'x', 3, DATE '2026-02-01', NULL, '' ;",
             &out,
             Limits::default(),
@@ -179,7 +179,7 @@ mod tests {
         let text = std::fs::read_to_string(&out).unwrap();
         let _ = std::fs::remove_file(&out);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "id,region,amount,day,empty,quoted");
+        assert_eq!(lines[0], "id,region,amount,day,blank,quoted");
         assert_eq!(lines[1], "1,서울,12.50,2026-01-31,,\"a,\"\"b\"\"\"");
         assert_eq!(lines.len(), 3);
 
