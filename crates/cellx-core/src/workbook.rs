@@ -1839,6 +1839,19 @@ mod tests {
     }
 
     #[test]
+    fn nested_data_sheet_bridge_calls_are_evaluated_inside_out() {
+        let mut wb = book();
+        wb.set_input(
+            0,
+            1,
+            1,
+            "=SUMIFS(sales[amount], sales[region], XLOOKUP(1, sales[order_id], sales[region]))",
+        )
+        .unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(400.0));
+    }
+
+    #[test]
     fn data_edits_invalidate_results() {
         let mut wb = book();
         wb.set_input(0, 1, 1, "=SUM(sales[amount])").unwrap();
