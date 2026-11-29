@@ -75,6 +75,52 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
     // You can use the ampersand (&) text operator to join, or concatenate, two values.
     let mut value = value_original;
     let part;
+    // CellX: sections with conditions ([<10], [>=100]…) are picked by them
+    // rather than by sign. A first section whose condition fails leaves the
+    // second (whose own condition, if any, must hold) and then the third; with
+    // no section left, Excel shows the number in General format.
+    fn condition(p: &ParsePart) -> Option<&(super::lexer::Compare, f64)> {
+        match p {
+            ParsePart::Number(n) => n.condition.as_ref(),
+            _ => None,
+        }
+    }
+    if parts.iter().take(2).any(|p| condition(p).is_some()) {
+        let holds = |c: &(super::lexer::Compare, f64)| {
+            use super::lexer::Compare::*;
+            match c.0 {
+                Equal => value == c.1,
+                NotEqual => value != c.1,
+                LessThan => value < c.1,
+                GreaterThan => value > c.1,
+                LessOrEqualThan => value <= c.1,
+                GreaterOrEqualThan => value >= c.1,
+            }
+        };
+        let first = condition(&parts[0]).map_or(value >= 0.0, holds);
+        let chosen = if first {
+            Some(0)
+        } else if parts.len() >= 2 {
+            match condition(&parts[1]) {
+                Some(c) if holds(c) => Some(1),
+                Some(_) if parts.len() >= 3 => Some(2),
+                Some(_) => None,
+                None => Some(1),
+            }
+        } else {
+            None
+        };
+        let Some(index) = chosen else {
+            return format_number(value_original, "General", locale);
+        };
+        // A section reached by a condition shows the number without its sign
+        // when it is a later section, as the negative section does.
+        if index > 0 && value < 0.0 {
+            value = -value;
+        }
+        part = &parts[index];
+        return format_part(part, value, locale);
+    }
     match parts.len() {
         1 => {
             part = &parts[0];
@@ -117,6 +163,13 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
             };
         }
     }
+    format_part(part, value, locale)
+
+}
+
+/// Formats `value` (already without the sign when its section shows none) by one section.
+fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
+    let mut value = value;
     match part {
         ParsePart::Error(..) => Formatted {
             text: "#VALUE!".to_owned(),
@@ -422,6 +475,15 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
                         let ampm = if hours < 12.0 { "AM" } else { "PM" };
                         text = format!("{text}{ampm}");
                     }
+                    TextToken::AMPMLetter(upper) => {
+                        let letter = match (hours < 12.0, upper) {
+                            (true, true) => 'A',
+                            (true, false) => 'a',
+                            (false, true) => 'P',
+                            (false, false) => 'p',
+                        };
+                        text.push(letter);
+                    }
                     TextToken::Minute => {
                         let minute = minutes as i32;
                         text = format!("{text}{minute}");
@@ -575,12 +637,15 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
                                     } else {
                                         int_part[number_index as usize]
                                     };
+                                    // CellX: group by the digits shown, padding
+                                    // included (0,0000000 shows 01,234,567); a
+                                    // `?` pad keeps the group's width with a space.
                                     let sep = if use_group_separator(
                                         p.use_thousands,
-                                        ln - digit_index,
+                                        digit_count - digit_index,
                                         &group_sizes,
                                     ) {
-                                        &group_separator
+                                        if c == ' ' { " " } else { group_separator.as_str() }
                                     } else {
                                         ""
                                     };
@@ -682,7 +747,7 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
                     TextToken::MinutePadded => {}
                     TextToken::Second => {}
                     TextToken::SecondPadded => {}
-                    TextToken::AMPM => {}
+                    TextToken::AMPM | TextToken::AMPMLetter(_) => {}
                     TextToken::ElapsedHour => {}
                     TextToken::ElapsedHourPadded => {}
                     TextToken::ElapsedMinute => {}

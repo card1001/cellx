@@ -6,7 +6,8 @@
 ## 우선순위 높음
 - [x] 번역 누락 자동 검사: JSX에 `tr()` 없이 남은 한국어 텍스트를 찾아 실패하는 테스트, 기존 누락 정리 (#55)
 - [x] DB 쿼리 취소: 데이터베이스 연결 가져오기·새로 고침 중 취소 버튼 (PostgreSQL cancel, MySQL KILL QUERY, SQL Server attention) (#58)
-- [ ] TEXT 함수 서식 코드 보완: 통화 `[$£-809]`, 리터럴 안의 `[h]`, 조건 섹션 `[>10]`, `;;;` 텍스트 섹션 (Apache POI NumberFormat*Tests 기준)
+- [x] TEXT 함수 서식 코드 보완: 통화 `[$£-809]`, 리터럴 안의 `[h]`, 조건 섹션 `[>10]`, `;;;` 텍스트 섹션 (Apache POI NumberFormat*Tests 기준) (#59)
+- [ ] 분수 서식 `# ?/?`, `#,,`(백만 단위)의 음수 부호, `[h]` 뒤의 `h`·`ss`가 경과 시간을 이어받는 규칙 (POI NumberFormatTests·ElapsedFormatTests 잔여)
 - [ ] 함수 오차: POI FormulaEvalTestData의 나머지 불일치 (`AND("1",1)` #57, `AVEDEV` 빈 범위 #56 완료)
 
 ## 보통

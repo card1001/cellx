@@ -405,8 +405,13 @@ impl<'a> Model<'a> {
                                     ArrayNode::String(d.text)
                                 }
                             }
-                            ArrayNode::Boolean(b) => ArrayNode::Boolean(b),
-                            ArrayNode::String(s) => ArrayNode::String(s),
+                            ArrayNode::Boolean(b) => match crate::formatter::format_text(if b { "TRUE" } else { "FALSE" }, &format_code) {
+                                Some(s) => ArrayNode::String(s),
+                                None => ArrayNode::Boolean(b),
+                            },
+                            ArrayNode::String(s) => {
+                                ArrayNode::String(crate::formatter::format_text(&s, &format_code).unwrap_or(s))
+                            }
                             e @ ArrayNode::Error(_) => e,
                         };
                         data_row.push(out);
@@ -425,8 +430,17 @@ impl<'a> Model<'a> {
                 };
                 let value = match other {
                     CalcResult::Number(f) => f,
-                    CalcResult::String(s) => return CalcResult::String(s),
-                    CalcResult::Boolean(b) => return CalcResult::Boolean(b),
+                    CalcResult::String(s) => {
+                        return CalcResult::String(crate::formatter::format_text(&s, &format_code).unwrap_or(s))
+                    }
+                    // A logical value goes through the text section as TRUE or FALSE.
+                    CalcResult::Boolean(b) => {
+                        let text = if b { "TRUE" } else { "FALSE" };
+                        return match crate::formatter::format_text(text, &format_code) {
+                            Some(s) => CalcResult::String(s),
+                            None => CalcResult::Boolean(b),
+                        };
+                    }
                     CalcResult::Range { .. } => {
                         return CalcResult::Error {
                             error: Error::NIMPL,
@@ -439,6 +453,10 @@ impl<'a> Model<'a> {
                         unreachable!()
                     }
                 };
+                // CellX: an empty format code shows nothing, as in Excel.
+                if format_code.is_empty() {
+                    return CalcResult::String(String::new());
+                }
                 let d = format_number(value, &format_code, self.locale);
                 if let Some(_e) = d.error {
                     return CalcResult::Error {

@@ -42,6 +42,8 @@ pub enum TextToken {
     ElapsedSecond,
     ElapsedSecondPadded,
     AMPM,
+    /// CellX: `A/P` (true) or `a/p`: one letter.
+    AMPMLetter(bool),
 }
 pub struct NumberPart {
     pub color: Option<i32>,
@@ -365,6 +367,11 @@ impl Parser {
                     is_date = true;
                     use_ampm = true;
                     tokens.push(TextToken::AMPM);
+                }
+                Token::AMPMLetter(upper) => {
+                    is_date = true;
+                    use_ampm = true;
+                    tokens.push(TextToken::AMPMLetter(upper));
                 }
                 Token::Scientific => {
                     if !is_scientific {
