@@ -650,6 +650,33 @@ mod tests {
     }
 
     #[test]
+    fn fill_nulls_keeps_parameter_order_when_steps_wrap_each_other() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::FillNulls {
+                    column: "amount".into(),
+                    value: TransformValue::Number(0.0),
+                },
+                TransformStep::FillNulls {
+                    column: "region".into(),
+                    value: TransformValue::Text("unknown".into()),
+                },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.find("COALESCE(\"region\", ?)").unwrap()
+            < plan.sql.find("COALESCE(\"amount\", ?)").unwrap());
+        assert_eq!(
+            plan.parameters,
+            vec![
+                TransformValue::Text("unknown".into()),
+                TransformValue::Number(0.0),
+            ]
+        );
+    }
+
+    #[test]
     fn rejects_empty_duplicate_keys_and_unknown_fill_columns() {
         let empty = TransformPipeline {
             source_table: "orders".into(),
