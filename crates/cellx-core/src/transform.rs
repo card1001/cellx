@@ -33,6 +33,10 @@ pub enum TransformStep {
     RemoveDuplicates { columns: Vec<String> },
     /// Replace NULL values in one column with a typed, parameterized value.
     FillNulls { column: String, value: TransformValue },
+    /// Remove leading and trailing whitespace from text values in one column.
+    TrimColumn { column: String },
+    /// Replace literal text occurrences in one column using bound parameters.
+    ReplaceText { column: String, find: String, replace: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -365,6 +369,35 @@ impl TransformPipeline {
                     // This step wraps the previous query, so its placeholder
                     // appears before all placeholders already in the inner query.
                     parameters.insert(0, value.clone());
+                    sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::TrimColumn { column } => {
+                    let index = find_column(&columns, column)?;
+                    let projection = std::iter::once(quote_ident("_rid"))
+                        .chain(columns.iter().enumerate().map(|(i, name)| {
+                            if i == index {
+                                format!("TRIM(CAST({} AS VARCHAR)) AS {}", quote_ident(name), quote_ident(name))
+                            } else {
+                                quote_ident(name)
+                            }
+                        }))
+                        .collect::<Vec<_>>();
+                    sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::ReplaceText { column, find, replace } => {
+                    let index = find_column(&columns, column)?;
+                    let projection = std::iter::once(quote_ident("_rid"))
+                        .chain(columns.iter().enumerate().map(|(i, name)| {
+                            if i == index {
+                                format!("REPLACE(CAST({} AS VARCHAR), ?, ?) AS {}", quote_ident(name), quote_ident(name))
+                            } else {
+                                quote_ident(name)
+                            }
+                        }))
+                        .collect::<Vec<_>>();
+                    // The new wrapper's placeholders precede placeholders in the inner query.
+                    parameters.insert(0, TransformValue::Text(replace.clone()));
+                    parameters.insert(0, TransformValue::Text(find.clone()));
                     sql = wrap_select(&sql, &projection);
                 }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
@@ -759,4 +792,63 @@ mod tests {
         };
         assert!(invalid_number.compile(&schema()).is_err());
     }
+    #[test]
+    fn trim_column_wraps_only_the_selected_column_and_preserves_row_identity() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::TrimColumn { column: "region".into() }],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("TRIM(CAST(\"region\" AS VARCHAR)) AS \"region\""));
+        assert!(plan.sql.contains("\"_rid\""));
+        assert_eq!(plan.parameters, Vec::<TransformValue>::new());
+        assert_eq!(plan.output_columns, schema());
+    }
+
+    #[test]
+    fn replace_text_uses_bound_parameters_and_keeps_parameter_order() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Filter {
+                    predicate: FilterExpr::Compare {
+                        column: "region".into(),
+                        operator: CompareOperator::Equal,
+                        value: TransformValue::Text("Seoul".into()),
+                    },
+                },
+                TransformStep::ReplaceText {
+                    column: "region".into(),
+                    find: "Seoul'".into(),
+                    replace: "Busan".into(),
+                },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("REPLACE(CAST(\"region\" AS VARCHAR), ?, ?)"));
+        assert!(!plan.sql.contains("Seoul"));
+        assert_eq!(plan.parameters, vec![
+            TransformValue::Text("Seoul'".into()),
+            TransformValue::Text("Busan".into()),
+            TransformValue::Text("Seoul".into()),
+        ]);
+        assert_eq!(plan.output_columns, schema());
+    }
+
+    #[test]
+    fn rejects_trim_and_replace_steps_for_unknown_columns() {
+        let trim = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::TrimColumn { column: "missing".into() }],
+        };
+        let replace = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::ReplaceText {
+                column: "missing".into(), find: "a".into(), replace: "b".into(),
+            }],
+        };
+        assert!(trim.compile(&schema()).is_err());
+        assert!(replace.compile(&schema()).is_err());
+    }
+
 }
