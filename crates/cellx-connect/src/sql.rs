@@ -47,6 +47,16 @@ pub fn check_read_query(query: &str) -> Result<String, ReadQueryError> {
     Ok(trimmed.to_string())
 }
 
+/// MySQL's `SELECT … INTO OUTFILE` / `INTO DUMPFILE`, which writes a file on the server.
+pub(crate) fn mentions_server_file_output(query: &str) -> bool {
+    let words: Vec<String> = code_only(query)
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_ascii_uppercase())
+        .collect();
+    words.windows(2).any(|w| w[0] == "INTO" && (w[1] == "OUTFILE" || w[1] == "DUMPFILE"))
+}
+
 /// The query with string literals, quoted names and comments blanked out, so
 /// a `;` or keyword inside them is not mistaken for code.
 fn code_only(query: &str) -> String {
@@ -113,5 +123,13 @@ mod tests {
         assert_eq!(check_read_query("-- only a comment"), Err(ReadQueryError::Empty));
         assert!(matches!(check_read_query("DELETE FROM t"), Err(ReadQueryError::NotAQuery(w)) if w == "DELETE"));
         assert!(matches!(check_read_query("/* x */ update t set a = 1"), Err(ReadQueryError::NotAQuery(_))));
+    }
+
+    #[test]
+    fn finds_server_file_output_outside_strings() {
+        assert!(mentions_server_file_output("select 1 into  outfile '/tmp/x'"));
+        assert!(mentions_server_file_output("SELECT a INTO\nDUMPFILE 'x' FROM t"));
+        assert!(!mentions_server_file_output("select 'into outfile' as note"));
+        assert!(!mentions_server_file_output("select a into @v from t"));
     }
 }

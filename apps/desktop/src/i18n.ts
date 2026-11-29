@@ -1199,6 +1199,27 @@ Object.assign(traditionalChinese, {
   "PostgreSQL 연결 및 가져오기":"連線 PostgreSQL 並匯入",
   "DB 연결 설정됨":"已設定資料庫連線",
 });
+// Choosing the kind of database.
+Object.assign(english, {
+  "데이터베이스 연결":"Database connection",
+  "데이터베이스 종류":"Database",
+  "데이터베이스 연결 및 가져오기":"Connect and import",
+});
+Object.assign(japanese, {
+  "데이터베이스 연결":"データベース接続",
+  "데이터베이스 종류":"データベースの種類",
+  "데이터베이스 연결 및 가져오기":"接続してインポート",
+});
+Object.assign(simplifiedChinese, {
+  "데이터베이스 연결":"数据库连接",
+  "데이터베이스 종류":"数据库类型",
+  "데이터베이스 연결 및 가져오기":"连接并导入",
+});
+Object.assign(traditionalChinese, {
+  "데이터베이스 연결":"資料庫連線",
+  "데이터베이스 종류":"資料庫類型",
+  "데이터베이스 연결 및 가져오기":"連線並匯入",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
