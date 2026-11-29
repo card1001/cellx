@@ -792,7 +792,7 @@ impl DataStore {
             || pipeline.required_join_tables().iter().any(|table| output_table.eq_ignore_ascii_case(table))
         {
             return Err(CellxError::Bridge(
-                "변환 결과를 원본 또는 조인 입력 데이터 시트에 덮어쓸 수 없습니다".into(),
+                "변환 결과를 원본 또는 조인·UNION 입력 데이터 시트에 덮어쓸 수 없습니다".into(),
             ));
         }
 
@@ -867,15 +867,15 @@ impl DataStore {
         if output_table.eq_ignore_ascii_case(&pipeline.source_table)
             || pipeline.required_join_tables().iter().any(|table| output_table.eq_ignore_ascii_case(table))
         {
-            return Err(CellxError::Bridge("변환 결과를 원본 또는 조인 입력 데이터 시트에 덮어쓸 수 없습니다".into()));
+            return Err(CellxError::Bridge("변환 결과를 원본 또는 조인·UNION 입력 데이터 시트에 덮어쓸 수 없습니다".into()));
         }
         if pipeline.steps.iter().any(|step| matches!(
             step,
-            TransformStep::Join { .. } | TransformStep::GroupBy { .. } |
-            TransformStep::Sort { .. } | TransformStep::Limit { .. }
+            TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
+            TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, 집계, 정렬, 행 제한은 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한은 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
