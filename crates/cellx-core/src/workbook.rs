@@ -1775,9 +1775,21 @@ pub(crate) fn quote_sheet(name: &str) -> String {
 }
 
 pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'static>> {
-    let workbook = ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
-        .map_err(|e| CellxError::Xlsx(e.to_string()))?;
-    Ok(Model::from_workbook(workbook, LANGUAGE)?)
+    // A malformed file can trip an assumption deep in the xlsx reader. Report
+    // that as a file error instead of letting the panic take the app down.
+    let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
+            .map_err(|e| CellxError::Xlsx(e.to_string()))
+            .and_then(|workbook| Ok(Model::from_workbook(workbook, LANGUAGE)?))
+    }));
+    loaded.unwrap_or_else(|panic| {
+        let detail = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("알 수 없는 오류");
+        Err(CellxError::Xlsx(format!("파일 구조를 해석하지 못했습니다: {detail}")))
+    })
 }
 
 pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
@@ -1803,6 +1815,45 @@ pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Rewrites one part of an xlsx in memory.
+    fn replace_part(xlsx: &[u8], part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        let mut zin = zip::ZipArchive::new(Cursor::new(xlsx)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..zin.len() {
+            let mut file = zin.by_index(i).unwrap();
+            let name = file.name().unwrap().to_string();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if name == part {
+                data = edit(String::from_utf8(data).unwrap()).into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&data).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_stylesheet_without_fonts_or_cell_style_xfs_still_opens() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[(1, 1, "42".into()), (1, 2, "=A1*2".into())]).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("plain.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let cut = |xml: String, tag: &str| {
+            let start = xml.find(&format!("<{tag}")).unwrap();
+            let end = xml.find(&format!("</{tag}>")).unwrap() + tag.len() + 3;
+            format!("{}{}", &xml[..start], &xml[end..])
+        };
+        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/styles.xml", |xml| cut(cut(xml, "fonts"), "cellStyleXfs"));
+        let broken = dir.join("no-fonts.xlsx");
+        std::fs::write(&broken, bytes).unwrap();
+        let mut reopened = Workbook::open_xlsx(&broken).expect("opens with default styles");
+        reopened.recalc().unwrap();
+        assert_eq!(reopened.value(0, 1, 2).unwrap(), crate::Scalar::Number(84.0));
+    }
     use super::*;
 
     fn book() -> Workbook {

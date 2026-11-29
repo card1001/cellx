@@ -84,10 +84,23 @@ jobs:
           git -C /tmp/ironcalc sparse-checkout set xlsx/tests
       - name: 호환성 측정
         run: cargo run --release -p cellx-cli -- compat /tmp/ironcalc/xlsx/tests --json compat.json
+      # Apache POI's test spreadsheets: files from many Excel versions and other
+      # generators, including malformed ones. Reported separately so the IronCalc
+      # rate above stays comparable between runs.
+      - name: Apache POI 테스트 파일 받기
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/apache/poi /tmp/poi
+          git -C /tmp/poi sparse-checkout set --no-cone '/test-data/spreadsheet/*.xlsx'
+      - name: 호환성 측정 (Apache POI)
+        run: |
+          cargo run --release -p cellx-cli -- compat /tmp/poi/test-data/spreadsheet --json compat-poi.json --timeout 60 | tee compat-poi.txt
+          { echo '### Apache POI 테스트 파일 호환성'; echo '```'; sed -n '1,12p' compat-poi.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: compat-report
-          path: compat.json
+          path: |
+            compat.json
+            compat-poi.json
 
   frontend:
     name: 화면 테스트
