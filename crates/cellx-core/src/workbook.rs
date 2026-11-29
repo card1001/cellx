@@ -1844,6 +1844,50 @@ mod tests {
     }
 
     #[test]
+    fn three_d_references_add_up_the_sheets_between_and_keep_their_text() {
+        let mut wb = Workbook::new().unwrap();
+        let s2 = wb.add_sheet().unwrap();
+        let s3 = wb.add_sheet().unwrap();
+        wb.rename_sheet(s3, "3월 실적").unwrap();
+        let names = wb.sheet_names();
+        let (first, last) = (names[0].clone(), names[2].clone());
+        wb.set_input(0, 1, 1, "10").unwrap();
+        wb.set_input(s2, 1, 1, "20").unwrap();
+        wb.set_input(s3, 1, 1, "30").unwrap();
+        wb.set_input(s3, 2, 1, "x").unwrap();
+        let sum = format!("=SUM('{first}:{last}'!A1)");
+        // Unquoted when neither name needs quotes.
+        wb.set_input(0, 9, 1, &format!("=SUM({first}:{}!A1)", names[1])).unwrap();
+        // Quoted together, as Excel writes a range of sheets when a name needs quotes.
+        let quoted = format!("=AVERAGE('{first}:{last}'!A1:A2)");
+        wb.set_input(0, 5, 1, &sum).unwrap();
+        wb.set_input(0, 6, 1, &quoted).unwrap();
+        wb.set_input(0, 7, 1, &format!("=COUNTA('{first}:{last}'!A1:A2)")).unwrap();
+        wb.set_input(0, 8, 1, &format!("=VLOOKUP(1,'{first}:{last}'!A1:B2,2,0)")).unwrap();
+        wb.recalc().unwrap();
+        assert_eq!(wb.value(0, 5, 1).unwrap(), Scalar::Number(60.0));
+        assert_eq!(wb.value(0, 6, 1).unwrap(), Scalar::Number(20.0), "text is skipped, as in Excel");
+        assert_eq!(wb.value(0, 7, 1).unwrap(), Scalar::Number(4.0));
+        assert_eq!(wb.value(0, 9, 1).unwrap(), Scalar::Number(30.0));
+        assert_eq!(wb.input(0, 9, 1).unwrap(), format!("=SUM({first}:{}!A1)", names[1]));
+        assert!(matches!(wb.value(0, 8, 1).unwrap(), Scalar::Error(_)), "lookups do not take 3-D references");
+
+        // A change on a sheet in between is picked up.
+        wb.set_input(s2, 1, 1, "25").unwrap();
+        wb.recalc().unwrap();
+        assert_eq!(wb.value(0, 5, 1).unwrap(), Scalar::Number(65.0));
+
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("three-d.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let mut reopened = Workbook::open_xlsx(&path).unwrap();
+        reopened.recalc().unwrap();
+        assert_eq!(reopened.value(0, 5, 1).unwrap(), Scalar::Number(65.0));
+        let text = reopened.input(0, 6, 1).unwrap();
+        assert!(text.contains(&format!("'{first}:{last}'!A1:A2")), "{text}");
+    }
+
+    #[test]
     fn rows_and_cells_without_a_reference_are_placed_one_after_another() {
         let mut wb = Workbook::new().unwrap();
         wb.set_inputs(0, &[

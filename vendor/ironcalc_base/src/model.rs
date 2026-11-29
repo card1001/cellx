@@ -779,7 +779,10 @@ impl<'a> Model<'a> {
                 }),
             },
             OpPowerKind { left, right } => self.handle_arithmetic(left, right, cell, &power),
-            FunctionKind { kind, args } => self.evaluate_function(kind, args, cell),
+            FunctionKind { kind, args } => match self.expand_3d_references(kind, args) {
+                Some(expanded) => self.evaluate_function(kind, &expanded, cell),
+                None => self.evaluate_function(kind, args, cell),
+            },
             NamedFunctionKind { name, args, id } => {
                 let lambda_result = if let Some(var_id) = id {
                     // Bound by LET — look up the variable, which should be a Lambda.
@@ -3440,6 +3443,84 @@ impl<'a> Model<'a> {
     /// * [Model::from_bytes]
     pub fn to_bytes(&self) -> Vec<u8> {
         bitcode::encode(&self.workbook)
+    }
+
+    /// CellX: a 3-D reference, `Sheet1:Sheet3!A1:B2`, parses as a wrong
+    /// reference on a sheet named `Sheet1:Sheet3` (so its text survives as
+    /// written). In the functions Excel allows it in, it stands for the same
+    /// cells on every sheet from the first to the last, in tab order; this
+    /// spreads it into one argument per sheet. Other functions keep #REF!.
+    fn expand_3d_references(&self, kind: &crate::functions::Function, args: &[Node]) -> Option<Vec<Node>> {
+        let three_d = |node: &Node| match node {
+            Node::WrongReferenceKind { sheet_name: Some(name), .. } | Node::WrongRangeKind { sheet_name: Some(name), .. } => {
+                name.split_once(':').map(|(a, b)| (a.to_string(), b.to_string()))
+            }
+            _ => None,
+        };
+        if !args.iter().any(|a| three_d(a).is_some()) {
+            return None;
+        }
+        use crate::functions::Function::*;
+        if !matches!(
+            kind,
+            Sum | Average | Averagea | Count | Counta | Max | MaxA | Min | MinA | Product | Stdev | StDevP | StDevS | Stdeva | Stdevpa
+                | VarP | VarS | VarpA | VarA | StDevPCompat | VarCompat | VarPCompat
+        ) {
+            return None;
+        }
+        let names: Vec<String> = self.workbook.worksheets.iter().map(|w| w.get_name()).collect();
+        let find = |n: &str| names.iter().position(|x| x.to_uppercase() == n.to_uppercase());
+        let mut out = Vec::with_capacity(args.len() + 4);
+        for arg in args {
+            let Some((first, last)) = three_d(arg) else {
+                out.push(arg.clone());
+                continue;
+            };
+            let (Some(a), Some(b)) = (find(&first), find(&last)) else {
+                out.push(arg.clone());
+                continue;
+            };
+            for index in a.min(b)..=a.max(b) {
+                let sheet_name = Some(names[index].clone());
+                let sheet_index = index as u32;
+                out.push(match arg.clone() {
+                    Node::WrongReferenceKind { absolute_row, absolute_column, row, column, .. } => Node::ReferenceKind {
+                        sheet_name,
+                        sheet_index,
+                        absolute_row,
+                        absolute_column,
+                        row,
+                        column,
+                        structured: None,
+                    },
+                    Node::WrongRangeKind {
+                        absolute_row1,
+                        absolute_column1,
+                        row1,
+                        column1,
+                        absolute_row2,
+                        absolute_column2,
+                        row2,
+                        column2,
+                        ..
+                    } => Node::RangeKind {
+                        sheet_name,
+                        sheet_index,
+                        absolute_row1,
+                        absolute_column1,
+                        row1,
+                        column1,
+                        absolute_row2,
+                        absolute_column2,
+                        row2,
+                        column2,
+                        structured: None,
+                    },
+                    other => other,
+                });
+            }
+        }
+        Some(out)
     }
 
     /// Returns data about the worksheets
