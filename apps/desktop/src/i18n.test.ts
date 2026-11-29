@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import * as TypeScript from "typescript";
-
-function requireTypeScript() { return TypeScript; }
 import { DEFAULT_LOCALE, formatLocaleDate, formatLocaleNumber, formatLocaleTime, normalizeLocale, translate, translateText } from "./i18n";
 
 describe("locale selection", () => {
@@ -90,7 +88,7 @@ describe("translation coverage", () => {
   // preview sample are shown as they are.
   const untranslatable = (key: string) => key.startsWith("=") || key === "가나다 AaBbCc 123";
   // Every source file, as text (Vite reads them at test time).
-  const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./i18n.ts"], {
+  const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./**/*.test.tsx", "!./i18n.ts"], {
     query: "?raw",
     import: "default",
     eager: true,
@@ -106,7 +104,7 @@ describe("translation coverage", () => {
     expect(missing).toEqual([]);
   });
   it("rejects untranslated Korean text in JSX content and attributes", () => {
-    const ts = requireTypeScript();
+    const ts = TypeScript;
     const missing: string[] = [];
     const korean = /[가-힣]/;
 
