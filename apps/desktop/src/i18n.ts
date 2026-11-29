@@ -1536,6 +1536,71 @@ Object.assign(traditionalChinese, {
   "통합 문서에 차트가 없습니다":"活頁簿中沒有圖表",
   "통합 문서에 피벗 테이블이 없습니다":"活頁簿中沒有樞紐分析表",
 });
+// Local AI analysis.
+Object.assign(english, {
+  "로컬 AI 분석":"Local AI analysis",
+  "이 PC에서 실행 중인 Ollama·LM Studio 같은 AI 서버에 질문합니다. 데이터 시트의 열 정보와 통계, 처음 20행만 보내며 PC 밖으로는 연결하지 않습니다.":"Asks an AI server running on this PC, such as Ollama or LM Studio. Only the data sheet's columns, statistics and first 20 rows are sent, and nothing outside this PC is contacted.",
+  "AI 서버 주소":"AI server address",
+  "모델":"Model",
+  "모델 불러오기":"Load models",
+  "질문하기":"Ask",
+  "SQL 만들기":"Write SQL",
+  "예: 지역별 월 매출 합계":"e.g. monthly sales by region",
+  "예: 이 데이터에서 눈에 띄는 점은?":"e.g. what stands out in this data?",
+  "답변을 기다리는 중…":"Waiting for the answer…",
+  "보내기":"Send",
+  "미리보기 (최대 50행)":"Preview (up to 50 rows)",
+  "데이터 시트로 저장":"Save as data sheet",
+  "서버에 설치된 모델이 없습니다. 예: ollama pull qwen2.5":"No models on the server. For example: ollama pull qwen2.5",
+});
+Object.assign(japanese, {
+  "로컬 AI 분석":"ローカル AI 分析",
+  "이 PC에서 실행 중인 Ollama·LM Studio 같은 AI 서버에 질문합니다. 데이터 시트의 열 정보와 통계, 처음 20행만 보내며 PC 밖으로는 연결하지 않습니다.":"この PC で動作している Ollama や LM Studio などの AI サーバーに質問します。送るのはデータシートの列情報・統計・先頭 20 行だけで、PC の外には接続しません。",
+  "AI 서버 주소":"AI サーバーのアドレス",
+  "모델":"モデル",
+  "모델 불러오기":"モデルを読み込む",
+  "질문하기":"質問する",
+  "SQL 만들기":"SQL を作成",
+  "예: 지역별 월 매출 합계":"例: 地域別の月別売上合計",
+  "예: 이 데이터에서 눈에 띄는 점은?":"例: このデータで目立つ点は?",
+  "답변을 기다리는 중…":"回答を待っています…",
+  "보내기":"送信",
+  "미리보기 (최대 50행)":"プレビュー (最大 50 行)",
+  "데이터 시트로 저장":"データシートとして保存",
+  "서버에 설치된 모델이 없습니다. 예: ollama pull qwen2.5":"サーバーにモデルがありません。例: ollama pull qwen2.5",
+});
+Object.assign(simplifiedChinese, {
+  "로컬 AI 분석":"本地 AI 分析",
+  "이 PC에서 실행 중인 Ollama·LM Studio 같은 AI 서버에 질문합니다. 데이터 시트의 열 정보와 통계, 처음 20행만 보내며 PC 밖으로는 연결하지 않습니다.":"向本机运行的 Ollama、LM Studio 等 AI 服务器提问。只发送数据表的列信息、统计和前 20 行，不会连接到本机以外。",
+  "AI 서버 주소":"AI 服务器地址",
+  "모델":"模型",
+  "모델 불러오기":"加载模型",
+  "질문하기":"提问",
+  "SQL 만들기":"生成 SQL",
+  "예: 지역별 월 매출 합계":"例如：按地区的月销售额",
+  "예: 이 데이터에서 눈에 띄는 점은?":"例如：这些数据有什么值得注意的？",
+  "답변을 기다리는 중…":"正在等待回答…",
+  "보내기":"发送",
+  "미리보기 (최대 50행)":"预览（最多 50 行）",
+  "데이터 시트로 저장":"保存为数据表",
+  "서버에 설치된 모델이 없습니다. 예: ollama pull qwen2.5":"服务器上没有模型。例如：ollama pull qwen2.5",
+});
+Object.assign(traditionalChinese, {
+  "로컬 AI 분석":"本機 AI 分析",
+  "이 PC에서 실행 중인 Ollama·LM Studio 같은 AI 서버에 질문합니다. 데이터 시트의 열 정보와 통계, 처음 20행만 보내며 PC 밖으로는 연결하지 않습니다.":"向本機執行的 Ollama、LM Studio 等 AI 伺服器提問。只傳送資料工作表的欄資訊、統計和前 20 列，不會連線到本機以外。",
+  "AI 서버 주소":"AI 伺服器位址",
+  "모델":"模型",
+  "모델 불러오기":"載入模型",
+  "질문하기":"提問",
+  "SQL 만들기":"產生 SQL",
+  "예: 지역별 월 매출 합계":"例如：各地區的月銷售額",
+  "예: 이 데이터에서 눈에 띄는 점은?":"例如：這些資料有什麼值得注意的？",
+  "답변을 기다리는 중…":"正在等待回答…",
+  "보내기":"傳送",
+  "미리보기 (최대 50행)":"預覽（最多 50 列）",
+  "데이터 시트로 저장":"儲存為資料工作表",
+  "서버에 설치된 모델이 없습니다. 예: ollama pull qwen2.5":"伺服器上沒有模型。例如：ollama pull qwen2.5",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
