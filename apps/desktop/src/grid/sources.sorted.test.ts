@@ -85,6 +85,29 @@ describe("DataSource sorted page-view paging", () => {
   });
 });
 
+
+  it("retains unsorted forward checkpoints after old pages are evicted", async () => {
+    vi.mocked(api.dataPageAfterRid).mockImplementation(async (_table, _afterRid, _limit, _filters) => {
+      const index = vi.mocked(api.dataPageAfterRid).mock.calls.length - 1;
+      return page(`row-${index}`);
+    });
+    const source = new DataSource({ ...info, rows: 20_000 }, ["Arial", 10]);
+    source.setView(null, []);
+    await vi.waitFor(() => expect(source.cell(1, 1)?.text).toBe("row-0"));
+
+    for (let pageIndex = 1; pageIndex <= 64; pageIndex++) {
+      source.request(pageIndex * 256 + 1, 1, pageIndex * 256 + 256);
+      await vi.waitFor(() => expect(source.cell(pageIndex * 256 + 1, 1)?.text).toBe(`row-${pageIndex}`));
+    }
+
+    expect(source.getDiagnosticsSnapshot().cachedPages).toBe(64);
+    expect(source.cell(1, 1)).toBeUndefined();
+
+    source.request(65 * 256 + 1, 1, 66 * 256);
+    await vi.waitFor(() => expect(api.dataPageAfterRid).toHaveBeenCalledTimes(66));
+    expect(api.dataPageAfterRid).toHaveBeenLastCalledWith("items", 10, 256, []);
+  });
+
 describe("DataSource page-cache accounting", () => {
   it("tracks retained bytes and resets accounting on reload", async () => {
     const firstPage = page("payload");
