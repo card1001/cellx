@@ -174,7 +174,11 @@ pub struct DataStore {
     page_view: Option<PageView>,
     /// Matching-row count of the grid's current filter, by the same key.
     page_count: Option<(String, u64)>,
+    /// Which database this store is connected to; shared by its `share`s.
+    db_id: u64,
 }
+
+static NEXT_DB_ID: AtomicU64 = AtomicU64::new(1);
 
 pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -193,14 +197,33 @@ pub fn is_valid_table_name(name: &str) -> bool {
 impl DataStore {
     /// Opens (or creates) a project database file.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::configure(Connection::open(path)?)
+        Self::configure(Connection::open(path)?, NEXT_DB_ID.fetch_add(1, Ordering::Relaxed))
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::configure(Connection::open_in_memory()?)
+        Self::configure(Connection::open_in_memory()?, NEXT_DB_ID.fetch_add(1, Ordering::Relaxed))
     }
 
-    fn configure(conn: Connection) -> Result<Self> {
+    /// Another connection to the same database, for a long job that must not
+    /// hold the workbook: it sees the same tables and its writes are visible
+    /// to this store. Its caches are its own; after it writes a table, call
+    /// `mark_changed` on this store.
+    pub fn share(&self) -> Result<Self> {
+        Self::configure(self.conn.try_clone()?, self.db_id)
+    }
+
+    /// Identifies the database: a store and its `share`s have the same id.
+    pub fn database_id(&self) -> u64 {
+        self.db_id
+    }
+
+    /// Records that `table` was written through another connection (`share`),
+    /// so cached schemas, grid orders and formula results are not reused.
+    pub fn mark_changed(&mut self, table: &str) {
+        self.touch(table);
+    }
+
+    fn configure(conn: Connection, db_id: u64) -> Result<Self> {
         // No silent downloads: CellX must work offline and never fetch code.
         conn.execute_batch(
             "SET autoinstall_known_extensions = false;
@@ -214,6 +237,7 @@ impl DataStore {
             monitor,
             page_view: None,
             page_count: None,
+            db_id,
             conn,
             schema_cache: HashMap::new(),
             versions: HashMap::new(),
@@ -1814,6 +1838,23 @@ mod tests {
         let seen = watcher.join().unwrap();
         println!("rows {} in {:?}; progress samples {:?}", info.rows, start.elapsed(), seen);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_shared_connection_writes_tables_the_store_then_sees() {
+        let mut store = store_with_sales();
+        let mut worker = store.share().unwrap();
+        assert_eq!(worker.database_id(), store.database_id());
+        assert_ne!(DataStore::open_in_memory().unwrap().database_id(), store.database_id());
+        let before = store.version("sales");
+        worker.create_table_from_sql("copy", "SELECT region FROM sales").unwrap();
+        store.mark_changed("copy");
+        assert!(store.has_table("copy"));
+        assert_eq!(store.table_info("copy").unwrap().rows, 4);
+        assert_eq!(store.version("sales"), before);
+        // Cancelling the worker's job does not touch the store's own queries.
+        worker.monitor().cancel();
+        assert_eq!(store.table_info("sales").unwrap().rows, 4);
     }
 
     #[test]
