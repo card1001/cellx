@@ -5,6 +5,7 @@ mod commands;
 mod recovery;
 mod pipeline_commands;
 mod connector_commands;
+mod ai_commands;
 mod transform_jobs;
 mod data_jobs;
 
@@ -175,6 +176,8 @@ fn main() {
             commands::paste_special,
             commands::pivot_fields,
             commands::pivot_field_values,
+            ai_commands::ai_models,
+            ai_commands::ai_ask,
             commands::list_pivots,
             commands::dashboards,
             commands::save_dashboard,

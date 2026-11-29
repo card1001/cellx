@@ -17,6 +17,7 @@ pub mod extras;
 pub mod job;
 pub mod objects;
 pub mod outline;
+pub mod ai;
 pub mod audit;
 pub mod book;
 pub mod pictures;

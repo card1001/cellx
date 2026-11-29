@@ -93,6 +93,7 @@ import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
 import { DashboardView } from "./components/DashboardView";
+import { AiPanel } from "./components/AiPanel";
 import { useDialogController } from "./hooks/useDialogController";
 
 const ARROWS: Record<string, Direction> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
@@ -4118,6 +4119,7 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
         <li>{tr("=DQUERY(\"SELECT ... FROM 표\")")}</li>
       </ul>
       <TransformPanel tables={props.tables} onExecuted={props.onExecuted} />
+      <AiPanel tables={props.tables} onCreate={props.onCreate} />
     </aside>
   );
 }

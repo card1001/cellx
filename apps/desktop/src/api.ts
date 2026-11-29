@@ -538,6 +538,9 @@ export type QualityRule =
 export interface QualityRuleResult { rule: QualityRule; label: string; checked: number; failed: number; examples: [number, string][] }
 export interface QualityReport { table: string; rows: number; results: QualityRuleResult[]; failed_rows: number }
 
+/** A local model's answer about a data sheet (see ai_commands.rs). */
+export interface AiAnswer { answer: string; sql: string | null; columns: string[]; rows: string[][]; sql_error: string | null }
+
 export interface TableInfo {
   name: string;
   rows: number;
@@ -899,6 +902,9 @@ export const api = {
   previewDataFile: (path: string, locale: string, encoding: string | null) =>
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
   queryToTable: (sql: string, name: string) => invoke<TableInfo>("query_to_table", { sql, name }),
+  aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
+  aiAsk: (endpoint: string, model: string, table: string, question: string, mode: "explain" | "sql") =>
+    invoke<AiAnswer>("ai_ask", { endpoint, model, table, question, mode }),
   profileDataTable: (table: string) => invoke<TableProfile>("profile_data_table", { table }),
   checkDataQuality: (table: string, rules: QualityRule[]) => invoke<QualityReport>("check_data_quality", { table, rules }),
   saveQualityFailures: (table: string, rules: QualityRule[], output: string) =>
