@@ -1223,7 +1223,7 @@ export function ProtectDialog(props: { onDone(r: { password: string | null; opti
   });
   const [err, setErr] = useState<string | null>(null);
   return (
-    <Modal title={step === "opts" ? "시트 보호" : "암호 확인"} onClose={() => props.onDone(null)}>
+    <Modal title={step === "opts" ? tr("시트 보호") : tr("암호 확인")} onClose={() => props.onDone(null)}>
       <form
         className="modal-body"
         onSubmit={(e) => {
