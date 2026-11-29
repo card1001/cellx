@@ -4373,6 +4373,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     setUnionTable(union?.type === "union" ? union.table : "");
     setUnionAll(union?.type === "union" ? union.all : true);
     const window = item.pipeline.steps.find((step) => step.type === "window");
+    if (union?.type === "union" || window?.type === "window") setIncrementalMode(false);
     if (window?.type === "window") {
       setWindowFunction(window.function);
       setWindowColumn(window.column ?? "");
