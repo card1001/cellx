@@ -157,6 +157,13 @@ pub(crate) fn collect(node: &Node, out: &mut Vec<RelArea>) -> bool {
     use Node::*;
     match node {
         BooleanKind(_) | NumberKind(_) | StringKind(_) | ErrorKind(_) | EmptyArgKind => true,
+        // CellX: a 3-D reference (`Sheet1:Sheet3!A1`) reads every sheet between
+        // two others, which the text alone cannot say: recalculate it always.
+        WrongReferenceKind { sheet_name: Some(name), .. } | WrongRangeKind { sheet_name: Some(name), .. }
+            if name.contains(':') =>
+        {
+            false
+        }
         WrongReferenceKind { .. } | WrongRangeKind { .. } | ParseErrorKind { .. } => true,
         ArrayKind(_) | NamedVariableKind { .. } => true,
         ReferenceKind {

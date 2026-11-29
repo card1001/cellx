@@ -294,6 +294,13 @@ pub fn quote_name(name: &str) -> String {
             }
         }
     }
+    // CellX: the sheets of a 3-D reference, `Sheet1:Sheet3`, are quoted
+    // together, and only when one of them needs it (as Excel writes them).
+    if let Some((first, last)) = name.split_once(':') {
+        if !first.is_empty() && !last.is_empty() && !name_needs_quoting(first) && !name_needs_quoting(last) {
+            return name.to_string();
+        }
+    }
     if name_needs_quoting(name) {
         return format!("'{}'", name.replace('\'', "''"));
     };

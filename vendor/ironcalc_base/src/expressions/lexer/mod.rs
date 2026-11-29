@@ -363,7 +363,20 @@ impl<'a> Lexer<'a> {
                             //   8. An Invalid token
                             let position = self.position;
                             self.position -= 1;
-                            let name = self.consume_identifier();
+                            let mut name = self.consume_identifier();
+                            // CellX: a 3-D reference, `Sheet1:Sheet3!A1`, reads as a
+                            // reference on the sheet named `Sheet1:Sheet3`; the model
+                            // spreads it over those sheets (see `expand_3d_references`).
+                            if self.peek_char() == Some(':') {
+                                let before = self.position;
+                                self.position += 1;
+                                let last = self.consume_identifier();
+                                if !last.is_empty() && self.peek_char() == Some('!') {
+                                    name = format!("{name}:{last}");
+                                } else {
+                                    self.position = before;
+                                }
+                            }
                             let position_indent = self.position;
 
                             let peek_char = self.peek_char();
