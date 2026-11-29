@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Page, type Sort, type TableInfo } from "../api";
 import { DataSource } from "./sources";
 
@@ -26,6 +26,14 @@ function page(value: string): Page {
 }
 
 
+
+// Requests a test does not script (the constructor's first page, a reload's
+// refetch) still get a page: an undefined response would throw in applyPage
+// after the test has finished and fail the run depending on timing.
+beforeEach(() => {
+  vi.mocked(api.dataPage).mockResolvedValue(page("default"));
+  vi.mocked(api.dataPageAfterRid).mockResolvedValue(page("default"));
+});
 
 afterEach(() => vi.clearAllMocks());
 
