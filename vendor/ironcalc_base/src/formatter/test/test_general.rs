@@ -332,3 +332,46 @@ fn cellx_text_section() {
     assert_eq!(format_text("jello", "0.00"), None);
     assert_eq!(format_text("jello", "0;0"), None);
 }
+
+#[test]
+fn cellx_fractions() {
+    let locale = get_default_locale();
+    let f = |v: f64, code: &str| format_number(v, code, locale).text;
+    assert_eq!(f(1.5, "# ?/?"), "1 1/2");
+    assert_eq!(f(0.5, "# ?/?"), " 1/2");
+    assert_eq!(f(-2.25, "# ?/?"), "-2 1/4");
+    assert_eq!(f(0.3333, "# ??/??"), "  1/3 ");
+    assert_eq!(f(3.14159, "# ???/???"), "3  16/113");
+    assert_eq!(f(1.6, "?/?"), "8/5");
+    assert_eq!(f(0.6, "# ?/8"), " 5/8");
+    assert_eq!(f(2.0, "# ?/?"), "2    ");
+    assert_eq!(f(0.0, "# ?/?"), "0    ");
+    // Apache POI NumberFormatTests (Excel's results).
+    assert_eq!(f(23.75, "|#\\:#/#|"), "|23:3/4|");
+    assert_eq!(f(-0.75, "|#\\:#/#|"), "-|3/4|");
+    assert_eq!(f(0.75, "|?\\:?0=/=#|"), "|   3=/=4|");
+    assert_eq!(f(23.75, "|#\\:? ?0#/000"), "|2:3  03/004");
+    assert_eq!(f(0.0, "|#\\:? ?0#/000"), "|:0  00/001");
+    assert_eq!(f(1.0, "|#\\:0=/=#|"), "|1:0=/=1|");
+    assert_eq!(f(0.0, "|#\\:0=/=#|"), "|0=/=1|");
+    assert_eq!(f(3.75, "|#_#/#|"), "|15 /4|");
+    assert_eq!(f(0.0, "|#_#=/=?|"), "|0 =/=1|");
+}
+
+#[test]
+fn cellx_elapsed_time_carries_over() {
+    let locale = get_default_locale();
+    let f = |v: f64, code: &str| format_number(v, code, locale).text;
+    assert_eq!(
+        f(3.14159, "\"It was \"[h]\" [yes, \"h\"] hours and \"mm:ss"),
+        "It was 75 [yes, 75] hours and 23:53"
+    );
+    assert_eq!(f(0.08546296296296296, "[s]\" [yes, \"ss\"] seconds\""), "7384 [yes, 7384] seconds");
+}
+
+#[test]
+fn cellx_scaled_negative() {
+    let locale = get_default_locale();
+    assert_eq!(format_number(-1234567.0, "#,,", locale).text, "-1");
+    assert_eq!(format_number(-1234567.0, "0,", locale).text, "-1235");
+}

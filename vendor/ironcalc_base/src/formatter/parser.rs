@@ -161,6 +161,9 @@ impl Parser {
         let mut index = 0;
         let mut currency = None;
         let mut is_time = false;
+        // CellX: after [h] (or [s]), a later h (or s) also counts elapsed
+        // time: "[h] \"(\"h\")\"" shows 75 (75) for 75 hours.
+        let mut elapsed: Option<char> = None;
 
         while token != Token::EOF && token != Token::Separator {
             let mut next_token = self.lexer.next_token();
@@ -335,12 +338,20 @@ impl Parser {
                 Token::Hour => {
                     is_date = true;
                     is_time = true;
-                    tokens.push(TextToken::Hour);
+                    tokens.push(if elapsed == Some('h') {
+                        TextToken::ElapsedHour
+                    } else {
+                        TextToken::Hour
+                    });
                 }
                 Token::HourPadded => {
                     is_date = true;
                     is_time = true;
-                    tokens.push(TextToken::HourPadded);
+                    tokens.push(if elapsed == Some('h') {
+                        TextToken::ElapsedHourPadded
+                    } else {
+                        TextToken::HourPadded
+                    });
                 }
                 Token::Second | Token::SecondPadded => {
                     is_date = true;
@@ -357,10 +368,11 @@ impl Parser {
                             _ => {}
                         }
                     }
-                    tokens.push(if token == Token::Second {
-                        TextToken::Second
-                    } else {
-                        TextToken::SecondPadded
+                    tokens.push(match (token == Token::Second, elapsed == Some('s')) {
+                        (true, false) => TextToken::Second,
+                        (false, false) => TextToken::SecondPadded,
+                        (true, true) => TextToken::ElapsedSecond,
+                        (false, true) => TextToken::ElapsedSecondPadded,
                     });
                 }
                 Token::AMPM => {
@@ -400,31 +412,37 @@ impl Parser {
                     is_date = true;
                     is_time = true;
                     tokens.push(TextToken::ElapsedHour);
+                    elapsed.get_or_insert('h');
                 }
                 Token::ElapsedMinute => {
                     is_date = true;
                     is_time = true;
                     tokens.push(TextToken::ElapsedMinute);
+                    elapsed.get_or_insert('m');
                 }
                 Token::ElapsedSecond => {
                     is_date = true;
                     is_time = true;
                     tokens.push(TextToken::ElapsedSecond);
+                    elapsed.get_or_insert('s');
                 }
                 Token::ElapsedHourPadded => {
                     is_date = true;
                     is_time = true;
                     tokens.push(TextToken::ElapsedHourPadded);
+                    elapsed.get_or_insert('h');
                 }
                 Token::ElapsedMinutePadded => {
                     is_date = true;
                     is_time = true;
                     tokens.push(TextToken::ElapsedMinutePadded);
+                    elapsed.get_or_insert('m');
                 }
                 Token::ElapsedSecondPadded => {
                     is_date = true;
                     is_time = true;
                     tokens.push(TextToken::ElapsedSecondPadded);
+                    elapsed.get_or_insert('s');
                 }
             }
             last_token_is_digit = token_is_digit;

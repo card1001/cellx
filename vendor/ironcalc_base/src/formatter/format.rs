@@ -534,6 +534,13 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
             }
         }
         ParsePart::Number(p) => {
+            if let Some(text) = format_fraction(p, value) {
+                return Formatted {
+                    text,
+                    color: p.color,
+                    error: None,
+                };
+            }
             let mut text = "".to_string();
             if let Some(c) = p.currency {
                 text = format!("{c}");
@@ -584,7 +591,10 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
             let group_separator = symbols.group.to_owned();
             let decimal_separator = symbols.decimal.to_owned();
             // There probably are better ways to check if a number at a given precision is negative :/
-            let is_negative = value < -(10.0_f64.powf(-(p.precision as f64)));
+            // CellX: negative when the shown digits are not all zero; -1 with
+            // `#,,` scaled to -1.23 and rounded to -1 still shows its sign.
+            let is_negative =
+                value < 0.0 && (value.abs() * 10.0_f64.powi(p.precision)).round() >= 1.0;
             let mut needs_period = false;
 
             for token in tokens {
@@ -763,6 +773,221 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
             }
         }
     }
+}
+
+/// CellX: fraction formats (`# ?/?`, `# ??/16`, `?/?`). The last run of digit
+/// tokens before the `/` is the numerator, the digit tokens before it the
+/// whole number (none: an improper fraction), and the digits after the `/` the
+/// denominator: digit tokens give the most digits it may have, literal digits
+/// fix it. Returns None when the section is not a fraction.
+///
+/// What a whole number or a zero fraction hides follows Excel, as recorded in
+/// Apache POI's NumberFormatTests: a zero fraction disappears, or becomes
+/// spaces when a `?` keeps its width, unless the numerator has a `0`, which
+/// shows 0/1; a zero whole number disappears with what separates it from the
+/// fraction, unless a `0` shows it or a `?` keeps its width.
+fn format_fraction(p: &super::parser::NumberPart, value: f64) -> Option<String> {
+    if p.is_scientific || p.precision > 0 {
+        return None;
+    }
+    let tokens = &p.tokens;
+    let is_digit = |t: &TextToken| matches!(t, TextToken::Digit(_));
+    let is_fixed = |t: &TextToken| matches!(t, TextToken::Literal(c) if c.is_ascii_digit());
+    let slash = tokens.iter().enumerate().position(|(i, t)| {
+        matches!(t, TextToken::Literal('/'))
+            && tokens[..i].iter().any(is_digit)
+            && tokens[i + 1..].iter().any(|t| is_digit(t) || is_fixed(t))
+    })?;
+    // Denominator: the first run of digits after the slash.
+    let den_start = slash + 1 + tokens[slash + 1..].iter().position(|t| is_digit(t) || is_fixed(t))?;
+    let den_len = tokens[den_start..]
+        .iter()
+        .take_while(|t| is_digit(t) || is_fixed(t))
+        .count();
+    let den_end = den_start + den_len; // exclusive
+    let den_tokens = &tokens[den_start..den_end];
+    // Numerator: the last run of digit tokens before the slash.
+    let num_end = tokens[..slash].iter().rposition(is_digit)? + 1;
+    let num_start = tokens[..num_end].iter().rposition(|t| !is_digit(t)).map_or(0, |i| i + 1);
+    let int_end = tokens[..num_start].iter().rposition(is_digit).map(|i| i + 1);
+    let int_start = tokens.iter().position(is_digit).unwrap_or(num_start);
+
+    let kinds = |ts: &[TextToken]| -> Vec<char> {
+        ts.iter()
+            .filter_map(|t| match t {
+                TextToken::Digit(d) => Some(d.kind),
+                _ => None,
+            })
+            .collect()
+    };
+    let num_kinds = kinds(&tokens[num_start..num_end]);
+    let int_kinds = int_end.map(|e| kinds(&tokens[int_start..e])).unwrap_or_default();
+    let fixed: Option<u64> = if den_tokens.first().is_some_and(is_fixed) {
+        let digits: String = den_tokens
+            .iter()
+            .map(|t| match t {
+                TextToken::Literal(c) => *c,
+                _ => '0',
+            })
+            .collect();
+        digits.parse().ok().filter(|d| *d > 0)
+    } else {
+        None
+    };
+    let den_digits = den_tokens.len().min(5) as u32;
+
+    let v = (value.abs() * 100.0_f64.powi(p.percent) / 1000.0_f64.powi(p.comma)).min(1e15);
+    let (mut whole, f) = if int_end.is_some() {
+        (v.floor(), v - v.floor())
+    } else {
+        (0.0, v)
+    };
+    let (mut num, mut den) = match fixed {
+        Some(d) => ((f * d as f64).round() as u64, d),
+        None => {
+            let max = 10u64.pow(den_digits) - 1;
+            let mut best = (f.round() as u64, 1u64);
+            let mut err = (f - best.0 as f64).abs();
+            for d in 2..=max {
+                let n = (f * d as f64).round();
+                let e = (f - n / d as f64).abs();
+                if e < err - 1e-12 {
+                    best = (n as u64, d);
+                    err = e;
+                }
+            }
+            best
+        }
+    };
+    if int_end.is_some() && num >= den {
+        whole += 1.0;
+        num = 0;
+    }
+    if num == 0 && fixed.is_none() {
+        den = 1;
+    }
+
+    fn width(ts: &[TextToken]) -> usize {
+        ts.iter()
+            .map(|t| match t {
+                TextToken::Text(s) => s.chars().count(),
+                _ => 1,
+            })
+            .sum()
+    }
+    // Writes `digits` right-aligned into the digit tokens of `ts`; digits
+    // beyond the tokens go into the first one.
+    fn fill(ts: &[TextToken], digits: &str) -> String {
+        let digits: Vec<char> = digits.chars().collect();
+        let count = ts.iter().filter(|t| matches!(t, TextToken::Digit(_))).count() as i64;
+        let mut out = String::new();
+        let mut index = 0i64;
+        let start = digits.len() as i64 - count;
+        for t in ts {
+            match t {
+                TextToken::Digit(d) => {
+                    let at = start + index;
+                    if index == 0 && at > 0 {
+                        out.extend(&digits[..at as usize]);
+                    }
+                    if at >= 0 {
+                        out.push(digits[at as usize]);
+                    } else {
+                        match d.kind {
+                            '0' => out.push('0'),
+                            '?' => out.push(' '),
+                            _ => {}
+                        }
+                    }
+                    index += 1;
+                }
+                TextToken::Literal(c) => out.push(*c),
+                TextToken::Text(s) => out.push_str(s),
+                TextToken::Ghost(_) | TextToken::Spacer(_) => out.push(' '),
+                TextToken::Raw => {}
+                _ => {}
+            }
+        }
+        out
+    }
+    let render_fraction = |num: u64, den: u64| -> String {
+        let mut out = fill(&tokens[num_start..num_end], &num.to_string());
+        out.push_str(&fill(&tokens[num_end..den_start], ""));
+        if fixed.is_some() {
+            out.push_str(&fill(den_tokens, ""));
+        } else {
+            let den_kinds = kinds(den_tokens);
+            let d = den.to_string();
+            if den_kinds.contains(&'?') {
+                // Left-aligned; `?` keeps the width with spaces.
+                out.push_str(&d);
+                for k in den_kinds.iter().skip(d.len()) {
+                    match k {
+                        '?' => out.push(' '),
+                        '0' => out.push('0'),
+                        _ => {}
+                    }
+                }
+            } else {
+                out.push_str(&fill(den_tokens, &d));
+            }
+        }
+        out
+    };
+
+    let mut text = String::new();
+    if value < 0.0 && (whole > 0.0 || num > 0) {
+        text.push('-');
+    }
+    text.push_str(&fill(&tokens[..int_start.min(num_start)], ""));
+    let Some(int_end) = int_end else {
+        text.push_str(&render_fraction(num, den));
+        text.push_str(&fill(&tokens[den_end..], ""));
+        return Some(text);
+    };
+    let int_tokens = &tokens[int_start..int_end];
+    let separator = &tokens[int_end..num_start];
+    let last_int = *int_kinds.last().unwrap_or(&'#');
+    let forced = num_kinds.contains(&'0');
+    let any_question = int_kinds.contains(&'?')
+        || num_kinds.contains(&'?')
+        || kinds(den_tokens).contains(&'?');
+    let whole_text = format!("{whole}");
+    match (whole > 0.0, num > 0) {
+        (true, true) => {
+            text.push_str(&fill(int_tokens, &whole_text));
+            text.push_str(&fill(separator, ""));
+            text.push_str(&render_fraction(num, den));
+        }
+        (false, true) => {
+            text.push_str(&fill(int_tokens, ""));
+            if last_int == '0' {
+                text.push_str(&fill(separator, ""));
+            } else if last_int == '?' || num_kinds.first() == Some(&'?') {
+                text.push_str(&" ".repeat(width(separator)));
+            }
+            text.push_str(&render_fraction(num, den));
+        }
+        (has_whole, false) => {
+            let shown = if has_whole { whole_text.as_str() } else { "0" };
+            if forced {
+                if has_whole || last_int != '#' {
+                    text.push_str(&fill(int_tokens, shown));
+                    text.push_str(&fill(separator, ""));
+                } else {
+                    text.push_str(&fill(int_tokens, ""));
+                }
+                text.push_str(&render_fraction(0, if fixed.is_some() { den } else { 1 }));
+            } else {
+                text.push_str(&fill(int_tokens, shown));
+                if any_question {
+                    text.push_str(&" ".repeat(width(&tokens[int_end..den_end])));
+                }
+            }
+        }
+    }
+    text.push_str(&fill(&tokens[den_end..], ""));
+    Some(text)
 }
 
 fn parse_day(day_str: &str) -> Result<(u32, String), String> {

@@ -597,6 +597,9 @@ impl Lexer {
                 // quotes: currency signs such as £ ¥ ₩, and letters of other
                 // scripts. Only ASCII letters need quoting or a backslash.
                 _ if !x.is_ascii() => Token::Literal(x),
+                // CellX: digits 1-9 are literals; a fraction's fixed
+                // denominator (`# ?/8`, `?/16`) is written with them.
+                '1'..='9' => Token::Literal(x),
                 _ => {
                     self.set_error(&format!("Unexpected character: {x}"));
                     Token::ILLEGAL
