@@ -28,6 +28,17 @@ pub enum TransformStep {
     Sort { keys: Vec<SortKey> },
     Limit { rows: u64 },
     Join { table: String, left_column: String, right_column: String, kind: JoinKind, suffix: String },
+    /// Append rows from another table with the same visible schema.
+    Union { table: String, all: bool },
+    /// Add a deterministic window expression as a new output column.
+    Window {
+        function: WindowFunction,
+        column: Option<String>,
+        partition_by: Vec<String>,
+        order_by: Vec<SortKey>,
+        offset: u32,
+        as_name: String,
+    },
     GroupBy { columns: Vec<String>, aggregates: Vec<AggregateSpec> },
     /// Keep the first row (lowest stable row ID) for each selected key.
     RemoveDuplicates { columns: Vec<String> },
@@ -140,6 +151,18 @@ pub enum JoinKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum WindowFunction {
+    RowNumber,
+    Rank,
+    DenseRank,
+    Lag,
+    Lead,
+    RunningSum,
+    MovingAverage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AggregateFunction {
     Count,
     Sum,
@@ -180,10 +203,10 @@ pub struct TransformPlan {
 const MAX_PIPELINE_LIMIT: u64 = 100_000_000;
 
 impl TransformPipeline {
-    /// Tables referenced by Join steps; callers resolve these against the live data catalog.
+    /// Tables referenced by Join and Union steps; callers resolve these against the live data catalog.
     pub fn required_join_tables(&self) -> Vec<String> {
         self.steps.iter().filter_map(|step| match step {
-            TransformStep::Join { table, .. } => Some(table.clone()),
+            TransformStep::Join { table, .. } | TransformStep::Union { table, .. } => Some(table.clone()),
             _ => None,
         }).collect()
     }
@@ -336,6 +359,96 @@ impl TransformPipeline {
                         quote_ident("_cellx_right"), quote_ident(&right_name)
                     );
                     columns = joined;
+                }
+                TransformStep::Union { table, all } => {
+                    if !is_valid_table_name(table) {
+                        return Err(CellxError::InvalidName(table.clone()));
+                    }
+                    let right_columns = joined_schemas.iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(table))
+                        .map(|(_, columns)| columns)
+                        .ok_or_else(|| CellxError::UnknownTable(table.clone()))?;
+                    if right_columns.len() != columns.len()
+                        || columns.iter().any(|name| !right_columns.iter().any(|other| other.eq_ignore_ascii_case(name)))
+                    {
+                        return Err(CellxError::Bridge(format!(
+                            "UNION 입력 테이블의 열 구조가 일치하지 않습니다: {table}"
+                        )));
+                    }
+                    let left_projection = columns.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", ");
+                    let right_projection = columns.iter().map(|name| {
+                        let actual = right_columns.iter().find(|other| other.eq_ignore_ascii_case(name)).expect("schema validated");
+                        quote_ident(actual)
+                    }).collect::<Vec<_>>().join(", ");
+                    let operator = if *all { "UNION ALL" } else { "UNION" };
+                    sql = format!(
+                        "SELECT row_number() OVER () AS {} , * FROM (SELECT {left_projection} FROM ({sql}) AS {} {operator} SELECT {right_projection} FROM {} AS {}) AS {}",
+                        quote_ident("_rid"),
+                        quote_ident("_cellx_union_left"),
+                        quote_ident(table),
+                        quote_ident("_cellx_union_right"),
+                        quote_ident("_cellx_union")
+                    );
+                }
+                TransformStep::Window { function, column, partition_by, order_by, offset, as_name } => {
+                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    {
+                        return Err(CellxError::InvalidName(as_name.clone()));
+                    }
+                    if order_by.is_empty() {
+                        return Err(CellxError::Bridge("윈도 함수에는 정렬 기준이 하나 이상 필요합니다".into()));
+                    }
+                    if !partition_by.is_empty() { validate_column_list(partition_by, &columns)?; }
+                    let partition = if partition_by.is_empty() {
+                        String::new()
+                    } else {
+                        let names = partition_by.iter().map(|name| {
+                            find_column(&columns, name).map(|i| quote_ident(&columns[i]))
+                        }).collect::<Result<Vec<_>>>()?;
+                        format!("PARTITION BY {} ", names.join(", "))
+                    };
+                    let order = order_by.iter().map(|key| {
+                        let actual = &columns[find_column(&columns, &key.column)?];
+                        Ok(format!("{} {}", quote_ident(actual), if key.descending { "DESC" } else { "ASC" }))
+                    }).collect::<Result<Vec<_>>>()?.join(", ");
+                    let target = match function {
+                        WindowFunction::RowNumber => "ROW_NUMBER()".to_string(),
+                        WindowFunction::Rank => "RANK()".to_string(),
+                        WindowFunction::DenseRank => "DENSE_RANK()".to_string(),
+                        WindowFunction::Lag | WindowFunction::Lead | WindowFunction::RunningSum | WindowFunction::MovingAverage => {
+                            let name = column.as_deref().ok_or_else(|| CellxError::Bridge("이 윈도 함수에는 대상 열이 필요합니다".into()))?;
+                            let actual = &columns[find_column(&columns, name)?];
+                            let quoted = quote_ident(actual);
+                            match function {
+                                WindowFunction::Lag | WindowFunction::Lead => {
+                                    if *offset == 0 || *offset > 1_000_000 {
+                                        return Err(CellxError::Bridge("LAG/LEAD 오프셋은 1~1,000,000이어야 합니다".into()));
+                                    }
+                                    format!("{}({quoted}, {offset})", if *function == WindowFunction::Lag { "LAG" } else { "LEAD" })
+                                }
+                                WindowFunction::RunningSum => format!("SUM({quoted})"),
+                                WindowFunction::MovingAverage => {
+                                    if *offset == 0 || *offset > 100_000 {
+                                        return Err(CellxError::Bridge("이동 평균 구간은 1~100,000이어야 합니다".into()));
+                                    }
+                                    format!("AVG({quoted})")
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                    };
+                    let frame = match function {
+                        WindowFunction::RunningSum => " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW".to_string(),
+                        WindowFunction::MovingAverage => format!(" ROWS BETWEEN {offset} PRECEDING AND CURRENT ROW"),
+                        _ => String::new(),
+                    };
+                    let expression = format!("{target} OVER ({partition}ORDER BY {order}{frame})");
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{expression} AS {}", quote_ident(as_name)));
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
                 }
                 TransformStep::RemoveDuplicates { columns: keys } => {
                     if keys.is_empty() {
