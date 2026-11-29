@@ -62,7 +62,18 @@ pub struct SavedConnector {
     /// For an xlsx, xls or ods source: row 1 holds the column names.
     #[serde(default = "default_true")]
     pub header: bool,
+    /// Connector backend. Missing values in old projects are treated as local files.
+    #[serde(default = "default_connector_source")]
+    pub source_type: String,
+    /// JSON array path for REST API responses.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Key in the OS credential store; never stores the secret itself.
+    #[serde(default)]
+    pub credential_ref: Option<String>,
 }
+
+fn default_connector_source() -> String { "local_file".into() }
 
 fn default_true() -> bool {
     true
@@ -388,6 +399,9 @@ mod tests {
             fingerprint: "123:456".into(),
             sheet: None,
             header: true,
+            source_type: "local_file".into(),
+            query: None,
+            credential_ref: None,
         };
         let saved_run = SavedTransformRun {
             id: "transform-1".into(),

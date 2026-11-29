@@ -22,6 +22,9 @@ roxmltree = "0.20"
 quick-xml = "0.42"
 base64 = "0.23"
 sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+csv = "1"
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "linux-native"] }
 encoding_rs = "0.8"
 # Reads xlsx, xlsm, xlsb, xls and ods into data sheets.
 calamine = { version = "0.38", default-features = false }
