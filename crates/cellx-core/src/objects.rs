@@ -459,6 +459,30 @@ impl Workbook {
         if parse_range(&chart.range).is_none() {
             return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
         }
+        let resolved = self.resolve_chart(&chart)?;
+        if chart.series_kinds.len() > resolved.series.len() {
+            return Err(CellxError::Calc("계열별 차트 설정 개수가 데이터 계열 수보다 많습니다".into()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if chart.secondary_axis_series.iter().any(|i| *i >= resolved.series.len() || !seen.insert(*i)) {
+            return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
+        }
+        let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
+        if has_combo {
+            let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
+            if !supported(chart.kind) || chart.series_kinds.iter().flatten().any(|kind| !supported(*kind)) {
+                return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
+            }
+        }
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar) {
+            return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
+        }
+        if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
+            || chart.secondary_axis_max.is_some_and(|v| !v.is_finite())
+            || matches!((chart.secondary_axis_min, chart.secondary_axis_max), (Some(min), Some(max)) if min >= max)
+        {
+            return Err(CellxError::Calc("보조축 범위가 올바르지 않습니다".into()));
+        }
         let start = self.begin();
         match self.charts.iter_mut().find(|c| c.id == chart.id) {
             // The file's own chart part stays with it (the frontend does not see it).
