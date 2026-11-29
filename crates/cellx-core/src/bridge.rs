@@ -599,8 +599,10 @@ fn evaluate_scalar_function(
             if !(1..=2).contains(&values.len()) { return Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))); }
             let value = text(0)?;
             let count = if values.len() == 2 {
-                match values[1] { Scalar::Number(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
-                    _ => return Err(CellxError::Bridge(format!("{name}의 두 번째 인수는 0 이상의 정수여야 합니다"))) }
+                match &values[1] {
+                    Scalar::Number(n) if *n >= 0.0 && n.fract() == 0.0 => *n as usize,
+                    _ => return Err(CellxError::Bridge(format!("{name}의 두 번째 인수는 0 이상의 정수여야 합니다"))),
+                }
             } else { 1 };
             let chars: Vec<char> = value.chars().collect();
             let count = count.min(chars.len());
