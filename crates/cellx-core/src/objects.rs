@@ -1610,6 +1610,41 @@ mod tests {
     }
 
     #[test]
+    fn combo_series_keep_their_order_and_the_secondary_axis_has_its_own_category_axis() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "월".into()), (1, 2, "매출".into()), (1, 3, "이익률".into()), (1, 4, "비용".into()),
+            (2, 1, "1월".into()), (2, 2, "1200".into()), (2, 3, "12".into()), (2, 4, "900".into()),
+            (3, 1, "2월".into()), (3, 2, "1500".into()), (3, 3, "15".into()), (3, 4, "1000".into()),
+            (4, 1, "3월".into()), (4, 2, "1800".into()), (4, 3, "18".into()), (4, 4, "1100".into()),
+            (5, 1, "4월".into()), (5, 2, "1700".into()), (5, 3, "16".into()), (5, 4, "1050".into()),
+        ]).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 5, c1: 4 }).unwrap();
+        assert!(!chart.series_in_rows, "three series, one per column");
+        // The middle series is the odd one out, so the file groups it after the other two.
+        chart.series_kinds = vec![None, Some(ChartKind::Line), None];
+        chart.secondary_axis_series = vec![1];
+        wb.update_chart(chart).unwrap();
+
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("combo-order.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let imported = crate::ooxml::read_charts(&std::fs::read(&path).unwrap());
+        assert_eq!(imported[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
+        assert_eq!(imported[0].secondary_axis_series, vec![1]);
+        let xml = imported[0].raw.as_deref().unwrap();
+        assert!(xml.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
+        assert!(xml.contains(r#"<c:axId val="444444444"/><c:axId val="333333333"/></c:lineChart>"#));
+        assert!(xml.contains(r#"<c:catAx><c:axId val="444444444"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/>"#));
+        assert!(xml.contains(r#"<c:crossAx val="444444444"/><c:crosses val="max"/>"#));
+
+        let reopened = Workbook::open_xlsx(&path).unwrap();
+        let charts = reopened.charts(0);
+        assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
+        assert_eq!(charts[0].secondary_axis_series, vec![1]);
+    }
+
+    #[test]
     fn charts_round_trip_through_xlsx() {
         let mut wb = sample();
         let chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 2, r1: 5, c1: 3 }).unwrap();

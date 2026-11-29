@@ -1324,9 +1324,11 @@ fn chart_xml(ch: &ChartXml) -> String {
     let d = &ch.data;
     let sheet = &ch.data_sheet;
     let mut groups: Vec<(ChartKind, bool, Vec<usize>)> = Vec::new();
+    // With every series on the secondary axis there is nothing to be secondary to.
+    let any_primary = (0..d.series.len()).any(|i| !ch.secondary_axis_series.contains(&i));
     for (i, _) in d.series.iter().enumerate() {
         let kind = ch.series_kinds.get(i).and_then(|k| *k).unwrap_or(ch.kind);
-        let secondary = ch.secondary_axis_series.contains(&i);
+        let secondary = any_primary && ch.secondary_axis_series.contains(&i);
         if let Some(group) = groups.iter_mut().find(|g| g.0 == kind && g.1 == secondary) {
             group.2.push(i);
         } else {
@@ -1394,7 +1396,7 @@ fn chart_xml(ch: &ChartXml) -> String {
         } else if *kind == ChartKind::Scatter {
             r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#.to_string()
         } else if *secondary {
-            r#"<c:axId val="111111111"/><c:axId val="333333333"/>"#.to_string()
+            r#"<c:axId val="444444444"/><c:axId val="333333333"/>"#.to_string()
         } else {
             r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#.to_string()
         };
@@ -1414,7 +1416,7 @@ fn chart_xml(ch: &ChartXml) -> String {
     let grid = r#"<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#;
     let axis_line = r#"<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>"#;
     let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar { ("l", "b") } else { ("b", "l") };
-    let has_secondary = ch.secondary_axis_series.iter().any(|i| *i < d.series.len());
+    let has_secondary = groups.iter().any(|g| g.1);
     let mut secondary_scale = String::from(r#"<c:scaling><c:orientation val="minMax"/>"#);
     if let Some(min) = ch.secondary_axis_min.filter(|v| v.is_finite()) {
         secondary_scale.push_str(&format!(r#"<c:min val="{min}"/>"#));
@@ -1434,7 +1436,9 @@ fn chart_xml(ch: &ChartXml) -> String {
             r#"<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{bottom_pos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{left_pos}"/>{grid}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#
         );
         if has_secondary {
-            format!(r#"{primary}<c:valAx><c:axId val="333333333"/>{secondary_scale}<c:delete val="0"/><c:axPos val="r"/>{grid}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111111111"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>"#)
+            // Excel pairs the secondary value axis with a hidden category axis of
+            // its own; the two cross each other, and the value axis sits at the right.
+            format!(r#"{primary}<c:valAx><c:axId val="333333333"/>{secondary_scale}<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="444444444"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx><c:catAx><c:axId val="444444444"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="b"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="333333333"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#)
         } else { primary }
     };
     let title = if d.title.is_empty() {
@@ -1872,27 +1876,52 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
             .and_then(|f| f.text())
             .map(|t| t.trim().to_string())
     };
-    let primary_value_axis = first.children().filter(|n| n.has_tag_name("axId"))
-        .filter_map(|n| n.attribute("val")).nth(1).map(str::to_string);
-    let mut names = Vec::new();
-    let mut categories = Vec::new();
-    let mut values = Vec::new();
-    let mut series_kinds = Vec::new();
-    let mut secondary_axis_series = Vec::new();
+    let ax_id = |axis: roxmltree::Node| axis.children().find(|n| n.has_tag_name("axId")).and_then(|n| n.attribute("val")).map(str::to_string);
+    // Excel's secondary value axis crosses its category axis at the maximum.
+    let secondary_value_axes: Vec<String> = plot.children()
+        .filter(|axis| axis.has_tag_name("valAx"))
+        .filter(|axis| axis.children().any(|n| n.has_tag_name("crosses") && n.attribute("val") == Some("max")))
+        .filter_map(ax_id)
+        .collect();
+    // Series of one chart are grouped by type and axis in the file, so put them
+    // back in their c:order, which is the order of the data range.
+    struct Ser { order: usize, name: Option<String>, category: Option<String>, value: Option<String>, kind: ChartKind, secondary: bool }
+    let mut all = Vec::new();
     let mut secondary_axis_id: Option<String> = None;
     for group in chart_groups {
         let Some(group_kind) = kind_of(group) else { continue; };
         let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
             .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
-        let secondary = group_axes.get(1).is_some() && primary_value_axis.as_ref() != group_axes.get(1);
-        if secondary && secondary_axis_id.is_none() { secondary_axis_id = group_axes.get(1).cloned(); }
-        for ser in group.children().filter(|n| n.has_tag_name("ser")) {
-            if let Some(f) = formula(ser, "tx") { names.push(f); }
-            if let Some(f) = formula(ser, "cat").or_else(|| formula(ser, "xVal")) { categories.push(f); }
-            if let Some(f) = formula(ser, "val").or_else(|| formula(ser, "yVal")) { values.push(f); }
-            if group_kind == kind { series_kinds.push(None); } else { series_kinds.push(Some(group_kind)); }
-            if secondary { secondary_axis_series.push(values.len().saturating_sub(1)); }
+        let secondary = group_axes.iter().any(|id| secondary_value_axes.contains(id));
+        if secondary && secondary_axis_id.is_none() {
+            secondary_axis_id = group_axes.iter().find(|id| secondary_value_axes.contains(id)).cloned();
         }
+        for ser in group.children().filter(|n| n.has_tag_name("ser")) {
+            let order = ser.children().find(|n| n.has_tag_name("order")).and_then(|n| n.attribute("val"))
+                .and_then(|v| v.parse().ok()).unwrap_or(all.len());
+            all.push(Ser {
+                order,
+                name: formula(ser, "tx"),
+                category: formula(ser, "cat").or_else(|| formula(ser, "xVal")),
+                value: formula(ser, "val").or_else(|| formula(ser, "yVal")),
+                kind: group_kind,
+                secondary,
+            });
+        }
+    }
+    all.sort_by_key(|s| s.order);
+    let mut names = Vec::new();
+    let mut categories = Vec::new();
+    let mut values = Vec::new();
+    let mut series_kinds = Vec::new();
+    let mut secondary_axis_series = Vec::new();
+    for s in all {
+        names.extend(s.name);
+        categories.extend(s.category);
+        let Some(value) = s.value else { continue; };
+        values.push(value);
+        series_kinds.push(if s.kind == kind { None } else { Some(s.kind) });
+        if s.secondary { secondary_axis_series.push(values.len() - 1); }
     }
     let chart_el = doc.descendants().find(|n| n.has_tag_name("chart"))?;
     let title = chart_el.children().find(|n| n.has_tag_name("title"))
