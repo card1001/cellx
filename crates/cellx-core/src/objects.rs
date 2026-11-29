@@ -1597,7 +1597,7 @@ mod tests {
         let xml = imported[0].raw.as_deref().unwrap();
         assert!(xml.contains("<c:lineChart>"));
         assert!(xml.contains("<c:valAx><c:axId val=\"333333333\"/>"));
-        assert!(xml.contains("<c:min val=\"0\"><\/c:min>") || xml.contains("<c:min val=\"0\"/>"));
+        assert!(xml.contains("<c:min val=\"0\"/>"));
         assert!(xml.contains("<c:max val=\"20\"/>"));
 
         let reopened = Workbook::open_xlsx(&path).unwrap();
