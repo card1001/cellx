@@ -1098,8 +1098,8 @@ export default function App() {
     // Import one file at a time: each file keeps its own encoding/sheet/header
     // choices, and a failure never prevents later selected files from importing.
     for (const path of paths) {
-      const base = path.split(/[\\/]/).pop()?.replace(/\\.[^.]+$/, "") ?? "data";
-      const suggested = base.replace(/[^\\p{L}\\p{N}_]/gu, "_").replace(/^(\\d)/, "_$1");
+      const base = path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "data";
+      const suggested = base.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^(\d)/, "_$1");
       const ext = path.split(".").pop()?.toLowerCase() ?? "";
       const spreadsheet = (SPREADSHEET_EXTENSIONS as readonly string[]).includes(ext);
       const csv = !spreadsheet && ext !== "parquet";
