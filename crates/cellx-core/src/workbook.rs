@@ -1848,7 +1848,12 @@ mod tests {
             "=SUMIFS(sales[amount], sales[region], XLOOKUP(1, sales[order_id], sales[region]))",
         )
         .unwrap();
-        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(400.0));
+        assert_eq!(
+            wb.value(0, 1, 1).unwrap(),
+            Scalar::Number(400.0),
+            "nested bridge diagnostic: {:?}",
+            wb.detail(0, 1, 1).unwrap().bridge_error
+        );
     }
 
     #[test]
