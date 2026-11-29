@@ -46,6 +46,8 @@ pub enum Term {
     Cell(CellRef),
     /// `table[column]`
     Column { table: String, column: String },
+    /// A scalar Excel function evaluated before its enclosing data-sheet function.
+    Function { name: String, args: Vec<Arg> },
 }
 
 /// One argument: terms joined with `&`.
@@ -192,7 +194,11 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         };
         let inner = &formula[open + 1..close - 1];
         let refers_to_table = name == "DQUERY" || mentions_table(inner, is_table);
-        if refers_to_table {
+        if refers_to_table && has_nested_bridge_call(inner, is_table) {
+            // Resolve the innermost data-sheet call first; the workbook re-scans
+            // the rewritten formula so the enclosing call is parsed on the next pass.
+            i = j + 1;
+        } else if refers_to_table {
             let parsed = parse_args(inner).map(|args| BridgeCall {
                 function: name.clone(),
                 args,
@@ -202,7 +208,6 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
                 CellxError::Bridge(m) => CellxError::Bridge(format!("{name}: {m}")),
                 other => other,
             }));
-            // Skip past the whole call; nested bridge calls inside are not supported.
             while i < chars.len() && chars[i].0 < close {
                 i += 1;
             }
@@ -211,6 +216,60 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         }
     }
     calls
+}
+
+/// Returns true when the expression contains a nested bridge call that actually
+/// references a data table. Ordinary Excel functions remain calculation-engine
+/// expressions and do not force the enclosing bridge call to be split.
+fn has_nested_bridge_call(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
+    let chars: Vec<(usize, char)> = inner.char_indices().collect();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < chars.len() {
+        let (off, c) = chars[i];
+        if in_string {
+            if c == '"' {
+                if i + 1 < chars.len() && chars[i + 1].1 == '"' {
+                    i += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        let starts_ident = (c.is_alphabetic() || c == '_')
+            && (i == 0 || !is_ident_char(chars[i - 1].1));
+        if !starts_ident {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && is_ident_char(chars[j].1) {
+            j += 1;
+        }
+        let end = if j < chars.len() { chars[j].0 } else { inner.len() };
+        let raw = inner[off..end].to_ascii_uppercase();
+        let name = raw.strip_prefix("_XLFN.").unwrap_or(&raw);
+        if j < chars.len() && chars[j].1 == '('
+            && (name == "DQUERY" || AGGREGATES.contains(&name))
+        {
+            let open = chars[j].0;
+            if let Some(close) = matching_paren(inner, open) {
+                let args = &inner[open + 1..close - 1];
+                if name == "DQUERY" || mentions_table(args, is_table) {
+                    return true;
+                }
+            }
+        }
+        i = j.max(i + 1);
+    }
+    false
 }
 
 fn mentions_table(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
@@ -389,6 +448,14 @@ impl<'a> Parser<'a> {
                             .map(|(row, column)| Term::Cell(CellRef { sheet: Some(w.clone()), row, column }))
                             .ok_or_else(|| CellxError::Bridge(format!("셀 주소가 잘못되었습니다: {r}")))
                     }
+                    Some('(') => {
+                        let open = self.pos;
+                        let close = matching_paren(self.s, open)
+                            .ok_or_else(|| CellxError::Bridge("함수 괄호가 닫히지 않았습니다".into()))?;
+                        let args = parse_args(&self.s[open + 1..close - 1])?;
+                        self.pos = close;
+                        Ok(Term::Function { name: w.to_ascii_uppercase(), args })
+                    }
                     _ => {
                         let upper = w.to_ascii_uppercase();
                         if upper == "TRUE" || upper == "FALSE" {
@@ -398,7 +465,7 @@ impl<'a> Parser<'a> {
                             .map(|(row, column)| Term::Cell(CellRef { sheet: None, row, column }))
                             .ok_or_else(|| {
                                 CellxError::Bridge(format!(
-                                    "지원하지 않는 인수입니다: {w} (문자열, 숫자, 셀 주소, 표[열]만 가능)"
+                                    "지원하지 않는 인수입니다: {w} (문자열, 숫자, 셀 주소, 표[열], 스칼라 함수만 가능)"
                                 ))
                             })
                     }
@@ -501,6 +568,7 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
                     "{table}[{column}]는 & 연결에 쓸 수 없습니다"
                 )))
             }
+            Term::Function { name, args } => evaluate_scalar_function(name, args, store, cells)?,
         });
     }
     if values.len() == 1 {
@@ -512,6 +580,53 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
     Ok(Resolved::Value(Scalar::Text(
         values.iter().map(|v| v.as_criterion_text()).collect::<String>(),
     )))
+}
+
+/// Evaluates scalar text functions used as criteria in data-sheet formulas.
+/// Range-valued functions remain the responsibility of the spreadsheet calculation engine.
+fn evaluate_scalar_function(
+    name: &str,
+    args: &[Arg],
+    store: &mut DataStore,
+    cells: &dyn CellResolver,
+) -> Result<Scalar> {
+    let mut values = Vec::with_capacity(args.len());
+    for arg in args {
+        match resolve_arg(arg, store, cells)? {
+            Resolved::Value(value) => values.push(value),
+            Resolved::Column(..) => return Err(CellxError::Bridge(format!("{name} 인수에 표 열을 직접 사용할 수 없습니다"))),
+        }
+    }
+    let text = |index: usize| -> Result<String> {
+        values.get(index).map(Scalar::as_criterion_text)
+            .ok_or_else(|| CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다")))
+    };
+    let exact = |count: usize| -> Result<()> {
+        if values.len() == count { Ok(()) }
+        else { Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))) }
+    };
+    match name {
+        "UPPER" => { exact(1)?; Ok(Scalar::Text(text(0)?.to_uppercase())) }
+        "LOWER" => { exact(1)?; Ok(Scalar::Text(text(0)?.to_lowercase())) }
+        "TRIM" => { exact(1)?; Ok(Scalar::Text(text(0)?.split_whitespace().collect::<Vec<_>>().join(" "))) }
+        "LEN" => { exact(1)?; Ok(Scalar::Number(text(0)?.encode_utf16().count() as f64)) }
+        "LEFT" | "RIGHT" => {
+            if !(1..=2).contains(&values.len()) { return Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))); }
+            let value = text(0)?;
+            let count = if values.len() == 2 {
+                match &values[1] {
+                    Scalar::Number(n) if *n >= 0.0 && n.fract() == 0.0 => *n as usize,
+                    _ => return Err(CellxError::Bridge(format!("{name}의 두 번째 인수는 0 이상의 정수여야 합니다"))),
+                }
+            } else { 1 };
+            let chars: Vec<char> = value.chars().collect();
+            let count = count.min(chars.len());
+            let result = if name == "LEFT" { chars[..count].iter().collect() } else { chars[chars.len()-count..].iter().collect() };
+            Ok(Scalar::Text(result))
+        }
+        "CONCAT" | "CONCATENATE" => Ok(Scalar::Text(values.iter().map(Scalar::as_criterion_text).collect())),
+        _ => Err(CellxError::Bridge(format!("{name}는 데이터 시트 함수의 스칼라 인수에서 아직 지원하지 않습니다"))),
+    }
 }
 
 /// The SQL a bridge call will run, plus its parameters. Also used as the cache key.
@@ -841,6 +956,24 @@ mod tests {
     }
 
     #[test]
+    fn nested_bridge_calls_are_returned_innermost_first() {
+        let formula = "=SUMIFS(sales[amount], sales[region], XLOOKUP(3, sales[order_id], sales[region]))";
+        let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
+        assert_eq!(calls.len(), 1);
+        let call = calls[0].as_ref().unwrap();
+        assert_eq!(call.function, "XLOOKUP");
+        assert!(formula[call.span.0..call.span.1].starts_with("XLOOKUP("));
+    }
+
+    #[test]
+    fn ordinary_nested_excel_function_does_not_hide_outer_bridge() {
+        let formula = "=SUMIFS(sales[amount], sales[region], UPPER(\"서울\"))";
+        let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].as_ref().unwrap().function, "SUMIFS");
+    }
+
+    #[test]
     fn escaped_quotes_do_not_create_false_table_references() {
         let formula = r#"=SUM("say ""sales[amount]""")"#;
         assert!(
@@ -872,6 +1005,8 @@ mod tests {
     #[test]
     fn criteria_functions() {
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], B1)")), 400.0);
+        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], UPPER(\"서울\"))")), 400.0);
+        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], LOWER(\"서울\"))")), 400.0);
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], \"서울*\")")), 450.0);
         assert_eq!(num(run("=COUNTIFS(sales[status], \"<>취소\")")), 4.0);
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[order_date], \">=\"&B2)")), 600.0);

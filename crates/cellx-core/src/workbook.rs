@@ -1335,53 +1335,54 @@ impl Workbook {
 
     /// Replaces every bridge call in `formula` by its current result.
     fn rewrite(&mut self, formula: &str, sheet: u32, stats: &mut RecalcStats) -> (String, Option<String>) {
-        let data = &self.data;
-        let calls = bridge::find_calls(formula, &|n| data.has_table(n));
-        let mut out = String::with_capacity(formula.len());
-        let mut last = 0;
-        let mut first_error = None;
-        for call in calls {
-            let result = call.and_then(|call| {
-                let resolver = ModelCells { model: self.um.get_model(), sheet };
-                let compiled = bridge::compile(&call, &mut self.data, &resolver)?;
-                let versions: Vec<u64> = compiled.tables.iter().map(|t| self.data.version(t)).collect();
-                let key = format!("{}\u{1e}{versions:?}", compiled.cache_key());
-                stats.bridge_calls += 1;
-                let value = match self.cache.get(&key) {
-                    Some(v) => {
-                        stats.bridge_cache_hits += 1;
-                        v.clone()
-                    }
-                    None => {
-                        let v = bridge::execute(&compiled, &self.data)?;
-                        if self.cache.len() > 50_000 {
-                            self.cache.clear();
+        let mut current = formula.to_string();
+        // Evaluate nested data-sheet calls from the inside out.
+        for _ in 0..32 {
+            let calls = bridge::find_calls(&current, &|n| self.data.has_table(n));
+            if calls.is_empty() {
+                return (current, None);
+            }
+            let mut out = String::with_capacity(current.len());
+            let mut last = 0;
+            for call in calls {
+                let result = call.and_then(|call| {
+                    let resolver = ModelCells { model: self.um.get_model(), sheet };
+                    let compiled = bridge::compile(&call, &mut self.data, &resolver)?;
+                    let versions: Vec<u64> = compiled.tables.iter().map(|t| self.data.version(t)).collect();
+                    let key = format!("{}\u{1e}{versions:?}", compiled.cache_key());
+                    stats.bridge_calls += 1;
+                    let value = match self.cache.get(&key) {
+                        Some(v) => {
+                            stats.bridge_cache_hits += 1;
+                            v.clone()
                         }
-                        self.cache.insert(key, v.clone());
-                        v
+                        None => {
+                            let v = bridge::execute(&compiled, &self.data)?;
+                            if self.cache.len() > 50_000 {
+                                self.cache.clear();
+                            }
+                            self.cache.insert(key, v.clone());
+                            v
+                        }
+                    };
+                    Ok((call.span, value))
+                });
+                match result {
+                    Ok((span, value)) => {
+                        out.push_str(&current[last..span.0]);
+                        out.push_str(&value.to_formula_literal());
+                        last = span.1;
                     }
-                };
-                Ok((call.span, value))
-            });
-            match result {
-                Ok((span, value)) => {
-                    out.push_str(&formula[last..span.0]);
-                    out.push_str(&value.to_formula_literal());
-                    last = span.1;
-                }
-                Err(e) => {
-                    if first_error.is_none() {
-                        first_error = Some(e.to_string());
-                    }
+                    Err(e) => return ("=#VALUE!".to_string(), Some(e.to_string())),
                 }
             }
+            out.push_str(&current[last..]);
+            if out == current {
+                return ("=#VALUE!".to_string(), Some("중첩 데이터 함수 변환이 진행되지 않았습니다".into()));
+            }
+            current = out;
         }
-        if let Some(err) = first_error {
-            // One failed call makes the whole cell an error, with the reason kept for the UI.
-            return ("=#VALUE!".to_string(), Some(err));
-        }
-        out.push_str(&formula[last..]);
-        (out, None)
+        ("=#VALUE!".to_string(), Some("중첩 데이터 함수 깊이가 32단계를 초과했습니다".into()))
     }
 
     // ------------------------------------------------------------ grid data
@@ -1839,6 +1840,30 @@ mod tests {
         wb.set_input(0, 1, 2, "부산").unwrap();
         assert_eq!(wb.value(0, 2, 2).unwrap(), Scalar::Number(500.0));
         assert_eq!(wb.value(0, 3, 2).unwrap(), Scalar::Number(501.0));
+    }
+
+    #[test]
+    fn nested_data_sheet_bridge_calls_are_evaluated_inside_out() {
+        let mut wb = book();
+        wb.data()
+            .create_table_from_sql(
+                "sales",
+                "SELECT * FROM (VALUES (1, '서울', 100.0::DOUBLE), (2, '부산', 250.0), (3, '서울', 300.0)) AS t(order_id, region, amount)",
+            )
+            .unwrap();
+        wb.set_input(
+            0,
+            1,
+            1,
+            "=SUMIFS(sales[amount], sales[region], XLOOKUP(1, sales[order_id], sales[region]))",
+        )
+        .unwrap();
+        assert_eq!(
+            wb.value(0, 1, 1).unwrap(),
+            Scalar::Number(400.0),
+            "nested bridge diagnostic: {:?}",
+            wb.detail(0, 1, 1).unwrap().bridge_error
+        );
     }
 
     #[test]
