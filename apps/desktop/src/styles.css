@@ -499,3 +499,16 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .pivot-options { margin-top: 8px; }
 .pivot-options .cf-row { margin-top: 6px; align-items: end; }
 .pivot-filter-values { max-height: 160px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 2px 10px; padding: 4px 0; }
+
+/* Dashboards. */
+.dashboard-overlay { position: fixed; inset: 0; z-index: 900; background: var(--bg, #f5f6f8); overflow: auto; padding: 0 16px 24px; }
+.dashboard-bar { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; padding: 10px 0; background: inherit; z-index: 1; }
+.dashboard-editor { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding: 8px 0 12px; border-bottom: 1px solid #ddd; margin-bottom: 12px; }
+.dashboard-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; width: 100%; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.dashboard-item { background: #fff; border: 1px solid #e2e4e8; border-radius: 8px; padding: 12px; min-height: 96px; overflow: hidden; }
+.dashboard-item-tools { display: flex; gap: 4px; margin-bottom: 6px; }
+.dashboard-number { font-size: 28px; font-weight: 600; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.dashboard-pivot { overflow: auto; max-height: 320px; }
+.dashboard-pivot td { padding: 2px 8px; border-bottom: 1px solid #f0f0f0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dashboard-empty { margin-top: 40px; text-align: center; }

@@ -357,6 +357,10 @@ pub struct Workbook {
     /// Links to other workbooks, kept from the opened file and written back.
     pub(crate) external_links: Vec<crate::ooxml::ExternalLinkPart>,
     pub(crate) pivots: Vec<PivotDef>,
+    /// Dashboards (saved in the project as dashboards.json).
+    pub(crate) dashboards: Vec<crate::dashboard::Dashboard>,
+    /// Data quality rules per data sheet (saved in the project as quality.json).
+    pub(crate) quality_rules: BTreeMap<String, Vec<crate::quality::QualityRule>>,
     pub(crate) filters: Vec<AutoFilter>,
     pub(crate) validations: Vec<Validation>,
     pub(crate) outline_rows: BTreeMap<(u32, i32), u8>,
@@ -423,6 +427,8 @@ impl Workbook {
             custom_views: Vec::new(),
             external_links: Vec::new(),
             pivots: Vec::new(),
+            dashboards: Vec::new(),
+            quality_rules: BTreeMap::new(),
             filters: Vec::new(),
             validations: Vec::new(),
             outline_rows: BTreeMap::new(),

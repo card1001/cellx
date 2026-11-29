@@ -92,6 +92,7 @@ import { START, tabKey, type Session, type Tab } from "./appTypes";
 import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
+import { DashboardView } from "./components/DashboardView";
 import { useDialogController } from "./hooks/useDialogController";
 
 const ARROWS: Record<string, Direction> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
@@ -326,6 +327,7 @@ export default function App() {
   // project is open: remote sources on every interval, local files only when
   // the file changed. Intervals count from when the project was opened, so
   // opening a project does not start a burst of refreshes.
+  const [dashboardOpen, setDashboardOpen] = useState(false);
   const lastAutoRefresh = useRef(new Map<string, number>());
   const autoRefreshing = useRef(false);
   useEffect(() => {
@@ -3222,6 +3224,7 @@ export default function App() {
         </div>
         {showSql && (
           <SqlPanel
+            onOpenDashboard={() => setDashboardOpen(true)}
             tables={info?.tables ?? []}
             onExecuted={async (table) => {
               await refreshInfo();
@@ -3385,6 +3388,7 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <DataJobProgress active={dataJob || gridBusy} />
+      {dashboardOpen && <DashboardView tables={info?.tables ?? []} sheetCount={info?.sheets.length ?? 0} refresh={info} onClose={() => setDashboardOpen(false)} />}
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}
@@ -4070,7 +4074,7 @@ function DataBar(props: { source: DataSource; onChange(): void }) {
   );
 }
 
-function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: string): Promise<void>; onExecuted(table: TableInfo): Promise<void> }) {
+function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: string): Promise<void>; onExecuted(table: TableInfo): Promise<void>; onOpenDashboard(): void }) {
   const first = props.tables[0];
   const groupCol = first?.columns.find((c) => c.kind === "Text") ?? first?.columns[0];
   const [sql, setSql] = useState(
@@ -4079,6 +4083,7 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
   const [name, setName] = useState("result");
   return (
     <aside className="side">
+      <button onClick={props.onOpenDashboard}>{tr("대시보드 열기")}</button>
       <h3>SQL</h3>
       <p className="muted">{tr("SELECT 문만 실행합니다. 결과는 새 데이터 시트가 됩니다.")}</p>
       <textarea value={sql} onChange={(e) => setSql(e.target.value)} spellCheck={false} />
@@ -4094,7 +4099,7 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
       {props.tables.map((t) => (
         <details key={t.name}>
           <summary>
-            {t.name} <span className="muted">{formatCount(t.rows)}행</span>
+            {t.name} <span className="muted">{formatCount(t.rows)} {tr("행")}</span>
           </summary>
           <ul>
             {t.columns.map((c) => (
