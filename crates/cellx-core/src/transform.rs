@@ -408,10 +408,16 @@ impl TransformPipeline {
                         }).collect::<Result<Vec<_>>>()?;
                         format!("PARTITION BY {} ", names.join(", "))
                     };
-                    let order = order_by.iter().map(|key| {
+                    let mut order_parts = order_by.iter().map(|key| {
                         let actual = &columns[find_column(&columns, &key.column)?];
                         Ok(format!("{} {}", quote_ident(actual), if key.descending { "DESC" } else { "ASC" }))
-                    }).collect::<Result<Vec<_>>>()?.join(", ");
+                    }).collect::<Result<Vec<_>>>()?;
+                    // Tie-break order-sensitive functions with the stable row ID.
+                    // RANK and DENSE_RANK intentionally retain equal-key ties.
+                    if !matches!(*function, WindowFunction::Rank | WindowFunction::DenseRank) {
+                        order_parts.push(format!("{} ASC", quote_ident("_rid")));
+                    }
+                    let order = order_parts.join(", ");
                     let target = match function {
                         WindowFunction::RowNumber => "ROW_NUMBER()".to_string(),
                         WindowFunction::Rank => "RANK()".to_string(),
@@ -1181,9 +1187,9 @@ mod tests {
             ],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("SUM(\"amount\") OVER (PARTITION BY \"region\" ORDER BY \"order date\" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"));
+        assert!(plan.sql.contains("SUM(\"amount\") OVER (PARTITION BY \"region\" ORDER BY \"order date\" ASC, \"_rid\" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"));
         assert!(plan.sql.contains("LAG(\"amount\", 2) OVER"));
-        assert!(plan.sql.contains("AVG(\"amount\") OVER (ORDER BY \"order date\" DESC ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)"));
+        assert!(plan.sql.contains("AVG(\"amount\") OVER (ORDER BY \"order date\" DESC, \"_rid\" ASC ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)"));
         assert!(plan.sql.contains("DENSE_RANK() OVER"));
         assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "running_amount", "previous_amount", "moving_average", "region_rank"]);
     }
