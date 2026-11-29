@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import * as TypeScript from "typescript";
+
+function requireTypeScript() { return TypeScript; }
 import { DEFAULT_LOCALE, formatLocaleDate, formatLocaleNumber, formatLocaleTime, normalizeLocale, translate, translateText } from "./i18n";
 
 describe("locale selection", () => {
@@ -101,5 +104,51 @@ describe("translation coverage", () => {
     expect(keys.size).toBeGreaterThan(400);
     const missing = [...keys].filter((k) => /[가-힣]/.test(k) && !untranslatable(k) && translateText(locale, k) === k);
     expect(missing).toEqual([]);
+  });
+  it("rejects untranslated Korean text in JSX content and attributes", () => {
+    const ts = requireTypeScript();
+    const missing: string[] = [];
+    const korean = /[가-힣]/;
+
+    const inspectExpression = (expression: import("typescript").Expression, source: import("typescript").SourceFile, file: string) => {
+      const inspect = (node: import("typescript").Node): void => {
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+          && (node.expression.text === "tr" || node.expression.text === "translateText")) return;
+        if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+          || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))
+          && korean.test(node.text) && !untranslatable(node.text)) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          missing.push(file + ":" + (line + 1) + ": " + node.text.trim());
+        }
+        ts.forEachChild(node, inspect);
+      };
+      inspect(expression);
+    };
+
+    for (const [file, text] of Object.entries(sources)) {
+      if (!file.endsWith(".tsx")) continue;
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const visit = (node: import("typescript").Node): void => {
+        if (ts.isJsxText(node)) {
+          const value = node.getText(source).replace(/\s+/g, " ").trim();
+          if (korean.test(value) && !untranslatable(value)) {
+            const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+            missing.push(file + ":" + (line + 1) + ": " + value);
+          }
+        } else if (ts.isJsxAttribute(node) && node.initializer) {
+          if (ts.isStringLiteral(node.initializer)) {
+            inspectExpression(node.initializer, source, file);
+          } else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+            inspectExpression(node.initializer.expression, source, file);
+          }
+        } else if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)) {
+          inspectExpression(node.expression, source, file);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+
+    expect(missing, "Untranslated Korean JSX literals:\n" + missing.join("\n")).toEqual([]);
   });
 });
