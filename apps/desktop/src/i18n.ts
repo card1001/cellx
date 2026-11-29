@@ -892,34 +892,6 @@ Object.assign(traditionalChinese, {
   "수식 셀 목록":"公式儲存格清單",
   "상위 150개 수식 셀만 표시합니다.":"僅顯示前 150 個公式儲存格。",
 });
-// Importing several data files at once.
-Object.assign(english, {
-  "가져왔습니다":"Imported",
-  "가져오기 완료":"Import finished",
-  "실패":"Failed",
-  "사용자가 가져오기를 취소했습니다":"cancelled",
-  "가져오기가 완료되지 않았습니다":"did not finish",
-});
-Object.assign(japanese, {
-  "가져왔습니다":"インポートしました",
-  "가져오기 완료":"インポート完了",
-  "실패":"失敗",
-  "사용자가 가져오기를 취소했습니다":"キャンセルされました",
-  "가져오기가 완료되지 않았습니다":"完了しませんでした",
-});
-Object.assign(simplifiedChinese, {
-  "가져왔습니다":"已导入",
-  "가져오기 완료":"导入完成",
-  "실패":"失败",
-  "사용자가 가져오기를 취소했습니다":"已取消",
-  "가져오기가 완료되지 않았습니다":"未完成",
-});
-Object.assign(traditionalChinese, {
-  "가져왔습니다":"已匯入",
-  "가져오기 완료":"匯入完成",
-  "실패":"失敗",
-  "사용자가 가져오기를 취소했습니다":"已取消",
-  "가져오기가 완료되지 않았습니다":"未完成",
 // Data cleaning steps in pipelines.
 Object.assign(english, {
   "데이터 정제":"Data cleaning",
@@ -968,6 +940,35 @@ Object.assign(traditionalChinese, {
   "주문번호, 지역":"訂單編號, 地區",
   "중복 제거는 기준 열 값이 같은 행 중 원본 순서상 첫 행을 유지합니다.":"在這些欄值相同的列中，保留原始順序中的第一列。",
   "NULL 대체 값은 유효한 숫자여야 합니다.":"NULL 取代值必須是有效數字。",
+});
+// Importing several data files at once.
+Object.assign(english, {
+  "가져왔습니다":"Imported",
+  "가져오기 완료":"Import finished",
+  "실패":"Failed",
+  "사용자가 가져오기를 취소했습니다":"cancelled",
+  "가져오기가 완료되지 않았습니다":"did not finish",
+});
+Object.assign(japanese, {
+  "가져왔습니다":"インポートしました",
+  "가져오기 완료":"インポート完了",
+  "실패":"失敗",
+  "사용자가 가져오기를 취소했습니다":"キャンセルされました",
+  "가져오기가 완료되지 않았습니다":"完了しませんでした",
+});
+Object.assign(simplifiedChinese, {
+  "가져왔습니다":"已导入",
+  "가져오기 완료":"导入完成",
+  "실패":"失败",
+  "사용자가 가져오기를 취소했습니다":"已取消",
+  "가져오기가 완료되지 않았습니다":"未完成",
+});
+Object.assign(traditionalChinese, {
+  "가져왔습니다":"已匯入",
+  "가져오기 완료":"匯入完成",
+  "실패":"失敗",
+  "사용자가 가져오기를 취소했습니다":"已取消",
+  "가져오기가 완료되지 않았습니다":"未完成",
 });
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
