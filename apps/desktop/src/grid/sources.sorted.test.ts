@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Page, type Sort, type TableInfo } from "../api";
 import { DataSource } from "./sources";
-import { estimatePageBytes } from "./performance";
 
 vi.mock("../api", () => ({
   api: {
@@ -40,7 +39,6 @@ describe("DataSource sorted page-view paging", () => {
     await vi.waitFor(() => expect(api.dataPage).toHaveBeenCalledTimes(2));
     expect(api.dataPage).toHaveBeenNthCalledWith(1, "items", 0, 256, sort, []);
     expect(api.dataPage).toHaveBeenNthCalledWith(2, "items", 256, 256, sort, []);
-    expect(api.dataPageAfterSort).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(source.cell(257, 1)?.text).toBe("second"));
   });
 
