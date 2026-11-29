@@ -4,7 +4,7 @@
  * remains the responsibility of IronCalc and the data-sheet bridge.
  */
 export type FormulaTokenKind =
-  | "number" | "string" | "boolean" | "identifier" | "reference"
+  | "number" | "string" | "boolean" | "error" | "identifier" | "reference"
   | "operator" | "left-paren" | "right-paren" | "separator" | "eof";
 
 export interface FormulaToken {
@@ -15,7 +15,7 @@ export interface FormulaToken {
 }
 
 export type FormulaAst =
-  | { type: "number" | "string" | "boolean" | "identifier" | "reference"; value: string; start: number; end: number }
+  | { type: "number" | "string" | "boolean" | "error" | "identifier" | "reference"; value: string; start: number; end: number }
   | { type: "omitted"; start: number; end: number }
   | { type: "unary"; operator: string; operand: FormulaAst; start: number; end: number }
   | { type: "binary"; operator: string; left: FormulaAst; right: FormulaAst; start: number; end: number }
@@ -65,6 +65,13 @@ export function tokenizeFormula(input: string): FormulaToken[] {
       }
       if (!closed) throw { message: "닫히지 않은 문자열입니다.", offset: start + offset } satisfies FormulaParseError;
       push("string", start, i);
+      continue;
+    }
+    if (ch === "#") {
+      const m = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA|SPILL!|CALC!)/i.exec(text.slice(i));
+      if (!m) throw { message: "잘못된 오류 값입니다.", offset: start + offset } satisfies FormulaParseError;
+      i += m[0].length;
+      push("error", start, i);
       continue;
     }
     if (ch === "[") {
@@ -146,10 +153,14 @@ export function tokenizeFormula(input: string): FormulaToken[] {
   return out;
 }
 
+// Excel's order, loosest first: comparison, &, + -, * /, ^, then % (postfix),
+// negation (prefix) and the range operator. Every binary operator, ^ included,
+// is left-associative, so =2^3^2 is 64 and =-2^2 is 4.
 const PRECEDENCE: Record<string, number> = {
   "=": 1, "<>": 1, "<": 1, ">": 1, "<=": 1, ">=": 1,
-  "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5, ":": 6,
+  "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5, ":": 7,
 };
+const NEGATION = 6;
 
 class Parser {
   private index = 0;
@@ -177,7 +188,7 @@ class Parser {
       const precedence = PRECEDENCE[op];
       if (precedence === undefined || precedence < min) break;
       this.take();
-      const right = this.expression(precedence + (op === "^" ? 0 : 1));
+      const right = this.expression(precedence + 1);
       left = { type: "binary", operator: op, left, right, start: left.start, end: right.end };
     }
     return left;
@@ -186,11 +197,12 @@ class Parser {
   private prefix(): FormulaAst {
     const token = this.take();
     if (token.kind === "operator" && (token.value === "+" || token.value === "-")) {
-      const operand = this.expression(5);
+      const operand = this.expression(NEGATION + 1);
       return { type: "unary", operator: token.value, operand, start: token.start, end: operand.end };
     }
     if (token.kind === "number") return { type: "number", value: token.value, start: token.start, end: token.end };
     if (token.kind === "string") return { type: "string", value: token.value, start: token.start, end: token.end };
+    if (token.kind === "error") return { type: "error", value: token.value.toUpperCase(), start: token.start, end: token.end };
     if (token.kind === "boolean") return { type: "boolean", value: token.value.toUpperCase(), start: token.start, end: token.end };
     if (token.kind === "reference") return { type: "reference", value: token.value, start: token.start, end: token.end };
     if (token.kind === "identifier") {
