@@ -176,9 +176,24 @@ pub struct DataStore {
     page_count: Option<(String, u64)>,
     /// Which database this store is connected to; shared by its `share`s.
     db_id: u64,
+    /// Dropped after the connection (fields drop in order), so DuckDB has
+    /// closed its temp files before the folder goes.
+    _spill: Arc<SpillDir>,
 }
 
 static NEXT_DB_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Where DuckDB writes what does not fit in memory (a big sort, join or
+/// aggregate). For an in-memory database DuckDB would use `./.tmp`, which an
+/// installed app usually cannot write. One folder per database, removed when
+/// the last connection to it closes.
+struct SpillDir(std::path::PathBuf);
+
+impl Drop for SpillDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -197,11 +212,28 @@ pub fn is_valid_table_name(name: &str) -> bool {
 impl DataStore {
     /// Opens (or creates) a project database file.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::configure(Connection::open(path)?, NEXT_DB_ID.fetch_add(1, Ordering::Relaxed))
+        Self::configure_new(Connection::open(path)?)
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::configure(Connection::open_in_memory()?, NEXT_DB_ID.fetch_add(1, Ordering::Relaxed))
+        Self::configure_new(Connection::open_in_memory()?)
+    }
+
+    fn configure_new(conn: Connection) -> Result<Self> {
+        let db_id = NEXT_DB_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cellx-spill-{}-{db_id}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let spill = Arc::new(SpillDir(dir));
+        let escaped = spill.0.to_string_lossy().replace('\'', "''");
+        conn.execute_batch(&format!("SET temp_directory = '{escaped}';"))?;
+        // DuckDB's default is 80% of RAM; CELLX_MEMORY_LIMIT (e.g. "4GB") lowers it.
+        if let Ok(limit) = std::env::var("CELLX_MEMORY_LIMIT") {
+            let limit = limit.trim();
+            if !limit.is_empty() && limit.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+                conn.execute_batch(&format!("SET memory_limit = '{limit}';"))?;
+            }
+        }
+        Self::configure(conn, db_id, spill)
     }
 
     /// Another connection to the same database, for a long job that must not
@@ -209,7 +241,7 @@ impl DataStore {
     /// to this store. Its caches are its own; after it writes a table, call
     /// `mark_changed` on this store.
     pub fn share(&self) -> Result<Self> {
-        Self::configure(self.conn.try_clone()?, self.db_id)
+        Self::configure(self.conn.try_clone()?, self.db_id, self._spill.clone())
     }
 
     /// Identifies the database: a store and its `share`s have the same id.
@@ -223,7 +255,7 @@ impl DataStore {
         self.touch(table);
     }
 
-    fn configure(conn: Connection, db_id: u64) -> Result<Self> {
+    fn configure(conn: Connection, db_id: u64, spill: Arc<SpillDir>) -> Result<Self> {
         // No silent downloads: CellX must work offline and never fetch code.
         conn.execute_batch(
             "SET autoinstall_known_extensions = false;
@@ -238,6 +270,7 @@ impl DataStore {
             page_view: None,
             page_count: None,
             db_id,
+            _spill: spill,
             conn,
             schema_cache: HashMap::new(),
             versions: HashMap::new(),
@@ -1897,6 +1930,26 @@ mod tests {
         // The next request starts over and succeeds.
         let page = store.page("t", 10_000_000, 100, Some(&sort), &[]).unwrap();
         assert_eq!(page.rows.len(), 100);
+    }
+
+    #[test]
+    fn a_sort_larger_than_the_memory_limit_spills_to_disk() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.execute_internal("SET memory_limit = '64MB'; SET threads = 1;").unwrap();
+        let dir: String = store
+            .conn
+            .query_row("SELECT current_setting('temp_directory')", [], |r| r.get(0))
+            .unwrap();
+        assert!(dir.contains("cellx-spill-"), "{dir}");
+        store
+            .create_table_from_sql("t", "SELECT i AS id, md5(i::VARCHAR) AS s FROM range(3000000) r(i)")
+            .unwrap();
+        let sort = Sort { column: "s".into(), descending: false };
+        let page = store.page("t", 1_500_000, 10, Some(&sort), &[]).unwrap();
+        assert_eq!(page.rows.len(), 10);
+        let path = std::path::PathBuf::from(&dir);
+        drop(store);
+        assert!(!path.exists(), "spill folder is removed with the store");
     }
 
     #[test]
