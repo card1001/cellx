@@ -502,6 +502,17 @@ export interface ColumnInfo {
 /** One file of a combined import, with the choices its import dialog made. */
 export interface CombineSource { path: string; encoding: string | null; sheet: string | null; header: boolean }
 
+/** A data quality rule (see cellx_core::quality). */
+export type QualityRule =
+  | { type: "not_empty"; column: string }
+  | { type: "unique"; columns: string[] }
+  | { type: "range"; column: string; min: string | null; max: string | null }
+  | { type: "pattern"; column: string; pattern: string }
+  | { type: "allowed_values"; column: string; values: string[] }
+  | { type: "outliers"; column: string; factor: number | null };
+export interface QualityRuleResult { rule: QualityRule; label: string; checked: number; failed: number; examples: [number, string][] }
+export interface QualityReport { table: string; rows: number; results: QualityRuleResult[]; failed_rows: number }
+
 export interface TableInfo {
   name: string;
   rows: number;
@@ -854,6 +865,9 @@ export const api = {
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
   queryToTable: (sql: string, name: string) => invoke<TableInfo>("query_to_table", { sql, name }),
   profileDataTable: (table: string) => invoke<TableProfile>("profile_data_table", { table }),
+  checkDataQuality: (table: string, rules: QualityRule[]) => invoke<QualityReport>("check_data_quality", { table, rules }),
+  saveQualityFailures: (table: string, rules: QualityRule[], output: string) =>
+    invoke<TableInfo>("save_quality_failures", { table, rules, output }),
   transformPipelines: () => invoke<SavedPipeline[]>("transform_pipelines"),
   saveTransformPipeline: (saved: SavedPipeline) => invoke<SavedPipeline[]>("save_transform_pipeline", { saved }),
   deleteTransformPipeline: (id: string) => invoke<SavedPipeline[]>("delete_transform_pipeline", { id }),

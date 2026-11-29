@@ -1656,6 +1656,14 @@ impl Workbook {
         Ok(info)
     }
 
+    /// Keeps the rows of `table` that break `rules` as data sheet `output`.
+    pub fn save_quality_failures(&mut self, table: &str, rules: &[crate::quality::QualityRule], output: &str) -> Result<TableInfo> {
+        let info = self.data.save_quality_failures(table, rules, output)?;
+        self.reclassify_bridges()?;
+        self.recalc()?;
+        Ok(info)
+    }
+
     /// Runs a user SELECT and stores its result as a new data sheet.
     pub fn create_table_from_query(&mut self, table: &str, sql: &str) -> Result<TableInfo> {
         self.data.validate_user_select(sql)?;
@@ -1775,9 +1783,21 @@ pub(crate) fn quote_sheet(name: &str) -> String {
 }
 
 pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'static>> {
-    let workbook = ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
-        .map_err(|e| CellxError::Xlsx(e.to_string()))?;
-    Ok(Model::from_workbook(workbook, LANGUAGE)?)
+    // A malformed file can trip an assumption deep in the xlsx reader. Report
+    // that as a file error instead of letting the panic take the app down.
+    let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
+            .map_err(|e| CellxError::Xlsx(e.to_string()))
+            .and_then(|workbook| Ok(Model::from_workbook(workbook, LANGUAGE)?))
+    }));
+    loaded.unwrap_or_else(|panic| {
+        let detail = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("알 수 없는 오류");
+        Err(CellxError::Xlsx(format!("파일 구조를 해석하지 못했습니다: {detail}")))
+    })
 }
 
 pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
@@ -1803,6 +1823,86 @@ pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Rewrites one part of an xlsx in memory.
+    fn replace_part(xlsx: &[u8], part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        let mut zin = zip::ZipArchive::new(Cursor::new(xlsx)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..zin.len() {
+            let mut file = zin.by_index(i).unwrap();
+            let name = file.name().unwrap().to_string();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if name == part {
+                data = edit(String::from_utf8(data).unwrap()).into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&data).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn rows_and_cells_without_a_reference_are_placed_one_after_another() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "a".into()), (1, 2, "b".into()),
+            (2, 1, "1".into()), (2, 2, "2".into()), (2, 3, "=A2+B2".into()),
+        ]).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("with-r.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        // `r` is optional on <row> and <c>; some generators leave it out.
+        let strip = |xml: String| {
+            let mut out = String::new();
+            let mut rest = xml.as_str();
+            while let Some(i) = rest.find(" r=\"") {
+                let tag_start = rest[..i].rfind('<').unwrap();
+                let tag = &rest[tag_start..i];
+                let end = i + 4 + rest[i + 4..].find('"').unwrap() + 1;
+                out.push_str(&rest[..i]);
+                if !(tag.starts_with("<row") || tag.starts_with("<c")) {
+                    out.push_str(&rest[i..end]);
+                }
+                rest = &rest[end..];
+            }
+            out.push_str(rest);
+            out
+        };
+        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/worksheets/sheet1.xml", |xml| {
+            assert!(xml.contains("<c r="), "the saved sheet has references to strip");
+            let stripped = strip(xml);
+            assert!(!stripped.contains("<c r=") && !stripped.contains("<row r="));
+            stripped
+        });
+        let stripped = dir.join("without-r.xlsx");
+        std::fs::write(&stripped, bytes).unwrap();
+        let mut reopened = Workbook::open_xlsx(&stripped).unwrap();
+        reopened.recalc().unwrap();
+        assert_eq!(reopened.value(0, 1, 2).unwrap(), crate::Scalar::Text("b".into()));
+        assert_eq!(reopened.value(0, 2, 3).unwrap(), crate::Scalar::Number(3.0));
+    }
+
+    #[test]
+    fn a_stylesheet_without_fonts_or_cell_style_xfs_still_opens() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[(1, 1, "42".into()), (1, 2, "=A1*2".into())]).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("plain.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let cut = |xml: String, tag: &str| {
+            let start = xml.find(&format!("<{tag}")).unwrap();
+            let end = xml.find(&format!("</{tag}>")).unwrap() + tag.len() + 3;
+            format!("{}{}", &xml[..start], &xml[end..])
+        };
+        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/styles.xml", |xml| cut(cut(xml, "fonts"), "cellStyleXfs"));
+        let broken = dir.join("no-fonts.xlsx");
+        std::fs::write(&broken, bytes).unwrap();
+        let mut reopened = Workbook::open_xlsx(&broken).expect("opens with default styles");
+        reopened.recalc().unwrap();
+        assert_eq!(reopened.value(0, 1, 2).unwrap(), crate::Scalar::Number(84.0));
+    }
     use super::*;
 
     fn book() -> Workbook {
