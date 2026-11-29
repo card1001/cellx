@@ -1592,6 +1592,8 @@ mod tests {
         assert_eq!(imported[0].kind, ChartKind::Column);
         assert_eq!(imported[0].series_kinds, vec![None, Some(ChartKind::Line)]);
         assert_eq!(imported[0].secondary_axis_series, vec![1]);
+        assert_eq!(imported[0].secondary_axis_min, Some(0.0));
+        assert_eq!(imported[0].secondary_axis_max, Some(20.0));
         let xml = imported[0].raw.as_deref().unwrap();
         assert!(xml.contains("<c:lineChart>"));
         assert!(xml.contains("<c:valAx><c:axId val=\"333333333\"/>"));
@@ -1603,6 +1605,8 @@ mod tests {
         assert_eq!(charts.len(), 1);
         assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line)]);
         assert_eq!(charts[0].secondary_axis_series, vec![1]);
+        assert_eq!(charts[0].secondary_axis_min, Some(0.0));
+        assert_eq!(charts[0].secondary_axis_max, Some(20.0));
     }
 
     #[test]
