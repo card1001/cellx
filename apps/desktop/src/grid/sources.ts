@@ -290,6 +290,12 @@ export class DataSource extends Emitter implements GridSource {
   private pages = new Map<number, Page>();
   private inflight = new Map<number, number>();
   private pagePromises = new Map<number, Promise<void>>();
+  /** Pages whose request failed or was cancelled: not retried until the view changes. */
+  private failed = new Set<number>();
+  /** Called when page requests start (true) and when the last one ends (false). */
+  busyListener?: (busy: boolean) => void;
+  /** Called with the error of a failed page request (a cancel included). */
+  errorListener?: (error: unknown) => void;
   private pageCursors = new Map<number, number>();
   private pageAccess = new Map<number, number>();
   private pageBytes = new Map<number, number>();
@@ -372,14 +378,16 @@ export class DataSource extends Emitter implements GridSource {
         this.pageAccess.set(p, ++this.accessClock);
         continue;
       }
-      if (this.inflight.has(p)) continue;
+      if (this.inflight.has(p) || this.failed.has(p)) continue;
       const token = ++this.requestSequence;
       const generation = this.generation;
       this.inflight.set(p, token);
+      if (this.inflight.size === 1) this.busyListener?.(true);
       let task: Promise<void>;
       task = this.fetchPage(p, generation, token).finally(() => {
         if (this.inflight.get(p) === token) this.inflight.delete(p);
         if (this.pagePromises.get(p) === task) this.pagePromises.delete(p);
+        if (this.inflight.size === 0) this.busyListener?.(false);
       });
       this.pagePromises.set(p, task);
     }
@@ -410,6 +418,10 @@ export class DataSource extends Emitter implements GridSource {
       if (!isCurrentPageRequest(this.generation, gen, this.inflight.get(p), token)) return;
       this.lastQueryMs = performance.now() - started;
       this.applyPage(p, page);
+    } catch (error) {
+      if (!isCurrentPageRequest(this.generation, gen, this.inflight.get(p), token)) return;
+      this.failed.add(p);
+      this.errorListener?.(error);
     } finally {
       if (this.inflight.get(p) === token) this.inflight.delete(p);
     }
@@ -474,6 +486,8 @@ export class DataSource extends Emitter implements GridSource {
     this.pages.clear();
     this.inflight.clear();
     this.pagePromises.clear();
+    this.failed.clear();
+    this.busyListener?.(false);
     this.pageCursors.clear();
     this.pageAccess.clear();
     this.pageBytes.clear();

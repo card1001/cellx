@@ -86,4 +86,29 @@ describe("DataSource page request concurrency", () => {
     await vi.waitFor(() => expect(source.cell(1, 1)?.text).toBe("new"));
     expect(source.getDiagnosticsSnapshot().inflightPages).toBe(0);
   });
+
+  it("reports busy while pages load and does not retry a failed page until the view changes", async () => {
+    const failing = deferred<Page>();
+    vi.mocked(api.dataPageAfterRid).mockReturnValue(failing.promise);
+    const source = new DataSource(info, ["Arial", 10]);
+    const busy: boolean[] = [];
+    const errors: unknown[] = [];
+    source.busyListener = (b) => busy.push(b);
+    source.errorListener = (e) => errors.push(e);
+
+    source.reload();
+    failing.reject(new Error("작업이 취소되었습니다"));
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    expect(busy.at(-1)).toBe(false);
+
+    const calls = vi.mocked(api.dataPageAfterRid).mock.calls.length;
+    source.request(1, 1, 100);
+    source.request(1, 1, 100);
+    expect(vi.mocked(api.dataPageAfterRid).mock.calls.length).toBe(calls);
+
+    vi.mocked(api.dataPageAfterRid).mockResolvedValue(page("again"));
+    source.reload();
+    await vi.waitFor(() => expect(source.cell(1, 1)?.text).toBe("again"));
+    expect(busy).toContain(true);
+  });
 });

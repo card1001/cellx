@@ -916,7 +916,27 @@ impl DataStore {
     }
 
     /// One page of a data sheet for the grid, with optional sort and filters.
+    /// A sorted or filtered page is a monitored job: its count, its top-N sort
+    /// or the saved row order (seconds on a very large table) report progress
+    /// and can be cancelled.
     pub fn page(
+        &mut self,
+        table: &str,
+        offset: u64,
+        limit: u64,
+        sort: Option<&Sort>,
+        filters: &[ColumnFilter],
+    ) -> Result<Page> {
+        if sort.is_none() && filters.iter().all(|f| f.criterion.trim().is_empty()) {
+            return self.page_inner(table, offset, limit, sort, filters);
+        }
+        self.monitored(|store| {
+            store.monitor.set_phase(JobPhase::Querying);
+            store.page_inner(table, offset, limit, sort, filters)
+        })
+    }
+
+    fn page_inner(
         &mut self,
         table: &str,
         offset: u64,
@@ -973,6 +993,8 @@ impl DataStore {
         } else if let Some((_, n)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
             *n
         } else {
+            // A cancel that arrived between queries is caught here, not lost.
+            self.monitor.check()?;
             let n = match self.scalar(&format!("SELECT count(*) FROM {t} {where_clause}"), &params)? {
                 Scalar::Number(n) => n as u64,
                 _ => 0,
@@ -986,10 +1008,11 @@ impl DataStore {
                 self.page_view = None;
                 let view = quote_ident(PAGE_VIEW_TABLE);
                 // Insertion order is kept, so the temp table's rowid is the position.
-                self.conn.execute(
-                    &format!("CREATE OR REPLACE TEMP TABLE {view} AS SELECT _rid FROM {t} {where_clause} {order}"),
-                    params_from_iter(params.iter()),
-                )?;
+                // A whole-table sort (7 s at 100 million rows): reported and cancellable.
+                let sql = format!("CREATE OR REPLACE TEMP TABLE {view} AS SELECT _rid FROM {t} {where_clause} {order}");
+                self.monitor.check()?;
+                self.monitor.set_phase(JobPhase::Querying);
+                self.conn.execute(&sql, params_from_iter(params.iter()))?;
                 self.page_view = Some(PageView { key: key.clone(), total });
             }
             let total = self.page_view.as_ref().map(|v| v.total).unwrap_or(total);
@@ -1007,6 +1030,9 @@ impl DataStore {
                 cols = cols.join(", "),
             )
         };
+        if !plain {
+            self.monitor.check()?;
+        }
         let (_, rows, _) = self.rows(&sql, &params, limit as usize)?;
         let mut row_ids = Vec::with_capacity(rows.len());
         let mut data = Vec::with_capacity(rows.len());
@@ -1855,6 +1881,22 @@ mod tests {
         // Cancelling the worker's job does not touch the store's own queries.
         worker.monitor().cancel();
         assert_eq!(store.table_info("sales").unwrap().rows, 4);
+    }
+
+    #[test]
+    fn saving_a_sorted_row_order_can_be_cancelled() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql("t", "SELECT i AS id, hash(i) % 1000003 AS v FROM range(20000000) r(i)")
+            .unwrap();
+        let sort = Sort { column: "v".into(), descending: false };
+        let canceller = cancel_when(store.monitor(), JobPhase::Querying);
+        let result = store.page("t", 10_000_000, 100, Some(&sort), &[]);
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(CellxError::Cancelled)), "{:?}", result.map(|p| p.total));
+        // The next request starts over and succeeds.
+        let page = store.page("t", 10_000_000, 100, Some(&sort), &[]).unwrap();
+        assert_eq!(page.rows.len(), 100);
     }
 
     #[test]

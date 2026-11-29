@@ -516,13 +516,19 @@ pub async fn query_to_table(
 #[tauri::command]
 pub async fn data_page(
     state: State<'_, AppState>,
+    jobs: State<'_, DataJobState>,
     table: String,
     offset: u64,
     limit: u64,
     sort: Option<Sort>,
     filters: Vec<ColumnFilter>,
 ) -> CmdResult<Page> {
-    read(&state, |wb| wb.data_page(&table, offset, limit.min(5000), sort.as_ref(), &filters))
+    // Registered as a data job: a page deep in a sorted or filtered sheet
+    // first saves the row order (seconds on a very large table).
+    let label = table.clone();
+    data_jobs::run(&state, &jobs, "view", label, false, |wb| {
+        wb.data_page(&table, offset, limit.min(5000), sort.as_ref(), &filters)
+    })
 }
 
 #[tauri::command]

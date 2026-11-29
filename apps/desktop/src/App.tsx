@@ -193,6 +193,19 @@ export default function App() {
   const lastCopy = useRef<{ partial: string; full: string | null }>({ partial: "", full: null });
   const tabStartCol = useRef<number | null>(null);
   detailRef.current = detail;
+  // A page of a sorted or filtered data sheet can take seconds (saving the
+  // row order of a very large table): the progress window follows it too.
+  const [gridBusy, setGridBusy] = useState(false);
+  useEffect(() => {
+    if (!(source instanceof DataSource)) return;
+    source.busyListener = setGridBusy;
+    source.errorListener = (e) => fail(e);
+    return () => {
+      source.busyListener = undefined;
+      source.errorListener = undefined;
+      setGridBusy(false);
+    };
+  }, [source]);
   sourceRef.current = source;
 
   const setSession = (s: Session | null) => {
@@ -3243,7 +3256,7 @@ export default function App() {
       </footer>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      <DataJobProgress active={dataJob} />
+      <DataJobProgress active={dataJob || gridBusy} />
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}
