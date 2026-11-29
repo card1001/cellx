@@ -651,3 +651,46 @@ mod remote_api_tests {
         assert_eq!(json_cell(&value), r#"{"nested":[1,2,3]}"#);
     }
 }
+
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::*;
+
+    #[test]
+    fn follows_absolute_and_relative_json_next_links() {
+        let current = reqwest::Url::parse("https://api.example.com/v1/items?page=1").unwrap();
+        let payload = serde_json::json!({"next": "/v1/items?page=2"});
+        let next = api_next_url(&payload, None, &current).unwrap().unwrap();
+        assert_eq!(next.as_str(), "https://api.example.com/v1/items?page=2");
+
+        let payload = serde_json::json!({"links": {"next": {"href": "https://api.example.com/v1/items?page=3"}}});
+        let next = api_next_url(&payload, None, &current).unwrap().unwrap();
+        assert_eq!(next.as_str(), "https://api.example.com/v1/items?page=3");
+    }
+
+    #[test]
+    fn prefers_rfc_link_header_and_stops_without_next_url() {
+        let current = reqwest::Url::parse("https://api.example.com/items?page=1").unwrap();
+        let payload = serde_json::json!({"next": "/json-next"});
+        let next = api_next_url(&payload, Some("</items?page=2>; rel=\"next\", </items?page=9>; rel=\"last\""), &current)
+            .unwrap().unwrap();
+        assert_eq!(next.as_str(), "https://api.example.com/items?page=2");
+
+        let payload = serde_json::json!({"next": null, "data": []});
+        assert!(api_next_url(&payload, None, &current).unwrap().is_none());
+    }
+
+    #[test]
+    fn ignores_opaque_cursors_and_rejects_unsafe_next_urls() {
+        let current = reqwest::Url::parse("https://api.example.com/items").unwrap();
+        let payload = serde_json::json!({"next": "eyJjdXJzb3IiOiIxMjMifQ=="});
+        assert!(api_next_url(&payload, None, &current).unwrap().is_none());
+
+        let payload = serde_json::json!({"next": "file:///etc/passwd"});
+        assert!(api_next_url(&payload, None, &current).is_err());
+
+        let payload = serde_json::json!({"next": "https://user:pass@example.com/items"});
+        assert!(api_next_url(&payload, None, &current).is_err());
+    }
+}
