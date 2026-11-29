@@ -9,6 +9,7 @@
 //! ([`SqlSource`]); the password is passed in by the caller, which keeps it in
 //! the operating system's credential store.
 
+pub mod mysql;
 pub mod postgres;
 mod sql;
 

@@ -427,24 +427,40 @@ pub async fn save_api_connector(state: State<'_, AppState>, mut connector: Saved
 async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
     match connector.source_type.as_str() {
         "rest_api" => fetch_api_to_temp(connector).await,
-        "postgres" => fetch_postgres_to_temp(connector).await,
+        "postgres" | "mysql" => fetch_db_to_temp(connector).await,
         other => Err(format!("지원하지 않는 연결 종류입니다: {other}")),
     }
 }
 
-async fn fetch_postgres_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
-    let source = cellx_connect::postgres::parse(&connector.path).map_err(|e| e.to_string())?;
-    let password = secret_for(connector, &source.origin("postgres"))?;
+/// The address of a database connector, and the origin its password is tied to.
+fn db_source(connector: &SavedConnector) -> CmdResult<(cellx_connect::SqlSource, String)> {
+    let kind = connector.source_type.as_str();
+    let source = match kind {
+        "postgres" => cellx_connect::postgres::parse(&connector.path),
+        "mysql" => cellx_connect::mysql::parse(&connector.path),
+        other => return Err(format!("지원하지 않는 데이터베이스입니다: {other}")),
+    }
+    .map_err(|e| e.to_string())?;
+    let origin = source.origin(kind);
+    Ok((source, origin))
+}
+
+async fn fetch_db_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+    let (source, origin) = db_source(connector)?;
+    let password = secret_for(connector, &origin)?;
     let query = connector.query.as_deref().unwrap_or("");
     let id = API_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("cellx-db-{}-{id}.csv", std::process::id()));
-    cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, cellx_connect::Limits::default())
-        .await
-        .map_err(|e| e.to_string())?;
+    let limits = cellx_connect::Limits::default();
+    match connector.source_type.as_str() {
+        "mysql" => cellx_connect::mysql::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
+        _ => cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
+    }
+    .map_err(|e| e.to_string())?;
     Ok(path)
 }
 
-/// Saves a database connection (PostgreSQL) and imports its query's result.
+/// Saves a database connection (PostgreSQL, MySQL/MariaDB) and imports its query's result.
 /// The password goes to the OS credential store, tied to the server it was
 /// entered for; the project keeps the address (no password) and the query.
 #[tauri::command]
@@ -452,10 +468,7 @@ pub async fn save_db_connector(state: State<'_, AppState>, mut connector: SavedC
     if connector.id.trim().is_empty() || connector.id.len() > 80 { return Err("연결 ID가 올바르지 않습니다".into()); }
     if connector.name.trim().is_empty() || connector.name.len() > 120 { return Err("연결 이름은 1~120자여야 합니다".into()); }
     if !cellx_core::data::is_valid_table_name(&connector.table_name) { return Err("테이블 이름이 올바르지 않습니다".into()); }
-    let origin = match connector.source_type.as_str() {
-        "postgres" => cellx_connect::postgres::parse(&connector.path).map_err(|e| e.to_string())?.origin("postgres"),
-        other => return Err(format!("지원하지 않는 데이터베이스입니다: {other}")),
-    };
+    let (_, origin) = db_source(&connector)?;
     cellx_connect::check_read_query(connector.query.as_deref().unwrap_or("")).map_err(|e| e.to_string())?;
     if connector.credential_ref.as_deref().unwrap_or("").is_empty() {
         connector.credential_ref = Some(format!("db-{}", connector.id));

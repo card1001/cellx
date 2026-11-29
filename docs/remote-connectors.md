@@ -21,6 +21,13 @@ The endpoint and JSON path are stored in the project metadata. The token itself 
 - Transfer: the server writes the result as CSV (`COPY (query) TO STDOUT`), streamed to a temporary file of at most 4 GB, then imported like any CSV.
 - Tests: `cargo test -p cellx-connect` runs against a real server when `CELLX_TEST_POSTGRES` (and `CELLX_TEST_POSTGRES_PASSWORD`) are set; CI starts PostgreSQL 16 as a service.
 
+## MySQL and MariaDB
+
+- Address: `mysql://user@host:3306/database?sslmode=require` (`mariadb://` also works). Passwords, TLS and the origin they are tied to work as for PostgreSQL.
+- Query: the same one-statement check, plus `SELECT … INTO OUTFILE` / `INTO DUMPFILE` is refused, since a read-only transaction does not stop it from writing a file on the server.
+- It runs inside `START TRANSACTION READ ONLY`, with `MAX_EXECUTION_TIME` (MySQL) or `max_statement_time` (MariaDB) as the timeout. Rows are read over the text protocol, so values arrive as the server's text and are typed by the CSV import.
+- Tests: `CELLX_TEST_MYSQL` and `CELLX_TEST_MYSQL_PASSWORD`; CI starts MySQL 8.4 as a service.
+
 ## Planned database connectors
 
-MySQL and SQL Server are next; they reuse the same address, credential and CSV handoff.
+SQL Server is next; it reuses the same address, credential and CSV handoff.

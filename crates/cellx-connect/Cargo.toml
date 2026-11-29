@@ -13,6 +13,8 @@ rustls-native-certs = "0.8"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt", "io-util", "fs", "time"] }
 url = "2"
+mysql_async = { version = "0.36", default-features = false, features = ["minimal-rust", "rustls-tls", "ring"] }
+csv = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "io-util", "fs", "time"] }

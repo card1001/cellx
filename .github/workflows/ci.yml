@@ -63,6 +63,14 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: cellxtest
+          MYSQL_DATABASE: cellxtest
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pcellxtest" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -71,6 +79,8 @@ jobs:
         env:
           CELLX_TEST_POSTGRES: postgres://postgres@localhost/postgres?sslmode=disable
           CELLX_TEST_POSTGRES_PASSWORD: cellxtest
+          CELLX_TEST_MYSQL: mysql://root@127.0.0.1/cellxtest?sslmode=disable
+          CELLX_TEST_MYSQL_PASSWORD: cellxtest
         run: cargo test -p cellx-connect
 
   vendored:
