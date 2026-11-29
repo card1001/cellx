@@ -126,9 +126,11 @@ export function tokenizeFormula(input: string): FormulaToken[] {
         const upper = word.toUpperCase();
         const kind = upper === "TRUE" || upper === "FALSE"
           ? "boolean"
-          : /^(?:\$?[A-Za-z]{1,3}\$?\d+|\$?[A-Za-z]{1,3}|\$?\d+)$/.test(word)
-            ? "reference"
-            : "identifier";
+          : text[i] === "("
+            ? "identifier"
+            : /^(?:\$?[A-Za-z]{1,3}\$?\d+|\$?[A-Za-z]{1,3}|\$?\d+)$/.test(word)
+              ? "reference"
+              : "identifier";
         push(kind, start, i);
       }
       continue;
