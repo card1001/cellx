@@ -844,12 +844,12 @@ mod tests {
 
     #[test]
     fn escaped_quotes_do_not_hide_real_table_references() {
-        let formula = r#"=SUMIFS(sales[amount], sales[region], "say ""sales[x]""")"#;
+        let formula = r#"=SUMIFS("say ""sales[x]""", sales[amount], sales[region])"#;
         let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
         assert_eq!(calls.len(), 1);
         assert_eq!(
             &formula[calls[0].as_ref().unwrap().span.0..calls[0].as_ref().unwrap().span.1],
-            r#"SUMIFS(sales[amount], sales[region], "say ""sales[x]""")"#
+            r#"SUMIFS("say ""sales[x]""", sales[amount], sales[region])"#
         );
     }
 
