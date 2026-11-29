@@ -44,6 +44,16 @@ pub struct Chart {
     /// 추세선 (선형) on every series.
     #[serde(default)]
     pub trendline: bool,
+    /// Per-series chart kind; absent entries inherit the chart default.
+    #[serde(default)]
+    pub series_kinds: Vec<Option<ChartKind>>,
+    /// Zero-based series indexes drawn against the secondary value axis.
+    #[serde(default)]
+    pub secondary_axis_series: Vec<usize>,
+    #[serde(default)]
+    pub secondary_axis_min: Option<f64>,
+    #[serde(default)]
+    pub secondary_axis_max: Option<f64>,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
