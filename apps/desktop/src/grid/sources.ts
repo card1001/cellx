@@ -426,7 +426,7 @@ export class DataSource extends Emitter implements GridSource {
     this.pages.set(p, page);
     this.pageAccess.set(p, ++this.accessClock);
     const lastRid = page.row_ids[page.row_ids.length - 1];
-    if (lastRid !== undefined) {
+    if (!this.sort && lastRid !== undefined) {
       this.pageCursors.set(p, lastRid);
       while (this.pageCursors.size > MAX_CURSOR_CHECKPOINTS) {
         const oldest = this.pageCursors.keys().next().value;
