@@ -566,8 +566,11 @@ impl<'a> Model<'a> {
         }
 
         if count == 0 {
+            // Excel reports #NUM! when AVEDEV has no numeric values.
+            // #DIV/0! is an implementation detail of the mean calculation,
+            // not the function's documented empty-data result.
             return CalcResult::new_error(
-                Error::DIV,
+                Error::NUM,
                 cell,
                 "AVEDEV with no numeric data".to_string(),
             );
