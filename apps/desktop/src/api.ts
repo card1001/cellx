@@ -524,7 +524,9 @@ export type TransformStep =
   | { type: "sort"; keys: TransformSortKey[] }
   | { type: "limit"; rows: number }
   | { type: "join"; table: string; left_column: string; right_column: string; kind: JoinKind; suffix: string }
-  | { type: "group_by"; columns: string[]; aggregates: AggregateSpec[] };
+  | { type: "group_by"; columns: string[]; aggregates: AggregateSpec[] }
+  | { type: "remove_duplicates"; columns: string[] }
+  | { type: "fill_nulls"; column: string; value: TransformValue };
 export interface TransformPipeline { source_table: string; steps: TransformStep[] }
 export interface SavedPipeline {
   id: string;
