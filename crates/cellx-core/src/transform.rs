@@ -380,13 +380,32 @@ impl TransformPipeline {
                         let actual = right_columns.iter().find(|other| other.eq_ignore_ascii_case(name)).expect("schema validated");
                         quote_ident(actual)
                     }).collect::<Vec<_>>().join(", ");
-                    let operator = if *all { "UNION ALL" } else { "UNION" };
-                    sql = format!(
-                        "SELECT row_number() OVER () AS {} , * FROM (SELECT {left_projection} FROM ({sql}) AS {} {operator} SELECT {right_projection} FROM {} AS {}) AS {}",
-                        quote_ident("_rid"),
+                    // Number the combined rows source first, then the other table, each in
+                    // its own row order. row_number() OVER () alone follows whatever order
+                    // DuckDB's threads produce, and later steps (keep-first de-duplication,
+                    // window tie-breaks) rely on _rid being the stable row order.
+                    let side = quote_ident("_cellx_side");
+                    let order = quote_ident("_cellx_order");
+                    let rid = quote_ident("_rid");
+                    let combined = format!(
+                        "SELECT 0 AS {side}, {rid} AS {order}, {left_projection} FROM ({sql}) AS {} UNION ALL SELECT 1, {rid}, {right_projection} FROM {} AS {}",
                         quote_ident("_cellx_union_left"),
                         quote_ident(table),
                         quote_ident("_cellx_union_right"),
+                    );
+                    // UNION without ALL keeps the first of equal rows, as UNION ALL followed
+                    // by remove-duplicates over every column would.
+                    // The filter runs in an inner query so the numbering below has no gaps.
+                    let rows = if *all {
+                        combined
+                    } else {
+                        format!(
+                            "SELECT * FROM ({combined}) AS {} QUALIFY row_number() OVER (PARTITION BY {left_projection} ORDER BY {side}, {order}) = 1",
+                            quote_ident("_cellx_union_all")
+                        )
+                    };
+                    sql = format!(
+                        "SELECT row_number() OVER (ORDER BY {side}, {order}) AS {rid}, {left_projection} FROM ({rows}) AS {}",
                         quote_ident("_cellx_union")
                     );
                 }
@@ -1134,7 +1153,7 @@ mod tests {
         };
         let plan = all.compile_with_schemas(&schema(), &schemas).unwrap();
         assert!(plan.sql.contains("UNION ALL"));
-        assert!(plan.sql.contains("row_number() OVER () AS \"_rid\""));
+        assert!(plan.sql.contains("row_number() OVER (ORDER BY \"_cellx_side\", \"_cellx_order\") AS \"_rid\""));
         assert_eq!(plan.output_columns, schema());
         assert_eq!(all.required_join_tables(), vec!["archive"]);
 
@@ -1143,8 +1162,7 @@ mod tests {
             steps: vec![TransformStep::Union { table: "archive".into(), all: false }],
         };
         let plan = distinct.compile_with_schemas(&schema(), &schemas).unwrap();
-        assert!(plan.sql.contains(" UNION "));
-        assert!(!plan.sql.contains("UNION ALL"));
+        assert!(plan.sql.contains("QUALIFY row_number() OVER (PARTITION BY"));
     }
 
     #[test]

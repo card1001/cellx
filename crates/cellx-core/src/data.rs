@@ -2560,6 +2560,38 @@ mod tests {
     }
 
     #[test]
+    fn union_numbers_rows_source_first_and_distinct_keeps_the_first_copy() {
+        use crate::transform::{TransformPipeline, TransformStep};
+        let mut store = DataStore::open_in_memory().unwrap();
+        // Enough rows that DuckDB splits the scan across threads.
+        store.create_table_from_sql("left_t", "SELECT 'L' || i AS k, i AS n FROM range(200000) t(i)").unwrap();
+        store.create_table_from_sql("right_t", "SELECT * FROM (SELECT 'L0' AS k, 0::BIGINT AS n) UNION ALL SELECT 'R' || i, i FROM range(200000) t(i)").unwrap();
+        let all = TransformPipeline {
+            source_table: "left_t".into(),
+            steps: vec![TransformStep::Union { table: "right_t".into(), all: true }],
+        };
+        store.execute_transform("all_out", &all).unwrap();
+        let (_, rows, _) = store.rows(
+            "SELECT count(*) FROM all_out WHERE _rid <> CASE WHEN k LIKE 'L%' AND _rid <= 200000 THEN n + 1 ELSE _rid END",
+            &[], 1,
+        ).unwrap();
+        assert_eq!(rows[0][0], Scalar::Number(0.0), "source rows keep their order and come first");
+        let (_, rows, _) = store.rows("SELECT k FROM all_out WHERE _rid = 200002", &[], 1).unwrap();
+        assert_eq!(rows[0][0], Scalar::Text("R0".into()));
+
+        let distinct = TransformPipeline {
+            source_table: "left_t".into(),
+            steps: vec![TransformStep::Union { table: "right_t".into(), all: false }],
+        };
+        let info = store.execute_transform("distinct_out", &distinct).unwrap();
+        assert_eq!(info.rows, 400000);
+        let (_, rows, _) = store.rows("SELECT _rid FROM distinct_out WHERE k = 'L0'", &[], 2).unwrap();
+        assert_eq!(rows, vec![vec![Scalar::Number(1.0)]]);
+        let (_, rows, _) = store.rows("SELECT max(_rid) FROM distinct_out", &[], 1).unwrap();
+        assert_eq!(rows[0][0], Scalar::Number(400000.0), "row ids have no gaps");
+    }
+
+    #[test]
     fn transform_pipeline_cannot_overwrite_its_source() {
         use crate::transform::TransformPipeline;
 
