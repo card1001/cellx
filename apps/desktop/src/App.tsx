@@ -4224,6 +4224,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       if (selected.length) steps.push({ type: "select_columns", columns: selected });
     }
     if (windowOrderColumn) {
+      if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
       const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
       if (needsColumn && !windowColumn) throw new Error(tr("윈도 함수 대상 열을 선택하세요."));
       const offset = Number(windowOffset);
@@ -4511,7 +4512,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       <details>
         <summary>{tr("UNION 데이터 결합")}</summary>
         <label>{tr("추가할 데이터 시트")}
-          <select value={unionTable} onChange={(e) => setUnionTable(e.target.value)}>
+          <select value={unionTable} onChange={(e) => { setUnionTable(e.target.value); if (e.target.value) setIncrementalMode(false); }}>
             <option value="">{tr("결합 안 함")}</option>
             {props.tables.filter((t) => t.name !== source).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
           </select>
@@ -4704,7 +4705,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           <input value={windowPartitionText} onChange={(e) => setWindowPartitionText(e.target.value)} placeholder={tr("지역, 상품군")} />
         </label>
         <label>{tr("정렬 기준 열")}
-          <select value={windowOrderColumn} onChange={(e) => setWindowOrderColumn(e.target.value)}>
+          <select value={windowOrderColumn} onChange={(e) => { setWindowOrderColumn(e.target.value); if (e.target.value) setIncrementalMode(false); }}>
             <option value="">{tr("정렬 열 선택")}</option>
             {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
           </select>
@@ -4750,7 +4751,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         {tr("추가된 행만 증분 실행")}
       </label>
       {incrementalMode && <p className="muted">
-        {tr("첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·집계·정렬·행 제한은 반영하지 않으므로 해당 변경이 있으면 전체 실행을 사용하세요.")}
+        {tr("첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·UNION·윈도 함수·집계·정렬·행 제한은 반영하지 않으므로 해당 기능을 사용하면 전체 실행을 사용하세요.")}
       </p>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button disabled={busy || !source} onClick={() => void profileNow()}>{tr("데이터 프로파일")}</button>
