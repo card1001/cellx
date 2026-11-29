@@ -13,6 +13,14 @@ CellX can import a JSON collection returned by an HTTP GET endpoint into a data 
 
 The endpoint and JSON path are stored in the project metadata. The token itself is not stored in the project. Sharing a project does not transfer the credential; each machine must configure its own credential.
 
+## PostgreSQL
+
+- Address: `postgres://user@host:5432/database?sslmode=require`. A password in the address is refused; it is entered separately and kept in the OS credential store, tied to `postgres://user@host:port`, and sent only there.
+- TLS: `sslmode=require` (default) checks the server certificate against the certificates the operating system trusts, so a company CA installed on the machine works. `sslmode=disable` is allowed, but a password is then sent only to `localhost`.
+- Query: one read-only statement (`SELECT`, `WITH`, `VALUES`, `TABLE`). It runs inside `BEGIN READ ONLY` with a 30-minute statement timeout, so even a function that writes fails.
+- Transfer: the server writes the result as CSV (`COPY (query) TO STDOUT`), streamed to a temporary file of at most 4 GB, then imported like any CSV.
+- Tests: `cargo test -p cellx-connect` runs against a real server when `CELLX_TEST_POSTGRES` (and `CELLX_TEST_POSTGRES_PASSWORD`) are set; CI starts PostgreSQL 16 as a service.
+
 ## Planned database connectors
 
-PostgreSQL, MySQL, and SQL Server drivers are not included in this initial REST connector change. They require separate connection-pool, query streaming, TLS/certificate, cancellation, type-mapping, and OS credential-store work. Do not treat a REST API connector as database connectivity.
+MySQL and SQL Server are next; they reuse the same address, credential and CSV handoff.

@@ -21,3 +21,4 @@ sha2.workspace = true
 reqwest.workspace = true
 csv.workspace = true
 keyring.workspace = true
+cellx-connect = { path = "../../../crates/cellx-connect" }

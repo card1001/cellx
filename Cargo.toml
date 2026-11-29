@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cellx-core", "crates/cellx-cli", "apps/desktop/src-tauri"]
+members = ["crates/cellx-core", "crates/cellx-cli", "crates/cellx-connect", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
