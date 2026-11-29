@@ -144,9 +144,58 @@ const TOP_N_ROWS: u64 = 20_000;
 struct PageView {
     key: String,
     total: u64,
+    deps: ViewDeps,
+}
+
+/// What a saved grid order or row count depends on. An edit to any other
+/// column of the table leaves them valid (`DataStore::update_cell`).
+#[derive(Clone)]
+struct ViewDeps {
+    table: String,
+    /// Lowercase names of the sort and filter columns.
+    columns: Vec<String>,
+}
+
+/// The matching-row count of one filter, keyed like `PageView`.
+struct CachedCount {
+    key: String,
+    total: u64,
+    deps: ViewDeps,
+}
+
+impl ViewDeps {
+    fn new(table: &str, sort: Option<&Sort>, filters: &[ColumnFilter]) -> Self {
+        let mut columns: Vec<String> = filters
+            .iter()
+            .filter(|f| !f.criterion.trim().is_empty())
+            .map(|f| f.column.to_lowercase())
+            .collect();
+        if let Some(s) = sort {
+            columns.push(s.column.to_lowercase());
+        }
+        Self { table: table.to_string(), columns }
+    }
+
+    /// Moves `key` to the table's new version when `column` is not one it
+    /// depends on; false when the entry must be dropped.
+    fn rekey(&self, key: &mut String, table: &str, column: &str, old: u64, new: u64) -> bool {
+        if !self.table.eq_ignore_ascii_case(table) || self.columns.iter().any(|c| c.eq_ignore_ascii_case(column)) {
+            return false;
+        }
+        let from = format!("{}\u{1}{old}\u{1}", self.table);
+        if !key.starts_with(&from) {
+            return false;
+        }
+        *key = format!("{}\u{1}{new}\u{1}{}", self.table, &key[from.len()..]);
+        true
+    }
 }
 
 const PAGE_VIEW_TABLE: &str = "_cellx_page_view";
+
+fn col_table(store: &DataStore, table: &str) -> String {
+    store.canonical_table(table).unwrap_or_else(|| table.to_string())
+}
 
 /// The outcome of an incremental transformation run.
 #[derive(Debug, Clone)]
@@ -173,7 +222,7 @@ pub struct DataStore {
     /// The saved row order of the grid's current sort and filter, if any.
     page_view: Option<PageView>,
     /// Matching-row count of the grid's current filter, by the same key.
-    page_count: Option<(String, u64)>,
+    page_count: Option<CachedCount>,
     /// Which database this store is connected to; shared by its `share`s.
     db_id: u64,
     /// Dropped after the connection (fields drop in order), so DuckDB has
@@ -1023,8 +1072,8 @@ impl DataStore {
         );
         let total = if plain {
             info.rows
-        } else if let Some((_, n)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
-            *n
+        } else if let Some(n) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
+            n
         } else {
             // A cancel that arrived between queries is caught here, not lost.
             self.monitor.check()?;
@@ -1032,7 +1081,7 @@ impl DataStore {
                 Scalar::Number(n) => n as u64,
                 _ => 0,
             };
-            self.page_count = Some((key.clone(), n));
+            self.page_count = Some(CachedCount { key: key.clone(), total: n, deps: ViewDeps::new(&info.name, sort, filters) });
             n
         };
         let deep = !plain && offset.saturating_add(limit) > TOP_N_ROWS;
@@ -1046,7 +1095,7 @@ impl DataStore {
                 self.monitor.check()?;
                 self.monitor.set_phase(JobPhase::Querying);
                 self.conn.execute(&sql, params_from_iter(params.iter()))?;
-                self.page_view = Some(PageView { key: key.clone(), total });
+                self.page_view = Some(PageView { key: key.clone(), total, deps: ViewDeps::new(&info.name, sort, filters) });
             }
             let total = self.page_view.as_ref().map(|v| v.total).unwrap_or(total);
             let end = offset.saturating_add(limit).min(total);
@@ -1130,8 +1179,8 @@ impl DataStore {
                 return Err(CellxError::Bridge("정렬 또는 필터가 변경된 페이지 커서입니다".into()));
             }
         }
-        let total = if let Some((_, count)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
-            *count
+        let total = if let Some(count) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
+            count
         } else {
             let count = match self.scalar(
                 &format!("SELECT count(*) FROM {} {}", quote_ident(table), filter_clause),
@@ -1140,7 +1189,7 @@ impl DataStore {
                 Scalar::Number(value) if value.is_finite() && value >= 0.0 => value as u64,
                 _ => 0,
             };
-            self.page_count = Some((key, count));
+            self.page_count = Some(CachedCount { key, total: count, deps: ViewDeps::new(&info.name, Some(sort), filters) });
             count
         };
 
@@ -1242,8 +1291,8 @@ impl DataStore {
         );
         let total = if filter_clause.is_empty() {
             info.rows
-        } else if let Some((_, n)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
-            *n
+        } else if let Some(n) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
+            n
         } else {
             let n = match self.scalar(
                 &format!("SELECT count(*) FROM {} {}", quote_ident(table), filter_clause),
@@ -1252,7 +1301,7 @@ impl DataStore {
                 Scalar::Number(value) if value.is_finite() && value >= 0.0 => value as u64,
                 _ => 0,
             };
-            self.page_count = Some((key, n));
+            self.page_count = Some(CachedCount { key, total: n, deps: ViewDeps::new(&info.name, None, filters) });
             n
         };
 
@@ -1323,7 +1372,27 @@ impl DataStore {
                 duckdb::types::Value::BigInt(rid),
             ],
         )?;
+        let old = self.version(&col_table(self, table));
         self.touch(table);
+        let canonical = col_table(self, table);
+        let new = self.version(&canonical);
+        // An edit outside the sort and filter columns keeps the grid's saved
+        // order and row count (rebuilding them takes seconds on a large table).
+        // Entries for other tables are unaffected (their keys hold their own version).
+        if let Some(view) = self.page_view.as_mut() {
+            if view.deps.table.eq_ignore_ascii_case(&canonical)
+                && !view.deps.clone().rekey(&mut view.key, &canonical, &col.name, old, new)
+            {
+                self.page_view = None;
+            }
+        }
+        if let Some(count) = self.page_count.as_mut() {
+            if count.deps.table.eq_ignore_ascii_case(&canonical)
+                && !count.deps.clone().rekey(&mut count.key, &canonical, &col.name, old, new)
+            {
+                self.page_count = None;
+            }
+        }
         Ok(())
     }
 
@@ -1950,6 +2019,40 @@ mod tests {
         let path = std::path::PathBuf::from(&dir);
         drop(store);
         assert!(!path.exists(), "spill folder is removed with the store");
+    }
+
+    #[test]
+    fn an_edit_outside_the_sort_and_filter_keeps_the_saved_row_order() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql("t", "SELECT i AS id, (i * 7919) % 1000 AS v, 'x' AS note, i % 2 AS g FROM range(60000) r(i)")
+            .unwrap();
+        store.create_table_from_sql("other", "SELECT 1 AS a").unwrap();
+        let sort = Sort { column: "v".into(), descending: false };
+        let filters = [ColumnFilter { column: "g".into(), criterion: "1".into() }];
+        let deep = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
+        let rid = deep.row_ids[0];
+        let key = store.page_view.as_ref().unwrap().key.clone();
+
+        // Another column of the same table, and another table: kept.
+        store.update_cell("t", rid, "note", "edited").unwrap();
+        store.update_cell("other", 1, "a", "2").unwrap();
+        let view = store.page_view.as_ref().expect("order kept");
+        assert_ne!(view.key, key, "moved to the new table version");
+        let again = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
+        assert_eq!(again.row_ids, deep.row_ids);
+        let note = again.columns.iter().position(|c| c == "note").unwrap();
+        assert_eq!(again.rows[0][note], Scalar::Text("edited".into()));
+        assert!(store.page_count.is_some());
+
+        // The sort column, or a filter column: rebuilt.
+        store.update_cell("t", rid, "v", "-1").unwrap();
+        assert!(store.page_view.is_none() && store.page_count.is_none());
+        store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
+        store.update_cell("t", rid, "g", "0").unwrap();
+        assert!(store.page_view.is_none());
+        let after = store.page("t", 0, 50, Some(&sort), &filters).unwrap();
+        assert!(!after.row_ids.contains(&rid));
     }
 
     #[test]
