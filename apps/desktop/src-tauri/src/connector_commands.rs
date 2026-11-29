@@ -87,19 +87,14 @@ pub async fn save_data_connector(state: State<'_, AppState>, mut connector: Save
     if connector.path.trim().is_empty() {
         return Err("로컬 파일 경로가 비어 있습니다".into());
     }
-    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
-    // Inspect the source before import and persist a baseline for future drift checks.
-    let schema = book.wb.data().inspect_file_schema(Path::new(&connector.path), &connector.locale)
-        .map_err(|e| e.to_string())?;
-    connector.schema = schema.iter().map(|column| (column.name.clone(), column.sql_type.clone())).collect();
     // Store the pre-import digest. If the file changes during import, the next
     // status poll detects the mismatch instead of silently blessing new content.
+    // Hashing reads the whole file, so it happens before taking the workbook.
     connector.fingerprint = file_fingerprint(Path::new(&connector.path))?;
-    let table = book.wb.import_data_with_locale(
-        Path::new(&connector.path),
-        &connector.table_name,
-        &connector.locale,
-    ).map_err(|e| e.to_string())?;
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    // Inspect the source before import and persist a baseline for future drift checks.
+    connector.schema = source_schema(&mut book.wb, &connector)?;
+    let table = import_source(&mut book.wb, &connector)?;
     if let Some(existing) = book.connectors.iter_mut().find(|item| item.id == connector.id) {
         *existing = connector;
     } else {
@@ -113,25 +108,26 @@ pub async fn save_data_connector(state: State<'_, AppState>, mut connector: Save
 
 #[tauri::command]
 pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, accept_schema_change: bool) -> CmdResult<TableInfo> {
+    let path = {
+        let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+        book.connectors.iter().find(|item| item.id == id)
+            .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?
+            .path
+            .clone()
+    };
+    let fingerprint = file_fingerprint(Path::new(&path))?;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let mut connector = book.connectors.iter().find(|item| item.id == id)
         .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?
         .clone();
-    let schema = book.wb.data().inspect_file_schema(Path::new(&connector.path), &connector.locale)
-        .map_err(|e| e.to_string())?;
-    let current_schema = schema.iter().map(|column| (column.name.clone(), column.sql_type.clone())).collect::<Vec<_>>();
+    let current_schema = source_schema(&mut book.wb, &connector)?;
     if !connector.schema.is_empty() && connector.schema != current_schema && !accept_schema_change {
         return Err(format!(
             "SCHEMA_DRIFT: 원본 파일의 열 구조가 변경되었습니다. 기존 {}개 열, 현재 {}개 열입니다. 구조 변경을 수락하고 새로 고치시겠습니까?",
             connector.schema.len(), current_schema.len()
         ));
     }
-    let fingerprint = file_fingerprint(Path::new(&connector.path))?;
-    let table = book.wb.import_data_with_locale(
-        Path::new(&connector.path),
-        &connector.table_name,
-        &connector.locale,
-    ).map_err(|e| e.to_string())?;
+    let table = import_source(&mut book.wb, &connector)?;
     connector.schema = current_schema;
     connector.fingerprint = fingerprint;
     if let Some(saved) = book.connectors.iter_mut().find(|item| item.id == connector.id) {
@@ -140,6 +136,29 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
     book.dirty = true;
     book.edits = book.edits.saturating_add(1);
     Ok(table)
+}
+
+/// Column names and types the source imports as: from DuckDB's readers for
+/// CSV, TSV and Parquet, from the cells for xlsx, xlsm, xlsb, xls and ods.
+fn source_schema(wb: &mut cellx_core::Workbook, connector: &SavedConnector) -> CmdResult<Vec<(String, String)>> {
+    let path = Path::new(&connector.path);
+    let schema = if cellx_core::data::is_spreadsheet(path) {
+        cellx_core::data::spreadsheet_schema(path, connector.sheet.as_deref(), connector.header)
+    } else {
+        wb.data().inspect_file_schema(path, &connector.locale)
+    }
+    .map_err(crate::commands::err)?;
+    Ok(schema.into_iter().map(|column| (column.name, column.sql_type)).collect())
+}
+
+fn import_source(wb: &mut cellx_core::Workbook, connector: &SavedConnector) -> CmdResult<TableInfo> {
+    let path = Path::new(&connector.path);
+    if cellx_core::data::is_spreadsheet(path) {
+        wb.import_spreadsheet_data(path, &connector.table_name, connector.sheet.as_deref(), connector.header)
+    } else {
+        wb.import_data_with_locale(path, &connector.table_name, &connector.locale)
+    }
+    .map_err(crate::commands::err)
 }
 
 #[tauri::command]

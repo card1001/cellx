@@ -4008,6 +4008,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [incrementalMode, setIncrementalMode] = useState(false);
   const [saved, setSaved] = useState<SavedPipeline[]>([]);
   const [connectors, setConnectors] = useState<SavedConnector[]>([]);
+  // A workbook picked as a connector source with several sheets: which one to connect.
+  const [sheetPick, setSheetPick] = useState<{ connector: SavedConnector; sheets: string[] } | null>(null);
   const [connectorStatuses, setConnectorStatuses] = useState<ConnectorStatus[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [preview, setPreview] = useState<TransformPreview | null>(null);
@@ -4110,7 +4112,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const addConnector = () => runBusy(async () => {
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: "CSV / TSV / Parquet", extensions: ["csv", "tsv", "parquet"] }],
+      filters: [
+        { name: "CSV / TSV / Parquet / Excel", extensions: ["csv", "tsv", "parquet", ...SPREADSHEET_EXTENSIONS] },
+      ],
     });
     if (typeof picked !== "string") return;
     const fileName = picked.split(/[\\/]/).pop() ?? "source.csv";
@@ -4124,12 +4128,26 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       locale: getActiveLocale(),
       schema: [],
       fingerprint: "",
+      sheet: null,
+      header: true,
     };
+    const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+    if (SPREADSHEET_EXTENSIONS.includes(ext)) {
+      const sheets = await api.spreadsheetSheets(picked);
+      if (sheets.length > 1) {
+        setSheetPick({ connector: { ...connector, sheet: sheets[0] }, sheets });
+        return;
+      }
+      connector.sheet = sheets[0] ?? null;
+    }
+    await connect(connector);
+  });
+  const connect = async (connector: SavedConnector) => {
     const table = await api.saveDataConnector(connector);
     setConnectors(await api.dataConnectors());
     setConnectorStatuses(await api.dataConnectorStatuses());
     await props.onExecuted(table);
-  });
+  };
   const profileNow = () => runBusy(async () => { setProfile(await api.profileDataTable(source)); });
   const previewNow = () => runBusy(async () => { setStepPreviews([]); setPreview(await api.previewTransform(buildPipeline())); });
   const previewStepsNow = () => runBusy(async () => {
@@ -4223,7 +4241,36 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     <section style={{ borderTop: "1px solid var(--border)", marginTop: 16, paddingTop: 12 }}>
       <h4>로컬 파일 연결</h4>
       <p className="muted">CSV, TSV, Parquet 파일을 로컬에서 가져오고 필요할 때 다시 불러옵니다. 파일 경로는 .cellx 프로젝트에 이 PC의 로컬 경로로 저장됩니다. CellX가 자동 전송하지 않지만 프로젝트 파일을 공유하면 경로 문자열도 함께 전달될 수 있습니다.</p>
-      <button disabled={busy} onClick={() => void addConnector()}>로컬 파일 연결 추가</button>
+      <button disabled={busy} onClick={() => void addConnector()}>{tr("로컬 파일 연결 추가")}</button>
+      {sheetPick && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+          <label>
+            {tr("시트")}{" "}
+            <select
+              value={sheetPick.connector.sheet ?? ""}
+              onChange={(e) => setSheetPick({ ...sheetPick, connector: { ...sheetPick.connector, sheet: e.target.value } })}
+            >
+              {sheetPick.sheets.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={sheetPick.connector.header !== false}
+              onChange={(e) => setSheetPick({ ...sheetPick, connector: { ...sheetPick.connector, header: e.target.checked } })}
+            />
+            {tr("첫 행을 열 이름으로 사용")}
+          </label>
+          <button disabled={busy} onClick={() => void runBusy(async () => {
+            const connector = sheetPick.connector;
+            setSheetPick(null);
+            await connect(connector);
+          })}>{tr("연결")}</button>
+          <button disabled={busy} onClick={() => setSheetPick(null)}>{tr("취소")}</button>
+        </div>
+      )}
       {connectors.map((connector) => (
         <div key={connector.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
           <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}</span>

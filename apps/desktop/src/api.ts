@@ -537,6 +537,9 @@ export interface SavedConnector {
   id: string; name: string; path: string; table_name: string; locale: string;
   schema: [string, string][];
   fingerprint: string;
+  /** xlsx, xls, ods: the worksheet (null: the first) and whether row 1 holds column names. */
+  sheet?: string | null;
+  header?: boolean;
 }
 export interface ConnectorStatus { id: string; available: boolean; changed: boolean }
 export interface TransformPreview { columns: string[]; rows: Scalar[][]; truncated: boolean }
