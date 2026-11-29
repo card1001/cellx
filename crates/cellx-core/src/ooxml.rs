@@ -1415,11 +1415,14 @@ fn chart_xml(ch: &ChartXml) -> String {
     let axis_line = r#"<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>"#;
     let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar { ("l", "b") } else { ("b", "l") };
     let has_secondary = ch.secondary_axis_series.iter().any(|i| *i < d.series.len());
-    let secondary_scale = match (ch.secondary_axis_min, ch.secondary_axis_max) {
-        (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max =>
-            format!(r#"<c:scaling><c:orientation val="minMax"/><c:min val="{min}"/><c:max val="{max}"/></c:scaling>"#),
-        _ => r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#.to_string(),
-    };
+    let mut secondary_scale = String::from(r#"<c:scaling><c:orientation val="minMax"/>"#);
+    if let Some(min) = ch.secondary_axis_min.filter(|v| v.is_finite()) {
+        secondary_scale.push_str(&format!(r#"<c:min val="{min}"/>"#));
+    }
+    if let Some(max) = ch.secondary_axis_max.filter(|v| v.is_finite()) {
+        secondary_scale.push_str(&format!(r#"<c:max val="{max}"/>"#));
+    }
+    secondary_scale.push_str("</c:scaling>");
     let axes_xml = if groups.iter().all(|g| matches!(g.0, ChartKind::Pie | ChartKind::Doughnut)) {
         String::new()
     } else if ch.kind == ChartKind::Scatter && !mixed {
@@ -1878,7 +1881,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let mut secondary_axis_series = Vec::new();
     let mut secondary_axis_id: Option<String> = None;
     for group in chart_groups {
-        let group_kind = kind_of(group)?;
+        let Some(group_kind) = kind_of(group) else { continue; };
         let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
             .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
         let secondary = group_axes.get(1).is_some() && primary_value_axis.as_ref() != group_axes.get(1);
