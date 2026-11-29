@@ -1841,6 +1841,12 @@ mod tests {
     #[test]
     fn nested_data_sheet_bridge_calls_are_evaluated_inside_out() {
         let mut wb = book();
+        wb.data()
+            .create_table_from_sql(
+                "sales",
+                "SELECT * FROM (VALUES (1, '서울', 100.0::DOUBLE), (2, '부산', 250.0), (3, '서울', 300.0)) AS t(order_id, region, amount)",
+            )
+            .unwrap();
         wb.set_input(
             0,
             1,
