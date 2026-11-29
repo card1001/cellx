@@ -83,8 +83,12 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
     const secondaryValues = data.series.flatMap((series, i) => secondary.has(i) ? series.values.filter((v): v is number => v !== null) : []);
     const sc = niceScale(Math.min(0, ...primaryValues), Math.max(0, ...primaryValues));
     const autoSecondary = niceScale(Math.min(0, ...secondaryValues), Math.max(0, ...secondaryValues));
-    const secondaryScale = secondaryValues.length
-      ? { min: props.secondaryAxisMin ?? autoSecondary.min, max: props.secondaryAxisMax ?? autoSecondary.max, step: autoSecondary.step }
+    const secondaryMin = props.secondaryAxisMin ?? autoSecondary.min;
+    const secondaryMax = props.secondaryAxisMax ?? autoSecondary.max;
+    // Fixed bounds get a step of their own; reusing the automatic step would
+    // draw thousands of ticks when the bounds are far wider than the data.
+    const secondaryScale = secondaryValues.length && secondaryMax > secondaryMin
+      ? { min: secondaryMin, max: secondaryMax, step: niceScale(0, secondaryMax - secondaryMin).step }
       : null;
     const labelW = Math.max(...[sc.min, sc.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
     const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z : 0;
