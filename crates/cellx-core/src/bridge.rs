@@ -44,6 +44,8 @@ pub enum Term {
     Cell(CellRef),
     /// `table[column]`
     Column { table: String, column: String },
+    /// A scalar Excel function evaluated before its enclosing data-sheet function.
+    Function { name: String, args: Vec<Arg> },
 }
 
 /// One argument: terms joined with `&`.
@@ -431,6 +433,14 @@ impl<'a> Parser<'a> {
                             .map(|(row, column)| Term::Cell(CellRef { sheet: Some(w.clone()), row, column }))
                             .ok_or_else(|| CellxError::Bridge(format!("셀 주소가 잘못되었습니다: {r}")))
                     }
+                    Some('(') => {
+                        let open = self.pos;
+                        let close = matching_paren(self.s, open)
+                            .ok_or_else(|| CellxError::Bridge("함수 괄호가 닫히지 않았습니다".into()))?;
+                        let args = parse_args(&self.s[open + 1..close - 1])?;
+                        self.pos = close;
+                        Ok(Term::Function { name: w.to_ascii_uppercase(), args })
+                    }
                     _ => {
                         let upper = w.to_ascii_uppercase();
                         if upper == "TRUE" || upper == "FALSE" {
@@ -440,7 +450,7 @@ impl<'a> Parser<'a> {
                             .map(|(row, column)| Term::Cell(CellRef { sheet: None, row, column }))
                             .ok_or_else(|| {
                                 CellxError::Bridge(format!(
-                                    "지원하지 않는 인수입니다: {w} (문자열, 숫자, 셀 주소, 표[열]만 가능)"
+                                    "지원하지 않는 인수입니다: {w} (문자열, 숫자, 셀 주소, 표[열], 스칼라 함수만 가능)"
                                 ))
                             })
                     }
@@ -543,6 +553,7 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
                     "{table}[{column}]는 & 연결에 쓸 수 없습니다"
                 )))
             }
+            Term::Function { name, args } => evaluate_scalar_function(name, args, store, cells)?,
         });
     }
     if values.len() == 1 {
@@ -554,6 +565,51 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
     Ok(Resolved::Value(Scalar::Text(
         values.iter().map(|v| v.as_criterion_text()).collect::<String>(),
     )))
+}
+
+/// Evaluates scalar text functions used as criteria in data-sheet formulas.
+/// Range-valued functions remain the responsibility of the spreadsheet calculation engine.
+fn evaluate_scalar_function(
+    name: &str,
+    args: &[Arg],
+    store: &mut DataStore,
+    cells: &dyn CellResolver,
+) -> Result<Scalar> {
+    let mut values = Vec::with_capacity(args.len());
+    for arg in args {
+        match resolve_arg(arg, store, cells)? {
+            Resolved::Value(value) => values.push(value),
+            Resolved::Column(..) => return Err(CellxError::Bridge(format!("{name} 인수에 표 열을 직접 사용할 수 없습니다"))),
+        }
+    }
+    let text = |index: usize| -> Result<String> {
+        values.get(index).map(Scalar::as_criterion_text)
+            .ok_or_else(|| CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다")))
+    };
+    let exact = |count: usize| -> Result<()> {
+        if values.len() == count { Ok(()) }
+        else { Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))) }
+    };
+    match name {
+        "UPPER" => { exact(1)?; Ok(Scalar::Text(text(0)?.to_uppercase())) }
+        "LOWER" => { exact(1)?; Ok(Scalar::Text(text(0)?.to_lowercase())) }
+        "TRIM" => { exact(1)?; Ok(Scalar::Text(text(0)?.split_whitespace().collect::<Vec<_>>().join(" "))) }
+        "LEN" => { exact(1)?; Ok(Scalar::Number(text(0)?.encode_utf16().count() as f64)) }
+        "LEFT" | "RIGHT" => {
+            if !(1..=2).contains(&values.len()) { return Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))); }
+            let value = text(0)?;
+            let count = if values.len() == 2 {
+                match values[1] { Scalar::Number(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
+                    _ => return Err(CellxError::Bridge(format!("{name}의 두 번째 인수는 0 이상의 정수여야 합니다"))) }
+            } else { 1 };
+            let chars: Vec<char> = value.chars().collect();
+            let count = count.min(chars.len());
+            let result = if name == "LEFT" { chars[..count].iter().collect() } else { chars[chars.len()-count..].iter().collect() };
+            Ok(Scalar::Text(result))
+        }
+        "CONCAT" | "CONCATENATE" => Ok(Scalar::Text(values.iter().map(Scalar::as_criterion_text).collect())),
+        _ => Err(CellxError::Bridge(format!("{name}는 데이터 시트 함수의 스칼라 인수에서 아직 지원하지 않습니다"))),
+    }
 }
 
 /// The SQL a bridge call will run, plus its parameters. Also used as the cache key.
