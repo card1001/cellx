@@ -39,6 +39,10 @@ pub struct ChartXml {
     pub original: Option<std::sync::Arc<crate::extras::OriginalChart>>,
     pub trendline: bool,
     pub kind: ChartKind,
+    pub series_kinds: Vec<Option<ChartKind>>,
+    pub secondary_axis_series: Vec<usize>,
+    pub secondary_axis_min: Option<f64>,
+    pub secondary_axis_max: Option<f64>,
     pub legend: bool,
     pub data: ChartData,
     /// Name of the sheet the data comes from (for references).
@@ -1319,104 +1323,125 @@ const PALETTE: [&str; 6] = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "7
 fn chart_xml(ch: &ChartXml) -> String {
     let d = &ch.data;
     let sheet = &ch.data_sheet;
-    let mut series = String::new();
-    for (i, s) in d.series.iter().enumerate() {
-        let tx = match s.name_ref {
-            Some(cell) => format!(
-                r#"<c:tx><c:strRef><c:f>{}</c:f>{}</c:strRef></c:tx>"#,
-                esc(&abs_range(sheet, (cell, cell))),
-                str_cache(std::slice::from_ref(&s.name))
-            ),
-            None => format!("<c:tx><c:v>{}</c:v></c:tx>", esc(&s.name)),
-        };
-        let color = PALETTE[i % PALETTE.len()];
-        let sppr = match ch.kind {
-            ChartKind::Line | ChartKind::Scatter => format!(
-                r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:ln></c:spPr>"#
-            ),
-            ChartKind::Pie | ChartKind::Doughnut => String::new(),
-            _ => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#),
-        };
-        let vals_f = esc(&abs_range(sheet, s.values_ref));
-        let (cat, val) = if ch.kind == ChartKind::Scatter {
-            let x = match (&d.categories_ref, &d.x_values) {
-                (Some(r), Some(xs)) => format!(
-                    r#"<c:xVal><c:numRef><c:f>{}</c:f>{}</c:numRef></c:xVal>"#,
-                    esc(&abs_range(sheet, *r)),
-                    num_cache(xs)
-                ),
-                _ => String::new(),
-            };
-            (x, format!(r#"<c:yVal><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:yVal>"#, num_cache(&s.values)))
+    let mut groups: Vec<(ChartKind, bool, Vec<usize>)> = Vec::new();
+    for (i, _) in d.series.iter().enumerate() {
+        let kind = ch.series_kinds.get(i).and_then(|k| *k).unwrap_or(ch.kind);
+        let secondary = ch.secondary_axis_series.contains(&i);
+        if let Some(group) = groups.iter_mut().find(|g| g.0 == kind && g.1 == secondary) {
+            group.2.push(i);
         } else {
-            let cat = match &d.categories_ref {
-                Some(r) => format!(
-                    r#"<c:cat><c:strRef><c:f>{}</c:f>{}</c:strRef></c:cat>"#,
-                    esc(&abs_range(sheet, *r)),
-                    str_cache(&d.categories)
-                ),
-                None => String::new(),
-            };
-            (cat, format!(r#"<c:val><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:val>"#, num_cache(&s.values)))
-        };
-        let marker = match ch.kind {
-            ChartKind::Line => r#"<c:marker><c:symbol val="none"/></c:marker>"#,
-            ChartKind::Scatter => r#"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"#,
-            _ => "",
-        };
-        let smooth = if matches!(ch.kind, ChartKind::Line | ChartKind::Scatter) { r#"<c:smooth val="0"/>"# } else { "" };
-        let trend = if ch.trendline && !matches!(ch.kind, ChartKind::Pie | ChartKind::Doughnut) {
-            format!(r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#)
-        } else {
-            String::new()
-        };
-        series.push_str(&format!(
-            r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{trend}{cat}{val}{smooth}</c:ser>"#
-        ));
+            groups.push((kind, secondary, vec![i]));
+        }
     }
-    let axes = r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#;
-    let plot = match ch.kind {
-        ChartKind::Column | ChartKind::Bar => format!(
-            r#"<c:barChart><c:barDir val="{}"/><c:grouping val="clustered"/><c:varyColors val="0"/>{series}<c:gapWidth val="219"/><c:overlap val="-27"/>{axes}</c:barChart>"#,
-            if ch.kind == ChartKind::Bar { "bar" } else { "col" }
-        ),
-        ChartKind::Line => format!(
-            r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{series}<c:marker val="1"/>{axes}</c:lineChart>"#
-        ),
-        ChartKind::Area => format!(r#"<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/>{series}{axes}</c:areaChart>"#),
-        ChartKind::Pie => format!(r#"<c:pieChart><c:varyColors val="1"/>{series}<c:firstSliceAng val="0"/></c:pieChart>"#),
-        ChartKind::Doughnut => format!(
-            r#"<c:doughnutChart><c:varyColors val="1"/>{series}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>"#
-        ),
-        ChartKind::Scatter => format!(r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>{series}{axes}</c:scatterChart>"#),
-    };
+    if groups.is_empty() { groups.push((ch.kind, false, Vec::new())); }
+    let mixed = groups.iter().any(|g| g.0 != ch.kind) || groups.iter().any(|g| g.1);
+    let mut plots = String::new();
+    for (kind, secondary, indexes) in &groups {
+        let mut series_xml = String::new();
+        for &i in indexes {
+            let s = &d.series[i];
+            let tx = match s.name_ref {
+                Some(cell) => format!(
+                    r#"<c:tx><c:strRef><c:f>{}</c:f>{}</c:strRef></c:tx>"#,
+                    esc(&abs_range(sheet, (cell, cell))),
+                    str_cache(std::slice::from_ref(&s.name))
+                ),
+                None => format!("<c:tx><c:v>{}</c:v></c:tx>", esc(&s.name)),
+            };
+            let color = PALETTE[i % PALETTE.len()];
+            let sppr = match kind {
+                ChartKind::Line | ChartKind::Scatter => format!(
+                    r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:ln></c:spPr>"#
+                ),
+                ChartKind::Pie | ChartKind::Doughnut => String::new(),
+                _ => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#),
+            };
+            let vals_f = esc(&abs_range(sheet, s.values_ref));
+            let (cat, val) = if *kind == ChartKind::Scatter {
+                let x = match (&d.categories_ref, &d.x_values) {
+                    (Some(r), Some(xs)) => format!(
+                        r#"<c:xVal><c:numRef><c:f>{}</c:f>{}</c:numRef></c:xVal>"#,
+                        esc(&abs_range(sheet, *r)), num_cache(xs)
+                    ),
+                    _ => String::new(),
+                };
+                (x, format!(r#"<c:yVal><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:yVal>"#, num_cache(&s.values)))
+            } else {
+                let cat = match &d.categories_ref {
+                    Some(r) => format!(
+                        r#"<c:cat><c:strRef><c:f>{}</c:f>{}</c:strRef></c:cat>"#,
+                        esc(&abs_range(sheet, *r)), str_cache(&d.categories)
+                    ),
+                    None => String::new(),
+                };
+                (cat, format!(r#"<c:val><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:val>"#, num_cache(&s.values)))
+            };
+            let marker = match kind {
+                ChartKind::Line => r#"<c:marker><c:symbol val="none"/></c:marker>"#,
+                ChartKind::Scatter => r#"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"#,
+                _ => "",
+            };
+            let smooth = if matches!(kind, ChartKind::Line | ChartKind::Scatter) { r#"<c:smooth val="0"/>"# } else { "" };
+            let trend = if ch.trendline && !matches!(kind, ChartKind::Pie | ChartKind::Doughnut) {
+                format!(r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#)
+            } else { String::new() };
+            series_xml.push_str(&format!(
+                r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{trend}{cat}{val}{smooth}</c:ser>"#
+            ));
+        }
+        let axis_ids = if matches!(kind, ChartKind::Pie | ChartKind::Doughnut) {
+            String::new()
+        } else if *kind == ChartKind::Scatter {
+            r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#.to_string()
+        } else if *secondary {
+            r#"<c:axId val="111111111"/><c:axId val="333333333"/>"#.to_string()
+        } else {
+            r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#.to_string()
+        };
+        let group = match kind {
+            ChartKind::Column | ChartKind::Bar => format!(
+                r#"<c:barChart><c:barDir val="{}"/><c:grouping val="clustered"/><c:varyColors val="0"/>{series_xml}<c:gapWidth val="219"/><c:overlap val="-27"/>{axis_ids}</c:barChart>"#,
+                if *kind == ChartKind::Bar { "bar" } else { "col" }
+            ),
+            ChartKind::Line => format!(r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{series_xml}<c:marker val="1"/>{axis_ids}</c:lineChart>"#),
+            ChartKind::Area => format!(r#"<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:areaChart>"#),
+            ChartKind::Pie => format!(r#"<c:pieChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/></c:pieChart>"#),
+            ChartKind::Doughnut => format!(r#"<c:doughnutChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>"#),
+            ChartKind::Scatter => format!(r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:scatterChart>"#),
+        };
+        plots.push_str(&group);
+    }
     let grid = r#"<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#;
     let axis_line = r#"<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>"#;
     let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar { ("l", "b") } else { ("b", "l") };
-    let axes_xml = match ch.kind {
-        ChartKind::Pie | ChartKind::Doughnut => String::new(),
-        ChartKind::Scatter => format!(
+    let has_secondary = ch.secondary_axis_series.iter().any(|i| *i < d.series.len());
+    let secondary_scale = match (ch.secondary_axis_min, ch.secondary_axis_max) {
+        (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max =>
+            format!(r#"<c:scaling><c:orientation val="minMax"/><c:min val="{min}"/><c:max val="{max}"/></c:scaling>"#),
+        _ => r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#.to_string(),
+    };
+    let axes_xml = if groups.iter().all(|g| matches!(g.0, ChartKind::Pie | ChartKind::Doughnut)) {
+        String::new()
+    } else if ch.kind == ChartKind::Scatter && !mixed {
+        format!(
             r#"<c:valAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>{grid}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>"#
-        ),
-        _ => format!(
+        )
+    } else {
+        let primary = format!(
             r#"<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{bottom_pos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{left_pos}"/>{grid}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#
-        ),
+        );
+        if has_secondary {
+            format!(r#"{primary}<c:valAx><c:axId val="333333333"/>{secondary_scale}<c:delete val="0"/><c:axPos val="r"/>{grid}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111111111"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>"#)
+        } else { primary }
     };
     let title = if d.title.is_empty() {
         r#"<c:autoTitleDeleted val="1"/>"#.to_string()
     } else {
-        format!(
-            r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1400" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#,
-            esc(&d.title)
-        )
+        format!(r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1400" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#, esc(&d.title))
     };
-    let legend = if ch.legend {
-        r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"#
-    } else {
-        ""
-    };
+    let legend = if ch.legend { r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"# } else { "" };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plot}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr></c:chartSpace>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr></c:chartSpace>"#
     )
 }
 
