@@ -1836,6 +1836,47 @@ mod tests {
     }
 
     #[test]
+    fn rows_and_cells_without_a_reference_are_placed_one_after_another() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "a".into()), (1, 2, "b".into()),
+            (2, 1, "1".into()), (2, 2, "2".into()), (2, 3, "=A2+B2".into()),
+        ]).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("with-r.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        // `r` is optional on <row> and <c>; some generators leave it out.
+        let strip = |xml: String| {
+            let mut out = String::new();
+            let mut rest = xml.as_str();
+            while let Some(i) = rest.find(" r=\"") {
+                let tag_start = rest[..i].rfind('<').unwrap();
+                let tag = &rest[tag_start..i];
+                let end = i + 4 + rest[i + 4..].find('"').unwrap() + 1;
+                out.push_str(&rest[..i]);
+                if !(tag.starts_with("<row") || tag.starts_with("<c")) {
+                    out.push_str(&rest[i..end]);
+                }
+                rest = &rest[end..];
+            }
+            out.push_str(rest);
+            out
+        };
+        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/worksheets/sheet1.xml", |xml| {
+            assert!(xml.contains("<c r="), "the saved sheet has references to strip");
+            let stripped = strip(xml);
+            assert!(!stripped.contains("<c r=") && !stripped.contains("<row r="));
+            stripped
+        });
+        let stripped = dir.join("without-r.xlsx");
+        std::fs::write(&stripped, bytes).unwrap();
+        let mut reopened = Workbook::open_xlsx(&stripped).unwrap();
+        reopened.recalc().unwrap();
+        assert_eq!(reopened.value(0, 1, 2).unwrap(), crate::Scalar::Text("b".into()));
+        assert_eq!(reopened.value(0, 2, 3).unwrap(), crate::Scalar::Number(3.0));
+    }
+
+    #[test]
     fn a_stylesheet_without_fonts_or_cell_style_xfs_still_opens() {
         let mut wb = Workbook::new().unwrap();
         wb.set_inputs(0, &[(1, 1, "42".into()), (1, 2, "=A1*2".into())]).unwrap();

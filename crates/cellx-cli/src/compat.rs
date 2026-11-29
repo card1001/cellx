@@ -334,6 +334,15 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
                 continue;
             }
         };
+        // Read the output while the child runs: a report larger than the pipe
+        // buffer would otherwise block the child until it times out.
+        let reader = child.stdout.take().map(|mut out| {
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = out.read_to_string(&mut text);
+                text
+            })
+        });
         let start = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -347,11 +356,10 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
                 Err(_) => break None,
             }
         };
-        let mut stdout = String::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_string(&mut stdout);
-        }
-        let parsed = serde_json::from_str::<OneFile>(stdout.trim());
+        let stdout = reader.and_then(|r| r.join().ok()).unwrap_or_default();
+        // The xlsx reader prints notes such as "Unexpected feature …" to stdout;
+        // the report is the last line.
+        let parsed = serde_json::from_str::<OneFile>(stdout.trim().lines().last().unwrap_or(""));
         match (status, parsed) {
             (Some(_), Ok(one)) => {
                 for (k, (cells, mism)) in one.functions {

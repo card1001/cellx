@@ -156,6 +156,12 @@ struct SheetDataReader<'a, 'p> {
     row_buffer: Vec<(i32, Cell)>,
     reference_buffer: String,
     value_buffer: String,
+
+    /// The last row and, within the current row, the last column read. `r`
+    /// is optional on rows and cells (ECMA-376 18.3.1.73, 18.3.1.4): one
+    /// without it is the next after these, as Excel reads it.
+    last_row: i32,
+    last_col: i32,
 }
 
 /// The `t` attribute of a cell. The types there are need no string of their own.
@@ -322,6 +328,7 @@ impl SheetDataReader<'_, '_> {
                 });
             }
         }
+        self.last_col = 0;
         self.row = Some(RowXml {
             index,
             cells: std::mem::take(&mut self.row_buffer),
@@ -333,16 +340,12 @@ impl SheetDataReader<'_, '_> {
         let Some(mut row) = self.row.take() else {
             return Ok(());
         };
-        match row.index {
-            Some(index) => {
-                self.sheet_data.set_row(index, row.cells.drain(..));
-                self.row_buffer = row.cells;
-                Ok(())
-            }
-            None => Err(XlsxError::Xml(
-                "Row without a row index (r attribute)".to_string(),
-            )),
-        }
+        // A row with neither an `r` nor a cell that has one is the next row.
+        let index = row.index.unwrap_or(self.last_row + 1);
+        self.last_row = index;
+        self.sheet_data.set_row(index, row.cells.drain(..));
+        self.row_buffer = row.cells;
+        Ok(())
     }
 
     fn start_cell(&mut self, element: &BytesStart) -> Result<(), XlsxError> {
@@ -380,22 +383,29 @@ impl SheetDataReader<'_, '_> {
                 _ => {}
             }
         }
-        if !has_reference {
-            return Err(XlsxError::Xml("Missing \"r\" XML attribute".to_string()));
-        }
+        // Without `r` the reference is worked out in `end_cell`.
+        let _ = has_reference;
         self.cell = Some(cell);
         Ok(())
     }
 
     fn end_cell(&mut self) -> Result<(), XlsxError> {
-        let Some(cell) = self.cell.take() else {
+        let Some(mut cell) = self.cell.take() else {
             return Ok(());
         };
         let Some(row) = self.row.as_mut() else {
             return Err(XlsxError::Xml("Cell outside of a row".to_string()));
         };
+        if cell.reference.is_empty() {
+            let r = row.index.unwrap_or(self.last_row + 1);
+            let column = ironcalc_base::expressions::utils::number_to_column(self.last_col + 1)
+                .ok_or_else(|| XlsxError::Xml("Too many cells in a row".to_string()))?;
+            cell.reference.push_str(&column);
+            cell.reference.push_str(&r.to_string());
+        }
         let (r_index, column_index) =
             parse_cell_reference(&cell.reference).map_err(XlsxError::Xml)?;
+        self.last_col = column_index;
         // A row without an `r` attribute takes its index from its first cell
         if row.index.is_none() {
             row.index = Some(r_index);
@@ -646,6 +656,8 @@ pub(super) fn read_sheet_data<R: BufRead>(
         row_buffer: Vec::new(),
         reference_buffer: String::new(),
         value_buffer: String::new(),
+        last_row: 0,
+        last_col: 0,
     };
     loop {
         let event = reader.read_event_into(&mut buffer)?;
