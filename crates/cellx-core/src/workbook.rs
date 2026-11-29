@@ -1634,6 +1634,14 @@ impl Workbook {
         Ok(info)
     }
 
+    /// Imports several files into one data sheet (see [`crate::data::DataStore::import_combined`]).
+    pub fn import_combined_data(&mut self, sources: &[crate::data::CombineSource], table: &str, locale: &str) -> Result<TableInfo> {
+        let info = self.data.import_combined(sources, table, locale)?;
+        self.reclassify_bridges()?;
+        self.recalc()?;
+        Ok(info)
+    }
+
     /// Imports a worksheet of an xlsx, xlsm, xlsb, xls or ods file as a data sheet.
     pub fn import_spreadsheet_data(
         &mut self,
