@@ -792,7 +792,7 @@ impl DataStore {
             || pipeline.required_join_tables().iter().any(|table| output_table.eq_ignore_ascii_case(table))
         {
             return Err(CellxError::Bridge(
-                "변환 결과를 원본 또는 조인 입력 데이터 시트에 덮어쓸 수 없습니다".into(),
+                "변환 결과를 원본 또는 조인·UNION 입력 데이터 시트에 덮어쓸 수 없습니다".into(),
             ));
         }
 
@@ -867,15 +867,15 @@ impl DataStore {
         if output_table.eq_ignore_ascii_case(&pipeline.source_table)
             || pipeline.required_join_tables().iter().any(|table| output_table.eq_ignore_ascii_case(table))
         {
-            return Err(CellxError::Bridge("변환 결과를 원본 또는 조인 입력 데이터 시트에 덮어쓸 수 없습니다".into()));
+            return Err(CellxError::Bridge("변환 결과를 원본 또는 조인·UNION 입력 데이터 시트에 덮어쓸 수 없습니다".into()));
         }
         if pipeline.steps.iter().any(|step| matches!(
             step,
-            TransformStep::Join { .. } | TransformStep::GroupBy { .. } |
-            TransformStep::Sort { .. } | TransformStep::Limit { .. }
+            TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
+            TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, 집계, 정렬, 행 제한은 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한은 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
@@ -2406,6 +2406,26 @@ mod tests {
         };
         let error = store.execute_transform_incremental("summary", &pipeline, None, None).unwrap_err();
         assert!(error.to_string().contains("증분 실행"));
+
+        let union = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+        };
+        store.create_table_from_sql("archive", "SELECT * FROM sales").unwrap();
+        assert!(store.execute_transform_incremental("union_out", &union, None, None).unwrap_err().to_string().contains("증분 실행"));
+
+        let window = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![TransformStep::Window {
+                function: crate::transform::WindowFunction::RowNumber,
+                column: None,
+                partition_by: vec![],
+                order_by: vec![crate::transform::SortKey { column: "amount".into(), descending: false }],
+                offset: 0,
+                as_name: "rn".into(),
+            }],
+        };
+        assert!(store.execute_transform_incremental("window_out", &window, None, None).unwrap_err().to_string().contains("증분 실행"));
     }
 
     #[test]
@@ -2485,6 +2505,90 @@ mod tests {
             Scalar::Number(300.0)
         );
         assert_eq!(store.table_info("sales").unwrap().rows, 4);
+    }
+
+    #[test]
+    fn union_and_window_pipeline_executes_against_duckdb() {
+        use crate::transform::{SortKey, TransformPipeline, TransformStep, WindowFunction};
+
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES ('a', 10.0::DOUBLE, 1), ('a', 20.0, 2), ('b', 7.0, 1)) AS t(region, amount, day)",
+        ).unwrap();
+        store.create_table_from_sql(
+            "archive",
+            "SELECT * FROM (VALUES ('a', 5.0::DOUBLE, 0), ('c', 2.0, 1)) AS t(region, amount, day)",
+        ).unwrap();
+
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Union { table: "archive".into(), all: true },
+                TransformStep::Window {
+                    function: WindowFunction::RunningSum,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "day".into(), descending: false }],
+                    offset: 0,
+                    as_name: "running_amount".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::Lag,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "day".into(), descending: false }],
+                    offset: 1,
+                    as_name: "previous_amount".into(),
+                },
+            ],
+        };
+        assert!(store.execute_transform("archive", &pipeline).is_err(), "union input cannot be overwritten");
+        let result = store.execute_transform("combined", &pipeline).unwrap();
+        assert_eq!(result.rows, 5);
+        let (_, rows, _) = store.rows(
+            "SELECT region, amount, running_amount, previous_amount FROM combined ORDER BY region, day",
+            &[],
+            10,
+        ).unwrap();
+        let number = |value| Scalar::Number(value);
+        assert_eq!(rows[0], vec![Scalar::Text("a".into()), number(5.0), number(5.0), Scalar::Empty]);
+        assert_eq!(rows[1], vec![Scalar::Text("a".into()), number(10.0), number(15.0), number(5.0)]);
+        assert_eq!(rows[2], vec![Scalar::Text("a".into()), number(20.0), number(35.0), number(10.0)]);
+        assert_eq!(rows[3], vec![Scalar::Text("b".into()), number(7.0), number(7.0), Scalar::Empty]);
+        assert_eq!(rows[4], vec![Scalar::Text("c".into()), number(2.0), number(2.0), Scalar::Empty]);
+    }
+
+    #[test]
+    fn union_numbers_rows_source_first_and_distinct_keeps_the_first_copy() {
+        use crate::transform::{TransformPipeline, TransformStep};
+        let mut store = DataStore::open_in_memory().unwrap();
+        // Enough rows that DuckDB splits the scan across threads.
+        store.create_table_from_sql("left_t", "SELECT 'L' || i AS k, i AS n FROM range(200000) t(i)").unwrap();
+        store.create_table_from_sql("right_t", "SELECT * FROM (SELECT 'L0' AS k, 0::BIGINT AS n) UNION ALL SELECT 'R' || i, i FROM range(200000) t(i)").unwrap();
+        let all = TransformPipeline {
+            source_table: "left_t".into(),
+            steps: vec![TransformStep::Union { table: "right_t".into(), all: true }],
+        };
+        store.execute_transform("all_out", &all).unwrap();
+        let (_, rows, _) = store.rows(
+            "SELECT count(*) FROM all_out WHERE _rid <> CASE WHEN k LIKE 'L%' AND _rid <= 200000 THEN n + 1 ELSE _rid END",
+            &[], 1,
+        ).unwrap();
+        assert_eq!(rows[0][0], Scalar::Number(0.0), "source rows keep their order and come first");
+        let (_, rows, _) = store.rows("SELECT k FROM all_out WHERE _rid = 200002", &[], 1).unwrap();
+        assert_eq!(rows[0][0], Scalar::Text("R0".into()));
+
+        let distinct = TransformPipeline {
+            source_table: "left_t".into(),
+            steps: vec![TransformStep::Union { table: "right_t".into(), all: false }],
+        };
+        let info = store.execute_transform("distinct_out", &distinct).unwrap();
+        assert_eq!(info.rows, 400000);
+        let (_, rows, _) = store.rows("SELECT _rid FROM distinct_out WHERE k = 'L0'", &[], 2).unwrap();
+        assert_eq!(rows, vec![vec![Scalar::Number(1.0)]]);
+        let (_, rows, _) = store.rows("SELECT max(_rid) FROM distinct_out", &[], 1).unwrap();
+        assert_eq!(rows[0][0], Scalar::Number(400000.0), "row ids have no gaps");
     }
 
     #[test]

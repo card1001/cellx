@@ -31,6 +31,7 @@ import {
   type SelectionStats,
   type TableInfo,
   type TransformPipeline,
+  type WindowFunction,
   type SavedPipeline,
   type TransformPreview,
   type AggregateFunction,
@@ -4035,6 +4036,15 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [joinTable, setJoinTable] = useState("");
   const [joinLeft, setJoinLeft] = useState("");
   const [joinRight, setJoinRight] = useState("");
+  const [unionTable, setUnionTable] = useState("");
+  const [unionAll, setUnionAll] = useState(true);
+  const [windowFunction, setWindowFunction] = useState<WindowFunction>("row_number");
+  const [windowColumn, setWindowColumn] = useState("");
+  const [windowPartitionText, setWindowPartitionText] = useState("");
+  const [windowOrderColumn, setWindowOrderColumn] = useState("");
+  const [windowOrderDescending, setWindowOrderDescending] = useState(false);
+  const [windowOffset, setWindowOffset] = useState("1");
+  const [windowAsName, setWindowAsName] = useState("window_value");
   const [groupColumnsText, setGroupColumnsText] = useState("");
   const [aggregateColumn, setAggregateColumn] = useState("");
   const [aggregateName, setAggregateName] = useState("total");
@@ -4091,6 +4101,15 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   useEffect(() => {
     const stored = saved.find((item) => item.id === selectedId && item.pipeline.source_table === source);
     if (!selectedId) {
+      setUnionTable("");
+      setUnionAll(true);
+      setWindowFunction("row_number");
+      setWindowColumn("");
+      setWindowPartitionText("");
+      setWindowOrderColumn("");
+      setWindowOrderDescending(false);
+      setWindowOffset("1");
+      setWindowAsName("window_value");
       setGroupColumnsText("");
       setAggregateColumn("");
       setAggregateFunction("sum");
@@ -4138,6 +4157,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const buildPipeline = (): TransformPipeline => {
     if (!source) throw new Error("원본 데이터 시트를 선택하세요.");
     const steps: TransformPipeline["steps"] = [];
+    if (unionTable) {
+      steps.push({ type: "union", table: unionTable, all: unionAll });
+    }
     if (filterColumn && (filterMode !== "compare" || filterValue.trim())) {
       const predicate: import("./api").FilterExpr = filterMode === "is_null"
         ? { op: "is_null", column: filterColumn, negated: false }
@@ -4196,9 +4218,34 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       ? [{ function: aggregateFunction, column: aggregateColumn.trim() || null, as_name: aggregateName.trim() }]
       : [];
     if (groups.length || aggregates.length) {
+      if (windowOrderColumn) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
       steps.push({ type: "group_by", columns: groups, aggregates });
     } else {
+      if (windowOrderColumn) {
+        if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
+        const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
+        if (needsColumn && !windowColumn) throw new Error(tr("윈도 함수 대상 열을 선택하세요."));
+        const offset = Number(windowOffset);
+        if (["lag", "lead", "moving_average"].includes(windowFunction) && (!Number.isInteger(offset) || offset < 1)) {
+          throw new Error(tr("윈도 함수 오프셋은 1 이상의 정수여야 합니다."));
+        }
+        if (windowFunction === "moving_average" && offset > 100000) {
+          throw new Error(tr("이동 평균 구간은 100,000 이하여야 합니다."));
+        }
+        steps.push({
+          type: "window",
+          function: windowFunction,
+          column: needsColumn ? windowColumn : null,
+          partition_by: windowPartitionText.split(",").map((v) => v.trim()).filter(Boolean),
+          order_by: [{ column: windowOrderColumn, descending: windowOrderDescending }],
+          offset: ["lag", "lead", "moving_average"].includes(windowFunction) ? offset : 0,
+          as_name: windowAsName.trim(),
+        });
+      }
       const selected = columnsText.split(",").map((v) => v.trim()).filter(Boolean);
+      if (windowOrderColumn && !selected.some((name) => name.toLowerCase() === windowAsName.trim().toLowerCase())) {
+        selected.push(windowAsName.trim());
+      }
       if (selected.length) steps.push({ type: "select_columns", columns: selected });
     }
     return { source_table: source, steps };
@@ -4322,6 +4369,24 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     } else {
       setJoinTable(""); setJoinLeft(""); setJoinRight("");
     }
+    const union = item.pipeline.steps.find((step) => step.type === "union");
+    setUnionTable(union?.type === "union" ? union.table : "");
+    setUnionAll(union?.type === "union" ? union.all : true);
+    const window = item.pipeline.steps.find((step) => step.type === "window");
+    if (union?.type === "union" || window?.type === "window") setIncrementalMode(false);
+    if (window?.type === "window") {
+      setWindowFunction(window.function);
+      setWindowColumn(window.column ?? "");
+      setWindowPartitionText(window.partition_by.join(", "));
+      setWindowOrderColumn(window.order_by[0]?.column ?? "");
+      setWindowOrderDescending(window.order_by[0]?.descending ?? false);
+      setWindowOffset(String(window.offset || 1));
+      setWindowAsName(window.as_name);
+    } else {
+      setWindowFunction("row_number"); setWindowColumn(""); setWindowPartitionText("");
+      setWindowOrderColumn(""); setWindowOrderDescending(false); setWindowOffset("1"); setWindowAsName("window_value");
+    }
+
     const trim = item.pipeline.steps.find((step) => step.type === "trim_column");
     setTrimColumn(trim?.type === "trim_column" ? trim.column : "");
     const replace = item.pipeline.steps.find((step) => step.type === "replace_text");
@@ -4452,6 +4517,20 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       <label>{tr("출력 열 (쉼표로 구분)")}
         <input value={columnsText} onChange={(e) => setColumnsText(e.target.value)} placeholder={tr("열 이름, 열 이름")} />
       </label>
+      <details>
+        <summary>{tr("UNION 데이터 결합")}</summary>
+        <label>{tr("추가할 데이터 시트")}
+          <select value={unionTable} onChange={(e) => { setUnionTable(e.target.value); if (e.target.value) setIncrementalMode(false); }}>
+            <option value="">{tr("결합 안 함")}</option>
+            {props.tables.filter((t) => t.name !== source).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+          </select>
+        </label>
+        {unionTable && <label className="check">
+          <input type="checkbox" checked={unionAll} onChange={(e) => setUnionAll(e.target.checked)} />
+          {tr("중복 행 포함 (UNION ALL)")}
+        </label>}
+        <p className="muted">{tr("두 데이터 시트의 열 이름과 구성이 같아야 합니다. UNION은 중복 행을 제거하고 UNION ALL은 모두 유지합니다.")}</p>
+      </details>
       <details>
         <summary>{tr("고급 필터")}</summary>
         <label>{tr("조건 열")}
@@ -4612,6 +4691,46 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </>}
       </details>
       <details>
+        <summary>{tr("윈도 함수")}</summary>
+        <label>{tr("함수")}
+          <select value={windowFunction} onChange={(e) => setWindowFunction(e.target.value as WindowFunction)}>
+            <option value="row_number">ROW_NUMBER</option>
+            <option value="rank">RANK</option>
+            <option value="dense_rank">DENSE_RANK</option>
+            <option value="lag">LAG</option>
+            <option value="lead">LEAD</option>
+            <option value="running_sum">RUNNING SUM</option>
+            <option value="moving_average">MOVING AVERAGE</option>
+          </select>
+        </label>
+        {["lag", "lead", "running_sum", "moving_average"].includes(windowFunction) && <label>{tr("대상 열")}
+          <select value={windowColumn} onChange={(e) => setWindowColumn(e.target.value)}>
+            <option value="">{tr("열 선택")}</option>
+            {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>}
+        <label>{tr("분할 기준 열 (쉼표 구분)")}
+          <input value={windowPartitionText} onChange={(e) => setWindowPartitionText(e.target.value)} placeholder={tr("지역, 상품군")} />
+        </label>
+        <label>{tr("정렬 기준 열")}
+          <select value={windowOrderColumn} onChange={(e) => { setWindowOrderColumn(e.target.value); if (e.target.value) setIncrementalMode(false); }}>
+            <option value="">{tr("정렬 열 선택")}</option>
+            {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={windowOrderDescending} onChange={(e) => setWindowOrderDescending(e.target.checked)} />
+          {tr("내림차순 정렬")}
+        </label>
+        {["lag", "lead", "moving_average"].includes(windowFunction) && <label>{tr("오프셋 / 이전 행 범위")}
+          <input type="number" min={1} max={1000000} value={windowOffset} onChange={(e) => setWindowOffset(e.target.value)} />
+        </label>}
+        <label>{tr("결과 열 이름")}
+          <input value={windowAsName} onChange={(e) => setWindowAsName(e.target.value)} />
+        </label>
+        <p className="muted">{tr("윈도 함수는 파티션과 정렬 순서를 기준으로 행별 순위·이전 값·누적 합계·이동 평균을 계산합니다. 증분 실행은 지원하지 않습니다.")}</p>
+      </details>
+      <details>
         <summary>{tr("그룹 및 집계")}</summary>
         <label>{tr("그룹 기준 열 (쉼표 구분)")}
           <input value={groupColumnsText} onChange={(e) => setGroupColumnsText(e.target.value)} placeholder={tr("지역, 상품군")} />
@@ -4636,11 +4755,11 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <input value={output} onChange={(e) => setOutput(e.target.value)} />
       </label>
       <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <input type="checkbox" checked={incrementalMode} onChange={(e) => setIncrementalMode(e.target.checked)} />
+        <input type="checkbox" checked={incrementalMode} disabled={!!unionTable || !!windowOrderColumn} onChange={(e) => setIncrementalMode(e.target.checked)} />
         {tr("추가된 행만 증분 실행")}
       </label>
       {incrementalMode && <p className="muted">
-        {tr("첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·집계·정렬·행 제한은 반영하지 않으므로 해당 변경이 있으면 전체 실행을 사용하세요.")}
+        {tr("첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·UNION·윈도 함수·집계·정렬·행 제한은 반영하지 않으므로 해당 기능을 사용하면 전체 실행을 사용하세요.")}
       </p>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button disabled={busy || !source} onClick={() => void profileNow()}>{tr("데이터 프로파일")}</button>

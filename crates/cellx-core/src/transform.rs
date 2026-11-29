@@ -28,6 +28,17 @@ pub enum TransformStep {
     Sort { keys: Vec<SortKey> },
     Limit { rows: u64 },
     Join { table: String, left_column: String, right_column: String, kind: JoinKind, suffix: String },
+    /// Append rows from another table with the same visible schema.
+    Union { table: String, all: bool },
+    /// Add a deterministic window expression as a new output column.
+    Window {
+        function: WindowFunction,
+        column: Option<String>,
+        partition_by: Vec<String>,
+        order_by: Vec<SortKey>,
+        offset: u32,
+        as_name: String,
+    },
     GroupBy { columns: Vec<String>, aggregates: Vec<AggregateSpec> },
     /// Keep the first row (lowest stable row ID) for each selected key.
     RemoveDuplicates { columns: Vec<String> },
@@ -140,6 +151,18 @@ pub enum JoinKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum WindowFunction {
+    RowNumber,
+    Rank,
+    DenseRank,
+    Lag,
+    Lead,
+    RunningSum,
+    MovingAverage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AggregateFunction {
     Count,
     Sum,
@@ -180,10 +203,10 @@ pub struct TransformPlan {
 const MAX_PIPELINE_LIMIT: u64 = 100_000_000;
 
 impl TransformPipeline {
-    /// Tables referenced by Join steps; callers resolve these against the live data catalog.
+    /// Tables referenced by Join and Union steps; callers resolve these against the live data catalog.
     pub fn required_join_tables(&self) -> Vec<String> {
         self.steps.iter().filter_map(|step| match step {
-            TransformStep::Join { table, .. } => Some(table.clone()),
+            TransformStep::Join { table, .. } | TransformStep::Union { table, .. } => Some(table.clone()),
             _ => None,
         }).collect()
     }
@@ -336,6 +359,121 @@ impl TransformPipeline {
                         quote_ident("_cellx_right"), quote_ident(&right_name)
                     );
                     columns = joined;
+                }
+                TransformStep::Union { table, all } => {
+                    if !is_valid_table_name(table) {
+                        return Err(CellxError::InvalidName(table.clone()));
+                    }
+                    let right_columns = joined_schemas.iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(table))
+                        .map(|(_, columns)| columns)
+                        .ok_or_else(|| CellxError::UnknownTable(table.clone()))?;
+                    if right_columns.len() != columns.len()
+                        || columns.iter().any(|name| !right_columns.iter().any(|other| other.eq_ignore_ascii_case(name)))
+                    {
+                        return Err(CellxError::Bridge(format!(
+                            "UNION 입력 테이블의 열 구조가 일치하지 않습니다: {table}"
+                        )));
+                    }
+                    let left_projection = columns.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", ");
+                    let right_projection = columns.iter().map(|name| {
+                        let actual = right_columns.iter().find(|other| other.eq_ignore_ascii_case(name)).expect("schema validated");
+                        quote_ident(actual)
+                    }).collect::<Vec<_>>().join(", ");
+                    // Number the combined rows source first, then the other table, each in
+                    // its own row order. row_number() OVER () alone follows whatever order
+                    // DuckDB's threads produce, and later steps (keep-first de-duplication,
+                    // window tie-breaks) rely on _rid being the stable row order.
+                    let side = quote_ident("_cellx_side");
+                    let order = quote_ident("_cellx_order");
+                    let rid = quote_ident("_rid");
+                    let combined = format!(
+                        "SELECT 0 AS {side}, {rid} AS {order}, {left_projection} FROM ({sql}) AS {} UNION ALL SELECT 1, {rid}, {right_projection} FROM {} AS {}",
+                        quote_ident("_cellx_union_left"),
+                        quote_ident(table),
+                        quote_ident("_cellx_union_right"),
+                    );
+                    // UNION without ALL keeps the first of equal rows, as UNION ALL followed
+                    // by remove-duplicates over every column would.
+                    // The filter runs in an inner query so the numbering below has no gaps.
+                    let rows = if *all {
+                        combined
+                    } else {
+                        format!(
+                            "SELECT * FROM ({combined}) AS {} QUALIFY row_number() OVER (PARTITION BY {left_projection} ORDER BY {side}, {order}) = 1",
+                            quote_ident("_cellx_union_all")
+                        )
+                    };
+                    sql = format!(
+                        "SELECT row_number() OVER (ORDER BY {side}, {order}) AS {rid}, {left_projection} FROM ({rows}) AS {}",
+                        quote_ident("_cellx_union")
+                    );
+                }
+                TransformStep::Window { function, column, partition_by, order_by, offset, as_name } => {
+                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    {
+                        return Err(CellxError::InvalidName(as_name.clone()));
+                    }
+                    if order_by.is_empty() {
+                        return Err(CellxError::Bridge("윈도 함수에는 정렬 기준이 하나 이상 필요합니다".into()));
+                    }
+                    if !partition_by.is_empty() { validate_column_list(partition_by, &columns)?; }
+                    let partition = if partition_by.is_empty() {
+                        String::new()
+                    } else {
+                        let names = partition_by.iter().map(|name| {
+                            find_column(&columns, name).map(|i| quote_ident(&columns[i]))
+                        }).collect::<Result<Vec<_>>>()?;
+                        format!("PARTITION BY {} ", names.join(", "))
+                    };
+                    let mut order_parts = order_by.iter().map(|key| {
+                        let actual = &columns[find_column(&columns, &key.column)?];
+                        Ok(format!("{} {}", quote_ident(actual), if key.descending { "DESC" } else { "ASC" }))
+                    }).collect::<Result<Vec<_>>>()?;
+                    // Tie-break order-sensitive functions with the stable row ID.
+                    // RANK and DENSE_RANK intentionally retain equal-key ties.
+                    if !matches!(*function, WindowFunction::Rank | WindowFunction::DenseRank) {
+                        order_parts.push(format!("{} ASC", quote_ident("_rid")));
+                    }
+                    let order = order_parts.join(", ");
+                    let target = match function {
+                        WindowFunction::RowNumber => "ROW_NUMBER()".to_string(),
+                        WindowFunction::Rank => "RANK()".to_string(),
+                        WindowFunction::DenseRank => "DENSE_RANK()".to_string(),
+                        WindowFunction::Lag | WindowFunction::Lead | WindowFunction::RunningSum | WindowFunction::MovingAverage => {
+                            let name = column.as_deref().ok_or_else(|| CellxError::Bridge("이 윈도 함수에는 대상 열이 필요합니다".into()))?;
+                            let actual = &columns[find_column(&columns, name)?];
+                            let quoted = quote_ident(actual);
+                            match function {
+                                WindowFunction::Lag | WindowFunction::Lead => {
+                                    if *offset == 0 || *offset > 1_000_000 {
+                                        return Err(CellxError::Bridge("LAG/LEAD 오프셋은 1~1,000,000이어야 합니다".into()));
+                                    }
+                                    format!("{}({quoted}, {offset})", if *function == WindowFunction::Lag { "LAG" } else { "LEAD" })
+                                }
+                                WindowFunction::RunningSum => format!("SUM({quoted})"),
+                                WindowFunction::MovingAverage => {
+                                    if *offset == 0 || *offset > 100_000 {
+                                        return Err(CellxError::Bridge("이동 평균 구간은 1~100,000이어야 합니다".into()));
+                                    }
+                                    format!("AVG({quoted})")
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                    };
+                    let frame = match function {
+                        WindowFunction::RunningSum => " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW".to_string(),
+                        WindowFunction::MovingAverage => format!(" ROWS BETWEEN {offset} PRECEDING AND CURRENT ROW"),
+                        _ => String::new(),
+                    };
+                    let expression = format!("{target} OVER ({partition}ORDER BY {order}{frame})");
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{expression} AS {}", quote_ident(as_name)));
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
                 }
                 TransformStep::RemoveDuplicates { columns: keys } => {
                     if keys.is_empty() {
@@ -1001,6 +1139,124 @@ mod tests {
         };
         assert!(trim.compile(&schema()).is_err());
         assert!(replace.compile(&schema()).is_err());
+    }
+
+    #[test]
+    fn union_compiles_schema_aligned_all_and_distinct_queries() {
+        let schemas = HashMap::from([(
+            "archive".to_string(),
+            vec!["AMOUNT".into(), "region".into(), "order date".into()],
+        )]);
+        let all = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+        };
+        let plan = all.compile_with_schemas(&schema(), &schemas).unwrap();
+        assert!(plan.sql.contains("UNION ALL"));
+        assert!(plan.sql.contains("row_number() OVER (ORDER BY \"_cellx_side\", \"_cellx_order\") AS \"_rid\""));
+        assert_eq!(plan.output_columns, schema());
+        assert_eq!(all.required_join_tables(), vec!["archive"]);
+
+        let distinct = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: false }],
+        };
+        let plan = distinct.compile_with_schemas(&schema(), &schemas).unwrap();
+        assert!(plan.sql.contains("QUALIFY row_number() OVER (PARTITION BY"));
+    }
+
+    #[test]
+    fn window_functions_compile_partition_order_and_frames() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Window {
+                    function: WindowFunction::RunningSum,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                    offset: 0,
+                    as_name: "running_amount".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::Lag,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                    offset: 2,
+                    as_name: "previous_amount".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::MovingAverage,
+                    column: Some("amount".into()),
+                    partition_by: vec![],
+                    order_by: vec![SortKey { column: "order date".into(), descending: true }],
+                    offset: 3,
+                    as_name: "moving_average".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::DenseRank,
+                    column: None,
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "amount".into(), descending: true }],
+                    offset: 0,
+                    as_name: "region_rank".into(),
+                },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("SUM(\"amount\") OVER (PARTITION BY \"region\" ORDER BY \"order date\" ASC, \"_rid\" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"));
+        assert!(plan.sql.contains("LAG(\"amount\", 2) OVER"));
+        assert!(plan.sql.contains("AVG(\"amount\") OVER (ORDER BY \"order date\" DESC, \"_rid\" ASC ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)"));
+        assert!(plan.sql.contains("DENSE_RANK() OVER"));
+        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "running_amount", "previous_amount", "moving_average", "region_rank"]);
+    }
+
+    #[test]
+    fn union_and_window_reject_invalid_schemas_and_definitions() {
+        let mismatched = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+        };
+        let bad_schema = HashMap::from([("archive".to_string(), vec!["region".into(), "other".into()])]);
+        assert!(mismatched.compile_with_schemas(&schema(), &bad_schema).is_err());
+
+        let no_order = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Window {
+                function: WindowFunction::RowNumber,
+                column: None,
+                partition_by: vec![],
+                order_by: vec![],
+                offset: 0,
+                as_name: "rn".into(),
+            }],
+        };
+        let zero_lag = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Window {
+                function: WindowFunction::Lag,
+                column: Some("amount".into()),
+                partition_by: vec![],
+                order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                offset: 0,
+                as_name: "previous".into(),
+            }],
+        };
+        let duplicate_name = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Window {
+                function: WindowFunction::Rank,
+                column: None,
+                partition_by: vec![],
+                order_by: vec![SortKey { column: "amount".into(), descending: false }],
+                offset: 0,
+                as_name: "amount".into(),
+            }],
+        };
+        assert!(no_order.compile(&schema()).is_err());
+        assert!(zero_lag.compile(&schema()).is_err());
+        assert!(duplicate_name.compile(&schema()).is_err());
     }
 
 }
