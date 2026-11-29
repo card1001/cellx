@@ -572,6 +572,8 @@ export interface SavedConnector {
   source_type?: "local_file" | "rest_api" | "postgres" | "mysql" | "sqlserver";
   query?: string | null;
   credential_ref?: string | null;
+  /** Refresh every this many minutes while the project is open (null: only when asked). */
+  refresh_minutes?: number | null;
 }
 export interface ConnectorStatus { id: string; available: boolean; changed: boolean }
 export interface TransformPreview { columns: string[]; rows: Scalar[][]; truncated: boolean }
@@ -888,6 +890,8 @@ export const api = {
     invoke<TableInfo>("save_db_connector", { connector, password }),
   saveApiConnector: (connector: SavedConnector, token: string | null) =>
     invoke<TableInfo>("save_api_connector", { connector, token }),
+  setConnectorRefresh: (id: string, minutes: number | null) =>
+    invoke<SavedConnector[]>("set_connector_refresh", { id, minutes }),
   dataConnectorStatuses: () => invoke<ConnectorStatus[]>("data_connector_statuses"),
   saveDataConnector: (connector: SavedConnector) => invoke<TableInfo>("save_data_connector", { connector }),
   refreshDataConnector: (id: string, acceptSchemaChange = false) =>

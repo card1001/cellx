@@ -109,6 +109,7 @@ fn main() {
             connector_commands::save_db_connector,
             connector_commands::refresh_data_connector,
             connector_commands::delete_data_connector,
+            connector_commands::set_connector_refresh,
             commands::data_page,
             commands::data_page_after_rid,
             commands::data_page_after_sort,

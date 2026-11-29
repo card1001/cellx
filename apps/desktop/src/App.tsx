@@ -322,6 +322,50 @@ export default function App() {
   // ---------------------------------------------------------------- book
   const refreshInfo = async () => setInfo(await api.bookInfo());
 
+  // Saved connections with a refresh interval refresh on their own while the
+  // project is open: remote sources on every interval, local files only when
+  // the file changed. Intervals count from when the project was opened, so
+  // opening a project does not start a burst of refreshes.
+  const lastAutoRefresh = useRef(new Map<string, number>());
+  const autoRefreshing = useRef(false);
+  useEffect(() => {
+    const opened = Date.now();
+    lastAutoRefresh.current.clear();
+    const tick = async () => {
+      if (autoRefreshing.current) return;
+      autoRefreshing.current = true;
+      try {
+        const connectors = (await api.dataConnectors()).filter((c) => (c.refresh_minutes ?? 0) > 0);
+        if (connectors.length === 0) return;
+        const statuses = await api.dataConnectorStatuses();
+        for (const connector of connectors) {
+          const last = lastAutoRefresh.current.get(connector.id) ?? opened;
+          if (Date.now() - last < (connector.refresh_minutes ?? 0) * 60_000) continue;
+          lastAutoRefresh.current.set(connector.id, Date.now());
+          const local = (connector.source_type ?? "local_file") === "local_file";
+          const status = statuses.find((item) => item.id === connector.id);
+          if (local && (!status?.available || !status.changed)) continue;
+          try {
+            const table = await api.refreshDataConnector(connector.id, false);
+            sources.current.delete(tabKey({ kind: "data", name: table.name }));
+            await refreshInfo();
+            await invalidateSheets();
+            say(`${tr("자동 새로 고침")}: ${connector.name} · ${formatCount(table.rows)} ${tr("행")}`);
+          } catch (cause) {
+            const text = errorText(cause);
+            say(`${tr("자동 새로 고침 실패")}: ${connector.name} · ${text.includes("SCHEMA_DRIFT") ? tr("열 구조가 바뀌어 직접 새로 고쳐야 합니다") : text}`, true);
+          }
+        }
+      } catch {
+        /* no project or connectors yet */
+      } finally {
+        autoRefreshing.current = false;
+      }
+    };
+    const timer = window.setInterval(() => void tick(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [info?.path]);
+
   useEffect(() => {
     if (!isTauri()) return;
     void refreshInfo().catch(fail);
@@ -4592,6 +4636,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
               return tr(["postgres", "mysql", "sqlserver"].includes(connector.source_type ?? "") ? "DB 연결 설정됨" : connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태");
             })()}</span>
           </span>
+          <select title={tr("자동 새로 고침 간격")} value={connector.refresh_minutes ?? 0} disabled={busy} onChange={(e) => void runBusy(async () => {
+            const minutes = Number(e.target.value);
+            setConnectors(await api.setConnectorRefresh(connector.id, minutes > 0 ? minutes : null));
+          })}>
+            <option value={0}>{tr("자동 새로 고침 안 함")}</option>
+            {[5, 15, 30, 60, 240, 1440].map((m) => <option key={m} value={m}>{m < 60 ? `${m}${tr("분마다")}` : `${m / 60}${tr("시간마다")}`}</option>)}
+          </select>
           <button disabled={busy} onClick={() => void runBusy(async () => {
             let table: TableInfo;
             try {

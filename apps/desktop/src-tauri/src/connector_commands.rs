@@ -195,6 +195,23 @@ fn import_source(wb: &mut cellx_core::Workbook, connector: &SavedConnector) -> C
     .map_err(crate::commands::err)
 }
 
+/// Sets how often a saved connection refreshes on its own (`None`: never).
+#[tauri::command]
+pub async fn set_connector_refresh(state: State<'_, AppState>, id: String, minutes: Option<u32>) -> CmdResult<Vec<SavedConnector>> {
+    if minutes.is_some_and(|m| !(1..=24 * 60).contains(&m)) {
+        return Err("새로 고침 간격은 1분에서 24시간 사이여야 합니다".into());
+    }
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    let connector = book.connectors.iter_mut().find(|item| item.id == id)
+        .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?;
+    if connector.refresh_minutes != minutes {
+        connector.refresh_minutes = minutes;
+        book.dirty = true;
+        book.edits = book.edits.saturating_add(1);
+    }
+    Ok(book.connectors.clone())
+}
+
 #[tauri::command]
 pub async fn delete_data_connector(state: State<'_, AppState>, id: String) -> CmdResult<Vec<SavedConnector>> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
