@@ -2653,7 +2653,7 @@ export default function App() {
       <div className="not-tauri">
         <h1>CellX</h1>
         <p>
-          이 화면은 데스크톱 앱 안에서 실행됩니다. <code>pnpm tauri dev</code>{tr("로 실행하세요.")}
+          {tr("이 화면은 데스크톱 앱 안에서 실행됩니다.")} <code>pnpm tauri dev</code>{tr("로 실행하세요.")}
         </p>
       </div>
     );
@@ -4369,32 +4369,32 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </div>
       ))}
       <h4>{tr("데이터 변환 파이프라인")}</h4>
-      <label>저장된 파이프라인
+      <label>{tr("저장된 파이프라인")}
         <select value={selectedId} onChange={(e) => loadSaved(e.target.value)}>
           <option value="">{tr("새 파이프라인")}</option>
           {saved.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      <label>파이프라인 이름
+      <label>{tr("파이프라인 이름")}
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </label>
-      <label>원본 데이터 시트
+      <label>{tr("원본 데이터 시트")}
         <select value={source} onChange={(e) => { setSource(e.target.value); setSelectedId(""); setPreview(null); }}>
           {props.tables.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
         </select>
       </label>
-      <label>출력 열 (쉼표로 구분)
+      <label>{tr("출력 열 (쉼표로 구분)")}
         <input value={columnsText} onChange={(e) => setColumnsText(e.target.value)} placeholder={tr("열 이름, 열 이름")} />
       </label>
       <details>
         <summary>{tr("고급 필터")}</summary>
-        <label>조건 열
+        <label>{tr("조건 열")}
           <select value={filterColumn} onChange={(e) => setFilterColumn(e.target.value)}>
             <option value="">{tr("필터 사용 안 함")}</option>
             {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </select>
         </label>
-        <label>조건 유형
+        <label>{tr("조건 유형")}
           <select value={filterMode} onChange={(e) => setFilterMode(e.target.value as typeof filterMode)}>
             <option value="compare">{tr("값 비교")}</option>
             <option value="is_null">{tr("NULL인 값")}</option>
@@ -4402,7 +4402,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           </select>
         </label>
         {filterMode === "compare" && <>
-          <label>비교 연산자
+          <label>{tr("비교 연산자")}
             <select value={filterOperator} onChange={(e) => setFilterOperator(e.target.value as import("./api").CompareOperator)}>
               <option value="equal">{tr("같음 (=)")}</option>
               <option value="not_equal">{tr("다름 (≠)")}</option>
@@ -4412,7 +4412,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
               <option value="less_than_or_equal">{tr("이하 (≤)")}</option>
             </select>
           </label>
-          <label>값 형식
+          <label>{tr("값 형식")}
             <select value={filterValueType} onChange={(e) => {
               const next = e.target.value as typeof filterValueType;
               setFilterValueType(next);
@@ -4424,12 +4424,12 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             </select>
           </label>
           {filterValueType === "boolean"
-            ? <label>필터 값
+            ? <label>{tr("필터 값")}
                 <select value={filterValue} onChange={(e) => setFilterValue(e.target.value)}>
                   <option value="true">TRUE</option><option value="false">FALSE</option>
                 </select>
               </label>
-            : <label>필터 값
+            : <label>{tr("필터 값")}
                 <input type={filterValueType === "number" ? "number" : "text"} value={filterValue}
                   onChange={(e) => setFilterValue(e.target.value)} placeholder={tr("비우면 필터 미적용")} />
               </label>}
@@ -4466,7 +4466,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       </details>
       <details>
         <summary>{tr("테이블 조인")}</summary>
-        <label>조인할 데이터 시트
+        <label>{tr("조인할 데이터 시트")}
           <select value={joinTable} onChange={(e) => {
             const table = e.target.value;
             setJoinTable(table);
@@ -4478,12 +4478,12 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           </select>
         </label>
         {joinTable && <>
-          <label>원본 조인 열
+          <label>{tr("원본 조인 열")}
             <select value={joinLeft} onChange={(e) => setJoinLeft(e.target.value)}>
               {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
             </select>
           </label>
-          <label>대상 조인 열
+          <label>{tr("대상 조인 열")}
             <select value={joinRight} onChange={(e) => setJoinRight(e.target.value)}>
               {(joinedTable?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
             </select>
@@ -4492,34 +4492,34 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       </details>
       <details>
         <summary>{tr("그룹 및 집계")}</summary>
-        <label>그룹 기준 열 (쉼표 구분)
+        <label>{tr("그룹 기준 열 (쉼표 구분)")}
           <input value={groupColumnsText} onChange={(e) => setGroupColumnsText(e.target.value)} placeholder={tr("지역, 상품군")} />
         </label>
-        <label>집계 함수
+        <label>{tr("집계 함수")}
           <select value={aggregateFunction} onChange={(e) => setAggregateFunction(e.target.value as AggregateFunction)}>
             <option value="sum">SUM</option><option value="count">COUNT</option><option value="average">AVERAGE</option>
             <option value="min">MIN</option><option value="max">MAX</option>
           </select>
         </label>
-        <label>집계 대상 열
+        <label>{tr("집계 대상 열")}
           <select value={aggregateColumn} onChange={(e) => setAggregateColumn(e.target.value)}>
             <option value="">{tr("COUNT(*) 또는 미사용")}</option>
             {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
           </select>
         </label>
-        <label>집계 결과 열 이름
+        <label>{tr("집계 결과 열 이름")}
           <input value={aggregateName} onChange={(e) => setAggregateName(e.target.value)} />
         </label>
       </details>
-      <label>결과 데이터 시트 이름
+      <label>{tr("결과 데이터 시트 이름")}
         <input value={output} onChange={(e) => setOutput(e.target.value)} />
       </label>
       <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <input type="checkbox" checked={incrementalMode} onChange={(e) => setIncrementalMode(e.target.checked)} />
-        추가된 행만 증분 실행
+        {tr("추가된 행만 증분 실행")}
       </label>
       {incrementalMode && <p className="muted">
-        첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·집계·정렬·행 제한은 반영하지 않으므로 해당 변경이 있으면 전체 실행을 사용하세요.
+        {tr("첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·집계·정렬·행 제한은 반영하지 않으므로 해당 변경이 있으면 전체 실행을 사용하세요.")}
       </p>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button disabled={busy || !source} onClick={() => void profileNow()}>{tr("데이터 프로파일")}</button>
