@@ -190,7 +190,11 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         };
         let inner = &formula[open + 1..close - 1];
         let refers_to_table = name == "DQUERY" || mentions_table(inner, is_table);
-        if refers_to_table {
+        if refers_to_table && has_nested_bridge_call(inner, is_table) {
+            // Resolve the innermost data-sheet call first; the workbook re-scans
+            // the rewritten formula so the enclosing call is parsed on the next pass.
+            i = j + 1;
+        } else if refers_to_table {
             let parsed = parse_args(inner).map(|args| BridgeCall {
                 function: name.clone(),
                 args,
@@ -200,7 +204,6 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
                 CellxError::Bridge(m) => CellxError::Bridge(format!("{name}: {m}")),
                 other => other,
             }));
-            // Skip past the whole call; nested bridge calls inside are not supported.
             while i < chars.len() && chars[i].0 < close {
                 i += 1;
             }
@@ -209,6 +212,60 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         }
     }
     calls
+}
+
+/// Returns true when the expression contains a nested bridge call that actually
+/// references a data table. Ordinary Excel functions remain calculation-engine
+/// expressions and do not force the enclosing bridge call to be split.
+fn has_nested_bridge_call(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
+    let chars: Vec<(usize, char)> = inner.char_indices().collect();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < chars.len() {
+        let (off, c) = chars[i];
+        if in_string {
+            if c == '"' {
+                if i + 1 < chars.len() && chars[i + 1].1 == '"' {
+                    i += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        let starts_ident = (c.is_alphabetic() || c == '_')
+            && (i == 0 || !is_ident_char(chars[i - 1].1));
+        if !starts_ident {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && is_ident_char(chars[j].1) {
+            j += 1;
+        }
+        let end = if j < chars.len() { chars[j].0 } else { inner.len() };
+        let raw = inner[off..end].to_ascii_uppercase();
+        let name = raw.strip_prefix("_XLFN.").unwrap_or(&raw);
+        if j < chars.len() && chars[j].1 == '('
+            && (name == "DQUERY" || AGGREGATES.contains(&name))
+        {
+            let open = chars[j].0;
+            if let Some(close) = matching_paren(inner, open) {
+                let args = &inner[open + 1..close - 1];
+                if name == "DQUERY" || mentions_table(args, is_table) {
+                    return true;
+                }
+            }
+        }
+        i = j.max(i + 1);
+    }
+    false
 }
 
 fn mentions_table(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
@@ -818,6 +875,24 @@ mod tests {
         assert_eq!(&f[c.span.0..c.span.1], "SUMIFS(sales[amount], sales[region], \"서울\")");
         // SUM(A1:A3) is a normal range and stays with the calculation engine.
         assert!(find_calls("=SUM(A1:A3)", &|n| n == "sales").is_empty());
+    }
+
+    #[test]
+    fn nested_bridge_calls_are_returned_innermost_first() {
+        let formula = "=SUMIFS(sales[amount], sales[region], XLOOKUP(3, sales[order_id], sales[region]))";
+        let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
+        assert_eq!(calls.len(), 1);
+        let call = calls[0].as_ref().unwrap();
+        assert_eq!(call.function, "XLOOKUP");
+        assert!(formula[call.span.0..call.span.1].starts_with("XLOOKUP("));
+    }
+
+    #[test]
+    fn ordinary_nested_excel_function_does_not_hide_outer_bridge() {
+        let formula = "=SUMIFS(sales[amount], sales[region], UPPER(\"서울\"))";
+        let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].as_ref().unwrap().function, "SUMIFS");
     }
 
     #[test]
