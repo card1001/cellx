@@ -1345,7 +1345,7 @@ impl Workbook {
                     let resolver = ModelCells { model: self.um.get_model(), sheet };
                     let compiled = bridge::compile(&call, &mut self.data, &resolver)?;
                     let versions: Vec<u64> = compiled.tables.iter().map(|t| self.data.version(t)).collect();
-                    let key = format!("{}\\u{1e}{versions:?}", compiled.cache_key());
+                    let key = format!("{}\u{1e}{versions:?}", compiled.cache_key());
                     stats.bridge_calls += 1;
                     let value = match self.cache.get(&key) {
                         Some(v) => {
