@@ -123,7 +123,7 @@ jobs:
       - name: Tauri Linux 시스템 의존성
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev \
+          sudo apt-get install -y libdbus-1-dev pkg-config \
             build-essential curl wget file libssl-dev \
             libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev \
             librsvg2-dev

@@ -4121,7 +4121,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [sheetPick, setSheetPick] = useState<{ connector: SavedConnector; sheets: string[] } | null>(null);
   const [connectorStatuses, setConnectorStatuses] = useState<ConnectorStatus[]>([]);
   const [apiEndpoint, setApiEndpoint] = useState("");
-  const [apiName, setApiName] = useState("API 데이터");
+  const [apiName, setApiName] = useState(() => tr("API 데이터"));
   const [apiTable, setApiTable] = useState("api_data");
   const [apiJsonPath, setApiJsonPath] = useState("data");
   const [apiToken, setApiToken] = useState("");
@@ -4549,7 +4549,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}</span>
             <span className="muted"> · {(() => {
               const status = connectorStatuses.find((item) => item.id === connector.id);
-              return connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태";
+              return tr(connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태");
             })()}</span>
           </span>
           <button disabled={busy} onClick={() => void runBusy(async () => {

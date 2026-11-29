@@ -252,13 +252,48 @@ fn credential_exists(key: &str) -> bool {
     credential_entry(key).and_then(|entry| entry.get_password()
         .map_err(|e| format!("자격증명을 읽을 수 없습니다: {e}"))).is_ok()
 }
-fn connector_secret(connector: &SavedConnector) -> CmdResult<Option<String>> {
+/// The scheme, host and port a token was entered for. The token is sent only
+/// there: a project file names the URL, so a changed or shared project must not
+/// be able to send a saved token somewhere else.
+fn url_origin(url: &reqwest::Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+/// A token may travel over plain HTTP only to this machine.
+fn may_carry_token(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        || matches!(url.host_str(), Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1"))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredToken {
+    origin: String,
+    token: String,
+}
+
+fn store_token(key: &str, url: &reqwest::Url, token: &str) -> CmdResult<()> {
+    let stored = serde_json::to_string(&StoredToken { origin: url_origin(url), token: token.to_string() })
+        .map_err(|e| e.to_string())?;
+    credential_entry(key)?.set_password(&stored)
+        .map_err(|e| format!("OS 자격증명 저장소에 토큰을 저장하지 못했습니다: {e}"))
+}
+
+fn connector_secret(connector: &SavedConnector, url: &reqwest::Url) -> CmdResult<Option<String>> {
     let Some(key) = connector.credential_ref.as_deref() else { return Ok(None); };
-    match credential_entry(key)?.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("OS 자격증명을 읽을 수 없습니다: {e}")),
+    let stored = match credential_entry(key)?.get_password() {
+        Ok(value) => value,
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(e) => return Err(format!("OS 자격증명을 읽을 수 없습니다: {e}")),
+    };
+    let stored: StoredToken = serde_json::from_str(&stored)
+        .map_err(|_| "저장된 토큰 형식이 올바르지 않습니다. 연결을 다시 만들고 토큰을 입력하세요.".to_string())?;
+    if stored.origin != url_origin(url) {
+        return Err(format!(
+            "저장된 토큰은 {}용입니다. 다른 주소({})로는 보내지 않습니다. 이 주소가 맞다면 연결을 다시 만들고 토큰을 입력하세요.",
+            stored.origin, url_origin(url)
+        ));
     }
+    Ok(Some(stored.token))
 }
 fn delete_credential(key: &str) -> CmdResult<()> {
     match credential_entry(key)?.delete_credential() {
@@ -299,17 +334,27 @@ async fn fetch_api_to_temp(connector: &SavedConnector) -> CmdResult<std::path::P
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(5)).build()
         .map_err(|e| format!("HTTP 클라이언트를 만들 수 없습니다: {e}"))?;
-    let mut request = client.get(parsed);
-    if let Some(token) = connector_secret(connector)? {
-        if !token.trim().is_empty() { request = request.bearer_auth(token); }
+    let token = connector_secret(connector, &parsed)?.filter(|token| !token.trim().is_empty());
+    if token.is_some() && !may_carry_token(&parsed) {
+        return Err("토큰은 HTTPS 주소로만 보냅니다 (이 PC의 localhost는 예외)".into());
     }
-    let response = request.send().await.map_err(|e| format!("API 요청에 실패했습니다: {e}"))?;
+    let mut request = client.get(parsed);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let mut response = request.send().await.map_err(|e| format!("API 요청에 실패했습니다: {e}"))?;
     if !response.status().is_success() { return Err(format!("API 응답 오류: HTTP {}", response.status())); }
     if response.content_length().is_some_and(|size| size > MAX_API_RESPONSE_BYTES as u64) {
         return Err("API 응답이 50MB 제한을 초과했습니다".into());
     }
-    let body = response.bytes().await.map_err(|e| format!("API 응답을 읽지 못했습니다: {e}"))?;
-    if body.len() > MAX_API_RESPONSE_BYTES { return Err("API 응답이 50MB 제한을 초과했습니다".into()); }
+    // Read in chunks so a response without a length cannot grow past the limit in memory.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("API 응답을 읽지 못했습니다: {e}"))? {
+        if body.len() + chunk.len() > MAX_API_RESPONSE_BYTES {
+            return Err("API 응답이 50MB 제한을 초과했습니다".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
     let payload: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|e| format!("API 응답이 유효한 JSON이 아닙니다: {e}"))?;
     let rows = api_rows(payload, connector.query.as_deref().unwrap_or(""))?;
@@ -346,8 +391,11 @@ pub async fn save_api_connector(state: State<'_, AppState>, mut connector: Saved
         connector.credential_ref = Some(format!("rest-api-{}", connector.id));
     }
     if let Some(secret) = token.filter(|value| !value.trim().is_empty()) {
-        credential_entry(connector.credential_ref.as_deref().unwrap())?.set_password(&secret)
-            .map_err(|e| format!("OS 자격증명 저장소에 토큰을 저장하지 못했습니다: {e}"))?;
+        let url = reqwest::Url::parse(&connector.path).map_err(|e| format!("API URL이 올바르지 않습니다: {e}"))?;
+        if !may_carry_token(&url) {
+            return Err("토큰은 HTTPS 주소로만 보냅니다 (이 PC의 localhost는 예외)".into());
+        }
+        store_token(connector.credential_ref.as_deref().unwrap(), &url, &secret)?;
     }
     let temp = fetch_api_to_temp(&connector).await?;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
@@ -395,6 +443,18 @@ mod remote_api_tests {
         let payload = serde_json::json!({ "data": { "item": { "id": 1 } } });
         assert!(api_rows(payload.clone(), "missing").is_err());
         assert!(api_rows(payload, "data.item").is_err());
+    }
+
+    #[test]
+    fn tokens_go_only_to_https_or_this_machine() {
+        let url = |s: &str| reqwest::Url::parse(s).unwrap();
+        assert!(may_carry_token(&url("https://api.example.com/v1")));
+        assert!(may_carry_token(&url("http://localhost:8080/x")));
+        assert!(may_carry_token(&url("http://127.0.0.1/x")));
+        assert!(!may_carry_token(&url("http://api.example.com/v1")));
+        assert_eq!(url_origin(&url("https://api.example.com/v1/items?x=1")), "https://api.example.com");
+        assert_ne!(url_origin(&url("https://api.example.com/")), url_origin(&url("https://api.example.com.evil.test/")));
+        assert_ne!(url_origin(&url("https://api.example.com/")), url_origin(&url("https://api.example.com:8443/")));
     }
 
     #[test]
