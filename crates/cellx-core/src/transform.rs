@@ -37,6 +37,10 @@ pub enum TransformStep {
     TrimColumn { column: String },
     /// Replace literal text occurrences in one column using bound parameters.
     ReplaceText { column: String, find: String, replace: String },
+    /// Replace one text column with multiple delimiter-separated output columns.
+    SplitColumn { column: String, delimiter: String, output_columns: Vec<String>, trim: bool },
+    /// Concatenate two or more columns into a new text column.
+    MergeColumns { columns: Vec<String>, as_name: String, separator: String, skip_nulls: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -399,6 +403,77 @@ impl TransformPipeline {
                     parameters.insert(0, TransformValue::Text(replace.clone()));
                     parameters.insert(0, TransformValue::Text(find.clone()));
                     sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::SplitColumn { column, delimiter, output_columns, trim } => {
+                    if delimiter.is_empty() || delimiter.len() > 256 {
+                        return Err(CellxError::Bridge("분할 구분자는 1~256바이트여야 합니다".into()));
+                    }
+                    if output_columns.len() < 2 || output_columns.len() > 32 {
+                        return Err(CellxError::Bridge("분할 결과 열은 2~32개여야 합니다".into()));
+                    }
+                    let source_index = find_column(&columns, column)?;
+                    let mut next_columns = columns.clone();
+                    next_columns.splice(source_index..=source_index, output_columns.clone());
+                    ensure_unique_columns(&next_columns)?;
+                    if next_columns.iter().any(|name| name.eq_ignore_ascii_case("_rid")) {
+                        return Err(CellxError::Bridge("_rid는 결과 열 이름으로 사용할 수 없습니다".into()));
+                    }
+                    let source_name = &columns[source_index];
+                    let mut projection = vec![quote_ident("_rid")];
+                    for (index, name) in columns.iter().enumerate() {
+                        if index == source_index {
+                            for (output_index, output_name) in output_columns.iter().enumerate() {
+                                let extracted = format!(
+                                    "list_extract(string_split(CAST({} AS VARCHAR), ?), {})",
+                                    quote_ident(source_name),
+                                    output_index + 1
+                                );
+                                let expression = if *trim { format!("TRIM({extracted})") } else { extracted };
+                                projection.push(format!("{expression} AS {}", quote_ident(output_name)));
+                            }
+                        } else {
+                            projection.push(quote_ident(name));
+                        }
+                    }
+                    parameters.splice(
+                        0..0,
+                        std::iter::repeat(TransformValue::Text(delimiter.clone())).take(output_columns.len()),
+                    );
+                    sql = wrap_select(&sql, &projection);
+                    columns = next_columns;
+                }
+                TransformStep::MergeColumns { columns: selected, as_name, separator, skip_nulls } => {
+                    validate_column_list(selected, &columns)?;
+                    if selected.len() < 2 {
+                        return Err(CellxError::Bridge("결합할 열은 2개 이상 선택해야 합니다".into()));
+                    }
+                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    {
+                        return Err(CellxError::Bridge(format!("결합 결과 열 이름을 사용할 수 없습니다: {as_name}")));
+                    }
+                    let expressions = selected.iter()
+                        .map(|name| {
+                            let actual = &columns[find_column(&columns, name).expect("validated column")];
+                            format!("CAST({} AS VARCHAR)", quote_ident(actual))
+                        })
+                        .collect::<Vec<_>>();
+                    let concatenated = format!("concat_ws(?, {})", expressions.join(", "));
+                    let expression = if *skip_nulls {
+                        concatenated
+                    } else {
+                        let null_checks = selected.iter()
+                            .map(|name| format!("{} IS NULL", quote_ident(&columns[find_column(&columns, name).expect("validated column")])) )
+                            .collect::<Vec<_>>()
+                            .join(" OR ");
+                        format!("CASE WHEN {null_checks} THEN NULL ELSE {concatenated} END")
+                    };
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{expression} AS {}", quote_ident(as_name)));
+                    parameters.insert(0, TransformValue::Text(separator.clone()));
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
                 }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
                     if groups.is_empty() && aggregates.is_empty() {
@@ -833,6 +908,83 @@ mod tests {
             TransformValue::Text("Seoul".into()),
         ]);
         assert_eq!(plan.output_columns, schema());
+    }
+
+    #[test]
+    fn split_column_replaces_source_with_parameterized_output_columns() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Filter {
+                    predicate: FilterExpr::Compare {
+                        column: "region".into(),
+                        operator: CompareOperator::Equal,
+                        value: TransformValue::Text("Seoul".into()),
+                    },
+                },
+                TransformStep::SplitColumn {
+                    column: "region".into(),
+                    delimiter: "|".into(),
+                    output_columns: vec!["city".into(), "district".into()],
+                    trim: true,
+                },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("string_split(CAST(\"region\" AS VARCHAR), ?)"));
+        assert!(plan.sql.contains("TRIM(list_extract"));
+        assert_eq!(plan.parameters, vec![
+            TransformValue::Text("|".into()),
+            TransformValue::Text("|".into()),
+            TransformValue::Text("Seoul".into()),
+        ]);
+        assert_eq!(plan.output_columns, vec!["city", "district", "amount", "order date"]);
+    }
+
+    #[test]
+    fn merge_columns_appends_a_new_column_and_controls_null_behavior() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::MergeColumns {
+                columns: vec!["region".into(), "order date".into()],
+                as_name: "label".into(),
+                separator: " / ".into(),
+                skip_nulls: false,
+            }],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("CASE WHEN \"region\" IS NULL OR \"order date\" IS NULL THEN NULL"));
+        assert!(plan.sql.contains("concat_ws(?, CAST(\"region\" AS VARCHAR), CAST(\"order date\" AS VARCHAR))"));
+        assert_eq!(plan.parameters, vec![TransformValue::Text(" / ".into())]);
+        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "label"]);
+    }
+
+    #[test]
+    fn rejects_invalid_split_and_merge_definitions() {
+        let invalid_split = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::SplitColumn {
+                column: "region".into(), delimiter: "".into(),
+                output_columns: vec!["city".into(), "district".into()], trim: false,
+            }],
+        };
+        let duplicate_split = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::SplitColumn {
+                column: "region".into(), delimiter: "|".into(),
+                output_columns: vec!["amount".into(), "district".into()], trim: false,
+            }],
+        };
+        let invalid_merge = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::MergeColumns {
+                columns: vec!["region".into()], as_name: "label".into(),
+                separator: " ".into(), skip_nulls: true,
+            }],
+        };
+        assert!(invalid_split.compile(&schema()).is_err());
+        assert!(duplicate_split.compile(&schema()).is_err());
+        assert!(invalid_merge.compile(&schema()).is_err());
     }
 
     #[test]

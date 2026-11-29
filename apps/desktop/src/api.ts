@@ -528,7 +528,9 @@ export type TransformStep =
   | { type: "remove_duplicates"; columns: string[] }
   | { type: "fill_nulls"; column: string; value: TransformValue }
   | { type: "trim_column"; column: string }
-  | { type: "replace_text"; column: string; find: string; replace: string };
+  | { type: "replace_text"; column: string; find: string; replace: string }
+  | { type: "split_column"; column: string; delimiter: string; output_columns: string[]; trim: boolean }
+  | { type: "merge_columns"; columns: string[]; as_name: string; separator: string; skip_nulls: boolean };
 export interface TransformPipeline { source_table: string; steps: TransformStep[] }
 export interface SavedPipeline {
   id: string;
