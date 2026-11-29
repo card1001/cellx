@@ -1568,6 +1568,44 @@ mod tests {
     }
 
     #[test]
+    fn combo_chart_and_secondary_axis_round_trip_through_xlsx() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "월".into()), (1, 2, "매출".into()), (1, 3, "이익률".into()),
+            (2, 1, "1월".into()), (2, 2, "1200".into()), (2, 3, "12".into()),
+            (3, 1, "2월".into()), (3, 2, "1500".into()), (3, 3, "15".into()),
+            (4, 1, "3월".into()), (4, 2, "1800".into()), (4, 3, "18".into()),
+        ]).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }).unwrap();
+        chart.series_kinds = vec![None, Some(ChartKind::Line)];
+        chart.secondary_axis_series = vec![1];
+        chart.secondary_axis_min = Some(0.0);
+        chart.secondary_axis_max = Some(20.0);
+        wb.update_chart(chart).unwrap();
+
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("combo.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let imported = crate::ooxml::read_charts(&bytes);
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].kind, ChartKind::Column);
+        assert_eq!(imported[0].series_kinds, vec![None, Some(ChartKind::Line)]);
+        assert_eq!(imported[0].secondary_axis_series, vec![1]);
+        let xml = imported[0].raw.as_deref().unwrap();
+        assert!(xml.contains("<c:lineChart>"));
+        assert!(xml.contains("<c:valAx><c:axId val=\"333333333\"/>"));
+        assert!(xml.contains("<c:min val=\"0\"><\/c:min>") || xml.contains("<c:min val=\"0\"/>"));
+        assert!(xml.contains("<c:max val=\"20\"/>"));
+
+        let reopened = Workbook::open_xlsx(&path).unwrap();
+        let charts = reopened.charts(0);
+        assert_eq!(charts.len(), 1);
+        assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line)]);
+        assert_eq!(charts[0].secondary_axis_series, vec![1]);
+    }
+
+    #[test]
     fn charts_round_trip_through_xlsx() {
         let mut wb = sample();
         let chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 2, r1: 5, c1: 3 }).unwrap();
