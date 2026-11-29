@@ -22,6 +22,11 @@ pub struct FileResult {
     pub file: String,
     pub formula_cells: u64,
     pub mismatches: u64,
+    /// Mismatches that depend on NOW, TODAY or a random function: the file was
+    /// saved on another day, or with other random numbers.
+    pub volatile: u64,
+    /// Mismatches in a file whose saved values LibreOffice computed, not Excel.
+    pub not_excel: u64,
     pub load_ms: f64,
     pub eval_ms: f64,
     pub error: Option<String>,
@@ -35,6 +40,11 @@ pub struct Report {
     pub formula_cells: u64,
     pub mismatches: u64,
     pub match_rate: f64,
+    pub volatile: u64,
+    pub not_excel: u64,
+    /// Match rate without the `volatile` and `not_excel` mismatches: the cells
+    /// where Excel and CellX can be compared at all.
+    pub comparable_match_rate: f64,
 }
 
 pub fn collect_files(inputs: &[PathBuf]) -> Vec<PathBuf> {
@@ -126,6 +136,8 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
                 file,
                 formula_cells: 0,
                 mismatches: 0,
+                volatile: 0,
+                not_excel: 0,
                 load_ms: 0.0,
                 eval_ms: 0.0,
                 error: Some(e.to_string()),
@@ -141,6 +153,8 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
                 file,
                 formula_cells: 0,
                 mismatches: 0,
+                volatile: 0,
+                not_excel: 0,
                 load_ms,
                 eval_ms: 0.0,
                 error: Some(e.to_string()),
@@ -153,8 +167,14 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
     let eval_ms = t.elapsed().as_secs_f64() * 1000.0;
 
     let sheet_names = cached.workbook.get_worksheet_names();
+    let not_excel_file = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().contains("libreoffice"));
     let mut formula_cells = 0;
     let mut mismatches = 0;
+    let mut volatile = 0;
+    let mut not_excel = 0;
     let mut examples = Vec::new();
     for cell in cached.get_all_cells() {
         let Ok(Some(formula)) = cached.get_cell_formula(cell.index, cell.row, cell.column) else {
@@ -179,6 +199,11 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
         }
         if !ok {
             mismatches += 1;
+            if not_excel_file {
+                not_excel += 1;
+            } else if depends_on_volatile(&evaluated, cell.index, cell.row, cell.column) {
+                volatile += 1;
+            }
             if examples.len() < std::env::var("CELLX_EXAMPLES").ok().and_then(|v| v.parse().ok()).unwrap_or(5) {
                 let col = ironcalc_base::expressions::utils::number_to_column(cell.column).unwrap_or_default();
                 examples.push(format!(
@@ -193,7 +218,39 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
             }
         }
     }
-    FileResult { file, formula_cells, mismatches, load_ms, eval_ms, error: None, examples }
+    FileResult { file, formula_cells, mismatches, volatile, not_excel, load_ms, eval_ms, error: None, examples }
+}
+
+const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDBETWEEN", "RANDARRAY"];
+
+/// Whether the cell's formula, or a formula it reads (directly or through
+/// others), calls NOW, TODAY or a random function. Ranges over 10,000 cells
+/// are not walked; at most 5,000 formulas are visited.
+fn depends_on_volatile(model: &ironcalc_base::Model, sheet: u32, row: i32, col: i32) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![(sheet, row, col)];
+    while let Some((s, r, c)) = todo.pop() {
+        if seen.len() > 5_000 || !seen.insert((s, r, c)) {
+            continue;
+        }
+        let Ok(Some(formula)) = model.get_cell_formula(s, r, c) else { continue };
+        if functions_in(&formula).iter().any(|f| VOLATILE.contains(&f.as_str())) {
+            return true;
+        }
+        for area in model.cell_precedents(s, r, c) {
+            let cells = (i64::from(area.row2) - i64::from(area.row1) + 1)
+                * (i64::from(area.column2) - i64::from(area.column1) + 1);
+            if cells > 10_000 {
+                continue;
+            }
+            for rr in area.row1..=area.row2 {
+                for cc in area.column1..=area.column2 {
+                    todo.push((area.sheet, rr, cc));
+                }
+            }
+        }
+    }
+    false
 }
 
 #[derive(Serialize, serde::Deserialize)]
@@ -208,6 +265,10 @@ pub struct FileResultData {
     pub file: String,
     pub formula_cells: u64,
     pub mismatches: u64,
+    #[serde(default)]
+    pub volatile: u64,
+    #[serde(default)]
+    pub not_excel: u64,
     pub load_ms: f64,
     pub eval_ms: f64,
     pub error: Option<String>,
@@ -223,6 +284,8 @@ pub fn run_one(path: &Path) {
             file: r.file,
             formula_cells: r.formula_cells,
             mismatches: r.mismatches,
+            volatile: r.volatile,
+            not_excel: r.not_excel,
             load_ms: r.load_ms,
             eval_ms: r.eval_ms,
             error: r.error,
@@ -238,6 +301,8 @@ fn failed(path: &Path, why: String) -> FileResult {
         file: path.display().to_string(),
         formula_cells: 0,
         mismatches: 0,
+        volatile: 0,
+        not_excel: 0,
         load_ms: 0.0,
         eval_ms: 0.0,
         error: Some(why),
@@ -299,6 +364,8 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
                     file: r.file,
                     formula_cells: r.formula_cells,
                     mismatches: r.mismatches,
+                    volatile: r.volatile,
+                    not_excel: r.not_excel,
                     load_ms: r.load_ms,
                     eval_ms: r.eval_ms,
                     error: r.error,
@@ -317,7 +384,15 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
     } else {
         1.0 - mismatches as f64 / formula_cells as f64
     };
-    Report { files: results, functions, formula_cells, mismatches, match_rate }
+    let volatile: u64 = results.iter().map(|r| r.volatile).sum();
+    let not_excel: u64 = results.iter().map(|r| r.not_excel).sum();
+    let comparable = formula_cells.saturating_sub(volatile + not_excel);
+    let comparable_match_rate = if comparable == 0 {
+        0.0
+    } else {
+        1.0 - (mismatches - volatile - not_excel) as f64 / comparable as f64
+    };
+    Report { files: results, functions, formula_cells, mismatches, match_rate, volatile, not_excel, comparable_match_rate }
 }
 
 pub fn print(report: &Report, verbose: bool) {
@@ -328,6 +403,12 @@ pub fn print(report: &Report, verbose: bool) {
         report.formula_cells,
         report.mismatches,
         report.match_rate * 100.0
+    );
+    println!(
+        "  그중 NOW·TODAY·난수에 따른 값 {}개, LibreOffice가 계산한 기대값 {}개 → 비교 가능한 셀 일치율 {:.2}%",
+        report.volatile,
+        report.not_excel,
+        report.comparable_match_rate * 100.0
     );
     let mut worst: Vec<(&String, &FunctionStat)> =
         report.functions.iter().filter(|(_, s)| s.mismatches > 0).collect();
@@ -352,6 +433,29 @@ pub fn print(report: &Report, verbose: bool) {
         println!("  {:>9.1} ms / {:>9.1} ms  {}", f.load_ms, f.eval_ms, f.file);
     }
     if verbose {
+        println!("\n파일별 호환성:");
+        let mut per_file: Vec<&FileResult> = report.files.iter().collect();
+        per_file.sort_by(|a, b| {
+            let rate = |f: &FileResult| {
+                if f.formula_cells == 0 { 1.0 } else {
+                    1.0 - f.mismatches as f64 / f.formula_cells as f64
+                }
+            };
+            rate(a).total_cmp(&rate(b))
+        });
+        for f in per_file {
+            let rate = if f.formula_cells == 0 { 100.0 } else {
+                (1.0 - f.mismatches as f64 / f.formula_cells as f64) * 100.0
+            };
+            println!(
+                "  {:6.2}%  {}/{}  {}",
+                rate,
+                f.formula_cells.saturating_sub(f.mismatches),
+                f.formula_cells,
+                f.file
+            );
+        }
+
         println!("\n불일치 예시:");
         for f in report.files.iter().filter(|f| !f.examples.is_empty()) {
             println!("  {}", f.file);
@@ -365,6 +469,19 @@ pub fn print(report: &Report, verbose: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_file_match_rate_handles_empty_and_mismatching_files() {
+        let rate = |cells: u64, mismatches: u64| {
+            if cells == 0 { 100.0 } else {
+                (1.0 - mismatches as f64 / cells as f64) * 100.0
+            }
+        };
+        assert_eq!(rate(0, 0), 100.0);
+        assert_eq!(rate(100, 0), 100.0);
+        assert_eq!(rate(100, 25), 75.0);
+        assert_eq!(rate(100, 100), 0.0);
+    }
 
     #[test]
     fn extracts_function_names() {

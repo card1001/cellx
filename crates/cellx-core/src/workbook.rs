@@ -463,6 +463,10 @@ impl Workbook {
         self.um.get_model_mut()
     }
 
+    pub fn data_store(&self) -> &DataStore {
+        &self.data
+    }
+
     pub fn data(&mut self) -> &mut DataStore {
         &mut self.data
     }

@@ -80,3 +80,26 @@ describe("locale formatting", () => {
   });
 });
 
+
+describe("translation coverage", () => {
+  // Every tr("…") label in the UI has a translation, so a new label cannot
+  // ship in Korean to the other languages. Formula examples and the font
+  // preview sample are shown as they are.
+  const untranslatable = (key: string) => key.startsWith("=") || key === "가나다 AaBbCc 123";
+  // Every source file, as text (Vite reads them at test time).
+  const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./i18n.ts"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }) as Record<string, string>;
+  const keys = new Set<string>();
+  for (const text of Object.values(sources)) {
+    for (const m of text.matchAll(/\btr\(\s*"((?:[^"\\]|\\.)*)"/g)) keys.add(JSON.parse(`"${m[1]}"`));
+  }
+
+  it.each(["en-US", "ja-JP", "zh-CN", "zh-TW"] as const)("has every UI label in %s", (locale) => {
+    expect(keys.size).toBeGreaterThan(400);
+    const missing = [...keys].filter((k) => /[가-힣]/.test(k) && !untranslatable(k) && translateText(locale, k) === k);
+    expect(missing).toEqual([]);
+  });
+});

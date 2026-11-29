@@ -178,6 +178,8 @@ impl StructuredRef {
             Headers => "#Headers",
             ThisRow => "#This Row",
             Totals => "#Totals",
+            HeadersData => "#Headers],[#Data",
+            DataTotals => "#Data],[#Totals",
         };
         match (&self.specifier, &self.reference) {
             (None, None) => format!("{name}[]"),
@@ -186,6 +188,7 @@ impl StructuredRef {
             (Some(ThisRow), None) => format!("{name}[@]"),
             (Some(ThisRow), Some(TableReference::ColumnReference(c))) if simple(c) => format!("{name}[@{c}]"),
             (Some(ThisRow), Some(r)) => format!("{name}[@{}]", reference(r)),
+            (Some(s @ (HeadersData | DataTotals)), None) => format!("{name}[[{}]]", spec(s)),
             (Some(s), None) => format!("{name}[{}]", spec(s)),
             (Some(s), Some(r)) => format!("{name}[[{}],{}]", spec(s), reference(r)),
         }
@@ -1317,6 +1320,14 @@ impl<'a> Parser<'a> {
             Some(token::TableSpecifier::Headers) => row_end = row_start,
             Some(token::TableSpecifier::Data) | None => row_start += header_row_count,
             Some(token::TableSpecifier::All) => {
+                if totals_row_count != 0 {
+                    row_end += 1;
+                }
+            }
+            // The header row stays at row_start; the data ends at row_end.
+            Some(token::TableSpecifier::HeadersData) => {}
+            Some(token::TableSpecifier::DataTotals) => {
+                row_start += header_row_count;
                 if totals_row_count != 0 {
                     row_end += 1;
                 }

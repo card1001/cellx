@@ -19,19 +19,19 @@ pub struct TransformPreview {
 
 
 #[tauri::command]
-pub fn profile_data_table(state: State<'_, AppState>, table: String) -> CmdResult<TableProfile> {
+pub async fn profile_data_table(state: State<'_, AppState>, table: String) -> CmdResult<TableProfile> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     book.wb.data().profile(&table).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn transform_pipelines(state: State<'_, AppState>) -> CmdResult<Vec<SavedPipeline>> {
+pub async fn transform_pipelines(state: State<'_, AppState>) -> CmdResult<Vec<SavedPipeline>> {
     let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     Ok(book.pipelines.clone())
 }
 
 #[tauri::command]
-pub fn save_transform_pipeline(state: State<'_, AppState>, saved: SavedPipeline) -> CmdResult<Vec<SavedPipeline>> {
+pub async fn save_transform_pipeline(state: State<'_, AppState>, saved: SavedPipeline) -> CmdResult<Vec<SavedPipeline>> {
     if saved.id.trim().is_empty() || saved.id.len() > 80 {
         return Err("파이프라인 ID가 올바르지 않습니다".into());
     }
@@ -64,7 +64,7 @@ pub fn save_transform_pipeline(state: State<'_, AppState>, saved: SavedPipeline)
 }
 
 #[tauri::command]
-pub fn delete_transform_pipeline(state: State<'_, AppState>, id: String) -> CmdResult<Vec<SavedPipeline>> {
+pub async fn delete_transform_pipeline(state: State<'_, AppState>, id: String) -> CmdResult<Vec<SavedPipeline>> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let before = book.pipelines.len();
     book.pipelines.retain(|item| item.id != id);
@@ -76,14 +76,14 @@ pub fn delete_transform_pipeline(state: State<'_, AppState>, id: String) -> CmdR
 }
 
 #[tauri::command]
-pub fn preview_transform(state: State<'_, AppState>, pipeline: TransformPipeline) -> CmdResult<TransformPreview> {
+pub async fn preview_transform(state: State<'_, AppState>, pipeline: TransformPipeline) -> CmdResult<TransformPreview> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let (columns, rows, truncated) = book.wb.data().preview_transform(&pipeline, 100).map_err(|e| e.to_string())?;
     Ok(TransformPreview { columns, rows, truncated })
 }
 
 #[tauri::command]
-pub fn execute_transform_pipeline(state: State<'_, AppState>, id: String, output_table: String) -> CmdResult<TableInfo> {
+pub async fn execute_transform_pipeline(state: State<'_, AppState>, id: String, output_table: String) -> CmdResult<TableInfo> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let saved = book.pipelines.iter().find(|item| item.id == id)
         .ok_or_else(|| "저장된 파이프라인을 찾을 수 없습니다".to_string())?;

@@ -25,7 +25,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(commands::AppState(Arc::new(Mutex::new(book))))
+        .manage(commands::AppState(Arc::new(commands::BookLock::new(book))))
         .manage(transform_jobs::JobState::default())
         .manage(data_jobs::DataJobState::default())
         .setup(|app| {

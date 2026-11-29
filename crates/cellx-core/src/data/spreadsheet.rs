@@ -263,6 +263,53 @@ fn column_names(header: Option<&[Data]>, width: usize, first_col: u32) -> Vec<St
     names
 }
 
+/// The cells of one worksheet (`None`: the first).
+fn read_sheet(path: &Path, sheet: Option<&str>) -> Result<Range<Data>> {
+    let mut book = open_workbook_auto(path).map_err(xlsx_error)?;
+    let name = match sheet.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => book
+            .sheet_names()
+            .into_iter()
+            .find(|s| s.eq_ignore_ascii_case(name))
+            .ok_or_else(|| CellxError::Xlsx(format!("시트가 없습니다: {name}")))?,
+        None => book
+            .sheets_metadata()
+            .iter()
+            .find(|s| s.typ == SheetType::WorkSheet)
+            .map(|s| s.name.clone())
+            .ok_or_else(|| CellxError::Xlsx("워크시트가 없습니다".into()))?,
+    };
+    book.worksheet_range(&name).map_err(xlsx_error)
+}
+
+/// The columns a worksheet would import as: names and DuckDB types, without
+/// importing anything (connectors compare it on refresh).
+pub fn spreadsheet_schema(path: &Path, sheet: Option<&str>, header: bool) -> Result<Vec<super::ColumnInfo>> {
+    let range = read_sheet(path, sheet)?;
+    let (height, width) = range.get_size();
+    if height == 0 || width == 0 {
+        return Err(CellxError::Xlsx("시트가 비어 있습니다".into()));
+    }
+    let first_col = range.start().map(|(_, c)| c).unwrap_or(0);
+    let header_row = if header { range.rows().next() } else { None };
+    let names = column_names(header_row, width, first_col);
+    let mut kinds = vec![Kind::Unknown; width];
+    for row in range.rows().skip(usize::from(header)) {
+        for (kind, cell) in kinds.iter_mut().zip(row) {
+            *kind = kind.merge(kind_of(cell));
+        }
+    }
+    Ok(names
+        .into_iter()
+        .zip(kinds)
+        .map(|(name, kind)| super::ColumnInfo {
+            kind: super::ColumnKind::from_duckdb_type(kind.sql()),
+            sql_type: kind.sql().to_string(),
+            name,
+        })
+        .collect())
+}
+
 impl DataStore {
     /// Imports one worksheet (`None`: the first) of an xlsx, xlsm, xlsb, xls
     /// or ods file. With `header`, the first row holds the column names.
@@ -289,22 +336,7 @@ impl DataStore {
         // Reading the file has no progress of its own.
         self.monitor.set_rows(0, 0);
         self.monitor.set_phase(JobPhase::Converting);
-        let mut book = open_workbook_auto(path).map_err(xlsx_error)?;
-        let name = match sheet.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(name) => book
-                .sheet_names()
-                .into_iter()
-                .find(|s| s.eq_ignore_ascii_case(name))
-                .ok_or_else(|| CellxError::Xlsx(format!("시트가 없습니다: {name}")))?,
-            None => book
-                .sheets_metadata()
-                .iter()
-                .find(|s| s.typ == SheetType::WorkSheet)
-                .map(|s| s.name.clone())
-                .ok_or_else(|| CellxError::Xlsx("워크시트가 없습니다".into()))?,
-        };
-        let range = book.worksheet_range(&name).map_err(xlsx_error)?;
-        drop(book);
+        let range = read_sheet(path, sheet)?;
         self.monitor.check()?;
 
         static ID: AtomicU64 = AtomicU64::new(1);
@@ -479,6 +511,13 @@ mod tests {
         assert_eq!(other.rows, 1);
         assert_eq!(other.columns.iter().find(|c| c.name != "_rid").unwrap().name, "A");
         assert!(store.import_spreadsheet(&path, "missing", Some("없는시트"), true).is_err());
+
+        // The schema a connector compares is the schema an import makes.
+        let schema = spreadsheet_schema(&path, None, true).unwrap();
+        assert_eq!(
+            schema.iter().map(|c| (c.name.as_str(), c.sql_type.as_str())).collect::<Vec<_>>(),
+            types
+        );
         let _ = fs::remove_file(path);
     }
 

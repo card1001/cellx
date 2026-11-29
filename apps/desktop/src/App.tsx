@@ -193,6 +193,19 @@ export default function App() {
   const lastCopy = useRef<{ partial: string; full: string | null }>({ partial: "", full: null });
   const tabStartCol = useRef<number | null>(null);
   detailRef.current = detail;
+  // A page of a sorted or filtered data sheet can take seconds (saving the
+  // row order of a very large table): the progress window follows it too.
+  const [gridBusy, setGridBusy] = useState(false);
+  useEffect(() => {
+    if (!(source instanceof DataSource)) return;
+    source.busyListener = setGridBusy;
+    source.errorListener = (e) => fail(e);
+    return () => {
+      source.busyListener = undefined;
+      source.errorListener = undefined;
+      setGridBusy(false);
+    };
+  }, [source]);
   sourceRef.current = source;
 
   const setSession = (s: Session | null) => {
@@ -3243,7 +3256,7 @@ export default function App() {
       </footer>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      <DataJobProgress active={dataJob} />
+      <DataJobProgress active={dataJob || gridBusy} />
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}
@@ -3995,6 +4008,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [incrementalMode, setIncrementalMode] = useState(false);
   const [saved, setSaved] = useState<SavedPipeline[]>([]);
   const [connectors, setConnectors] = useState<SavedConnector[]>([]);
+  // A workbook picked as a connector source with several sheets: which one to connect.
+  const [sheetPick, setSheetPick] = useState<{ connector: SavedConnector; sheets: string[] } | null>(null);
   const [connectorStatuses, setConnectorStatuses] = useState<ConnectorStatus[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [preview, setPreview] = useState<TransformPreview | null>(null);
@@ -4097,7 +4112,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const addConnector = () => runBusy(async () => {
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: "CSV / TSV / Parquet", extensions: ["csv", "tsv", "parquet"] }],
+      filters: [
+        { name: "CSV / TSV / Parquet / Excel", extensions: ["csv", "tsv", "parquet", ...SPREADSHEET_EXTENSIONS] },
+      ],
     });
     if (typeof picked !== "string") return;
     const fileName = picked.split(/[\\/]/).pop() ?? "source.csv";
@@ -4111,12 +4128,26 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       locale: getActiveLocale(),
       schema: [],
       fingerprint: "",
+      sheet: null,
+      header: true,
     };
+    const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+    if (SPREADSHEET_EXTENSIONS.includes(ext)) {
+      const sheets = await api.spreadsheetSheets(picked);
+      if (sheets.length > 1) {
+        setSheetPick({ connector: { ...connector, sheet: sheets[0] }, sheets });
+        return;
+      }
+      connector.sheet = sheets[0] ?? null;
+    }
+    await connect(connector);
+  });
+  const connect = async (connector: SavedConnector) => {
     const table = await api.saveDataConnector(connector);
     setConnectors(await api.dataConnectors());
     setConnectorStatuses(await api.dataConnectorStatuses());
     await props.onExecuted(table);
-  });
+  };
   const profileNow = () => runBusy(async () => { setProfile(await api.profileDataTable(source)); });
   const previewNow = () => runBusy(async () => { setStepPreviews([]); setPreview(await api.previewTransform(buildPipeline())); });
   const previewStepsNow = () => runBusy(async () => {
@@ -4208,9 +4239,38 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   };
   return (
     <section style={{ borderTop: "1px solid var(--border)", marginTop: 16, paddingTop: 12 }}>
-      <h4>로컬 파일 연결</h4>
-      <p className="muted">CSV, TSV, Parquet 파일을 로컬에서 가져오고 필요할 때 다시 불러옵니다. 파일 경로는 .cellx 프로젝트에 이 PC의 로컬 경로로 저장됩니다. CellX가 자동 전송하지 않지만 프로젝트 파일을 공유하면 경로 문자열도 함께 전달될 수 있습니다.</p>
-      <button disabled={busy} onClick={() => void addConnector()}>로컬 파일 연결 추가</button>
+      <h4>{tr("로컬 파일 연결")}</h4>
+      <p className="muted">{tr("CSV, TSV, Parquet, Excel 파일을 로컬에서 가져오고 필요할 때 다시 불러옵니다. 파일 경로는 .cellx 프로젝트에 이 PC의 로컬 경로로 저장됩니다. CellX가 자동 전송하지 않지만 프로젝트 파일을 공유하면 경로 문자열도 함께 전달될 수 있습니다.")}</p>
+      <button disabled={busy} onClick={() => void addConnector()}>{tr("로컬 파일 연결 추가")}</button>
+      {sheetPick && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+          <label>
+            {tr("시트")}{" "}
+            <select
+              value={sheetPick.connector.sheet ?? ""}
+              onChange={(e) => setSheetPick({ ...sheetPick, connector: { ...sheetPick.connector, sheet: e.target.value } })}
+            >
+              {sheetPick.sheets.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={sheetPick.connector.header !== false}
+              onChange={(e) => setSheetPick({ ...sheetPick, connector: { ...sheetPick.connector, header: e.target.checked } })}
+            />
+            {tr("첫 행을 열 이름으로 사용")}
+          </label>
+          <button disabled={busy} onClick={() => void runBusy(async () => {
+            const connector = sheetPick.connector;
+            setSheetPick(null);
+            await connect(connector);
+          })}>{tr("연결")}</button>
+          <button disabled={busy} onClick={() => setSheetPick(null)}>{tr("취소")}</button>
+        </div>
+      )}
       {connectors.map((connector) => (
         <div key={connector.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
           <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}</span>
@@ -4233,16 +4293,16 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             setConnectors(await api.dataConnectors());
             setConnectorStatuses(await api.dataConnectorStatuses());
             await props.onExecuted(table);
-          })}>새로 고침</button>
+          })}>{tr("새로 고침")}</button>
           <button disabled={busy} onClick={() => void runBusy(async () => {
             setConnectors(await api.deleteDataConnector(connector.id));
-          })}>연결 해제</button>
+          })}>{tr("연결 해제")}</button>
         </div>
       ))}
-      <h4>데이터 변환 파이프라인</h4>
+      <h4>{tr("데이터 변환 파이프라인")}</h4>
       <label>저장된 파이프라인
         <select value={selectedId} onChange={(e) => loadSaved(e.target.value)}>
-          <option value="">새 파이프라인</option>
+          <option value="">{tr("새 파이프라인")}</option>
           {saved.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
@@ -4255,32 +4315,32 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </select>
       </label>
       <label>출력 열 (쉼표로 구분)
-        <input value={columnsText} onChange={(e) => setColumnsText(e.target.value)} placeholder="열 이름, 열 이름" />
+        <input value={columnsText} onChange={(e) => setColumnsText(e.target.value)} placeholder={tr("열 이름, 열 이름")} />
       </label>
       <details>
-        <summary>고급 필터</summary>
+        <summary>{tr("고급 필터")}</summary>
         <label>조건 열
           <select value={filterColumn} onChange={(e) => setFilterColumn(e.target.value)}>
-            <option value="">필터 사용 안 함</option>
+            <option value="">{tr("필터 사용 안 함")}</option>
             {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </select>
         </label>
         <label>조건 유형
           <select value={filterMode} onChange={(e) => setFilterMode(e.target.value as typeof filterMode)}>
-            <option value="compare">값 비교</option>
-            <option value="is_null">NULL인 값</option>
-            <option value="is_not_null">NULL이 아닌 값</option>
+            <option value="compare">{tr("값 비교")}</option>
+            <option value="is_null">{tr("NULL인 값")}</option>
+            <option value="is_not_null">{tr("NULL이 아닌 값")}</option>
           </select>
         </label>
         {filterMode === "compare" && <>
           <label>비교 연산자
             <select value={filterOperator} onChange={(e) => setFilterOperator(e.target.value as import("./api").CompareOperator)}>
-              <option value="equal">같음 (=)</option>
-              <option value="not_equal">다름 (≠)</option>
-              <option value="greater_than">초과 (&gt;)</option>
-              <option value="greater_than_or_equal">이상 (≥)</option>
-              <option value="less_than">미만 (&lt;)</option>
-              <option value="less_than_or_equal">이하 (≤)</option>
+              <option value="equal">{tr("같음 (=)")}</option>
+              <option value="not_equal">{tr("다름 (≠)")}</option>
+              <option value="greater_than">{tr("초과 (>)")}</option>
+              <option value="greater_than_or_equal">{tr("이상 (≥)")}</option>
+              <option value="less_than">{tr("미만 (<)")}</option>
+              <option value="less_than_or_equal">{tr("이하 (≤)")}</option>
             </select>
           </label>
           <label>값 형식
@@ -4289,9 +4349,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
               setFilterValueType(next);
               setFilterValue(next === "boolean" ? "true" : "");
             }}>
-              <option value="text">문자열</option>
-              <option value="number">숫자</option>
-              <option value="boolean">논리값</option>
+              <option value="text">{tr("문자열")}</option>
+              <option value="number">{tr("숫자")}</option>
+              <option value="boolean">{tr("논리값")}</option>
             </select>
           </label>
           {filterValueType === "boolean"
@@ -4302,12 +4362,12 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
               </label>
             : <label>필터 값
                 <input type={filterValueType === "number" ? "number" : "text"} value={filterValue}
-                  onChange={(e) => setFilterValue(e.target.value)} placeholder="비우면 필터 미적용" />
+                  onChange={(e) => setFilterValue(e.target.value)} placeholder={tr("비우면 필터 미적용")} />
               </label>}
         </>}
       </details>
       <details>
-        <summary>테이블 조인</summary>
+        <summary>{tr("테이블 조인")}</summary>
         <label>조인할 데이터 시트
           <select value={joinTable} onChange={(e) => {
             const table = e.target.value;
@@ -4315,7 +4375,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             setJoinLeft(current?.columns[0]?.name ?? "");
             setJoinRight(props.tables.find((t) => t.name === table)?.columns[0]?.name ?? "");
           }}>
-            <option value="">조인 안 함</option>
+            <option value="">{tr("조인 안 함")}</option>
             {props.tables.filter((t) => t.name !== source).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
           </select>
         </label>
@@ -4333,9 +4393,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </>}
       </details>
       <details>
-        <summary>그룹 및 집계</summary>
+        <summary>{tr("그룹 및 집계")}</summary>
         <label>그룹 기준 열 (쉼표 구분)
-          <input value={groupColumnsText} onChange={(e) => setGroupColumnsText(e.target.value)} placeholder="지역, 상품군" />
+          <input value={groupColumnsText} onChange={(e) => setGroupColumnsText(e.target.value)} placeholder={tr("지역, 상품군")} />
         </label>
         <label>집계 함수
           <select value={aggregateFunction} onChange={(e) => setAggregateFunction(e.target.value as AggregateFunction)}>
@@ -4345,7 +4405,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </label>
         <label>집계 대상 열
           <select value={aggregateColumn} onChange={(e) => setAggregateColumn(e.target.value)}>
-            <option value="">COUNT(*) 또는 미사용</option>
+            <option value="">{tr("COUNT(*) 또는 미사용")}</option>
             {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
           </select>
         </label>
@@ -4364,18 +4424,18 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·집계·정렬·행 제한은 반영하지 않으므로 해당 변경이 있으면 전체 실행을 사용하세요.
       </p>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <button disabled={busy || !source} onClick={() => void profileNow()}>데이터 프로파일</button>
-        <button disabled={busy || !source} onClick={() => void previewNow()}>미리보기</button>
-        <button disabled={busy || !source} onClick={() => void previewStepsNow()}>단계별 미리보기</button>
-        <button disabled={busy || !source} onClick={() => void saveNow()}>저장</button>
+        <button disabled={busy || !source} onClick={() => void profileNow()}>{tr("데이터 프로파일")}</button>
+        <button disabled={busy || !source} onClick={() => void previewNow()}>{tr("미리보기")}</button>
+        <button disabled={busy || !source} onClick={() => void previewStepsNow()}>{tr("단계별 미리보기")}</button>
+        <button disabled={busy || !source} onClick={() => void saveNow()}>{tr("저장")}</button>
         <button disabled={busy || !selectedId} onClick={() => void executeNow()}>{incrementalMode ? "증분 실행" : "새 데이터 시트로 실행"}</button>
         {job && (job.status === "queued" || job.status === "running" || job.status === "cancelling") && <button onClick={() => {
           void api.cancelTransformJob(job.id).then(setJob).catch((e) => setError(errorText(e)));
-        }}>실행 취소</button>}
+        }}>{tr("실행 취소")}</button>}
         {selectedId && <button disabled={busy} onClick={() => void runBusy(async () => {
           const list = await api.deleteTransformPipeline(selectedId);
           setSaved(list); setSelectedId(""); setPreview(null);
-        })}>삭제</button>}
+        })}>{tr("삭제")}</button>}
       </div>
       {error && <p role="alert" style={{ color: "var(--danger, #b42318)" }}>{error}</p>}
       {job && <p className="muted" role="status">백그라운드 작업: {job.phase}{job.status === "failed" && job.error ? ` · ${job.error}` : ""}</p>}
@@ -4383,7 +4443,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <summary>최근 변환 실행 이력 ({jobHistory.length})</summary>
         <div style={{ overflow: "auto", maxHeight: 220 }}>
           <table>
-            <thead><tr><th>실행 시각</th><th>파이프라인</th><th>대상 시트</th><th>실행 방식</th><th>상태</th><th>결과 행</th><th>오류</th><th>작업</th></tr></thead>
+            <thead><tr><th>{tr("실행 시각")}</th><th>{tr("파이프라인")}</th><th>{tr("대상 시트")}</th><th>{tr("실행 방식")}</th><th>{tr("상태")}</th><th>{tr("결과 행")}</th><th>{tr("오류")}</th><th>{tr("작업")}</th></tr></thead>
             <tbody>{jobHistory.map((item) => <tr key={item.id}>
               <td>{new Date(item.started_at_ms).toLocaleString()}</td>
               <td>{saved.find((entry) => entry.id === item.pipeline_id)?.name ?? item.pipeline_id}</td>
@@ -4391,7 +4451,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
               <td>{(item.result_rows ?? item.result?.rows)?.toLocaleString() ?? "—"}</td>
               <td>{item.error ?? "—"}</td>
               <td><button disabled={busy || item.status === "queued" || item.status === "running" || item.status === "cancelling" || !item.pipeline}
-                onClick={() => void runBusy(() => runPipeline(item.pipeline_id, item.output_table, item.incremental, item.pipeline))}>다시 실행</button></td>
+                onClick={() => void runBusy(() => runPipeline(item.pipeline_id, item.output_table, item.incremental, item.pipeline))}>{tr("다시 실행")}</button></td>
             </tr>)}</tbody>
           </table>
         </div>
@@ -4400,7 +4460,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <p className="muted">데이터 프로파일 · {profile.row_count.toLocaleString()}행 · {profile.columns.length}열</p>
         <div style={{ overflow: "auto", maxHeight: 220 }}>
           <table>
-            <thead><tr><th>열</th><th>형식</th><th>NULL</th><th>빈 문자열</th><th>고유값</th><th>최솟값</th><th>최댓값</th></tr></thead>
+            <thead><tr><th>{tr("열")}</th><th>{tr("형식")}</th><th>NULL</th><th>{tr("빈 문자열")}</th><th>{tr("고유값")}</th><th>{tr("최솟값")}</th><th>{tr("최댓값")}</th></tr></thead>
             <tbody>{profile.columns.map((column) => {
               const display = (value: typeof column.min) => value == null || value.t === "Empty" ? "—" : value.t === "Number" || value.t === "Bool" ? String(value.v) : value.v;
               return <tr key={column.name}>
@@ -4413,7 +4473,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </div>
       </div>}
       {stepPreviews.length > 0 && <div>
-        <p className="muted">단계별 결과</p>
+        <p className="muted">{tr("단계별 결과")}</p>
         {stepPreviews.map(({ step, preview: result }) => (
           <details key={step}>
             <summary>단계 {step} · {result.rows.length}행{result.truncated ? " 이상" : ""} · {result.columns.length}열</summary>

@@ -49,7 +49,14 @@ export function DataJobProgress(props: { active: boolean }) {
     void api.cancelDataJob();
   };
   const p = status.progress;
-  const title = status.kind === "import" ? tr("가져오는 중") : status.kind === "export" ? tr("내보내는 중") : tr("쿼리 실행 중");
+  const title =
+    status.kind === "import"
+      ? tr("가져오는 중")
+      : status.kind === "export"
+        ? tr("내보내는 중")
+        : status.kind === "view"
+          ? tr("정렬·필터 적용 중")
+          : tr("쿼리 실행 중");
   const phase =
     cancelling || p.cancelled
       ? tr("취소하는 중")
@@ -62,7 +69,9 @@ export function DataJobProgress(props: { active: boolean }) {
             ? tr("파일 쓰는 중")
             : status.kind === "import"
               ? tr("데이터 읽는 중")
-              : tr("쿼리 실행 중")
+              : status.kind === "view"
+                ? tr("행 순서 정하는 중")
+                : tr("쿼리 실행 중")
           : p.phase === "finishing"
             ? tr("마무리하는 중")
             : tr("준비하는 중");

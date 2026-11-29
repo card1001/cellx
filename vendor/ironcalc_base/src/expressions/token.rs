@@ -207,6 +207,10 @@ pub enum TableSpecifier {
     Headers,
     ThisRow,
     Totals,
+    /// CellX: `[[#Headers],[#Data]]`, the header row and the data rows.
+    HeadersData,
+    /// CellX: `[[#Data],[#Totals]]`, the data rows and the totals row.
+    DataTotals,
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]

@@ -537,6 +537,9 @@ export interface SavedConnector {
   id: string; name: string; path: string; table_name: string; locale: string;
   schema: [string, string][];
   fingerprint: string;
+  /** xlsx, xls, ods: the worksheet (null: the first) and whether row 1 holds column names. */
+  sheet?: string | null;
+  header?: boolean;
 }
 export interface ConnectorStatus { id: string; available: boolean; changed: boolean }
 export interface TransformPreview { columns: string[]; rows: Scalar[][]; truncated: boolean }
@@ -867,7 +870,8 @@ export const api = {
 
 /** A long data-sheet command (import, export, query) while it runs. */
 export interface DataJobStatus {
-  kind: "import" | "export" | "query";
+  /** `view`: a page of a sorted or filtered data sheet (saving its row order). */
+  kind: "import" | "export" | "query" | "view";
   label: string;
   elapsedMs: number;
   progress: {

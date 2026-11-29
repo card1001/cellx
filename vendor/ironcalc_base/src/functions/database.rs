@@ -389,6 +389,7 @@ impl<'a> Model<'a> {
 
         let mut sum = 0.0f64;
         let mut sumsq = 0.0f64;
+        let mut mean = 0.0f64;
         let mut count = 0usize;
 
         let mut row = db_left.row + 1; // skip header
@@ -401,9 +402,13 @@ impl<'a> Model<'a> {
                 });
                 if let CalcResult::Number(n) = v {
                     if n.is_finite() {
+                        // Welford for the squared deviations: `sumsq` holds their
+                        // sum (not the sum of squares), exact for large values.
                         sum += n;
-                        sumsq += n * n;
                         count += 1;
+                        let delta = n - mean;
+                        mean += delta / count as f64;
+                        sumsq += delta * (n - mean);
                     }
                 }
             }
@@ -416,7 +421,7 @@ impl<'a> Model<'a> {
     // =DSTDEV(database, field, criteria)
     // Sample standard deviation of matching numeric values
     pub(crate) fn fn_dstdev(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let (_sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
@@ -431,7 +436,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / (n - 1.0);
+        let var = sumsq / (n - 1.0);
         let var = if var < 0.0 { 0.0 } else { var };
         CalcResult::Number(var.sqrt())
     }
@@ -439,7 +444,7 @@ impl<'a> Model<'a> {
     // =DVAR(database, field, criteria)
     // Sample variance of matching numeric values
     pub(crate) fn fn_dvar(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let (_sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
@@ -454,7 +459,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / (n - 1.0);
+        let var = sumsq / (n - 1.0);
         let var = if var < 0.0 { 0.0 } else { var };
         CalcResult::Number(var)
     }
@@ -462,7 +467,7 @@ impl<'a> Model<'a> {
     // =DSTDEVP(database, field, criteria)
     // Population standard deviation of matching numeric values
     pub(crate) fn fn_dstdevp(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let (_sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
@@ -477,7 +482,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / n;
+        let var = sumsq / n;
         let var = if var < 0.0 { 0.0 } else { var };
         CalcResult::Number(var.sqrt())
     }
@@ -485,7 +490,7 @@ impl<'a> Model<'a> {
     // =DVARP(database, field, criteria)
     // Population variance of matching numeric values
     pub(crate) fn fn_dvarp(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let (_sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
@@ -500,7 +505,7 @@ impl<'a> Model<'a> {
         }
 
         let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / n;
+        let var = sumsq / n;
         let var = if var < 0.0 { 0.0 } else { var };
         CalcResult::Number(var)
     }

@@ -17,10 +17,13 @@ impl<'a> Model<'a> {
 
         // tiny helper so we don't repeat ourselves
         #[inline]
+        // Welford: `sum` = running mean, `sumsq` = sum of squared deviations
+        // (summing x^2 and subtracting loses every digit for large values).
         fn accumulate(sum: &mut f64, sumsq: &mut f64, count: &mut u64, value: f64) {
-            *sum += value;
-            *sumsq += value * value;
             *count += 1;
+            let delta = value - *sum;
+            *sum += delta / *count as f64;
+            *sumsq += delta * (value - *sum);
         }
 
         for arg in args {
@@ -104,8 +107,7 @@ impl<'a> Model<'a> {
             );
         }
 
-        let n = count as f64;
-        let mut result = sumsq - (sum * sum) / n;
+        let mut result = sumsq;
 
         // Numerical noise can make result slightly negative when it should be 0
         if result < 0.0 && result > -1e-12 {

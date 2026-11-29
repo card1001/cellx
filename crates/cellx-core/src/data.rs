@@ -19,7 +19,7 @@ use crate::job::{JobMonitor, JobPhase};
 use crate::transform::{TransformPipeline, TransformPlan, TransformStep, TransformValue};
 
 mod spreadsheet;
-pub use spreadsheet::{is_spreadsheet, spreadsheet_sheets, SPREADSHEET_EXTENSIONS};
+pub use spreadsheet::{is_spreadsheet, spreadsheet_schema, spreadsheet_sheets, SPREADSHEET_EXTENSIONS};
 
 /// Column kind as the bridge needs it to translate Excel criteria.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -144,9 +144,58 @@ const TOP_N_ROWS: u64 = 20_000;
 struct PageView {
     key: String,
     total: u64,
+    deps: ViewDeps,
+}
+
+/// What a saved grid order or row count depends on. An edit to any other
+/// column of the table leaves them valid (`DataStore::update_cell`).
+#[derive(Clone)]
+struct ViewDeps {
+    table: String,
+    /// Lowercase names of the sort and filter columns.
+    columns: Vec<String>,
+}
+
+/// The matching-row count of one filter, keyed like `PageView`.
+struct CachedCount {
+    key: String,
+    total: u64,
+    deps: ViewDeps,
+}
+
+impl ViewDeps {
+    fn new(table: &str, sort: Option<&Sort>, filters: &[ColumnFilter]) -> Self {
+        let mut columns: Vec<String> = filters
+            .iter()
+            .filter(|f| !f.criterion.trim().is_empty())
+            .map(|f| f.column.to_lowercase())
+            .collect();
+        if let Some(s) = sort {
+            columns.push(s.column.to_lowercase());
+        }
+        Self { table: table.to_string(), columns }
+    }
+
+    /// Moves `key` to the table's new version when `column` is not one it
+    /// depends on; false when the entry must be dropped.
+    fn rekey(&self, key: &mut String, table: &str, column: &str, old: u64, new: u64) -> bool {
+        if !self.table.eq_ignore_ascii_case(table) || self.columns.iter().any(|c| c.eq_ignore_ascii_case(column)) {
+            return false;
+        }
+        let from = format!("{}\u{1}{old}\u{1}", self.table);
+        if !key.starts_with(&from) {
+            return false;
+        }
+        *key = format!("{}\u{1}{new}\u{1}{}", self.table, &key[from.len()..]);
+        true
+    }
 }
 
 const PAGE_VIEW_TABLE: &str = "_cellx_page_view";
+
+fn col_table(store: &DataStore, table: &str) -> String {
+    store.canonical_table(table).unwrap_or_else(|| table.to_string())
+}
 
 /// The outcome of an incremental transformation run.
 #[derive(Debug, Clone)]
@@ -173,7 +222,26 @@ pub struct DataStore {
     /// The saved row order of the grid's current sort and filter, if any.
     page_view: Option<PageView>,
     /// Matching-row count of the grid's current filter, by the same key.
-    page_count: Option<(String, u64)>,
+    page_count: Option<CachedCount>,
+    /// Which database this store is connected to; shared by its `share`s.
+    db_id: u64,
+    /// Dropped after the connection (fields drop in order), so DuckDB has
+    /// closed its temp files before the folder goes.
+    _spill: Arc<SpillDir>,
+}
+
+static NEXT_DB_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Where DuckDB writes what does not fit in memory (a big sort, join or
+/// aggregate). For an in-memory database DuckDB would use `./.tmp`, which an
+/// installed app usually cannot write. One folder per database, removed when
+/// the last connection to it closes.
+struct SpillDir(std::path::PathBuf);
+
+impl Drop for SpillDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 pub fn quote_ident(name: &str) -> String {
@@ -193,14 +261,50 @@ pub fn is_valid_table_name(name: &str) -> bool {
 impl DataStore {
     /// Opens (or creates) a project database file.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::configure(Connection::open(path)?)
+        Self::configure_new(Connection::open(path)?)
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::configure(Connection::open_in_memory()?)
+        Self::configure_new(Connection::open_in_memory()?)
     }
 
-    fn configure(conn: Connection) -> Result<Self> {
+    fn configure_new(conn: Connection) -> Result<Self> {
+        let db_id = NEXT_DB_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cellx-spill-{}-{db_id}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        let spill = Arc::new(SpillDir(dir));
+        let escaped = spill.0.to_string_lossy().replace('\'', "''");
+        conn.execute_batch(&format!("SET temp_directory = '{escaped}';"))?;
+        // DuckDB's default is 80% of RAM; CELLX_MEMORY_LIMIT (e.g. "4GB") lowers it.
+        if let Ok(limit) = std::env::var("CELLX_MEMORY_LIMIT") {
+            let limit = limit.trim();
+            if !limit.is_empty() && limit.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+                conn.execute_batch(&format!("SET memory_limit = '{limit}';"))?;
+            }
+        }
+        Self::configure(conn, db_id, spill)
+    }
+
+    /// Another connection to the same database, for a long job that must not
+    /// hold the workbook: it sees the same tables and its writes are visible
+    /// to this store. Its caches are its own; after it writes a table, call
+    /// `mark_changed` on this store.
+    pub fn share(&self) -> Result<Self> {
+        Self::configure(self.conn.try_clone()?, self.db_id, self._spill.clone())
+    }
+
+    /// Identifies the database: a store and its `share`s have the same id.
+    pub fn database_id(&self) -> u64 {
+        self.db_id
+    }
+
+    /// Records that `table` was written through another connection (`share`),
+    /// so cached schemas, grid orders and formula results are not reused.
+    pub fn mark_changed(&mut self, table: &str) {
+        self.touch(table);
+    }
+
+    fn configure(conn: Connection, db_id: u64, spill: Arc<SpillDir>) -> Result<Self> {
         // No silent downloads: CellX must work offline and never fetch code.
         conn.execute_batch(
             "SET autoinstall_known_extensions = false;
@@ -214,6 +318,8 @@ impl DataStore {
             monitor,
             page_view: None,
             page_count: None,
+            db_id,
+            _spill: spill,
             conn,
             schema_cache: HashMap::new(),
             versions: HashMap::new(),
@@ -836,6 +942,18 @@ impl DataStore {
         params: &[duckdb::types::Value],
         max_rows: usize,
     ) -> Result<(Vec<String>, Vec<Vec<Scalar>>, bool)> {
+        self.rows_with_limits(sql, params, max_rows, usize::MAX)
+    }
+
+    /// Runs a query with both row and cell budgets. The column count is checked
+    /// before any row values are materialized, bounding wide query results too.
+    pub fn rows_with_limits(
+        &self,
+        sql: &str,
+        params: &[duckdb::types::Value],
+        max_rows: usize,
+        max_cells: usize,
+    ) -> Result<(Vec<String>, Vec<Vec<Scalar>>, bool)> {
         let mut stmt = self.conn.prepare(sql)?;
         let mut rows = stmt.query(params_from_iter(params.iter()))?;
         let names = rows
@@ -843,10 +961,15 @@ impl DataStore {
             .map(|s| s.column_names())
             .unwrap_or_default();
         let width = names.len();
+        if width > max_cells {
+            return Ok((names, Vec::new(), true));
+        }
+        let cell_limited_rows = if width == 0 { max_rows } else { max_cells / width };
+        let row_limit = max_rows.min(cell_limited_rows);
         let mut out = Vec::new();
         let mut truncated = false;
         while let Some(row) = rows.next()? {
-            if out.len() == max_rows {
+            if out.len() == row_limit {
                 truncated = true;
                 break;
             }
@@ -892,7 +1015,27 @@ impl DataStore {
     }
 
     /// One page of a data sheet for the grid, with optional sort and filters.
+    /// A sorted or filtered page is a monitored job: its count, its top-N sort
+    /// or the saved row order (seconds on a very large table) report progress
+    /// and can be cancelled.
     pub fn page(
+        &mut self,
+        table: &str,
+        offset: u64,
+        limit: u64,
+        sort: Option<&Sort>,
+        filters: &[ColumnFilter],
+    ) -> Result<Page> {
+        if sort.is_none() && filters.iter().all(|f| f.criterion.trim().is_empty()) {
+            return self.page_inner(table, offset, limit, sort, filters);
+        }
+        self.monitored(|store| {
+            store.monitor.set_phase(JobPhase::Querying);
+            store.page_inner(table, offset, limit, sort, filters)
+        })
+    }
+
+    fn page_inner(
         &mut self,
         table: &str,
         offset: u64,
@@ -946,14 +1089,16 @@ impl DataStore {
         );
         let total = if plain {
             info.rows
-        } else if let Some((_, n)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
-            *n
+        } else if let Some(n) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
+            n
         } else {
+            // A cancel that arrived between queries is caught here, not lost.
+            self.monitor.check()?;
             let n = match self.scalar(&format!("SELECT count(*) FROM {t} {where_clause}"), &params)? {
                 Scalar::Number(n) => n as u64,
                 _ => 0,
             };
-            self.page_count = Some((key.clone(), n));
+            self.page_count = Some(CachedCount { key: key.clone(), total: n, deps: ViewDeps::new(&info.name, sort, filters) });
             n
         };
         let deep = !plain && offset.saturating_add(limit) > TOP_N_ROWS;
@@ -962,11 +1107,12 @@ impl DataStore {
                 self.page_view = None;
                 let view = quote_ident(PAGE_VIEW_TABLE);
                 // Insertion order is kept, so the temp table's rowid is the position.
-                self.conn.execute(
-                    &format!("CREATE OR REPLACE TEMP TABLE {view} AS SELECT _rid FROM {t} {where_clause} {order}"),
-                    params_from_iter(params.iter()),
-                )?;
-                self.page_view = Some(PageView { key: key.clone(), total });
+                // A whole-table sort (7 s at 100 million rows): reported and cancellable.
+                let sql = format!("CREATE OR REPLACE TEMP TABLE {view} AS SELECT _rid FROM {t} {where_clause} {order}");
+                self.monitor.check()?;
+                self.monitor.set_phase(JobPhase::Querying);
+                self.conn.execute(&sql, params_from_iter(params.iter()))?;
+                self.page_view = Some(PageView { key: key.clone(), total, deps: ViewDeps::new(&info.name, sort, filters) });
             }
             let total = self.page_view.as_ref().map(|v| v.total).unwrap_or(total);
             let end = offset.saturating_add(limit).min(total);
@@ -983,6 +1129,9 @@ impl DataStore {
                 cols = cols.join(", "),
             )
         };
+        if !plain {
+            self.monitor.check()?;
+        }
         let (_, rows, _) = self.rows(&sql, &params, limit as usize)?;
         let mut row_ids = Vec::with_capacity(rows.len());
         let mut data = Vec::with_capacity(rows.len());
@@ -1047,8 +1196,8 @@ impl DataStore {
                 return Err(CellxError::Bridge("정렬 또는 필터가 변경된 페이지 커서입니다".into()));
             }
         }
-        let total = if let Some((_, count)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
-            *count
+        let total = if let Some(count) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
+            count
         } else {
             let count = match self.scalar(
                 &format!("SELECT count(*) FROM {} {}", quote_ident(table), filter_clause),
@@ -1057,7 +1206,7 @@ impl DataStore {
                 Scalar::Number(value) if value.is_finite() && value >= 0.0 => value as u64,
                 _ => 0,
             };
-            self.page_count = Some((key, count));
+            self.page_count = Some(CachedCount { key, total: count, deps: ViewDeps::new(&info.name, Some(sort), filters) });
             count
         };
 
@@ -1159,8 +1308,8 @@ impl DataStore {
         );
         let total = if filter_clause.is_empty() {
             info.rows
-        } else if let Some((_, n)) = self.page_count.as_ref().filter(|(k, _)| *k == key) {
-            *n
+        } else if let Some(n) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
+            n
         } else {
             let n = match self.scalar(
                 &format!("SELECT count(*) FROM {} {}", quote_ident(table), filter_clause),
@@ -1169,7 +1318,7 @@ impl DataStore {
                 Scalar::Number(value) if value.is_finite() && value >= 0.0 => value as u64,
                 _ => 0,
             };
-            self.page_count = Some((key, n));
+            self.page_count = Some(CachedCount { key, total: n, deps: ViewDeps::new(&info.name, None, filters) });
             n
         };
 
@@ -1240,7 +1389,27 @@ impl DataStore {
                 duckdb::types::Value::BigInt(rid),
             ],
         )?;
+        let old = self.version(&col_table(self, table));
         self.touch(table);
+        let canonical = col_table(self, table);
+        let new = self.version(&canonical);
+        // An edit outside the sort and filter columns keeps the grid's saved
+        // order and row count (rebuilding them takes seconds on a large table).
+        // Entries for other tables are unaffected (their keys hold their own version).
+        if let Some(view) = self.page_view.as_mut() {
+            if view.deps.table.eq_ignore_ascii_case(&canonical)
+                && !view.deps.clone().rekey(&mut view.key, &canonical, &col.name, old, new)
+            {
+                self.page_view = None;
+            }
+        }
+        if let Some(count) = self.page_count.as_mut() {
+            if count.deps.table.eq_ignore_ascii_case(&canonical)
+                && !count.deps.clone().rekey(&mut count.key, &canonical, &col.name, old, new)
+            {
+                self.page_count = None;
+            }
+        }
         Ok(())
     }
 
@@ -1267,6 +1436,7 @@ impl DataStore {
     }
 
     fn export_inner(&self, table: &str, path: &Path, encoding: Option<&str>) -> Result<()> {
+        static EXPORT_ID: AtomicU64 = AtomicU64::new(1);
         let legacy = match encoding.map(|e| e.trim().to_ascii_lowercase()) {
             None => None,
             Some(e) if e.is_empty() || e == "auto" || e == "utf-8" || e == "utf8" => None,
@@ -1275,28 +1445,66 @@ impl DataStore {
                 _ => return Err(CellxError::CsvEncoding(e)),
             },
         };
-        let is_parquet = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("parquet"));
-        if let (Some(enc), false) = (legacy, is_parquet) {
-            static EXPORT_ID: AtomicU64 = AtomicU64::new(1);
-            let id = EXPORT_ID.fetch_add(1, Ordering::Relaxed);
-            let temp = std::env::temp_dir().join(format!("cellx-export-{}-{id}.csv", std::process::id()));
-            // The destination is only opened once the UTF-8 copy is complete,
-            // so a failure or cancel before that leaves an existing file alone.
-            let mut writing = false;
-            let result = (|| -> Result<()> {
-                self.export_utf8(table, &temp, false)?;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("csv");
+        let id = EXPORT_ID.fetch_add(1, Ordering::Relaxed);
+        let file_name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("cellx");
+        let temp_name = format!(".{file_name}.cellx-export-{}-{id}.{ext}", std::process::id());
+        let temp = path.with_file_name(temp_name);
+        let utf8_temp = if legacy.is_some() && !ext.eq_ignore_ascii_case("parquet") {
+            Some(path.with_file_name(format!(
+                ".{file_name}.cellx-export-{}-{id}.utf8.csv",
+                std::process::id()
+            )))
+        } else {
+            None
+        };
+
+        let result = (|| -> Result<()> {
+            if let (Some(enc), Some(utf8_path)) = (legacy, utf8_temp.as_deref()) {
+                self.export_utf8(table, utf8_path, false)?;
                 self.monitor.check()?;
-                writing = true;
-                transcode_from_utf8(&temp, path, enc, &self.monitor)
-            })();
-            let _ = fs::remove_file(&temp);
-            if result.is_err() && writing {
-                let _ = fs::remove_file(path);
+                transcode_from_utf8(utf8_path, &temp, enc, &self.monitor)?;
+            } else {
+                self.export_utf8(table, &temp, true)?;
             }
-            return result;
+            self.monitor.check()?;
+            Self::replace_export_file(&temp, path)?;
+            Ok(())
+        })();
+
+        let _ = fs::remove_file(&temp);
+        if let Some(utf8_path) = utf8_temp {
+            let _ = fs::remove_file(utf8_path);
         }
-        self.export_utf8(table, path, true)
+        result
     }
+
+/// Replaces an export destination only after the complete temporary file exists.
+/// On Windows, use a same-directory backup because rename does not overwrite files.
+fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp, destination)?;
+    }
+    #[cfg(windows)]
+    {
+        if destination.exists() {
+            static BACKUP_ID: AtomicU64 = AtomicU64::new(1);
+            let id = BACKUP_ID.fetch_add(1, Ordering::Relaxed);
+            let backup = destination.with_extension(format!("cellx-backup-{}-{id}", std::process::id()));
+            fs::rename(destination, &backup)?;
+            if let Err(error) = fs::rename(temp, destination) {
+                let _ = fs::rename(&backup, destination);
+                return Err(error.into());
+            }
+            let _ = fs::remove_file(backup);
+        } else {
+            fs::rename(temp, destination)?;
+        }
+    }
+    Ok(())
+}
+
 
     fn export_utf8(&self, table: &str, path: &Path, bom: bool) -> Result<()> {
         let path_text = path
@@ -1817,6 +2025,93 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_connection_writes_tables_the_store_then_sees() {
+        let mut store = store_with_sales();
+        let mut worker = store.share().unwrap();
+        assert_eq!(worker.database_id(), store.database_id());
+        assert_ne!(DataStore::open_in_memory().unwrap().database_id(), store.database_id());
+        let before = store.version("sales");
+        worker.create_table_from_sql("copy", "SELECT region FROM sales").unwrap();
+        store.mark_changed("copy");
+        assert!(store.has_table("copy"));
+        assert_eq!(store.table_info("copy").unwrap().rows, 4);
+        assert_eq!(store.version("sales"), before);
+        // Cancelling the worker's job does not touch the store's own queries.
+        worker.monitor().cancel();
+        assert_eq!(store.table_info("sales").unwrap().rows, 4);
+    }
+
+    #[test]
+    fn saving_a_sorted_row_order_can_be_cancelled() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql("t", "SELECT i AS id, hash(i) % 1000003 AS v FROM range(20000000) r(i)")
+            .unwrap();
+        let sort = Sort { column: "v".into(), descending: false };
+        let canceller = cancel_when(store.monitor(), JobPhase::Querying);
+        let result = store.page("t", 10_000_000, 100, Some(&sort), &[]);
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(CellxError::Cancelled)), "{:?}", result.map(|p| p.total));
+        // The next request starts over and succeeds.
+        let page = store.page("t", 10_000_000, 100, Some(&sort), &[]).unwrap();
+        assert_eq!(page.rows.len(), 100);
+    }
+
+    #[test]
+    fn a_sort_larger_than_the_memory_limit_spills_to_disk() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.execute_internal("SET memory_limit = '64MB'; SET threads = 1;").unwrap();
+        let dir: String = store
+            .conn
+            .query_row("SELECT current_setting('temp_directory')", [], |r| r.get(0))
+            .unwrap();
+        assert!(dir.contains("cellx-spill-"), "{dir}");
+        store
+            .create_table_from_sql("t", "SELECT i AS id, md5(i::VARCHAR) AS s FROM range(3000000) r(i)")
+            .unwrap();
+        let sort = Sort { column: "s".into(), descending: false };
+        let page = store.page("t", 1_500_000, 10, Some(&sort), &[]).unwrap();
+        assert_eq!(page.rows.len(), 10);
+        let path = std::path::PathBuf::from(&dir);
+        drop(store);
+        assert!(!path.exists(), "spill folder is removed with the store");
+    }
+
+    #[test]
+    fn an_edit_outside_the_sort_and_filter_keeps_the_saved_row_order() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql("t", "SELECT i AS id, (i * 7919) % 1000 AS v, 'x' AS note, i % 2 AS g FROM range(60000) r(i)")
+            .unwrap();
+        store.create_table_from_sql("other", "SELECT 1 AS a").unwrap();
+        let sort = Sort { column: "v".into(), descending: false };
+        let filters = [ColumnFilter { column: "g".into(), criterion: "1".into() }];
+        let deep = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
+        let rid = deep.row_ids[0];
+        let key = store.page_view.as_ref().unwrap().key.clone();
+
+        // Another column of the same table, and another table: kept.
+        store.update_cell("t", rid, "note", "edited").unwrap();
+        store.update_cell("other", 1, "a", "2").unwrap();
+        let view = store.page_view.as_ref().expect("order kept");
+        assert_ne!(view.key, key, "moved to the new table version");
+        let again = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
+        assert_eq!(again.row_ids, deep.row_ids);
+        let note = again.columns.iter().position(|c| c == "note").unwrap();
+        assert_eq!(again.rows[0][note], Scalar::Text("edited".into()));
+        assert!(store.page_count.is_some());
+
+        // The sort column, or a filter column: rebuilt.
+        store.update_cell("t", rid, "v", "-1").unwrap();
+        assert!(store.page_view.is_none() && store.page_count.is_none());
+        store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
+        store.update_cell("t", rid, "g", "0").unwrap();
+        assert!(store.page_view.is_none());
+        let after = store.page("t", 0, 50, Some(&sort), &filters).unwrap();
+        assert!(!after.row_ids.contains(&rid));
+    }
+
+    #[test]
     fn deep_pages_of_a_sorted_filtered_grid_match_a_direct_sort() {
         let mut store = DataStore::open_in_memory().unwrap();
         store
@@ -1876,6 +2171,23 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    #[test]
+    fn failed_import_does_not_replace_an_existing_data_sheet() {
+        let mut store = store_with_sales();
+        let path = std::env::temp_dir().join(format!("cellx-invalid-import-{}.csv", std::process::id()));
+        fs::write(&path, b"region,amount\n\xff,not-a-number\n").unwrap();
+
+        let result = store.import_file_with_encoding(&path, "sales", "ko-KR", Some("utf-8"));
+        assert!(result.is_err(), "invalid UTF-8 input must fail");
+        let info = store.table_info("sales").unwrap();
+        assert_eq!(info.rows, 4, "the previous table must remain intact");
+        let (_, rows, _) = store.rows("SELECT region FROM sales ORDER BY _rid", &[], 4).unwrap();
+        assert_eq!(rows[0][0], Scalar::Text("서울".into()));
+        assert_eq!(rows[1][0], Scalar::Text("부산".into()));
+
+        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -2330,6 +2642,22 @@ mod tests {
     }
 
     #[test]
+    fn csv_export_replaces_an_existing_destination_after_success() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("exported", "SELECT 7 AS value").unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-atomic-export-{}.csv", std::process::id()));
+        fs::write(&path, "old contents").unwrap();
+
+        store.export("exported", &path).unwrap();
+
+        let text = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+        assert!(text.contains("value"));
+        assert!(text.contains("7"));
+        assert!(!text.contains("old contents"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn csv_export_quotes_header_names_and_handles_empty_tables() {
         let mut store = DataStore::open_in_memory().unwrap();
         store.create_table_from_sql("odd", "SELECT 1 AS \"a,b\", 'x' AS \"it's\" WHERE false").unwrap();
@@ -2384,10 +2712,12 @@ mod tests {
         let info = store.import_file_with_locale(&path, "back", "ko-KR").unwrap();
         assert_eq!(info.columns[0].name, "지역");
 
+        // A failed export must not replace or delete a previously valid destination.
+        let previous = fs::read(&path).unwrap();
         store.create_table_from_sql("emoji", "SELECT '😀' AS a").unwrap();
         let e = store.export_with_encoding("emoji", &path, Some("cp949")).unwrap_err();
         assert_eq!(e.code(), "TEXT_ENCODING");
-        assert!(!path.exists(), "a failed export leaves no file");
+        assert_eq!(fs::read(&path).unwrap(), previous, "a failed export preserves the previous destination");
     }
 
     #[test]

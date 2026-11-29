@@ -229,3 +229,25 @@ fn t_inverse_in_the_far_tails_does_not_stop_the_engine() {
     let _ = model._get_text("A10");
     let _ = model._get_text("A11");
 }
+
+#[test]
+fn variance_of_large_close_values_keeps_its_digits() {
+    // VAR_issue_1790.xlsx: summing x and x^2 and subtracting gave 0.
+    let mut model = new_empty_model();
+    for (row, v) in [1000000001, 1000000002, 1000000003, 1000000004].iter().enumerate() {
+        model._set(&format!("A{}", row + 1), &v.to_string());
+    }
+    model._set("B1", "=VAR.P(A1:A4)");
+    model._set("B2", "=VAR.S(A1:A4)");
+    model._set("B3", "=STDEV.P(A1:A4)");
+    model._set("B4", "=STDEVA(A1:A4)");
+    model._set("B5", "=DEVSQ(A1:A4)");
+    model._set("B6", "=VARPA(A1:A4)");
+    model.evaluate();
+    assert_eq!(model._get_text("B1"), *"1.25");
+    assert_eq!(model._get_text("B2"), *"1.666666667");
+    assert_eq!(model._get_text("B3"), *"1.118033989");
+    assert_eq!(model._get_text("B4"), *"1.290994449");
+    assert_eq!(model._get_text("B5"), *"5");
+    assert_eq!(model._get_text("B6"), *"1.25");
+}

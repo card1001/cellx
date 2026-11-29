@@ -140,21 +140,21 @@ fn rec<'a>(state: &'a State<'_, RecoveryState>) -> CmdResult<std::sync::MutexGua
 /// Saves the recovery copy if there are changes since the last one. Returns
 /// whether it saved.
 #[tauri::command]
-pub fn autosave(state: State<'_, AppState>, recovery: State<'_, RecoveryState>) -> CmdResult<bool> {
+pub async fn autosave(state: State<'_, AppState>, recovery: State<'_, RecoveryState>) -> CmdResult<bool> {
     let mut r = rec(&recovery)?;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     r.save(&mut book)
 }
 
 #[tauri::command]
-pub fn recovery_list(recovery: State<'_, RecoveryState>) -> CmdResult<Vec<RecoveredFile>> {
+pub async fn recovery_list(recovery: State<'_, RecoveryState>) -> CmdResult<Vec<RecoveredFile>> {
     Ok(rec(&recovery)?.left_behind())
 }
 
 /// Opens a recovered workbook in place of the current one. It keeps the file
 /// it came from, but is unsaved until the user saves it.
 #[tauri::command]
-pub fn recovery_open(state: State<'_, AppState>, recovery: State<'_, RecoveryState>, id: String) -> CmdResult<BookInfo> {
+pub async fn recovery_open(state: State<'_, AppState>, recovery: State<'_, RecoveryState>, id: String) -> CmdResult<BookInfo> {
     let r = rec(&recovery)?;
     let meta = r
         .left_behind()
@@ -173,7 +173,7 @@ pub fn recovery_open(state: State<'_, AppState>, recovery: State<'_, RecoverySta
 }
 
 #[tauri::command]
-pub fn recovery_discard(recovery: State<'_, RecoveryState>, id: String) -> CmdResult<()> {
+pub async fn recovery_discard(recovery: State<'_, RecoveryState>, id: String) -> CmdResult<()> {
     let r = rec(&recovery)?;
     if r.left_behind().iter().any(|m| m.id == id) {
         r.discard(&id);

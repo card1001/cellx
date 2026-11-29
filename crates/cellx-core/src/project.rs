@@ -53,9 +53,19 @@ pub struct SavedConnector {
     /// Schema snapshot captured from the source file, used to prevent accidental refresh drift.
     #[serde(default)]
     pub schema: Vec<(String, String)>,
-    /// Metadata fingerprint (file size + modification time); not a content hash.
+    /// Content fingerprint of the source at the last successful import.
     #[serde(default)]
     pub fingerprint: String,
+    /// For an xlsx, xls or ods source: the worksheet (`None`: the first).
+    #[serde(default)]
+    pub sheet: Option<String>,
+    /// For an xlsx, xls or ods source: row 1 holds the column names.
+    #[serde(default = "default_true")]
+    pub header: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Persisted summary of a transformation execution. Large result data stays in DuckDB;
@@ -376,6 +386,8 @@ mod tests {
             locale: "ko-KR".into(),
             schema: vec![("region".into(), "VARCHAR".into()), ("amount".into(), "DOUBLE".into())],
             fingerprint: "123:456".into(),
+            sheet: None,
+            header: true,
         };
         let saved_run = SavedTransformRun {
             id: "transform-1".into(),

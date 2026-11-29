@@ -58,7 +58,7 @@ fn update_job(
 }
 
 #[tauri::command]
-pub fn start_transform_job(
+pub async fn start_transform_job(
     state: State<'_, AppState>,
     jobs: State<'_, JobState>,
     pipeline_id: String,
@@ -66,7 +66,7 @@ pub fn start_transform_job(
     incremental: bool,
     pipeline_override: Option<TransformPipeline>,
 ) -> Result<TransformJobSnapshot, String> {
-    let (pipeline, interrupt, checkpoint) = {
+    let (pipeline, interrupt, checkpoint, mut worker) = {
         let mut book = state.0.lock().map_err(|_| "통합 문서 상태를 잠글 수 없습니다".to_string())?;
         let saved = book.pipelines.iter().find(|item| item.id == pipeline_id);
         let pipeline = match pipeline_override {
@@ -82,9 +82,12 @@ pub fn start_transform_job(
             None
         };
         book.wb.data().plan_transform(&pipeline).map_err(|e| e.to_string())?;
-        let handle = book.wb.data().interrupt_handle();
+        // The transform runs on its own connection to the same database, so
+        // the workbook stays free for every other command while it runs.
+        let worker = book.wb.data().share().map_err(crate::commands::err)?;
+        let handle = worker.interrupt_handle();
         let interrupt: Arc<dyn Fn() + Send + Sync> = Arc::new(move || handle.interrupt());
-        (pipeline, interrupt, checkpoint)
+        (pipeline, interrupt, checkpoint, worker)
     };
 
     let sequence = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
@@ -156,39 +159,43 @@ pub fn start_transform_job(
             let result = if cancelled.load(Ordering::Acquire) {
                 Err("작업이 취소되었습니다".to_string())
             } else {
-                match app_state.lock() {
-                    Ok(mut book) => {
-                        if cancelled.load(Ordering::Acquire) {
-                            Err("작업이 취소되었습니다".to_string())
-                        } else {
-                            let execution = if incremental {
-                                let (rid, signature) = match &checkpoint {
-                                    Some((rid, signature)) => (Some(*rid), Some(signature.as_str())),
-                                    None => (None, None),
-                                };
-                                book.wb.data().execute_transform_incremental(&output_table, &pipeline, rid, signature)
-                            } else {
-                                let data = book.wb.data();
-                                data.execute_transform(&output_table, &pipeline).and_then(|table| {
-                                    let watermark = data.max_row_id(&pipeline.source_table)?;
-                                    let signature = data.source_signature(&pipeline.source_table, watermark)?;
-                                    Ok(cellx_core::data::IncrementalRun { table, watermark, signature, full: true })
-                                })
-                            };
-                            execution.map_err(|e| e.to_string()).map(|run| {
-                                let table = run.table;
-                                if let Some(saved) = book.pipelines.iter_mut().find(|item| item.id == pipeline_id) {
-                                    saved.incremental_output_table = Some(output_table.clone());
-                                    saved.last_incremental_source_rid = Some(run.watermark);
-                                    saved.incremental_source_signature = Some(run.signature);
-                                }
-                                book.dirty = true;
-                                book.edits = book.edits.saturating_add(1);
-                                table
-                            })
+                // Without the workbook lock.
+                let execution = if incremental {
+                    let (rid, signature) = match &checkpoint {
+                        Some((rid, signature)) => (Some(*rid), Some(signature.as_str())),
+                        None => (None, None),
+                    };
+                    worker.execute_transform_incremental(&output_table, &pipeline, rid, signature)
+                } else {
+                    worker.execute_transform(&output_table, &pipeline).and_then(|table| {
+                        let watermark = worker.max_row_id(&pipeline.source_table)?;
+                        let signature = worker.source_signature(&pipeline.source_table, watermark)?;
+                        Ok(cellx_core::data::IncrementalRun { table, watermark, signature, full: true })
+                    })
+                };
+                let db_id = worker.database_id();
+                drop(worker);
+                match execution {
+                    Err(e) => Err(crate::commands::err(e)),
+                    // Briefly, to record the result in the workbook it was run for.
+                    Ok(run) => match app_state.lock() {
+                        Ok(book) if book.wb.data_store().database_id() != db_id => {
+                            Err("작업 중에 다른 파일을 열어 결과를 반영하지 않았습니다".to_string())
                         }
-                    }
-                    Err(_) => Err("통합 문서 상태를 잠글 수 없습니다".to_string()),
+                        Ok(mut book) => {
+                            book.wb.data().mark_changed(&output_table);
+                            let table = book.wb.data().table_info(&output_table).unwrap_or(run.table);
+                            if let Some(saved) = book.pipelines.iter_mut().find(|item| item.id == pipeline_id) {
+                                saved.incremental_output_table = Some(output_table.clone());
+                                saved.last_incremental_source_rid = Some(run.watermark);
+                                saved.incremental_source_signature = Some(run.signature);
+                            }
+                            book.dirty = true;
+                            book.edits = book.edits.saturating_add(1);
+                            Ok(table)
+                        }
+                        Err(_) => Err("통합 문서 상태를 잠글 수 없습니다".to_string()),
+                    },
                 }
             };
 
@@ -259,7 +266,7 @@ pub fn start_transform_job(
 }
 
 #[tauri::command]
-pub fn list_transform_jobs(
+pub async fn list_transform_jobs(
     state: State<'_, AppState>,
     jobs: State<'_, JobState>,
 ) -> Result<Vec<TransformJobSnapshot>, String> {
@@ -291,7 +298,7 @@ pub fn list_transform_jobs(
 }
 
 #[tauri::command]
-pub fn get_transform_job(
+pub async fn get_transform_job(
     state: State<'_, AppState>,
     jobs: State<'_, JobState>,
     id: String,
@@ -319,7 +326,7 @@ pub fn get_transform_job(
 }
 
 #[tauri::command]
-pub fn cancel_transform_job(
+pub async fn cancel_transform_job(
     jobs: State<'_, JobState>,
     id: String,
 ) -> Result<TransformJobSnapshot, String> {
