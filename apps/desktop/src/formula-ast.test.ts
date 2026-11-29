@@ -40,3 +40,19 @@ describe("formula AST", () => {
     expect(parseFormulaAst("=-2^2+50%").ok).toBe(true);
   });
 });
+
+describe("formula AST compatibility cases", () => {
+  it("recognizes boolean literals and omitted function arguments", () => {
+    const parsed = parseFormulaAst("=IF(A1=TRUE,,0)");
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok || parsed.ast.type !== "call") return;
+    expect(parsed.ast.args[0].type).toBe("binary");
+    expect(parsed.ast.args[1].type).toBe("omitted");
+    expect(parsed.ast.args[2].type).toBe("number");
+  });
+  it("keeps source offsets relative to the original formula", () => {
+    const tokens = tokenizeFormula("=A1 + B2");
+    expect(tokens[0]).toMatchObject({ value: "A1", start: 1, end: 3 });
+    expect(tokens[2]).toMatchObject({ value: "B2", start: 6, end: 8 });
+  });
+});
