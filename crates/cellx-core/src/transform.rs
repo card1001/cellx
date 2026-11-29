@@ -1116,4 +1116,123 @@ mod tests {
         assert!(replace.compile(&schema()).is_err());
     }
 
+    #[test]
+    fn union_compiles_schema_aligned_all_and_distinct_queries() {
+        let schemas = HashMap::from([(
+            "archive".to_string(),
+            vec!["AMOUNT".into(), "region".into(), "order date".into()],
+        )]);
+        let all = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+        };
+        let plan = all.compile_with_schemas(&schema(), &schemas).unwrap();
+        assert!(plan.sql.contains("UNION ALL"));
+        assert!(plan.sql.contains("row_number() OVER () AS \"_rid\""));
+        assert_eq!(plan.output_columns, schema());
+        assert_eq!(all.required_join_tables(), vec!["archive"]);
+
+        let distinct = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: false }],
+        };
+        let plan = distinct.compile_with_schemas(&schema(), &schemas).unwrap();
+        assert!(plan.sql.contains(" UNION "));
+        assert!(!plan.sql.contains("UNION ALL"));
+    }
+
+    #[test]
+    fn window_functions_compile_partition_order_and_frames() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Window {
+                    function: WindowFunction::RunningSum,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                    offset: 0,
+                    as_name: "running_amount".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::Lag,
+                    column: Some("amount".into()),
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                    offset: 2,
+                    as_name: "previous_amount".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::MovingAverage,
+                    column: Some("amount".into()),
+                    partition_by: vec![],
+                    order_by: vec![SortKey { column: "order date".into(), descending: true }],
+                    offset: 3,
+                    as_name: "moving_average".into(),
+                },
+                TransformStep::Window {
+                    function: WindowFunction::DenseRank,
+                    column: None,
+                    partition_by: vec!["region".into()],
+                    order_by: vec![SortKey { column: "amount".into(), descending: true }],
+                    offset: 0,
+                    as_name: "region_rank".into(),
+                },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("SUM(\"amount\") OVER (PARTITION BY \"region\" ORDER BY \"order date\" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"));
+        assert!(plan.sql.contains("LAG(\"amount\", 2) OVER"));
+        assert!(plan.sql.contains("AVG(\"amount\") OVER (ORDER BY \"order date\" DESC ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)"));
+        assert!(plan.sql.contains("DENSE_RANK() OVER"));
+        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "running_amount", "previous_amount", "moving_average", "region_rank"]);
+    }
+
+    #[test]
+    fn union_and_window_reject_invalid_schemas_and_definitions() {
+        let mismatched = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+        };
+        let bad_schema = HashMap::from([("archive".to_string(), vec!["region".into(), "other".into()])]);
+        assert!(mismatched.compile_with_schemas(&schema(), &bad_schema).is_err());
+
+        let no_order = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Window {
+                function: WindowFunction::RowNumber,
+                column: None,
+                partition_by: vec![],
+                order_by: vec![],
+                offset: 0,
+                as_name: "rn".into(),
+            }],
+        };
+        let zero_lag = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Window {
+                function: WindowFunction::Lag,
+                column: Some("amount".into()),
+                partition_by: vec![],
+                order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                offset: 0,
+                as_name: "previous".into(),
+            }],
+        };
+        let duplicate_name = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Window {
+                function: WindowFunction::Rank,
+                column: None,
+                partition_by: vec![],
+                order_by: vec![SortKey { column: "amount".into(), descending: false }],
+                offset: 0,
+                as_name: "amount".into(),
+            }],
+        };
+        assert!(no_order.compile(&schema()).is_err());
+        assert!(zero_lag.compile(&schema()).is_err());
+        assert!(duplicate_name.compile(&schema()).is_err());
+    }
+
 }
