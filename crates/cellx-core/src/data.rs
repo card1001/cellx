@@ -942,6 +942,18 @@ impl DataStore {
         params: &[duckdb::types::Value],
         max_rows: usize,
     ) -> Result<(Vec<String>, Vec<Vec<Scalar>>, bool)> {
+        self.rows_with_limits(sql, params, max_rows, usize::MAX)
+    }
+
+    /// Runs a query with both row and cell budgets. The column count is checked
+    /// before any row values are materialized, bounding wide query results too.
+    pub fn rows_with_limits(
+        &self,
+        sql: &str,
+        params: &[duckdb::types::Value],
+        max_rows: usize,
+        max_cells: usize,
+    ) -> Result<(Vec<String>, Vec<Vec<Scalar>>, bool)> {
         let mut stmt = self.conn.prepare(sql)?;
         let mut rows = stmt.query(params_from_iter(params.iter()))?;
         let names = rows
@@ -949,10 +961,15 @@ impl DataStore {
             .map(|s| s.column_names())
             .unwrap_or_default();
         let width = names.len();
+        if width > max_cells {
+            return Ok((names, Vec::new(), true));
+        }
+        let cell_limited_rows = if width == 0 { max_rows } else { max_cells / width };
+        let row_limit = max_rows.min(cell_limited_rows);
         let mut out = Vec::new();
         let mut truncated = false;
         while let Some(row) = rows.next()? {
-            if out.len() == max_rows {
+            if out.len() == row_limit {
                 truncated = true;
                 break;
             }

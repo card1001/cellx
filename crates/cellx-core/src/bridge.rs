@@ -22,6 +22,8 @@ use crate::value::Scalar;
 
 /// Maximum number of result rows `DQUERY` spills into the sheet.
 pub const DQUERY_MAX_ROWS: usize = 10_000;
+/// Maximum number of data cells materialized by one DQUERY result.
+pub const DQUERY_MAX_CELLS: usize = 100_000;
 
 const AGGREGATES: &[&str] = &[
     "SUM", "COUNT", "COUNTA", "AVERAGE", "MIN", "MAX", "SUMIF", "COUNTIF", "AVERAGEIF", "SUMIFS",
@@ -760,10 +762,15 @@ pub fn execute(compiled: &CompiledCall, store: &DataStore) -> Result<BridgeValue
             }))
         }
         CallKind::Table => {
-            let (names, rows, truncated) = store.rows(&compiled.sql, &compiled.params, DQUERY_MAX_ROWS)?;
+            let (names, rows, truncated) = store.rows_with_limits(
+                &compiled.sql,
+                &compiled.params,
+                DQUERY_MAX_ROWS,
+                DQUERY_MAX_CELLS,
+            )?;
             if truncated {
                 return Err(CellxError::Bridge(format!(
-                    "DQUERY 결과가 {DQUERY_MAX_ROWS}행을 넘습니다. 집계하거나 LIMIT를 지정하세요"
+                    "DQUERY 결과가 행 제한({DQUERY_MAX_ROWS}) 또는 셀 제한({DQUERY_MAX_CELLS})을 넘습니다. 집계하거나 LIMIT를 지정하세요"
                 )));
             }
             let mut out = vec![names.into_iter().map(Scalar::Text).collect::<Vec<_>>()];
@@ -891,6 +898,23 @@ mod tests {
             run("=XLOOKUP(\"서울*\", sales[region], sales[order_id], \"없음\")"),
             BridgeValue::Scalar(Scalar::Text("없음".into()))
         );
+    }
+
+    #[test]
+    fn dquery_rejects_results_that_exceed_the_cell_budget() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql(
+                "wide",
+                "SELECT i AS c1, i AS c2, i AS c3, i AS c4, i AS c5, i AS c6, i AS c7, i AS c8, i AS c9, i AS c10 FROM range(10001) r(i)",
+            )
+            .unwrap();
+        let call = find_calls("=DQUERY(\"SELECT * FROM wide\")", &|name| name == "wide")
+            .remove(0)
+            .unwrap();
+        let compiled = compile(&call, &mut store, &NoCells).unwrap();
+        let error = execute(&compiled, &store).unwrap_err();
+        assert!(error.to_string().contains("셀 제한"));
     }
 
     #[test]
