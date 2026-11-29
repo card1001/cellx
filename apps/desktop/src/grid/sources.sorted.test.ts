@@ -42,6 +42,20 @@ describe("DataSource sorted page-view paging", () => {
     await vi.waitFor(() => expect(source.cell(257, 1)?.text).toBe("second"));
   });
 
+
+  it("keeps deep sorted navigation on the saved page-view API", async () => {
+    vi.mocked(api.dataPage).mockResolvedValueOnce(page("deep"));
+    const source = new DataSource({ ...info, rows: 10_000_000 }, ["Arial", 10]);
+    source.setView(sort, []);
+    await vi.waitFor(() => expect(api.dataPage).toHaveBeenCalledTimes(1));
+    vi.mocked(api.dataPage).mockResolvedValueOnce(page("deep"));
+    const deepPage = 20_000;
+    const offset = deepPage * 256;
+    source.request(offset + 1, 1, offset + 256);
+    await vi.waitFor(() => expect(api.dataPage).toHaveBeenCalledTimes(2));
+    expect(api.dataPage).toHaveBeenLastCalledWith("items", offset, 256, sort, []);
+  });
+
   it("rejects an in-flight sorted response after the view changes", async () => {
     let resolveOld!: (value: Page) => void;
     let resolveNew!: (value: Page) => void;
