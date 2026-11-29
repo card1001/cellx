@@ -172,7 +172,7 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
         ms,
         size as f64 / 1e6
     );
-    bench_sorted_keyset(&mut wb, runs)?;
+    bench_sorted_page_view(&mut wb, runs)?;
     bench_formulas(&mut wb, runs)
 }
 
@@ -181,7 +181,7 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
 /// not the cumulative cost of traversing from the first page.
 /// Measures the actual sorted-grid page path, including its saved row-order view
 /// for deep offsets. Each depth is warmed before timing to separate setup from scrolling.
-fn bench_sorted_keyset(wb: &mut Workbook, runs: usize) -> Result<()> {
+fn bench_sorted_page_view(wb: &mut Workbook, runs: usize) -> Result<()> {
     use cellx_core::data::Sort;
     const PAGE: u64 = 256;
     let sort = Sort { column: "amount".into(), descending: true };
