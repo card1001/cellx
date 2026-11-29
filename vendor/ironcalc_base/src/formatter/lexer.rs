@@ -51,6 +51,8 @@ pub enum Token {
     ElapsedMinutePadded, // [mm]
     ElapsedSecondPadded, // [ss]
     AMPM,                // AM/PM (or A/P)
+    /// CellX: `A/P` or `a/p`: one letter, in the case written (true: upper case).
+    AMPMLetter(bool),
     ILLEGAL,
     EOF,
 }
@@ -58,6 +60,8 @@ pub enum Token {
 #[derive(PartialEq, Eq, Debug)]
 pub enum Compare {
     Equal,
+    /// CellX: `<>`.
+    NotEqual,
     LessThan,
     GreaterThan,
     LessOrEqualThan,
@@ -204,6 +208,9 @@ impl Lexer {
                 if let Some('=') = self.peek_char() {
                     self.read_next_char();
                     cmp = Compare::LessOrEqualThan;
+                } else if let Some('>') = self.peek_char() {
+                    self.read_next_char();
+                    cmp = Compare::NotEqual;
                 } else {
                     cmp = Compare::LessThan;
                 }
@@ -224,6 +231,10 @@ impl Lexer {
             }
         }
 
+        // CellX: Excel allows spaces around the number, `[< 10]`.
+        while self.peek_char() == Some(' ') {
+            self.read_next_char();
+        }
         let start = self.position;
         let value = match self.consume_number() {
             Some(v) => v,
@@ -233,6 +244,9 @@ impl Lexer {
             // like `1e400` that is too large to hold: that is no condition
             None => return None,
         };
+        while self.peek_char() == Some(' ') {
+            self.read_next_char();
+        }
         if self.read_next_char() == Some(']') {
             return Some((cmp, value));
         }
@@ -331,7 +345,7 @@ impl Lexer {
         match ch {
             Some(x) => match x {
                 '$' | '€' | '(' | ')' | '/' | ':' | '+' | '-' | '^' | '\'' | '{' | '}' | '<'
-                | '=' | '!' | '~' | '>' | ' ' => Token::Literal(x),
+                | '=' | '!' | '~' | '>' | ' ' | '|' | '&' => Token::Literal(x),
                 '?' => Token::QuestionMark,
                 ';' => Token::Separator,
                 '#' => Token::Sharp,
@@ -532,6 +546,17 @@ impl Lexer {
                     }
                 }
                 'A' | 'a' => {
+                    // CellX: A/P and a/p, Excel's one-letter AM/PM.
+                    if let Some('/') = self.peek_char() {
+                        self.read_next_char();
+                        return match self.read_next_char() {
+                            Some('P') | Some('p') => Token::AMPMLetter(x == 'A'),
+                            _ => {
+                                self.set_error("Unexpected character after 'A/'");
+                                Token::ILLEGAL
+                            }
+                        };
+                    }
                     if let Some('M') | Some('m') = self.peek_char() {
                         self.read_next_char();
                     } else {
@@ -568,6 +593,10 @@ impl Lexer {
                     }
                     Token::General
                 }
+                // CellX: Excel shows other characters as they are, without
+                // quotes: currency signs such as £ ¥ ₩, and letters of other
+                // scripts. Only ASCII letters need quoting or a backslash.
+                _ if !x.is_ascii() => Token::Literal(x),
                 _ => {
                     self.set_error(&format!("Unexpected character: {x}"));
                     Token::ILLEGAL

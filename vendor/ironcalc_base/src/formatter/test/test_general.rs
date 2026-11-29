@@ -92,11 +92,16 @@ fn test_failed_to_parse_color() {
 #[test]
 fn test_conditional() {
     let locale = get_default_locale();
-    assert_eq!(format_number(42.00, "[=]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[<]0.00", locale).text, "42.00");
+    // CellX: as in Excel, a lone section whose condition fails leaves the
+    // number in General format (Apache POI's FormatChoiceTests.xlsx).
+    assert_eq!(format_number(42.00, "[=]0.00", locale).text, "42");
+    assert_eq!(format_number(42.00, "[<]0.00", locale).text, "42");
     assert_eq!(format_number(42.00, "[>]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[<=]0.00", locale).text, "42.00");
+    assert_eq!(format_number(42.00, "[<=]0.00", locale).text, "42");
     assert_eq!(format_number(42.00, "[>=]0.00", locale).text, "42.00");
+    assert_eq!(format_number(42.00, "[<>42]0.00;\"forty-two\"", locale).text, "forty-two");
+    assert_eq!(format_number(9.0, "[< 10]0\" Wow\"", locale).text, "9 Wow");
+    assert_eq!(format_number(-11.0, "[<>-10]0\" Wow\"", locale).text, "-11 Wow");
 }
 
 #[test]
@@ -129,10 +134,11 @@ fn test_failed_to_parse_string() {
 #[test]
 fn test_exponential_conditional() {
     let locale = get_default_locale();
-    assert_eq!(format_number(42.00, "[=0.0e0]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[=0.0e00]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[=0.0e+0]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[=0.0e-0]0.00", locale).text, "42.00");
+    // CellX: [=0] does not hold for 42, so the number is in General format.
+    assert_eq!(format_number(42.00, "[=0.0e0]0.00", locale).text, "42");
+    assert_eq!(format_number(42.00, "[=0.0e00]0.00", locale).text, "42");
+    assert_eq!(format_number(42.00, "[=0.0e+0]0.00", locale).text, "42");
+    assert_eq!(format_number(42.00, "[=0.0e-0]0.00", locale).text, "42");
 }
 
 #[test]
@@ -299,4 +305,30 @@ fn test_date() {
 fn test_german_locale() {
     let locale = get_locale("de").expect("");
     assert_eq!(format_number(1234.56, "General", locale).text, "1234,56");
+}
+
+#[test]
+fn cellx_literals_ampm_letters_and_grouping() {
+    let locale = get_default_locale();
+    assert_eq!(format_number(12.3, "£000.00", locale).text, "£012.30");
+    assert_eq!(format_number(12.3, "¥#.00\" after\"", locale).text, "¥12.30 after");
+    assert_eq!(format_number(1.1, "|0.0|", locale).text, "|1.1|");
+    assert_eq!(format_number(1234567.0, "0,0000000", locale).text, "01,234,567");
+    assert_eq!(format_number(1234567.0, "?,???????", locale).text, " 1,234,567");
+    // 1952-10-11 14:35:27
+    let afternoon = 19278.0 + (14.0 * 3600.0 + 35.0 * 60.0 + 27.0) / 86400.0;
+    assert_eq!(format_number(afternoon, "hh:mm:ss a/p", locale).text, "02:35:27 p");
+    assert_eq!(format_number(afternoon, "h:mm A/P", locale).text, "2:35 P");
+}
+
+#[test]
+fn cellx_text_section() {
+    use crate::formatter::format_text;
+    assert_eq!(format_text("jello", ";;;\"hi\""), Some("hi".to_string()));
+    assert_eq!(format_text("jello", ";;;\\@@\\@"), Some("@jello@".to_string()));
+    assert_eq!(format_text("jello", ";;;-@-"), Some("-jello-".to_string()));
+    assert_eq!(format_text("jello", "\"<\"@\">\""), Some("<jello>".to_string()));
+    assert_eq!(format_text("a;b", "0;0;0;[Red]@"), Some("a;b".to_string()));
+    assert_eq!(format_text("jello", "0.00"), None);
+    assert_eq!(format_text("jello", "0;0"), None);
 }

@@ -6,6 +6,97 @@ pub mod parser;
 #[cfg(test)]
 mod test;
 
+/// CellX: the sections of a format code, split on `;` outside quotes and escapes.
+fn split_sections(format: &str) -> Vec<String> {
+    let mut sections = vec![String::new()];
+    let mut chars = format.chars();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        let current = sections.last_mut().expect("one section");
+        match c {
+            '"' => {
+                quoted = !quoted;
+                current.push(c);
+            }
+            '\\' | '_' | '*' if !quoted => {
+                current.push(c);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            ';' if !quoted => sections.push(String::new()),
+            _ => current.push(c),
+        }
+    }
+    sections
+}
+
+/// CellX: a text value through a format code, as TEXT and cells show it.
+/// The text section is the fourth one; a code of one section that has `@`
+/// is used for text too. Otherwise the text is shown as it is (`None`).
+/// In the section, `@` is the text, quoted text and `\X` are shown as written,
+/// `_X` leaves a space, `*X` nothing, and `[Red]`-style brackets are skipped.
+pub fn format_text(value: &str, format: &str) -> Option<String> {
+    let sections = split_sections(format);
+    let section = match sections.len() {
+        4 => sections[3].clone(),
+        1 if has_raw(&sections[0]) => sections[0].clone(),
+        _ => return None,
+    };
+    let mut out = String::new();
+    let mut chars = section.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '@' => out.push_str(value),
+            '"' => {
+                for q in chars.by_ref() {
+                    if q == '"' {
+                        break;
+                    }
+                    out.push(q);
+                }
+            }
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            '_' => {
+                chars.next();
+                out.push(' ');
+            }
+            '*' => {
+                chars.next();
+            }
+            '[' => {
+                for b in chars.by_ref() {
+                    if b == ']' {
+                        break;
+                    }
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
+
+fn has_raw(section: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = section.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' if !quoted => {
+                chars.next();
+            }
+            '@' if !quoted => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 // Excel formatting is extremely tricky and I think implementing all it's rules might be borderline impossible.
 // But the essentials are easy to understand.
 //
