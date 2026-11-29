@@ -63,6 +63,12 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Cellx-test-2026!
+        ports: ["1433:1433"]
       mysql:
         image: mysql:8.4
         env:
@@ -75,8 +81,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: SQL Server 시작 대기
+        run: |
+          for i in $(seq 90); do (echo > /dev/tcp/127.0.0.1/1433) 2>/dev/null && break; sleep 2; done
+          sleep 15
       - name: 실제 서버로 연결·조회·읽기 전용 확인
         env:
+          CELLX_TEST_SQLSERVER: sqlserver://sa@127.0.0.1/master?sslmode=disable
+          CELLX_TEST_SQLSERVER_PASSWORD: Cellx-test-2026!
           CELLX_TEST_POSTGRES: postgres://postgres@localhost/postgres?sslmode=disable
           CELLX_TEST_POSTGRES_PASSWORD: cellxtest
           CELLX_TEST_MYSQL: mysql://root@127.0.0.1/cellxtest?sslmode=disable

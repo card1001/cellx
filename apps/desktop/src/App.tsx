@@ -4125,7 +4125,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [apiTable, setApiTable] = useState("api_data");
   const [apiJsonPath, setApiJsonPath] = useState("data");
   const [apiToken, setApiToken] = useState("");
-  const [dbKind, setDbKind] = useState<"postgres" | "mysql">("postgres");
+  const [dbKind, setDbKind] = useState<"postgres" | "mysql" | "sqlserver">("postgres");
   const [dbAddress, setDbAddress] = useState("");
   const [dbPassword, setDbPassword] = useState("");
   const [dbQuery, setDbQuery] = useState("");
@@ -4537,14 +4537,19 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       <p className="muted">{tr("조회 쿼리 하나를 읽기 전용 트랜잭션으로 실행해 결과를 데이터 시트로 가져옵니다. 비밀번호는 OS 자격 증명 저장소에 보관되고, 입력한 서버로만 보냅니다.")}</p>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
         <label style={{ gridColumn: "1 / -1" }}>{tr("데이터베이스 종류")}
-          <select value={dbKind} onChange={(e) => setDbKind(e.target.value as "postgres" | "mysql")}>
+          <select value={dbKind} onChange={(e) => setDbKind(e.target.value as "postgres" | "mysql" | "sqlserver")}>
             <option value="postgres">PostgreSQL</option>
             <option value="mysql">MySQL / MariaDB</option>
+            <option value="sqlserver">SQL Server</option>
           </select>
         </label>
         <label>{tr("연결 이름")}<input value={dbName} onChange={(e) => setDbName(e.target.value)} /></label>
         <label>{tr("대상 테이블")}<input value={dbTable} onChange={(e) => setDbTable(e.target.value)} /></label>
-        <label style={{ gridColumn: "1 / -1" }}>{tr("연결 주소")}<input value={dbAddress} onChange={(e) => setDbAddress(e.target.value)} placeholder={dbKind === "mysql" ? "mysql://user@db.example.com:3306/sales?sslmode=require" : "postgres://user@db.example.com:5432/sales?sslmode=require"} /></label>
+        <label style={{ gridColumn: "1 / -1" }}>{tr("연결 주소")}<input value={dbAddress} onChange={(e) => setDbAddress(e.target.value)} placeholder={{
+          postgres: "postgres://user@db.example.com:5432/sales?sslmode=require",
+          mysql: "mysql://user@db.example.com:3306/sales?sslmode=require",
+          sqlserver: "sqlserver://user@db.example.com:1433/sales?sslmode=require",
+        }[dbKind]} /></label>
         <label style={{ gridColumn: "1 / -1" }}>{tr("비밀번호 (선택)")}<input type="password" value={dbPassword} onChange={(e) => setDbPassword(e.target.value)} autoComplete="new-password" /></label>
         <label style={{ gridColumn: "1 / -1" }}>{tr("조회 쿼리")}<textarea rows={4} value={dbQuery} onChange={(e) => setDbQuery(e.target.value)} placeholder="SELECT * FROM orders WHERE order_date >= '2026-01-01'" /></label>
       </div>
@@ -4583,7 +4588,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}</span>
             <span className="muted"> · {(() => {
               const status = connectorStatuses.find((item) => item.id === connector.id);
-              return tr(connector.source_type === "postgres" || connector.source_type === "mysql" ? "DB 연결 설정됨" : connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태");
+              return tr(["postgres", "mysql", "sqlserver"].includes(connector.source_type ?? "") ? "DB 연결 설정됨" : connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태");
             })()}</span>
           </span>
           <button disabled={busy} onClick={() => void runBusy(async () => {
