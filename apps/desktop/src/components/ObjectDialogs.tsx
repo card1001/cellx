@@ -1,7 +1,7 @@
 // Dialogs for paste special, conditional formatting, pivot tables, charts and memos.
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
-import { type Aggregate, api, type CfView, type Chart, type ChartKind, type PasteSpecial, type PivotDef, type PivotSource } from "../api";
+import { type Aggregate, api, type CfView, type Chart, type ChartKind, type PasteSpecial, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS } from "./Chart";
 import { Modal } from "./Dialogs";
@@ -331,6 +331,7 @@ export function PivotDialog(props: {
             </div>
           </div>
         </div>
+        <PivotOptions def={def} fields={fields} onChange={setDef} />
         <div className="actions">
           <button
             className="primary"
@@ -352,6 +353,88 @@ export function PivotDialog(props: {
         </div>
       </div>
     </Modal>
+  );
+}
+
+const DATE_GROUPS: [DateGroup | "", string][] = [["", "그룹 없음"], ["Year", "연"], ["Quarter", "분기"], ["YearMonth", "연-월"], ["Month", "월"]];
+
+/** Report filter, date grouping and row order for a pivot. */
+function PivotOptions(props: { def: PivotDef; fields: string[]; onChange(def: PivotDef): void }) {
+  const { def } = props;
+  const [filterField, setFilterField] = useState("");
+  const [choices, setChoices] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const filters = def.filters ?? [];
+  const groups = def.date_groups ?? [];
+  const grouped = [...def.rows, ...(def.columns ? [def.columns] : [])];
+  const current = filters.find((f) => f.field === filterField);
+  const setFilter = (values: string[]) => {
+    const rest = filters.filter((f) => f.field !== filterField);
+    props.onChange({ ...def, filters: values.length ? [...rest, { field: filterField, values }] : rest });
+  };
+  return (
+    <details className="pivot-options">
+      <summary>{tr("필터·날짜 그룹·정렬")}</summary>
+      <div className="cf-row">
+        <label>{tr("필터 필드")}
+          <select value={filterField} onChange={(e) => { setFilterField(e.target.value); setChoices(null); }}>
+            <option value="">—</option>
+            {props.fields.map((f) => <option key={f} value={f}>{f}{filters.some((x) => x.field === f) ? " ✓" : ""}</option>)}
+          </select>
+        </label>
+        <button disabled={!filterField} onClick={() => {
+          setError(null);
+          api.pivotFieldValues(def, filterField).then(setChoices).catch((e) => setError(String(e)));
+        }}>{tr("값 목록 불러오기")}</button>
+        {current && <button onClick={() => setFilter([])}>{tr("필터 해제")}</button>}
+      </div>
+      {error && <div className="err-text">{error}</div>}
+      {choices && filterField && (
+        <div className="pivot-filter-values">
+          {choices.map((v) => {
+            const on = current ? current.values.includes(v) : false;
+            return (
+              <label key={v} className="check">
+                <input type="checkbox" checked={on} onChange={(e) => {
+                  const base = current?.values ?? [];
+                  setFilter(e.target.checked ? [...base, v] : base.filter((x) => x !== v));
+                }} /> {v === "" ? tr("(빈 값)") : v}
+              </label>
+            );
+          })}
+        </div>
+      )}
+      {grouped.map((f) => (
+        <div key={f} className="cf-row">
+          <label>{f} · {tr("날짜 그룹")}
+            <select value={groups.find((g) => g.field === f)?.group ?? ""} onChange={(e) => {
+              const rest = groups.filter((g) => g.field !== f);
+              const group = e.target.value as DateGroup | "";
+              props.onChange({ ...def, date_groups: group ? [...rest, { field: f, group }] : rest });
+            }}>
+              {DATE_GROUPS.map(([value, label]) => <option key={value} value={value}>{tr(label)}</option>)}
+            </select>
+          </label>
+        </div>
+      ))}
+      <div className="cf-row">
+        <label>{tr("행 정렬")}
+          <select value={def.sort ? `${def.sort.value}:${def.sort.descending ? "d" : "a"}` : ""} onChange={(e) => {
+            const v = e.target.value;
+            props.onChange({ ...def, sort: v ? { value: Number(v.split(":")[0]), descending: v.endsWith(":d") } : null });
+          }}>
+            <option value="">{tr("레이블 순")}</option>
+            {def.values.map((v, i) => [
+              <option key={`${i}d`} value={`${i}:d`}>{v.field} · {tr("큰 값부터")}</option>,
+              <option key={`${i}a`} value={`${i}:a`}>{v.field} · {tr("작은 값부터")}</option>,
+            ])}
+          </select>
+        </label>
+        <label>{tr("상위 행 수 (비우면 전체)")}
+          <input type="number" min={1} value={def.top ?? ""} onChange={(e) => props.onChange({ ...def, top: e.target.value ? Math.max(1, Number(e.target.value)) : null })} />
+        </label>
+      </div>
+    </details>
   );
 }
 

@@ -173,6 +173,7 @@ fn main() {
             commands::clear_conditional_formats,
             commands::paste_special,
             commands::pivot_fields,
+            commands::pivot_field_values,
             commands::pivot_at,
             commands::save_pivot,
             commands::refresh_pivots,

@@ -739,6 +739,12 @@ pub async fn pivot_fields(state: State<'_, AppState>, source: PivotSource, sheet
     read(&state, |wb| wb.pivot_fields(&source, sheet))
 }
 
+/// The values a pivot field holds, for the pivot dialog's filter list.
+#[tauri::command]
+pub async fn pivot_field_values(state: State<'_, AppState>, def: cellx_core::extras::PivotDef, field: String) -> CmdResult<Vec<String>> {
+    read(&state, |wb| wb.pivot_field_values(&def, &field))
+}
+
 #[tauri::command]
 pub async fn pivot_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<PivotDef>> {
     read(&state, |wb| Ok(wb.pivot_at(sheet, row, col)))
