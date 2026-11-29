@@ -1656,6 +1656,14 @@ impl Workbook {
         Ok(info)
     }
 
+    /// Keeps the rows of `table` that break `rules` as data sheet `output`.
+    pub fn save_quality_failures(&mut self, table: &str, rules: &[crate::quality::QualityRule], output: &str) -> Result<TableInfo> {
+        let info = self.data.save_quality_failures(table, rules, output)?;
+        self.reclassify_bridges()?;
+        self.recalc()?;
+        Ok(info)
+    }
+
     /// Runs a user SELECT and stores its result as a new data sheet.
     pub fn create_table_from_query(&mut self, table: &str, sql: &str) -> Result<TableInfo> {
         self.data.validate_user_select(sql)?;

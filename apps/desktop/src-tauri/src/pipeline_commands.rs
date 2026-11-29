@@ -24,6 +24,32 @@ pub async fn profile_data_table(state: State<'_, AppState>, table: String) -> Cm
     book.wb.data().profile(&table).map_err(|e| e.to_string())
 }
 
+/// Runs data quality rules over a data sheet (it is not changed).
+#[tauri::command]
+pub async fn check_data_quality(
+    state: State<'_, AppState>,
+    table: String,
+    rules: Vec<cellx_core::quality::QualityRule>,
+) -> CmdResult<cellx_core::quality::QualityReport> {
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    book.wb.data().check_quality(&table, &rules).map_err(|e| e.to_string())
+}
+
+/// Keeps the rows breaking the rules as a new data sheet.
+#[tauri::command]
+pub async fn save_quality_failures(
+    state: State<'_, AppState>,
+    table: String,
+    rules: Vec<cellx_core::quality::QualityRule>,
+    output: String,
+) -> CmdResult<cellx_core::data::TableInfo> {
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    let info = book.wb.save_quality_failures(&table, &rules, &output).map_err(|e| e.to_string())?;
+    book.dirty = true;
+    book.edits = book.edits.saturating_add(1);
+    Ok(info)
+}
+
 #[tauri::command]
 pub async fn transform_pipelines(state: State<'_, AppState>) -> CmdResult<Vec<SavedPipeline>> {
     let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
