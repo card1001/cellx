@@ -181,11 +181,12 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
           if (v === null) return;
           const start = catPos(i) - inner / 2 + bw * si;
           const p = seriesValuePos(v);
+          const seriesZero = seriesValuePos(0);
           out.push(
             horizontal ? (
-              <rect key={`b${si}-${i}`} x={Math.min(p, zero)} y={start} width={Math.abs(p - zero)} height={bw * 0.92} fill={color} />
+              <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={bw * 0.92} fill={color} />
             ) : (
-              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, zero)} width={bw * 0.92} height={Math.abs(p - zero)} fill={color} />
+              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, seriesZero)} width={bw * 0.92} height={Math.abs(p - seriesZero)} fill={color} />
             ),
           );
         });
@@ -203,7 +204,8 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
         if (seriesKind === "Area") {
           const valid = pts.filter((p): p is readonly [number, number] => !!p);
           if (valid.length) {
-            const d = `M${valid[0][0]},${zero}` + valid.map((p) => `L${p[0]},${p[1]}`).join("") + `L${valid[valid.length - 1][0]},${zero}Z`;
+            const seriesZero = seriesValuePos(0);
+            const d = `M${valid[0][0]},${seriesZero}` + valid.map((p) => `L${p[0]},${p[1]}`).join("") + `L${valid[valid.length - 1][0]},${seriesZero}Z`;
             out.push(<path key={`a${si}`} d={d} fill={color} opacity={0.85} />);
           }
         } else {
