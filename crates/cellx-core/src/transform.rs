@@ -29,6 +29,10 @@ pub enum TransformStep {
     Limit { rows: u64 },
     Join { table: String, left_column: String, right_column: String, kind: JoinKind, suffix: String },
     GroupBy { columns: Vec<String>, aggregates: Vec<AggregateSpec> },
+    /// Keep the first row (lowest stable row ID) for each selected key.
+    RemoveDuplicates { columns: Vec<String> },
+    /// Replace NULL values in one column with a typed, parameterized value.
+    FillNulls { column: String, value: TransformValue },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -325,6 +329,42 @@ impl TransformPipeline {
                     );
                     columns = joined;
                 }
+                TransformStep::RemoveDuplicates { columns: keys } => {
+                    if keys.is_empty() {
+                        return Err(CellxError::Bridge("중복 제거 기준 열이 비어 있습니다".into()));
+                    }
+                    validate_column_list(keys, &columns)?;
+                    let partition = keys.iter()
+                        .map(|name| find_column(&columns, name).map(|i| quote_ident(&columns[i])))
+                        .collect::<Result<Vec<_>>>()?
+                        .join(", ");
+                    let projection = std::iter::once(quote_ident("_rid"))
+                        .chain(columns.iter().map(|name| quote_ident(name)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    sql = format!(
+                        "SELECT {projection} FROM (SELECT {projection}, row_number() OVER (PARTITION BY {partition} ORDER BY {} ASC) AS {} FROM ({sql}) AS {}) AS {} WHERE {} = 1",
+                        quote_ident("_rid"),
+                        quote_ident("_cellx_dedup_rank"),
+                        quote_ident("_cellx_dedup_source"),
+                        quote_ident("_cellx_dedup"),
+                        quote_ident("_cellx_dedup_rank")
+                    );
+                }
+                TransformStep::FillNulls { column, value } => {
+                    let index = find_column(&columns, column)?;
+                    let projection = std::iter::once(quote_ident("_rid"))
+                        .chain(columns.iter().enumerate().map(|(i, name)| {
+                            if i == index {
+                                format!("COALESCE({}, ?) AS {}", quote_ident(name), quote_ident(name))
+                            } else {
+                                quote_ident(name)
+                            }
+                        }))
+                        .collect::<Vec<_>>();
+                    parameters.push(value.clone());
+                    sql = wrap_select(&sql, &projection.collect::<Vec<_>>());
+                }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
                     if groups.is_empty() && aggregates.is_empty() {
                         return Err(CellxError::Bridge("그룹 기준 또는 집계 항목이 필요합니다".into()));
@@ -576,6 +616,53 @@ mod tests {
         };
         let plan = pipeline.compile(&schema()).unwrap();
         assert!(plan.sql.contains("\"order date\""));
+    }
+
+    #[test]
+    fn remove_duplicates_keeps_the_first_stable_row_for_each_key() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::RemoveDuplicates {
+                columns: vec!["region".into()],
+            }],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("PARTITION BY \"region\" ORDER BY \"_rid\" ASC"));
+        assert!(plan.sql.contains("WHERE \"_cellx_dedup_rank\" = 1"));
+        assert_eq!(plan.output_columns, schema());
+    }
+
+    #[test]
+    fn fill_nulls_uses_a_bound_parameter_and_preserves_schema() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::FillNulls {
+                column: "amount".into(),
+                value: TransformValue::Number(0.0),
+            }],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("COALESCE(\"amount\", ?)"));
+        assert_eq!(plan.parameters, vec![TransformValue::Number(0.0)]);
+        assert_eq!(plan.output_columns, schema());
+    }
+
+    #[test]
+    fn rejects_empty_duplicate_keys_and_unknown_fill_columns() {
+        let empty = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::RemoveDuplicates { columns: vec![] }],
+        };
+        assert!(empty.compile(&schema()).is_err());
+
+        let unknown = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::FillNulls {
+                column: "missing".into(),
+                value: TransformValue::Text("x".into()),
+            }],
+        };
+        assert!(unknown.compile(&schema()).is_err());
     }
 
     #[test]
