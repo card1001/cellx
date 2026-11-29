@@ -121,6 +121,46 @@ fn percent_decode(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Stops a running query from another task: the import dialog's Cancel button.
+/// Each connector also asks its server to stop the query, so it does not keep
+/// running there after the app has given up on it.
+#[derive(Debug, Default)]
+pub struct Cancel {
+    flag: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl Cancel {
+    pub fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self::default())
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Resolves once [`Cancel::cancel`] has been called.
+    pub async fn cancelled(&self) {
+        loop {
+            let notified = self.notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// The error a cancelled query ends with.
+pub fn cancelled_error() -> ConnectError {
+    ConnectError("쿼리를 취소했습니다".into())
+}
+
 /// Limits for one query.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {

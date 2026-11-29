@@ -4410,13 +4410,24 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     setConnectorStatuses(await api.dataConnectorStatuses());
     await props.onExecuted(table);
   });
+  // The database fetch that can be cancelled now (a connector id).
+  const [fetching, setFetching] = useState<string | null>(null);
+  const cancellable = async <T,>(id: string, job: () => Promise<T>): Promise<T> => {
+    setFetching(id);
+    try {
+      return await job();
+    } finally {
+      setFetching(null);
+    }
+  };
   const connectDb = () => runBusy(async () => {
+    const id = crypto.randomUUID();
     const connector: SavedConnector = {
-      id: crypto.randomUUID(), name: dbName.trim(), path: dbAddress.trim(),
+      id, name: dbName.trim(), path: dbAddress.trim(),
       table_name: dbTable.trim(), locale: getActiveLocale(), schema: [], fingerprint: "",
       source_type: dbKind, query: dbQuery.trim(), credential_ref: null,
     };
-    const table = await api.saveDbConnector(connector, dbPassword || null);
+    const table = await cancellable(id, () => api.saveDbConnector(connector, dbPassword || null));
     setDbPassword("");
     setConnectors(await api.dataConnectors());
     setConnectorStatuses(await api.dataConnectorStatuses());
@@ -4605,6 +4616,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <label style={{ gridColumn: "1 / -1" }}>{tr("조회 쿼리")}<textarea rows={4} value={dbQuery} onChange={(e) => setDbQuery(e.target.value)} placeholder="SELECT * FROM orders WHERE order_date >= '2026-01-01'" /></label>
       </div>
       <button disabled={busy || !dbAddress.trim() || !dbQuery.trim() || !dbName.trim() || !dbTable.trim()} onClick={() => void connectDb()}>{tr("데이터베이스 연결 및 가져오기")}</button>
+      {fetching && <button onClick={() => void api.cancelConnectorFetch(fetching)}>{tr("쿼리 취소")}</button>}
       {sheetPick && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
           <label>
@@ -4652,7 +4664,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           <button disabled={busy} onClick={() => void runBusy(async () => {
             let table: TableInfo;
             try {
-              table = await api.refreshDataConnector(connector.id, false);
+              table = await cancellable(connector.id, () => api.refreshDataConnector(connector.id, false));
             } catch (cause) {
               const message = errorText(cause);
               if (!message.includes("SCHEMA_DRIFT")) throw cause;

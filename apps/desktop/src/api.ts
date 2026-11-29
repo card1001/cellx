@@ -929,6 +929,7 @@ export const api = {
     invoke<TableInfo>("save_db_connector", { connector, password }),
   saveApiConnector: (connector: SavedConnector, token: string | null) =>
     invoke<TableInfo>("save_api_connector", { connector, token }),
+  cancelConnectorFetch: (id: string) => invoke<boolean>("cancel_connector_fetch", { id }),
   setConnectorRefresh: (id: string, minutes: number | null) =>
     invoke<SavedConnector[]>("set_connector_refresh", { id, minutes }),
   dataConnectorStatuses: () => invoke<ConnectorStatus[]>("data_connector_statuses"),

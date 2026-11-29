@@ -554,7 +554,31 @@ fn db_source(connector: &SavedConnector) -> CmdResult<(cellx_connect::SqlSource,
     Ok((source, origin))
 }
 
+/// Database fetches in progress, by connector id, so the dialog can cancel them.
+static RUNNING_FETCHES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<cellx_connect::Cancel>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Cancels the database fetch of a connector, if one is running: the server is
+/// asked to stop the query, and the data sheet is left as it was.
+#[tauri::command]
+pub async fn cancel_connector_fetch(id: String) -> CmdResult<bool> {
+    let running = RUNNING_FETCHES.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?.get(&id).cloned();
+    Ok(running.map(|cancel| cancel.cancel()).is_some())
+}
+
 async fn fetch_db_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+    let cancel = cellx_connect::Cancel::new();
+    if let Ok(mut running) = RUNNING_FETCHES.lock() {
+        running.insert(connector.id.clone(), cancel.clone());
+    }
+    let result = fetch_db(connector, &cancel).await;
+    if let Ok(mut running) = RUNNING_FETCHES.lock() {
+        running.remove(&connector.id);
+    }
+    result
+}
+
+async fn fetch_db(connector: &SavedConnector, cancel: &cellx_connect::Cancel) -> CmdResult<std::path::PathBuf> {
     let (source, origin) = db_source(connector)?;
     let password = secret_for(connector, &origin)?;
     let query = connector.query.as_deref().unwrap_or("");
@@ -562,9 +586,9 @@ async fn fetch_db_to_temp(connector: &SavedConnector) -> CmdResult<std::path::Pa
     let path = std::env::temp_dir().join(format!("cellx-db-{}-{id}.csv", std::process::id()));
     let limits = cellx_connect::Limits::default();
     match connector.source_type.as_str() {
-        "mysql" => cellx_connect::mysql::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
-        "sqlserver" => cellx_connect::sqlserver::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
-        _ => cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
+        "mysql" => cellx_connect::mysql::query_to_csv(&source, password.as_deref(), query, &path, limits, cancel).await,
+        "sqlserver" => cellx_connect::sqlserver::query_to_csv(&source, password.as_deref(), query, &path, limits, cancel).await,
+        _ => cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, limits, cancel).await,
     }
     .map_err(|e| e.to_string())?;
     Ok(path)

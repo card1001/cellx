@@ -111,6 +111,7 @@ fn main() {
             connector_commands::refresh_data_connector,
             connector_commands::delete_data_connector,
             connector_commands::set_connector_refresh,
+            connector_commands::cancel_connector_fetch,
             commands::data_page,
             commands::data_page_after_rid,
             commands::data_page_after_sort,

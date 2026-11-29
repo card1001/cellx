@@ -5,9 +5,9 @@
 
 ## 우선순위 높음
 - [x] 번역 누락 자동 검사: JSX에 `tr()` 없이 남은 한국어 텍스트를 찾아 실패하는 테스트, 기존 누락 정리 (#55)
-- [ ] DB 쿼리 취소: 데이터베이스 연결 가져오기·새로 고침 중 취소 버튼 (PostgreSQL cancel, MySQL KILL QUERY, SQL Server attention)
+- [x] DB 쿼리 취소: 데이터베이스 연결 가져오기·새로 고침 중 취소 버튼 (PostgreSQL cancel, MySQL KILL QUERY, SQL Server attention) (#58)
 - [ ] TEXT 함수 서식 코드 보완: 통화 `[$£-809]`, 리터럴 안의 `[h]`, 조건 섹션 `[>10]`, `;;;` 텍스트 섹션 (Apache POI NumberFormat*Tests 기준)
-- [ ] 함수 오차: `AND("1",1)` → #VALUE!, 빈 범위 `AVEDEV` → #NUM! 등 POI FormulaEvalTestData 불일치
+- [ ] 함수 오차: POI FormulaEvalTestData의 나머지 불일치 (`AND("1",1)` #57, `AVEDEV` 빈 범위 #56 완료)
 
 ## 보통
 - [ ] 피벗 필터·날짜 그룹·정렬 옵션을 xlsx 피벗 정의(pivotTable XML)에 기록
