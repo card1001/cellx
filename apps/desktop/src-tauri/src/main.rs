@@ -86,6 +86,8 @@ fn main() {
             commands::import_data,
             commands::query_to_table,
             pipeline_commands::profile_data_table,
+            pipeline_commands::check_data_quality,
+            pipeline_commands::save_quality_failures,
             transform_jobs::start_transform_job,
             data_jobs::data_job_progress,
             commands::import_spreadsheet,
