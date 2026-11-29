@@ -3364,10 +3364,9 @@ export default function App() {
         )}
         {filter && filter.columns.length > 0 && source instanceof SheetSource && (
           <span>
-            {formatCount(filter.range.r1 - filter.range.r0)}{tr("개 중")} {formatCount(
+            {tr("표시")} {formatCount(
               Array.from({ length: filter.range.r1 - filter.range.r0 }, (_, i) => filter.range.r0 + 1 + i).filter((r) => source.rows.size(r) > 0).length,
-            )}
-            {tr("개의 레코드가 있습니다")}
+            )} / {tr("전체")} {formatCount(filter.range.r1 - filter.range.r0)}
           </span>
         )}
         {selStats && selStats.count > 1 && (
