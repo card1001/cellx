@@ -433,6 +433,29 @@ pub fn print(report: &Report, verbose: bool) {
         println!("  {:>9.1} ms / {:>9.1} ms  {}", f.load_ms, f.eval_ms, f.file);
     }
     if verbose {
+        println!("\n파일별 호환성:");
+        let mut per_file: Vec<&FileResult> = report.files.iter().collect();
+        per_file.sort_by(|a, b| {
+            let rate = |f: &FileResult| {
+                if f.formula_cells == 0 { 1.0 } else {
+                    1.0 - f.mismatches as f64 / f.formula_cells as f64
+                }
+            };
+            rate(a).total_cmp(&rate(b))
+        });
+        for f in per_file {
+            let rate = if f.formula_cells == 0 { 100.0 } else {
+                (1.0 - f.mismatches as f64 / f.formula_cells as f64) * 100.0
+            };
+            println!(
+                "  {:6.2}%  {}/{}  {}",
+                rate,
+                f.formula_cells.saturating_sub(f.mismatches),
+                f.formula_cells,
+                f.file
+            );
+        }
+
         println!("\n불일치 예시:");
         for f in report.files.iter().filter(|f| !f.examples.is_empty()) {
             println!("  {}", f.file);
@@ -446,6 +469,19 @@ pub fn print(report: &Report, verbose: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_file_match_rate_handles_empty_and_mismatching_files() {
+        let rate = |cells: u64, mismatches: u64| {
+            if cells == 0 { 100.0 } else {
+                (1.0 - mismatches as f64 / cells as f64) * 100.0
+            }
+        };
+        assert_eq!(rate(0, 0), 100.0);
+        assert_eq!(rate(100, 0), 100.0);
+        assert_eq!(rate(100, 25), 75.0);
+        assert_eq!(rate(100, 100), 0.0);
+    }
 
     #[test]
     fn extracts_function_names() {
