@@ -521,3 +521,108 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// Fixed-size measurements for tracking performance over time: for each row
+/// count, a generated CSV is imported, then the grid's first page is read
+/// plain, sorted and filtered, the table is grouped, and it is exported.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct ScaleResult {
+    pub rows: u64,
+    pub csv_mb: f64,
+    pub import_ms: f64,
+    pub first_page_ms: f64,
+    pub sort_ms: f64,
+    pub filter_ms: f64,
+    pub group_ms: f64,
+    pub export_ms: f64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ScaleReport {
+    pub duckdb: String,
+    pub results: Vec<ScaleResult>,
+}
+
+const SCALE_METRICS: [(&str, fn(&ScaleResult) -> f64); 6] = [
+    ("가져오기", |r| r.import_ms),
+    ("첫 화면", |r| r.first_page_ms),
+    ("정렬 첫 화면", |r| r.sort_ms),
+    ("필터 첫 화면", |r| r.filter_ms),
+    ("그룹 집계", |r| r.group_ms),
+    ("CSV 내보내기", |r| r.export_ms),
+];
+
+pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
+    use cellx_core::data::{ColumnFilter, Sort};
+    std::fs::create_dir_all(dir)?;
+    let mut results = Vec::new();
+    let mut duckdb = String::new();
+    for &rows in sizes {
+        let csv = dir.join(format!("scale-{rows}.csv"));
+        generate(rows, &csv)?;
+        let csv_mb = std::fs::metadata(&csv)?.len() as f64 / 1e6;
+        let mut wb = Workbook::new()?;
+        duckdb = wb.data().duckdb_version()?;
+        let timed = |f: &mut dyn FnMut() -> Result<()>| -> Result<f64> {
+            let t = Instant::now();
+            f()?;
+            Ok(t.elapsed().as_secs_f64() * 1000.0)
+        };
+        let import_ms = timed(&mut || wb.import_data(&csv, "orders").map(|_| ()).map_err(Into::into))?;
+        let first_page_ms = timed(&mut || wb.data_page("orders", 0, 100, None, &[]).map(|_| ()).map_err(Into::into))?;
+        let sort = Sort { column: "amount".into(), descending: true };
+        let sort_ms = timed(&mut || wb.data_page("orders", 0, 100, Some(&sort), &[]).map(|_| ()).map_err(Into::into))?;
+        let filter = vec![ColumnFilter { column: "region".into(), criterion: "서울".into() }];
+        let filter_ms = timed(&mut || wb.data_page("orders", 0, 100, None, &filter).map(|_| ()).map_err(Into::into))?;
+        let group_ms = timed(&mut || {
+            wb.data()
+                .rows("SELECT region, category, count(*), sum(amount) FROM orders GROUP BY ALL", &[], 1000)
+                .map(|_| ())
+                .map_err(Into::into)
+        })?;
+        let out = dir.join(format!("scale-{rows}-out.csv"));
+        let export_ms = timed(&mut || wb.data().export("orders", &out).map_err(Into::into))?;
+        let _ = std::fs::remove_file(&csv);
+        let _ = std::fs::remove_file(&out);
+        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms };
+        println!(
+            "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms",
+            r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms
+        );
+        results.push(r);
+    }
+    Ok(ScaleReport { duckdb, results })
+}
+
+/// A Markdown table of the report, with a ⚠ where a value is more than
+/// `tolerance` times its baseline (runners vary, so this warns rather than fails).
+pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tolerance: f64) -> (String, usize) {
+    let mut md = format!("### 대용량 처리 벤치마크 (DuckDB {})\n\n| 행 수 | CSV |", report.duckdb);
+    for (name, _) in SCALE_METRICS {
+        md.push_str(&format!(" {name} (ms) |"));
+    }
+    md.push_str("\n|---:|---:|");
+    md.push_str(&"---:|".repeat(SCALE_METRICS.len()));
+    md.push('\n');
+    let mut slower = 0;
+    for r in &report.results {
+        let base = baseline.and_then(|b| b.results.iter().find(|x| x.rows == r.rows));
+        md.push_str(&format!("| {} | {:.0} MB |", r.rows, r.csv_mb));
+        for (_, get) in SCALE_METRICS {
+            let v = get(r);
+            match base.map(get) {
+                // Sub-10 ms values are noise on shared runners.
+                Some(b) if b >= 10.0 && v > b * tolerance => {
+                    slower += 1;
+                    md.push_str(&format!(" ⚠ {v:.0} (기준 {b:.0}) |"));
+                }
+                _ => md.push_str(&format!(" {v:.1} |")),
+            }
+        }
+        md.push('\n');
+    }
+    if baseline.is_some() {
+        md.push_str(&format!("\n기준보다 {tolerance:.1}배 넘게 느린 항목: {slower}개\n"));
+    }
+    (md, slower)
+}

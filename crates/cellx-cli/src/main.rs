@@ -5,6 +5,7 @@
 //! cellx gen-data --rows 1000000 -o x.csv  합성 주문 데이터 생성
 //! cellx bench-data x.csv                  데이터 시트 + 수식→SQL 성능 측정
 //! cellx bench-data-gen --rows 100000000 --db x.duckdb   같은 측정을 DuckDB 안에서 만든 데이터로
+//! cellx bench-scale --rows 1000000,5000000   100만·500만 행 가져오기·정렬·필터·집계·내보내기
 //! cellx bench-calc --rows 25000           계산 엔진 성능 측정
 //! cellx bench-sheet --rows 100000         큰 시트 작업(저장·열기·정렬·필터…) 측정
 //! cellx eval <파일.xlsx> <셀>             파일을 열어 한 셀의 값 확인
@@ -71,6 +72,27 @@ enum Command {
         #[arg(long, default_value_t = 5)]
         runs: usize,
     },
+    /// 정해진 행 수(기본 100만·500만·1,000만)로 가져오기·정렬·필터·집계·내보내기를 측정합니다.
+    BenchScale {
+        /// 쉼표로 구분한 행 수
+        #[arg(long, default_value = "1000000,5000000,10000000", value_delimiter = ',')]
+        rows: Vec<u64>,
+        /// 측정용 CSV를 잠시 만들 폴더
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// 결과 JSON
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// 결과 표(Markdown)
+        #[arg(long)]
+        markdown: Option<PathBuf>,
+        /// 비교할 기준 JSON (느려진 항목에 ⚠ 표시, 실패시키지는 않음)
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// 기준 대비 이 배수보다 느리면 ⚠
+        #[arg(long, default_value_t = 1.5)]
+        tolerance: f64,
+    },
     /// 일반 수식으로 채운 시트에서 계산 엔진 성능을 측정합니다.
     BenchCalc {
         #[arg(long, default_value_t = 25_000)]
@@ -118,6 +140,21 @@ fn main() -> Result<()> {
         }
         Command::BenchData { csv, runs } => bench::bench_data(&csv, runs)?,
         Command::BenchDataGen { rows, db, runs } => bench::bench_data_generated(rows, &db, runs)?,
+        Command::BenchScale { rows, dir, json, markdown, baseline, tolerance } => {
+            let report = bench::bench_scale(&rows, &dir)?;
+            let base = match baseline {
+                Some(path) if path.exists() => Some(serde_json::from_slice::<bench::ScaleReport>(&std::fs::read(&path)?)?),
+                _ => None,
+            };
+            let (md, _) = bench::scale_markdown(&report, base.as_ref(), tolerance);
+            println!("\n{md}");
+            if let Some(path) = json {
+                std::fs::write(&path, serde_json::to_vec_pretty(&report)?)?;
+            }
+            if let Some(path) = markdown {
+                std::fs::write(&path, md)?;
+            }
+        }
         Command::BenchCalc { rows } => bench::bench_calc(rows)?,
         Command::BenchSheet { rows, dir } => bench::bench_sheet(rows, &dir)?,
         Command::MakeDemo { csv, out } => bench::make_demo(&csv, &out)?,

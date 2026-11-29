@@ -1,0 +1,39 @@
+name: 벤치마크
+
+# Fixed-size performance measurements: 1M, 5M and 10M rows imported, sorted,
+# filtered, grouped and exported. Shared runners vary from run to run, so a
+# slowdown against docs/bench-baseline.json is flagged in the summary but does
+# not fail the run.
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: 행 수 (쉼표로 구분)
+        default: "1000000,5000000,10000000"
+  schedule:
+    - cron: "17 18 * * 0" # Monday 03:17 KST
+
+jobs:
+  scale:
+    name: 대용량 처리 측정
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p cellx-cli
+      - name: 측정
+        run: |
+          target/release/cellx bench-scale \
+            --rows "${{ github.event.inputs.rows || '1000000,5000000,10000000' }}" \
+            --dir "$RUNNER_TEMP" \
+            --baseline docs/bench-baseline.json \
+            --json bench.json --markdown bench.md
+          cat bench.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ github.sha }}
+          path: |
+            bench.json
+            bench.md
