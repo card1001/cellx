@@ -14,7 +14,7 @@ use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, FromSql,
 use tokio::net::TcpStream;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
-use crate::{check_read_query, err, Limits, Result, SqlSource, TlsMode};
+use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
 
 pub const SCHEMES: &[&str] = &["sqlserver", "mssql"];
 pub const DEFAULT_PORT: u16 = 1433;
@@ -23,8 +23,13 @@ pub fn parse(address: &str) -> Result<SqlSource> {
     SqlSource::parse(address, DEFAULT_PORT, SCHEMES)
 }
 
-pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
-    let result = run(source, password, query, out, limits).await;
+/// `cancel` stops it: the connection is dropped, which ends the request on the
+/// server and rolls the transaction back.
+pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    let result = tokio::select! {
+        result = run(source, password, query, out, limits) => result,
+        _ = cancel.cancelled() => Err(cancelled_error()),
+    };
     if result.is_err() {
         let _ = std::fs::remove_file(out);
     }
@@ -190,6 +195,7 @@ mod tests {
              CAST('2026-01-31T10:20:30' AS DATETIME2) AS at, CAST(1 AS BIT) AS ok, NULL AS empty, 'a,\"b\"' AS quoted",
             &out,
             Limits::default(),
+            &Cancel::default(),
         )
         .await
         .unwrap();
@@ -200,7 +206,7 @@ mod tests {
         assert_eq!(lines[1], "1,서울,12.50,2026-01-31,2026-01-31 10:20:30,TRUE,,\"a,\"\"b\"\"\"");
 
         // SELECT … INTO creates a table; the rollback takes it away again.
-        let into = query_to_csv(&source, password.as_deref(), "SELECT 1 AS n INTO cellx_test_made", &out, Limits::default()).await;
+        let into = query_to_csv(&source, password.as_deref(), "SELECT 1 AS n INTO cellx_test_made", &out, Limits::default(), &Cancel::default()).await;
         let _ = std::fs::remove_file(&out);
         let _ = into;
         let check = query_to_csv(
@@ -209,6 +215,7 @@ mod tests {
             "SELECT COUNT(*) AS n FROM sys.tables WHERE name = 'cellx_test_made'",
             &out,
             Limits::default(),
+            &Cancel::default(),
         )
         .await
         .unwrap();
@@ -218,7 +225,7 @@ mod tests {
         assert_eq!(text.lines().nth(1), Some("0"), "the table made by SELECT INTO was rolled back");
 
         let small = Limits { max_bytes: 64, ..Limits::default() };
-        let too_big = query_to_csv(&source, password.as_deref(), "SELECT REPLICATE('x', 200) AS x", &out, small).await;
+        let too_big = query_to_csv(&source, password.as_deref(), "SELECT REPLICATE('x', 200) AS x", &out, small, &Cancel::default()).await;
         assert!(too_big.unwrap_err().0.contains("제한"));
         assert!(!out.exists());
     }

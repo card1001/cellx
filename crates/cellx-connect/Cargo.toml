@@ -11,7 +11,7 @@ tokio-postgres-rustls = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["rt", "io-util", "fs", "time", "net"] }
+tokio = { version = "1", features = ["rt", "io-util", "fs", "time", "net", "sync", "macros"] }
 url = "2"
 mysql_async = { version = "0.36", default-features = false, features = ["minimal-rust", "rustls-tls", "ring"] }
 csv = "1"

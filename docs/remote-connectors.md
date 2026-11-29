@@ -37,6 +37,10 @@ The endpoint and JSON path are stored in the project metadata. The token itself 
 - Values: numbers as they are, dates and times in ISO form, `bit` as TRUE/FALSE, binary as hex.
 - Tests: `CELLX_TEST_SQLSERVER` and `CELLX_TEST_SQLSERVER_PASSWORD`; CI starts SQL Server 2022 as a service.
 
+## Cancelling
+
+A database import or refresh can be cancelled from the connection panel. PostgreSQL gets a cancel request, MySQL/MariaDB a `KILL QUERY` from a second connection, and SQL Server's connection is dropped, which ends the request and rolls back. The data sheet stays as it was.
+
 ## Not yet
 
-Cancelling a running query from the app (queries stop at the server's timeout), Windows authentication for SQL Server, named instances.
+Windows authentication for SQL Server, named instances.

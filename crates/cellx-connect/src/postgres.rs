@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use tokio::io::AsyncWriteExt;
 use tokio_postgres::config::SslMode;
 
-use crate::{check_read_query, err, Limits, Result, SqlSource, TlsMode};
+use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
 
 /// Schemes a PostgreSQL address may start with.
 pub const SCHEMES: &[&str] = &["postgres", "postgresql"];
@@ -40,15 +40,42 @@ fn tls_connector() -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
 
 /// Runs `query` against `source` and writes its result to `out` as CSV with a
 /// header row. Returns the bytes written. `out` is removed if anything fails.
-pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
-    let result = run(source, password, query, out, limits).await;
+/// `cancel` stops it: the server is asked to cancel the query, and the file goes.
+pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    let token = std::sync::Mutex::new(None);
+    let result = tokio::select! {
+        result = run(source, password, query, out, limits, &token) => result,
+        _ = cancel.cancelled() => {
+            let token = token.lock().ok().and_then(|mut t| t.take());
+            if let Some(token) = token {
+                let ask = async {
+                    match source.tls {
+                        TlsMode::Require => match tls_connector() {
+                            Ok(tls) => token.cancel_query(tls).await.map_err(|_| ()),
+                            Err(_) => Err(()),
+                        },
+                        TlsMode::Disable => token.cancel_query(tokio_postgres::NoTls).await.map_err(|_| ()),
+                    }
+                };
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await;
+            }
+            Err(cancelled_error())
+        }
+    };
     if result.is_err() {
         let _ = tokio::fs::remove_file(out).await;
     }
     result
 }
 
-async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
+async fn run(
+    source: &SqlSource,
+    password: Option<&str>,
+    query: &str,
+    out: &Path,
+    limits: Limits,
+    cancel_token: &std::sync::Mutex<Option<tokio_postgres::CancelToken>>,
+) -> Result<u64> {
     let query = check_read_query(query)?;
     if password.is_some() && !source.may_send_password() {
         return Err(err("암호화하지 않은 연결(sslmode=disable)로는 이 PC(localhost) 밖으로 비밀번호를 보내지 않습니다"));
@@ -83,6 +110,9 @@ async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path
         }
     };
 
+    if let Ok(mut slot) = cancel_token.lock() {
+        *slot = Some(client.cancel_token());
+    }
     // Read only, whatever the query calls; the server stops it past the timeout.
     let timeout_ms = limits.statement_timeout.as_millis().min(i32::MAX as u128);
     client
@@ -158,6 +188,7 @@ mod tests {
              FROM generate_series(1, 3) g ORDER BY g;",
             &out,
             Limits::default(),
+            &Cancel::default(),
         )
         .await
         .unwrap();
@@ -178,21 +209,55 @@ mod tests {
         let (admin, connection) = setup.connect(tokio_postgres::NoTls).await.unwrap();
         tokio::spawn(connection);
         admin.batch_execute("CREATE SEQUENCE IF NOT EXISTS cellx_test_seq").await.unwrap();
-        let write = query_to_csv(&source, password.as_deref(), "SELECT nextval('cellx_test_seq')", &out, Limits::default()).await;
+        let write = query_to_csv(&source, password.as_deref(), "SELECT nextval('cellx_test_seq')", &out, Limits::default(), &Cancel::default()).await;
         assert!(write.unwrap_err().0.contains("read-only"));
         assert!(!out.exists(), "a failed query leaves no file");
 
         let small = Limits { max_bytes: 64, ..Limits::default() };
-        let too_big = query_to_csv(&source, password.as_deref(), "SELECT repeat('x', 100)", &out, small).await;
+        let too_big = query_to_csv(&source, password.as_deref(), "SELECT repeat('x', 100)", &out, small, &Cancel::default()).await;
         assert!(too_big.unwrap_err().0.contains("제한"));
         assert!(!out.exists());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_query_stops_on_the_server() {
+        let Some((source, password)) = server() else { return };
+        let out = std::env::temp_dir().join(format!("cellx-pg-cancel-{}.csv", std::process::id()));
+        let cancel = Cancel::new();
+        let later = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            later.cancel();
+        });
+        let started = std::time::Instant::now();
+        let result = query_to_csv(&source, password.as_deref(), "SELECT pg_sleep(30) AS cellx_cancel_probe", &out, Limits::default(), &cancel).await;
+        assert_eq!(result.unwrap_err().0, "쿼리를 취소했습니다");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(!out.exists());
+
+        let mut setup = tokio_postgres::Config::new();
+        setup.host(&source.host).port(source.port).user(&source.user).dbname(&source.database);
+        if let Some(p) = &password {
+            setup.password(p);
+        }
+        let (admin, connection) = setup.connect(tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(connection);
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let row = admin
+            .query_one(
+                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%cellx_cancel_probe%' AND pid <> pg_backend_pid()",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, i64>(0), 0, "the server is no longer running the query");
     }
 
     #[tokio::test]
     async fn plain_text_passwords_stay_on_this_machine() {
         let source = parse("postgres://u@db.example.com/db?sslmode=disable").unwrap();
         let out = std::env::temp_dir().join("cellx-pg-never.csv");
-        let e = query_to_csv(&source, Some("pw"), "SELECT 1", &out, Limits::default()).await.unwrap_err();
+        let e = query_to_csv(&source, Some("pw"), "SELECT 1", &out, Limits::default(), &Cancel::default()).await.unwrap_err();
         assert!(e.0.contains("localhost"));
     }
 }

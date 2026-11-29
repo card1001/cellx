@@ -8,7 +8,7 @@ use std::path::Path;
 
 use mysql_async::prelude::Queryable;
 
-use crate::{check_read_query, err, Limits, Result, SqlSource, TlsMode};
+use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
 
 pub const SCHEMES: &[&str] = &["mysql", "mariadb"];
 pub const DEFAULT_PORT: u16 = 3306;
@@ -28,15 +28,39 @@ fn tls_options() -> mysql_async::SslOpts {
     mysql_async::SslOpts::default().with_root_certs(roots)
 }
 
-pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
-    let result = run(source, password, query, out, limits).await;
+/// `cancel` stops it: a second connection asks the server to KILL QUERY, and the file goes.
+pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    let running = std::sync::Mutex::new(None);
+    let result = tokio::select! {
+        result = run(source, password, query, out, limits, &running) => result,
+        _ = cancel.cancelled() => {
+            let running = running.lock().ok().and_then(|mut r| r.take());
+            if let Some((id, opts)) = running {
+                let kill = async move {
+                    if let Ok(mut other) = mysql_async::Conn::new(opts).await {
+                        let _ = other.query_drop(format!("KILL QUERY {id}")).await;
+                        let _ = other.disconnect().await;
+                    }
+                };
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), kill).await;
+            }
+            Err(cancelled_error())
+        }
+    };
     if result.is_err() {
         let _ = std::fs::remove_file(out);
     }
     result
 }
 
-async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
+async fn run(
+    source: &SqlSource,
+    password: Option<&str>,
+    query: &str,
+    out: &Path,
+    limits: Limits,
+    running: &std::sync::Mutex<Option<(u32, mysql_async::OptsBuilder)>>,
+) -> Result<u64> {
     let query = check_read_query(query)?;
     // A read-only transaction does not stop SELECT … INTO OUTFILE from writing
     // a file on the server.
@@ -56,10 +80,14 @@ async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path
     if source.tls == TlsMode::Require {
         opts = opts.ssl_opts(tls_options());
     }
+    let for_kill = opts.clone();
     let mut conn = tokio::time::timeout(limits.connect_timeout, mysql_async::Conn::new(opts))
         .await
         .map_err(|_| err("MySQL 서버에 연결하는 데 시간이 너무 오래 걸립니다"))?
         .map_err(connect_error)?;
+    if let Ok(mut slot) = running.lock() {
+        *slot = Some((conn.id(), for_kill));
+    }
 
     // MAX_EXECUTION_TIME stops a SELECT on the server (MySQL 5.7.8+; MariaDB
     // ignores the variable, so the error is not fatal there).
@@ -173,6 +201,7 @@ mod tests {
              UNION ALL SELECT 2, 'x', 3, DATE '2026-02-01', NULL, '' ;",
             &out,
             Limits::default(),
+            &Cancel::default(),
         )
         .await
         .unwrap();
@@ -200,18 +229,53 @@ mod tests {
             .query_drop("CREATE FUNCTION cellx_writes() RETURNS INT DETERMINISTIC BEGIN INSERT INTO cellx_test_t VALUES (1); RETURN 1; END")
             .await
             .unwrap();
-        let write = query_to_csv(&source, password.as_deref(), "SELECT cellx_writes() AS n", &out, Limits::default()).await;
+        let write = query_to_csv(&source, password.as_deref(), "SELECT cellx_writes() AS n", &out, Limits::default(), &Cancel::default()).await;
         assert!(write.unwrap_err().0.to_ascii_lowercase().contains("read only"));
         let rows: Vec<i64> = admin.query("SELECT COUNT(*) FROM cellx_test_t").await.unwrap();
         assert_eq!(rows, vec![0], "nothing was written");
-        let file = query_to_csv(&source, password.as_deref(), "SELECT 1 INTO OUTFILE '/tmp/x'", &out, Limits::default()).await;
+        let file = query_to_csv(&source, password.as_deref(), "SELECT 1 INTO OUTFILE '/tmp/x'", &out, Limits::default(), &Cancel::default()).await;
         assert!(file.unwrap_err().0.contains("OUTFILE"));
         assert!(!out.exists());
 
         let small = Limits { max_bytes: 64, ..Limits::default() };
-        let too_big = query_to_csv(&source, password.as_deref(), "SELECT REPEAT('x', 200) AS x", &out, small).await;
+        let too_big = query_to_csv(&source, password.as_deref(), "SELECT REPEAT('x', 200) AS x", &out, small, &Cancel::default()).await;
         assert!(too_big.unwrap_err().0.contains("제한"));
         assert!(!out.exists());
         let _ = admin.disconnect().await;
     }
+    #[tokio::test]
+    async fn a_cancelled_query_stops_on_the_server() {
+        let Some((source, password)) = server() else { return };
+        let out = std::env::temp_dir().join(format!("cellx-my-cancel-{}.csv", std::process::id()));
+        let cancel = Cancel::new();
+        let later = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            later.cancel();
+        });
+        let started = std::time::Instant::now();
+        let result = query_to_csv(&source, password.as_deref(), "SELECT SLEEP(30) AS cellx_cancel_probe", &out, Limits::default(), &cancel).await;
+        assert_eq!(result.unwrap_err().0, "쿼리를 취소했습니다");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(!out.exists());
+
+        let mut admin = mysql_async::Conn::new(
+            mysql_async::OptsBuilder::default()
+                .ip_or_hostname(source.host.clone())
+                .tcp_port(source.port)
+                .user(Some(source.user.clone()))
+                .pass(password.clone())
+                .db_name(Some(source.database.clone())),
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let running: Vec<i64> = admin
+            .query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE '%cellx_cancel_probe%' AND ID <> CONNECTION_ID()")
+            .await
+            .unwrap();
+        assert_eq!(running, vec![0], "the server is no longer running the query");
+        let _ = admin.disconnect().await;
+    }
+
 }
