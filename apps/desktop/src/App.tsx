@@ -1107,7 +1107,7 @@ export default function App() {
         setDialog({ kind: "importData", path, suggested, csv, spreadsheet, resolve }),
       );
       if (!choice) {
-        failed.push({ path, reason: "사용자가 가져오기를 취소했습니다" });
+        failed.push({ path, reason: tr("사용자가 가져오기를 취소했습니다") });
         break;
       }
 
@@ -1117,7 +1117,7 @@ export default function App() {
           spreadsheet ? api.importSpreadsheet(path, name, sheet, header) : api.importData(path, name, locale, encoding),
         );
         if (!table) {
-          failed.push({ path, reason: "가져오기가 완료되지 않았습니다" });
+          failed.push({ path, reason: tr("가져오기가 완료되지 않았습니다") });
           continue;
         }
         imported.push({ name: table.name, rows: table.rows });
@@ -1134,9 +1134,13 @@ export default function App() {
     }
     const elapsed = ((performance.now() - started) / 1000).toFixed(1);
     const totalRows = imported.reduce((sum, item) => sum + item.rows, 0);
-    const summary = `가져오기 완료: ${imported.length}/${paths.length}개 파일, ${formatCount(totalRows)}행 (${elapsed}초)`;
+    const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+    const summary =
+      paths.length === 1 && imported.length === 1
+        ? `${tr("가져왔습니다")}: ${imported[0].name} · ${formatCount(totalRows)} ${tr("행")} · ${elapsed} s`
+        : `${tr("가져오기 완료")}: ${imported.length}/${paths.length} · ${formatCount(totalRows)} ${tr("행")} · ${elapsed} s`;
     if (failed.length > 0) {
-      say(`${summary}. 실패/취소: ${failed.map((item) => `${item.path.split(/[\\\\/]/).pop()}: ${item.reason}`).join("; ")}`);
+      say(`${summary}. ${tr("실패")}: ${failed.map((item) => `${fileName(item.path)} (${item.reason})`).join("; ")}`);
     } else {
       say(summary);
     }
