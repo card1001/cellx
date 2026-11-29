@@ -156,17 +156,18 @@ class Parser {
   constructor(private readonly tokens: FormulaToken[]) {}
   private get current(): FormulaToken { return this.tokens[this.index]; }
   private take(): FormulaToken { return this.tokens[this.index++]; }
+  private is(kind: FormulaTokenKind): boolean { return this.current.kind === kind; }
   private fail(message: string): never { throw { message, offset: this.current.start } satisfies FormulaParseError; }
 
   parse(): FormulaAst {
     const ast = this.expression(0);
-    if (this.current.kind !== "eof") this.fail("수식 끝에 예상하지 못한 토큰이 있습니다.");
+    if (!this.is("eof")) this.fail("수식 끝에 예상하지 못한 토큰이 있습니다.");
     return ast;
   }
 
   private expression(min: number): FormulaAst {
     let left = this.prefix();
-    while (this.current.kind === "operator") {
+    while (this.is("operator")) {
       if (this.current.value === "%") {
         const op = this.take();
         left = { type: "unary", operator: "postfix%", operand: left, start: left.start, end: op.end };
@@ -193,36 +194,36 @@ class Parser {
     if (token.kind === "boolean") return { type: "boolean", value: token.value.toUpperCase(), start: token.start, end: token.end };
     if (token.kind === "reference") return { type: "reference", value: token.value, start: token.start, end: token.end };
     if (token.kind === "identifier") {
-      if (this.current.kind !== "left-paren") return { type: "identifier", value: token.value, start: token.start, end: token.end };
+      if (!this.is("left-paren")) return { type: "identifier", value: token.value, start: token.start, end: token.end };
       this.take();
       const args: FormulaAst[] = [];
-      if (this.current.kind !== "right-paren") {
+      if (!this.is("right-paren")) {
         while (true) {
-          if (this.current.kind === "separator") {
+          if (this.is("separator")) {
             args.push({ type: "omitted", start: this.current.start, end: this.current.start });
             this.take();
-            if (this.current.kind === "right-paren") {
+            if (this.is("right-paren")) {
               args.push({ type: "omitted", start: this.current.start, end: this.current.start });
               break;
             }
             continue;
           }
           args.push(this.expression(0));
-          if (this.current.kind !== "separator") break;
+          if (!this.is("separator")) break;
           this.take();
-          if (this.current.kind === "right-paren") {
+          if (this.is("right-paren")) {
             args.push({ type: "omitted", start: this.current.start, end: this.current.start });
             break;
           }
         }
       }
-      if (this.current.kind !== "right-paren") this.fail("함수 인수 또는 괄호가 닫히지 않았습니다.");
+      if (!this.is("right-paren")) this.fail("함수 인수 또는 괄호가 닫히지 않았습니다.");
       const close = this.take();
       return { type: "call", name: token.value.toUpperCase(), args, start: token.start, end: close.end };
     }
     if (token.kind === "left-paren") {
       const expression = this.expression(0);
-      if (this.current.kind !== "right-paren") this.fail("닫는 괄호가 없습니다.");
+      if (!this.is("right-paren")) this.fail("닫는 괄호가 없습니다.");
       const close = this.take();
       return { type: "group", expression, start: token.start, end: close.end };
     }
