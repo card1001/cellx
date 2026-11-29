@@ -4,7 +4,7 @@
  * remains the responsibility of IronCalc and the data-sheet bridge.
  */
 export type FormulaTokenKind =
-  | "number" | "string" | "identifier" | "reference"
+  | "number" | "string" | "boolean" | "identifier" | "reference"
   | "operator" | "left-paren" | "right-paren" | "separator" | "eof";
 
 export interface FormulaToken {
@@ -15,7 +15,8 @@ export interface FormulaToken {
 }
 
 export type FormulaAst =
-  | { type: "number" | "string" | "identifier" | "reference"; value: string; start: number; end: number }
+  | { type: "number" | "string" | "boolean" | "identifier" | "reference"; value: string; start: number; end: number }
+  | { type: "omitted"; start: number; end: number }
   | { type: "unary"; operator: string; operand: FormulaAst; start: number; end: number }
   | { type: "binary"; operator: string; left: FormulaAst; right: FormulaAst; start: number; end: number }
   | { type: "call"; name: string; args: FormulaAst[]; start: number; end: number }
@@ -121,7 +122,14 @@ export function tokenizeFormula(input: string): FormulaToken[] {
         while (i < text.length && /[A-Za-z0-9_$:.]/.test(text[i])) i++;
         push("reference", start, i);
       } else {
-        push(/^(?:\$?[A-Za-z]{1,3}\$?\d+|\$?[A-Za-z]{1,3}|\$?\d+)$/.test(text.slice(start, i)) ? "reference" : "identifier", start, i);
+        const word = text.slice(start, i);
+        const upper = word.toUpperCase();
+        const kind = upper === "TRUE" || upper === "FALSE"
+          ? "boolean"
+          : /^(?:\$?[A-Za-z]{1,3}\$?\d+|\$?[A-Za-z]{1,3}|\$?\d+)$/.test(word)
+            ? "reference"
+            : "identifier";
+        push(kind, start, i);
       }
       continue;
     }
@@ -180,17 +188,31 @@ class Parser {
     }
     if (token.kind === "number") return { type: "number", value: token.value, start: token.start, end: token.end };
     if (token.kind === "string") return { type: "string", value: token.value, start: token.start, end: token.end };
+    if (token.kind === "boolean") return { type: "boolean", value: token.value.toUpperCase(), start: token.start, end: token.end };
     if (token.kind === "reference") return { type: "reference", value: token.value, start: token.start, end: token.end };
     if (token.kind === "identifier") {
       if (this.current.kind !== "left-paren") return { type: "identifier", value: token.value, start: token.start, end: token.end };
       this.take();
       const args: FormulaAst[] = [];
       if (this.current.kind !== "right-paren") {
-        do {
+        while (true) {
+          if (this.current.kind === "separator") {
+            args.push({ type: "omitted", start: this.current.start, end: this.current.start });
+            this.take();
+            if (this.current.kind === "right-paren") {
+              args.push({ type: "omitted", start: this.current.start, end: this.current.start });
+              break;
+            }
+            continue;
+          }
           args.push(this.expression(0));
           if (this.current.kind !== "separator") break;
           this.take();
-        } while (this.current.kind !== "right-paren");
+          if (this.current.kind === "right-paren") {
+            args.push({ type: "omitted", start: this.current.start, end: this.current.start });
+            break;
+          }
+        }
       }
       if (this.current.kind !== "right-paren") this.fail("함수 인수 또는 괄호가 닫히지 않았습니다.");
       const close = this.take();
