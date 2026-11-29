@@ -382,7 +382,7 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
     if (checked) indexes.add(index); else indexes.delete(index);
     setC({ ...c, secondary_axis_series: [...indexes].sort((a, b) => a - b) });
   };
-  const isCombo = seriesNames.length > 1 && c.kind !== "Pie" && c.kind !== "Doughnut" && c.kind !== "Scatter";
+  const isCombo = seriesNames.length > 1 && comboKinds.includes(c.kind);
   return (
     <Modal title={tr("차트 편집")} onClose={() => props.onDone(null)}>
       <form
