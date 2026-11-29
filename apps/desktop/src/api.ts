@@ -569,7 +569,7 @@ export interface SavedConnector {
   /** xlsx, xls, ods: the worksheet (null: the first) and whether row 1 holds column names. */
   sheet?: string | null;
   header?: boolean;
-  source_type?: "local_file" | "rest_api" | "postgres";
+  source_type?: "local_file" | "rest_api" | "postgres" | "mysql" | "sqlserver";
   query?: string | null;
   credential_ref?: string | null;
   /** Refresh every this many minutes while the project is open (null: only when asked). */

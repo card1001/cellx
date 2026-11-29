@@ -1294,6 +1294,27 @@ Object.assign(traditionalChinese, {
 });
 // Translations merged from the branch.
 Object.assign(english, {
+  "데이터베이스 연결":"Database connection",
+  "데이터베이스 종류":"Database",
+  "데이터베이스 연결 및 가져오기":"Connect and import",
+});
+Object.assign(japanese, {
+  "데이터베이스 연결":"データベース接続",
+  "데이터베이스 종류":"データベースの種類",
+  "데이터베이스 연결 및 가져오기":"接続してインポート",
+});
+Object.assign(simplifiedChinese, {
+  "데이터베이스 연결":"数据库连接",
+  "데이터베이스 종류":"数据库类型",
+  "데이터베이스 연결 및 가져오기":"连接并导入",
+});
+Object.assign(traditionalChinese, {
+  "데이터베이스 연결":"資料庫連線",
+  "데이터베이스 종류":"資料庫類型",
+  "데이터베이스 연결 및 가져오기":"連線並匯入",
+});
+// Translations merged from the branch.
+Object.assign(english, {
   "자동 새로 고침":"Auto refresh",
   "자동 새로 고침 실패":"Auto refresh failed",
   "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"the columns changed, so refresh it yourself",

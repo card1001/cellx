@@ -21,6 +21,20 @@ The endpoint and JSON path are stored in the project metadata. The token itself 
 - Transfer: the server writes the result as CSV (`COPY (query) TO STDOUT`), streamed to a temporary file of at most 4 GB, then imported like any CSV.
 - Tests: `cargo test -p cellx-connect` runs against a real server when `CELLX_TEST_POSTGRES` (and `CELLX_TEST_POSTGRES_PASSWORD`) are set; CI starts PostgreSQL 16 as a service.
 
-## Planned database connectors
+## MySQL and MariaDB
 
-MySQL and SQL Server are next; they reuse the same address, credential and CSV handoff.
+- Address: `mysql://user@host:3306/database?sslmode=require` (`mariadb://` also works). Passwords, TLS and the origin they are tied to work as for PostgreSQL.
+- Query: the same one-statement check, plus `SELECT … INTO OUTFILE` / `INTO DUMPFILE` is refused, since a read-only transaction does not stop it from writing a file on the server.
+- It runs inside `START TRANSACTION READ ONLY`, with `MAX_EXECUTION_TIME` (MySQL) or `max_statement_time` (MariaDB) as the timeout. Rows are read over the text protocol, so values arrive as the server's text and are typed by the CSV import.
+- Tests: `CELLX_TEST_MYSQL` and `CELLX_TEST_MYSQL_PASSWORD`; CI starts MySQL 8.4 as a service.
+
+## SQL Server
+
+- Address: `sqlserver://user@host:1433/database?sslmode=require` (`mssql://` also works); SQL Server authentication. Passwords, TLS and their origin work as above.
+- SQL Server has no read-only transaction. The query (one SELECT/WITH statement) runs inside a transaction that is always rolled back, so `SELECT … INTO` leaves nothing; the connection asks for read-only application intent. **Use a login that can only read**: that is the real guard.
+- Values: numbers as they are, dates and times in ISO form, `bit` as TRUE/FALSE, binary as hex.
+- Tests: `CELLX_TEST_SQLSERVER` and `CELLX_TEST_SQLSERVER_PASSWORD`; CI starts SQL Server 2022 as a service.
+
+## Not yet
+
+Cancelling a running query from the app (queries stop at the server's timeout), Windows authentication for SQL Server, named instances.

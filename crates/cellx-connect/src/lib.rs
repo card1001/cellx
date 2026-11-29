@@ -9,7 +9,9 @@
 //! ([`SqlSource`]); the password is passed in by the caller, which keeps it in
 //! the operating system's credential store.
 
+pub mod mysql;
 pub mod postgres;
+pub mod sqlserver;
 mod sql;
 
 pub use sql::{check_read_query, ReadQueryError};
