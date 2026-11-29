@@ -1059,6 +1059,39 @@ Object.assign(traditionalChinese, {
   "추가된 행만 증분 실행":"僅對新增列增量執行",
   "첫 실행은 전체 결과를 생성하고 이후에는 새로 추가된 행만 처리합니다. 기존 행의 수정·삭제, 파일 재가져오기·새로 고침, 조인·집계·정렬·행 제한은 반영하지 않으므로 해당 변경이 있으면 전체 실행을 사용하세요.":"首次執行會產生完整結果，之後只處理新增的列。不會反映既有列的修改或刪除、檔案重新匯入或重新整理，以及聯結、彙總、排序和列數限制；如有這些變更，請使用完整執行。",
 });
+// Trimming and replacing text in pipelines.
+Object.assign(english, {
+  "공백 제거 열":"Column to trim",
+  "공백 제거 안 함":"Do not trim",
+  "문자열 치환 열":"Column to replace text in",
+  "문자열 치환 안 함":"Do not replace text",
+  "찾을 문자열":"Find",
+  "바꿀 문자열":"Replace with",
+});
+Object.assign(japanese, {
+  "공백 제거 열":"空白を削除する列",
+  "공백 제거 안 함":"空白を削除しない",
+  "문자열 치환 열":"文字列を置換する列",
+  "문자열 치환 안 함":"文字列を置換しない",
+  "찾을 문자열":"検索する文字列",
+  "바꿀 문자열":"置換後の文字列",
+});
+Object.assign(simplifiedChinese, {
+  "공백 제거 열":"要去除空格的列",
+  "공백 제거 안 함":"不去除空格",
+  "문자열 치환 열":"要替换文本的列",
+  "문자열 치환 안 함":"不替换文本",
+  "찾을 문자열":"查找内容",
+  "바꿀 문자열":"替换为",
+});
+Object.assign(traditionalChinese, {
+  "공백 제거 열":"要去除空格的欄",
+  "공백 제거 안 함":"不去除空格",
+  "문자열 치환 열":"要取代文字的欄",
+  "문자열 치환 안 함":"不取代文字",
+  "찾을 문자열":"尋找內容",
+  "바꿀 문자열":"取代為",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });

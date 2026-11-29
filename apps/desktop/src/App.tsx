@@ -4064,6 +4064,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const current = props.tables.find((t) => t.name === source);
+  // Trim and replace turn the column into text, so offer them only on text columns.
+  const textColumns = (current?.columns ?? []).filter((c) => c.kind === "Text");
   const joinedTable = props.tables.find((t) => t.name === joinTable);
   useEffect(() => {
     if (!props.tables.some((t) => t.name === source)) {
@@ -4462,13 +4464,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <label>{tr("공백 제거 열")}
           <select value={trimColumn} onChange={(e) => setTrimColumn(e.target.value)}>
             <option value="">{tr("공백 제거 안 함")}</option>
-            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            {textColumns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </select>
         </label>
         <label>{tr("문자열 치환 열")}
           <select value={replaceColumn} onChange={(e) => setReplaceColumn(e.target.value)}>
             <option value="">{tr("문자열 치환 안 함")}</option>
-            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            {textColumns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </select>
         </label>
         {replaceColumn && <>
