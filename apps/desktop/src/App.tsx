@@ -4045,6 +4045,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setAggregateColumn("");
       setAggregateFunction("sum");
       setAggregateName("total");
+      setDedupeColumnsText("");
+      setFillNullColumn("");
+      setFillNullValue("");
+      setFillNullValueType("text");
     }
     const selected = stored?.pipeline.steps.find((step) => step.type === "select_columns");
     setColumnsText(selected?.type === "select_columns"
