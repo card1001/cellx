@@ -1665,6 +1665,37 @@ Object.assign(traditionalChinese, {
   "결과 열 이름":"結果欄名稱",
   "NULL 값은 건너뛰기":"略過 NULL 值",
 });
+
+
+Object.assign(english, {
+  "API 이름": "API name",
+  "대상 테이블": "Target table",
+  "JSON 배열 경로": "JSON array path",
+  "Bearer 토큰 (선택)": "Bearer token (optional)",
+  "REST API 연결 및 가져오기": "Connect REST API and import",
+});
+Object.assign(japanese, {
+  "API 이름": "API 名",
+  "대상 테이블": "出力テーブル",
+  "JSON 배열 경로": "JSON 配列パス",
+  "Bearer 토큰 (선택)": "Bearer トークン（任意）",
+  "REST API 연결 및 가져오기": "REST API に接続してインポート",
+});
+Object.assign(simplifiedChinese, {
+  "API 이름": "API 名称",
+  "대상 테이블": "目标数据表",
+  "JSON 배열 경로": "JSON 数组路径",
+  "Bearer 토큰 (선택)": "Bearer 令牌（可选）",
+  "REST API 연결 및 가져오기": "连接 REST API 并导入",
+});
+Object.assign(traditionalChinese, {
+  "API 이름": "API 名稱",
+  "대상 테이블": "目標資料表",
+  "JSON 배열 경로": "JSON 陣列路徑",
+  "Bearer 토큰 (선택)": "Bearer 權杖（選用）",
+  "REST API 연결 및 가져오기": "連線 REST API 並匯入",
+});
+
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,
