@@ -2406,6 +2406,26 @@ mod tests {
         };
         let error = store.execute_transform_incremental("summary", &pipeline, None, None).unwrap_err();
         assert!(error.to_string().contains("증분 실행"));
+
+        let union = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+        };
+        store.create_table_from_sql("archive", "SELECT * FROM sales").unwrap();
+        assert!(store.execute_transform_incremental("union_out", &union, None, None).unwrap_err().to_string().contains("증분 실행"));
+
+        let window = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![TransformStep::Window {
+                function: crate::transform::WindowFunction::RowNumber,
+                column: None,
+                partition_by: vec![],
+                order_by: vec![crate::transform::SortKey { column: "amount".into(), descending: false }],
+                offset: 0,
+                as_name: "rn".into(),
+            }],
+        };
+        assert!(store.execute_transform_incremental("window_out", &window, None, None).unwrap_err().to_string().contains("증분 실행"));
     }
 
     #[test]
