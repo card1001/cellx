@@ -1313,7 +1313,44 @@ Object.assign(traditionalChinese, {
   "데이터베이스 종류":"資料庫類型",
   "데이터베이스 연결 및 가져오기":"連線並匯入",
 });
-// Pivot filters, date groups and order.
+// Translations merged from the branch.
+Object.assign(english, {
+  "자동 새로 고침":"Auto refresh",
+  "자동 새로 고침 실패":"Auto refresh failed",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"the columns changed, so refresh it yourself",
+  "자동 새로 고침 간격":"Auto refresh interval",
+  "자동 새로 고침 안 함":"No auto refresh",
+  "분마다":" min",
+  "시간마다":" h",
+});
+Object.assign(japanese, {
+  "자동 새로 고침":"自動更新",
+  "자동 새로 고침 실패":"自動更新に失敗",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"列の構成が変わったため手動で更新してください",
+  "자동 새로 고침 간격":"自動更新の間隔",
+  "자동 새로 고침 안 함":"自動更新しない",
+  "분마다":" 分ごと",
+  "시간마다":" 時間ごと",
+});
+Object.assign(simplifiedChinese, {
+  "자동 새로 고침":"自动刷新",
+  "자동 새로 고침 실패":"自动刷新失败",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"列结构已更改，请手动刷新",
+  "자동 새로 고침 간격":"自动刷新间隔",
+  "자동 새로 고침 안 함":"不自动刷新",
+  "분마다":" 分钟一次",
+  "시간마다":" 小时一次",
+});
+Object.assign(traditionalChinese, {
+  "자동 새로 고침":"自動重新整理",
+  "자동 새로 고침 실패":"自動重新整理失敗",
+  "열 구조가 바뀌어 직접 새로 고쳐야 합니다":"欄結構已變更，請手動重新整理",
+  "자동 새로 고침 간격":"自動重新整理間隔",
+  "자동 새로 고침 안 함":"不自動重新整理",
+  "분마다":" 分鐘一次",
+  "시간마다":" 小時一次",
+});
+// Translations merged from the branch.
 Object.assign(english, {
   "필터·날짜 그룹·정렬":"Filter, date groups and order",
   "필터 필드":"Filter field",

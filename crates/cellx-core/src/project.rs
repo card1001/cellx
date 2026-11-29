@@ -71,6 +71,10 @@ pub struct SavedConnector {
     /// Key in the OS credential store; never stores the secret itself.
     #[serde(default)]
     pub credential_ref: Option<String>,
+    /// Refresh the data sheet every this many minutes while the project is
+    /// open (`None`: only when asked).
+    #[serde(default)]
+    pub refresh_minutes: Option<u32>,
 }
 
 fn default_connector_source() -> String { "local_file".into() }
@@ -402,6 +406,7 @@ mod tests {
             source_type: "local_file".into(),
             query: None,
             credential_ref: None,
+            refresh_minutes: Some(15),
         };
         let saved_run = SavedTransformRun {
             id: "transform-1".into(),
