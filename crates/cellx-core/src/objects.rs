@@ -791,8 +791,8 @@ impl Workbook {
                 trendline: ic.trendline,
                 series_kinds: ic.series_kinds,
                 secondary_axis_series: ic.secondary_axis_series,
-                secondary_axis_min: None,
-                secondary_axis_max: None,
+                secondary_axis_min: ic.secondary_axis_min,
+                secondary_axis_max: ic.secondary_axis_max,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
