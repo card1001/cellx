@@ -1080,34 +1080,66 @@ export default function App() {
   };
 
   const importData = async () => {
-    const path = await openDialog({
-      multiple: false,
+    const selected = await openDialog({
+      multiple: true,
       filters: [
         { name: tr("데이터 파일"), extensions: ["csv", "tsv", "txt", "parquet", ...SPREADSHEET_EXTENSIONS] },
         { name: tr("Excel·OpenDocument 통합 문서"), extensions: SPREADSHEET_EXTENSIONS },
       ],
     });
-    if (!path || Array.isArray(path)) return;
-    const base = path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "data";
-    const suggested = base.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^(\d)/, "_$1");
-    const ext = path.split(".").pop()?.toLowerCase() ?? "";
-    const spreadsheet = (SPREADSHEET_EXTENSIONS as readonly string[]).includes(ext);
-    const csv = !spreadsheet && ext !== "parquet";
-    const choice = await new Promise<ImportChoice | null>((resolve) =>
-      setDialog({ kind: "importData", path, suggested, csv, spreadsheet, resolve }),
-    );
-    if (!choice) return;
-    const { name, encoding, sheet, header } = choice;
-    const t = performance.now();
-    const table = await runDataJob("가져오는 중", () =>
-      spreadsheet ? api.importSpreadsheet(path, name, sheet, header) : api.importData(path, name, locale, encoding),
-    );
-    if (!table) return;
-    await refreshInfo();
-    sources.current.delete(tabKey({ kind: "data", name: table.name }));
-    switchTab({ kind: "data", name: table.name });
-    await invalidateSheets();
-    say(`${formatCount(table.rows)}행을 가져왔습니다 (${((performance.now() - t) / 1000).toFixed(1)}초)`);
+    if (!selected) return;
+    const paths = (Array.isArray(selected) ? selected : [selected]).filter(Boolean);
+    if (paths.length === 0) return;
+
+    const imported: { name: string; rows: number }[] = [];
+    const failed: { path: string; reason: string }[] = [];
+    const started = performance.now();
+
+    // Import one file at a time: each file keeps its own encoding/sheet/header
+    // choices, and a failure never prevents later selected files from importing.
+    for (const path of paths) {
+      const base = path.split(/[\\/]/).pop()?.replace(/\\.[^.]+$/, "") ?? "data";
+      const suggested = base.replace(/[^\\p{L}\\p{N}_]/gu, "_").replace(/^(\\d)/, "_$1");
+      const ext = path.split(".").pop()?.toLowerCase() ?? "";
+      const spreadsheet = (SPREADSHEET_EXTENSIONS as readonly string[]).includes(ext);
+      const csv = !spreadsheet && ext !== "parquet";
+      const choice = await new Promise<ImportChoice | null>((resolve) =>
+        setDialog({ kind: "importData", path, suggested, csv, spreadsheet, resolve }),
+      );
+      if (!choice) {
+        failed.push({ path, reason: "사용자가 가져오기를 취소했습니다" });
+        break;
+      }
+
+      try {
+        const { name, encoding, sheet, header } = choice;
+        const table = await runDataJob("가져오는 중", () =>
+          spreadsheet ? api.importSpreadsheet(path, name, sheet, header) : api.importData(path, name, locale, encoding),
+        );
+        if (!table) {
+          failed.push({ path, reason: "가져오기가 완료되지 않았습니다" });
+          continue;
+        }
+        imported.push({ name: table.name, rows: table.rows });
+        sources.current.delete(tabKey({ kind: "data", name: table.name }));
+      } catch (error) {
+        failed.push({ path, reason: errorText(error) });
+      }
+    }
+
+    if (imported.length > 0) {
+      await refreshInfo();
+      switchTab({ kind: "data", name: imported[imported.length - 1].name });
+      await invalidateSheets();
+    }
+    const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+    const totalRows = imported.reduce((sum, item) => sum + item.rows, 0);
+    const summary = `가져오기 완료: ${imported.length}/${paths.length}개 파일, ${formatCount(totalRows)}행 (${elapsed}초)`;
+    if (failed.length > 0) {
+      say(`${summary}. 실패/취소: ${failed.map((item) => `${item.path.split(/[\\\\/]/).pop()}: ${item.reason}`).join("; ")}`);
+    } else {
+      say(summary);
+    }
   };
 
   const exportTable = async () => {
