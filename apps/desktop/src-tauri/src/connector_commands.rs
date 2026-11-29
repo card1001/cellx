@@ -71,13 +71,13 @@ pub async fn data_connector_statuses(state: State<'_, AppState>) -> CmdResult<Ve
 }
 
 #[tauri::command]
-pub fn data_connectors(state: State<'_, AppState>) -> CmdResult<Vec<SavedConnector>> {
+pub async fn data_connectors(state: State<'_, AppState>) -> CmdResult<Vec<SavedConnector>> {
     let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     Ok(book.connectors.clone())
 }
 
 #[tauri::command]
-pub fn save_data_connector(state: State<'_, AppState>, mut connector: SavedConnector) -> CmdResult<TableInfo> {
+pub async fn save_data_connector(state: State<'_, AppState>, mut connector: SavedConnector) -> CmdResult<TableInfo> {
     if connector.id.trim().is_empty() || connector.id.len() > 80 {
         return Err("연결 ID가 올바르지 않습니다".into());
     }
@@ -112,7 +112,7 @@ pub fn save_data_connector(state: State<'_, AppState>, mut connector: SavedConne
 }
 
 #[tauri::command]
-pub fn refresh_data_connector(state: State<'_, AppState>, id: String, accept_schema_change: bool) -> CmdResult<TableInfo> {
+pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, accept_schema_change: bool) -> CmdResult<TableInfo> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let mut connector = book.connectors.iter().find(|item| item.id == id)
         .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?
@@ -143,7 +143,7 @@ pub fn refresh_data_connector(state: State<'_, AppState>, id: String, accept_sch
 }
 
 #[tauri::command]
-pub fn delete_data_connector(state: State<'_, AppState>, id: String) -> CmdResult<Vec<SavedConnector>> {
+pub async fn delete_data_connector(state: State<'_, AppState>, id: String) -> CmdResult<Vec<SavedConnector>> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let before = book.connectors.len();
     book.connectors.retain(|item| item.id != id);

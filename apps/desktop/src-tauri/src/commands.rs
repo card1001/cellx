@@ -3,7 +3,7 @@
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use cellx_core::data::{ColumnFilter, Page, Sort, TableInfo};
 use cellx_core::project;
@@ -45,7 +45,26 @@ impl Book {
 
 use crate::data_jobs::{self, DataJobState};
 
-pub struct AppState(pub Arc<Mutex<Book>>);
+/// The open workbook. Commands run off the UI thread, so several can wait for
+/// it at once; a fair lock hands it over in arrival order, so an edit and the
+/// read that follows it never swap places.
+pub struct AppState(pub Arc<BookLock>);
+
+pub struct BookLock(parking_lot::FairMutex<Book>);
+
+/// Never produced: the fair lock is not poisoned by a panic.
+#[derive(Debug)]
+pub struct LockError;
+
+impl BookLock {
+    pub fn new(book: Book) -> Self {
+        Self(parking_lot::FairMutex::new(book))
+    }
+
+    pub fn lock(&self) -> Result<parking_lot::FairMutexGuard<'_, Book>, LockError> {
+        Ok(self.0.lock())
+    }
+}
 
 pub(crate) type CmdResult<T> = Result<T, String>;
 
@@ -68,7 +87,7 @@ pub(crate) fn err(e: impl std::fmt::Display + 'static) -> String {
 }
 
 #[tauri::command]
-pub fn set_locale(locale: String) -> CmdResult<()> {
+pub async fn set_locale(locale: String) -> CmdResult<()> {
     let normalized = if locale.to_ascii_lowercase().starts_with("ko") {
         "ko-KR"
     } else if locale.to_ascii_lowercase().starts_with("ja") {
@@ -91,7 +110,7 @@ pub fn set_locale(locale: String) -> CmdResult<()> {
     Ok(())
 }
 
-pub(crate) fn lock<'a>(state: &'a State<'_, AppState>) -> CmdResult<std::sync::MutexGuard<'a, Book>> {
+pub(crate) fn lock<'a>(state: &'a State<'_, AppState>) -> CmdResult<parking_lot::FairMutexGuard<'a, Book>> {
     state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다. 앱을 다시 시작하세요".to_string())
 }
 
@@ -155,13 +174,13 @@ fn is_project(path: &Path) -> bool {
 // ---------------------------------------------------------------- book and files
 
 #[tauri::command]
-pub fn book_info(state: State<'_, AppState>) -> CmdResult<BookInfo> {
+pub async fn book_info(state: State<'_, AppState>) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     info(&mut book)
 }
 
 #[tauri::command]
-pub fn new_book(state: State<'_, AppState>, recovery: State<'_, RecoveryState>) -> CmdResult<BookInfo> {
+pub async fn new_book(state: State<'_, AppState>, recovery: State<'_, RecoveryState>) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     *book = Book::new().map_err(err)?;
     if let Ok(mut r) = recovery.0.lock() {
@@ -202,14 +221,14 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
 }
 
 #[tauri::command]
-pub fn function_names() -> Vec<String> {
+pub async fn function_names() -> Vec<String> {
     Workbook::function_names()
 }
 
 // ---------------------------------------------------------------- sheets
 
 #[tauri::command]
-pub fn add_sheet(state: State<'_, AppState>) -> CmdResult<BookInfo> {
+pub async fn add_sheet(state: State<'_, AppState>) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.add_sheet().map_err(err)?;
     book.dirty = true;
@@ -218,7 +237,7 @@ pub fn add_sheet(state: State<'_, AppState>) -> CmdResult<BookInfo> {
 }
 
 #[tauri::command]
-pub fn rename_sheet(state: State<'_, AppState>, sheet: u32, name: String) -> CmdResult<BookInfo> {
+pub async fn rename_sheet(state: State<'_, AppState>, sheet: u32, name: String) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.rename_sheet(sheet, &name).map_err(err)?;
     book.dirty = true;
@@ -227,7 +246,7 @@ pub fn rename_sheet(state: State<'_, AppState>, sheet: u32, name: String) -> Cmd
 }
 
 #[tauri::command]
-pub fn delete_sheet(state: State<'_, AppState>, sheet: u32) -> CmdResult<BookInfo> {
+pub async fn delete_sheet(state: State<'_, AppState>, sheet: u32) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.delete_sheet(sheet).map_err(err)?;
     book.dirty = true;
@@ -238,12 +257,12 @@ pub fn delete_sheet(state: State<'_, AppState>, sheet: u32) -> CmdResult<BookInf
 // ---------------------------------------------------------------- reading the grid
 
 #[tauri::command]
-pub fn layout(state: State<'_, AppState>, sheet: u32) -> CmdResult<SheetLayout> {
+pub async fn layout(state: State<'_, AppState>, sheet: u32) -> CmdResult<SheetLayout> {
     read(&state, |wb| wb.layout(sheet))
 }
 
 #[tauri::command]
-pub fn viewport(
+pub async fn viewport(
     state: State<'_, AppState>,
     sheet: u32,
     row0: i32,
@@ -262,54 +281,54 @@ pub fn viewport(
 }
 
 #[tauri::command]
-pub fn cell_detail(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<CellDetail> {
+pub async fn cell_detail(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<CellDetail> {
     read(&state, |wb| wb.detail(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn selection_stats(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<SelectionStats> {
+pub async fn selection_stats(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<SelectionStats> {
     read(&state, |wb| wb.selection_stats(sheet, range))
 }
 
 #[tauri::command]
-pub fn navigate_edge(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, dir: Direction) -> CmdResult<(i32, i32)> {
+pub async fn navigate_edge(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, dir: Direction) -> CmdResult<(i32, i32)> {
     read(&state, |wb| wb.navigate_edge(sheet, row, col, dir))
 }
 
 #[tauri::command]
-pub fn current_region(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<CellRange> {
+pub async fn current_region(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<CellRange> {
     read(&state, |wb| wb.current_region(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn autosum_formula(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<String> {
+pub async fn autosum_formula(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<String> {
     read(&state, |wb| wb.autosum_formula(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn find(state: State<'_, AppState>, sheet: u32, query: String, row: i32, col: i32, match_case: bool) -> CmdResult<Option<(i32, i32)>> {
+pub async fn find(state: State<'_, AppState>, sheet: u32, query: String, row: i32, col: i32, match_case: bool) -> CmdResult<Option<(i32, i32)>> {
     read(&state, |wb| wb.find(sheet, &query, (row, col), match_case))
 }
 
 // ---------------------------------------------------------------- editing
 
 #[tauri::command]
-pub fn set_cell(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<RecalcStats> {
+pub async fn set_cell(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_input(sheet, row, col, &input))
 }
 
 #[tauri::command]
-pub fn set_cells(state: State<'_, AppState>, sheet: u32, cells: Vec<(i32, i32, String)>) -> CmdResult<RecalcStats> {
+pub async fn set_cells(state: State<'_, AppState>, sheet: u32, cells: Vec<(i32, i32, String)>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_inputs(sheet, &cells))
 }
 
 #[tauri::command]
-pub fn fill_range(state: State<'_, AppState>, sheet: u32, range: CellRange, input: String) -> CmdResult<RecalcStats> {
+pub async fn fill_range(state: State<'_, AppState>, sheet: u32, range: CellRange, input: String) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.fill_range_with(sheet, range, &input))
 }
 
 #[tauri::command]
-pub fn clear(state: State<'_, AppState>, sheet: u32, range: CellRange, what: String) -> CmdResult<RecalcStats> {
+pub async fn clear(state: State<'_, AppState>, sheet: u32, range: CellRange, what: String) -> CmdResult<RecalcStats> {
     edit(&state, |wb| match what.as_str() {
         "formats" => wb.clear_formatting(sheet, range),
         "all" => wb.clear_all(sheet, range),
@@ -318,12 +337,12 @@ pub fn clear(state: State<'_, AppState>, sheet: u32, range: CellRange, what: Str
 }
 
 #[tauri::command]
-pub fn copy(state: State<'_, AppState>, sheet: u32, range: CellRange, cut: bool) -> CmdResult<String> {
+pub async fn copy(state: State<'_, AppState>, sheet: u32, range: CellRange, cut: bool) -> CmdResult<String> {
     read(&state, |wb| wb.copy(sheet, range, cut))
 }
 
 #[tauri::command]
-pub fn clear_clipboard(state: State<'_, AppState>) -> CmdResult<()> {
+pub async fn clear_clipboard(state: State<'_, AppState>) -> CmdResult<()> {
     read(&state, |wb| {
         wb.clear_clipboard();
         Ok(())
@@ -331,82 +350,82 @@ pub fn clear_clipboard(state: State<'_, AppState>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn paste(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, text: String, internal: bool) -> CmdResult<RecalcStats> {
+pub async fn paste(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, text: String, internal: bool) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.paste_with(sheet, row, col, &text, internal))
 }
 
 #[tauri::command]
-pub fn auto_fill(state: State<'_, AppState>, sheet: u32, source: CellRange, target: CellRange) -> CmdResult<RecalcStats> {
+pub async fn auto_fill(state: State<'_, AppState>, sheet: u32, source: CellRange, target: CellRange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.auto_fill(sheet, source, target))
 }
 
 #[tauri::command]
-pub fn undo(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
+pub async fn undo(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.undo())
 }
 
 #[tauri::command]
-pub fn redo(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
+pub async fn redo(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.redo())
 }
 
 // ---------------------------------------------------------------- rows and columns
 
 #[tauri::command]
-pub fn insert_rows(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
+pub async fn insert_rows(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.insert_rows(sheet, at, count))
 }
 
 #[tauri::command]
-pub fn delete_rows(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
+pub async fn delete_rows(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.delete_rows(sheet, at, count))
 }
 
 #[tauri::command]
-pub fn insert_columns(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
+pub async fn insert_columns(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.insert_columns(sheet, at, count))
 }
 
 #[tauri::command]
-pub fn delete_columns(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
+pub async fn delete_columns(state: State<'_, AppState>, sheet: u32, at: i32, count: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.delete_columns(sheet, at, count))
 }
 
 #[tauri::command]
-pub fn set_column_width(state: State<'_, AppState>, sheet: u32, c0: i32, c1: i32, px: f64) -> CmdResult<()> {
+pub async fn set_column_width(state: State<'_, AppState>, sheet: u32, c0: i32, c1: i32, px: f64) -> CmdResult<()> {
     edit(&state, |wb| wb.set_column_width(sheet, c0, c1, px))
 }
 
 #[tauri::command]
-pub fn set_row_height(state: State<'_, AppState>, sheet: u32, r0: i32, r1: i32, px: f64) -> CmdResult<()> {
+pub async fn set_row_height(state: State<'_, AppState>, sheet: u32, r0: i32, r1: i32, px: f64) -> CmdResult<()> {
     edit(&state, |wb| wb.set_row_height(sheet, r0, r1, px))
 }
 
 #[tauri::command]
-pub fn set_hidden(state: State<'_, AppState>, sheet: u32, rows: bool, from: i32, to: i32, hidden: bool) -> CmdResult<()> {
+pub async fn set_hidden(state: State<'_, AppState>, sheet: u32, rows: bool, from: i32, to: i32, hidden: bool) -> CmdResult<()> {
     let axis = if rows { Axis::Row } else { Axis::Column };
     edit(&state, |wb| wb.set_hidden(sheet, axis, from, to, hidden))
 }
 
 #[tauri::command]
-pub fn set_show_grid_lines(state: State<'_, AppState>, sheet: u32, show: bool) -> CmdResult<()> {
+pub async fn set_show_grid_lines(state: State<'_, AppState>, sheet: u32, show: bool) -> CmdResult<()> {
     edit(&state, |wb| wb.set_show_grid_lines(sheet, show))
 }
 
 #[tauri::command]
-pub fn set_frozen(state: State<'_, AppState>, sheet: u32, rows: i32, cols: i32) -> CmdResult<()> {
+pub async fn set_frozen(state: State<'_, AppState>, sheet: u32, rows: i32, cols: i32) -> CmdResult<()> {
     edit(&state, |wb| wb.set_frozen(sheet, rows, cols))
 }
 
 // ---------------------------------------------------------------- formatting
 
 #[tauri::command]
-pub fn set_style(state: State<'_, AppState>, sheet: u32, range: CellRange, path: String, value: String) -> CmdResult<RecalcStats> {
+pub async fn set_style(state: State<'_, AppState>, sheet: u32, range: CellRange, path: String, value: String) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_style(sheet, range, &path, &value))
 }
 
 #[tauri::command]
-pub fn set_border(
+pub async fn set_border(
     state: State<'_, AppState>,
     sheet: u32,
     range: CellRange,
@@ -418,12 +437,12 @@ pub fn set_border(
 }
 
 #[tauri::command]
-pub fn merge(state: State<'_, AppState>, sheet: u32, range: CellRange, center: bool) -> CmdResult<RecalcStats> {
+pub async fn merge(state: State<'_, AppState>, sheet: u32, range: CellRange, center: bool) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.merge(sheet, range, center))
 }
 
 #[tauri::command]
-pub fn unmerge(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
+pub async fn unmerge(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.unmerge(sheet, range))
 }
 
@@ -551,7 +570,7 @@ pub async fn export_table(
 }
 
 #[tauri::command]
-pub fn drop_table(state: State<'_, AppState>, table: String) -> CmdResult<BookInfo> {
+pub async fn drop_table(state: State<'_, AppState>, table: String) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.drop_table(&table).map_err(err)?;
     book.dirty = true;
@@ -565,22 +584,22 @@ use cellx_core::extras::{Anchor, Chart, ChartData, ChartKind, PivotDef, PivotSou
 use cellx_core::objects::{CfRuleInput, ConditionalFormattingView, Memo, PasteSpecial};
 
 #[tauri::command]
-pub fn memos(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Memo>> {
+pub async fn memos(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Memo>> {
     read(&state, |wb| wb.memos(sheet))
 }
 
 #[tauri::command]
-pub fn set_memo(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, text: Option<String>) -> CmdResult<RecalcStats> {
+pub async fn set_memo(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, text: Option<String>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_memo(sheet, row, col, text.as_deref()))
 }
 
 #[tauri::command]
-pub fn clear_memos(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
+pub async fn clear_memos(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.clear_memos(sheet, range))
 }
 
 #[tauri::command]
-pub fn move_sheet(state: State<'_, AppState>, from: u32, to: u32) -> CmdResult<BookInfo> {
+pub async fn move_sheet(state: State<'_, AppState>, from: u32, to: u32) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.move_sheet(from, to).map_err(err)?;
     book.dirty = true;
@@ -589,7 +608,7 @@ pub fn move_sheet(state: State<'_, AppState>, from: u32, to: u32) -> CmdResult<B
 }
 
 #[tauri::command]
-pub fn copy_sheet(state: State<'_, AppState>, sheet: u32, to: u32) -> CmdResult<BookInfo> {
+pub async fn copy_sheet(state: State<'_, AppState>, sheet: u32, to: u32) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.copy_sheet(sheet, to).map_err(err)?;
     book.dirty = true;
@@ -598,7 +617,7 @@ pub fn copy_sheet(state: State<'_, AppState>, sheet: u32, to: u32) -> CmdResult<
 }
 
 #[tauri::command]
-pub fn set_sheet_color(state: State<'_, AppState>, sheet: u32, color: Option<String>) -> CmdResult<BookInfo> {
+pub async fn set_sheet_color(state: State<'_, AppState>, sheet: u32, color: Option<String>) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.set_sheet_color(sheet, color).map_err(err)?;
     book.dirty = true;
@@ -607,7 +626,7 @@ pub fn set_sheet_color(state: State<'_, AppState>, sheet: u32, color: Option<Str
 }
 
 #[tauri::command]
-pub fn set_sheet_hidden(state: State<'_, AppState>, sheet: u32, hidden: bool) -> CmdResult<BookInfo> {
+pub async fn set_sheet_hidden(state: State<'_, AppState>, sheet: u32, hidden: bool) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
     book.wb.set_sheet_hidden(sheet, hidden).map_err(err)?;
     book.dirty = true;
@@ -616,108 +635,108 @@ pub fn set_sheet_hidden(state: State<'_, AppState>, sheet: u32, hidden: bool) ->
 }
 
 #[tauri::command]
-pub fn pictures(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<cellx_core::pictures::Picture>> {
+pub async fn pictures(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<cellx_core::pictures::Picture>> {
     read(&state, |wb| Ok(wb.pictures(sheet)))
 }
 
 #[tauri::command]
-pub fn picture_data(state: State<'_, AppState>, id: u32) -> CmdResult<String> {
+pub async fn picture_data(state: State<'_, AppState>, id: u32) -> CmdResult<String> {
     read(&state, |wb| wb.picture_data_url(id))
 }
 
 #[tauri::command]
-pub fn add_picture_file(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, path: String) -> CmdResult<cellx_core::pictures::Picture> {
+pub async fn add_picture_file(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, path: String) -> CmdResult<cellx_core::pictures::Picture> {
     let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     edit(&state, |wb| wb.add_picture(sheet, row, col, bytes))
 }
 
 #[tauri::command]
-pub fn add_picture_data(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, data: String) -> CmdResult<cellx_core::pictures::Picture> {
+pub async fn add_picture_data(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, data: String) -> CmdResult<cellx_core::pictures::Picture> {
     edit(&state, |wb| wb.add_picture_base64(sheet, row, col, &data))
 }
 
 #[tauri::command]
-pub fn update_picture(state: State<'_, AppState>, id: u32, name: String, anchor: Anchor) -> CmdResult<()> {
+pub async fn update_picture(state: State<'_, AppState>, id: u32, name: String, anchor: Anchor) -> CmdResult<()> {
     edit(&state, |wb| wb.update_picture(id, name, anchor))
 }
 
 #[tauri::command]
-pub fn delete_picture(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
+pub async fn delete_picture(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_picture(id))
 }
 
 #[tauri::command]
-pub fn charts(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Chart>> {
+pub async fn charts(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Chart>> {
     read(&state, |wb| Ok(wb.charts(sheet)))
 }
 
 #[tauri::command]
-pub fn add_chart(state: State<'_, AppState>, sheet: u32, kind: ChartKind, range: CellRange) -> CmdResult<Chart> {
+pub async fn add_chart(state: State<'_, AppState>, sheet: u32, kind: ChartKind, range: CellRange) -> CmdResult<Chart> {
     edit(&state, |wb| wb.add_chart(sheet, kind, range))
 }
 
 #[tauri::command]
-pub fn update_chart(state: State<'_, AppState>, chart: Chart) -> CmdResult<()> {
+pub async fn update_chart(state: State<'_, AppState>, chart: Chart) -> CmdResult<()> {
     edit(&state, |wb| wb.update_chart(chart))
 }
 
 #[tauri::command]
-pub fn delete_chart(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
+pub async fn delete_chart(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_chart(id))
 }
 
 #[tauri::command]
-pub fn chart_data(state: State<'_, AppState>, id: u32) -> CmdResult<ChartData> {
+pub async fn chart_data(state: State<'_, AppState>, id: u32) -> CmdResult<ChartData> {
     read(&state, |wb| wb.chart_data(id))
 }
 
 #[tauri::command]
-pub fn conditional_formats(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<ConditionalFormattingView>> {
+pub async fn conditional_formats(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<ConditionalFormattingView>> {
     read(&state, |wb| wb.conditional_formats(sheet))
 }
 
 #[tauri::command]
-pub fn add_conditional_format(state: State<'_, AppState>, sheet: u32, range: CellRange, rule: CfRuleInput) -> CmdResult<RecalcStats> {
+pub async fn add_conditional_format(state: State<'_, AppState>, sheet: u32, range: CellRange, rule: CfRuleInput) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.add_conditional_format(sheet, range, rule))
 }
 
 #[tauri::command]
-pub fn delete_conditional_format(state: State<'_, AppState>, sheet: u32, index: u32) -> CmdResult<RecalcStats> {
+pub async fn delete_conditional_format(state: State<'_, AppState>, sheet: u32, index: u32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.delete_conditional_format(sheet, index))
 }
 
 #[tauri::command]
-pub fn clear_conditional_formats(state: State<'_, AppState>, sheet: u32, range: Option<CellRange>) -> CmdResult<RecalcStats> {
+pub async fn clear_conditional_formats(state: State<'_, AppState>, sheet: u32, range: Option<CellRange>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.clear_conditional_formats(sheet, range))
 }
 
 #[tauri::command]
-pub fn paste_special(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, options: PasteSpecial) -> CmdResult<RecalcStats> {
+pub async fn paste_special(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, options: PasteSpecial) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.paste_special(sheet, row, col, options))
 }
 
 #[tauri::command]
-pub fn pivot_fields(state: State<'_, AppState>, source: PivotSource, sheet: u32) -> CmdResult<Vec<String>> {
+pub async fn pivot_fields(state: State<'_, AppState>, source: PivotSource, sheet: u32) -> CmdResult<Vec<String>> {
     read(&state, |wb| wb.pivot_fields(&source, sheet))
 }
 
 #[tauri::command]
-pub fn pivot_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<PivotDef>> {
+pub async fn pivot_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<PivotDef>> {
     read(&state, |wb| Ok(wb.pivot_at(sheet, row, col)))
 }
 
 #[tauri::command]
-pub fn save_pivot(state: State<'_, AppState>, def: PivotDef, new_sheet: bool) -> CmdResult<PivotDef> {
+pub async fn save_pivot(state: State<'_, AppState>, def: PivotDef, new_sheet: bool) -> CmdResult<PivotDef> {
     edit(&state, |wb| wb.save_pivot(def, new_sheet))
 }
 
 #[tauri::command]
-pub fn refresh_pivots(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
+pub async fn refresh_pivots(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.refresh_pivots())
 }
 
 #[tauri::command]
-pub fn delete_pivot(state: State<'_, AppState>, id: u32) -> CmdResult<RecalcStats> {
+pub async fn delete_pivot(state: State<'_, AppState>, id: u32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.delete_pivot(id))
 }
 
@@ -729,82 +748,82 @@ use cellx_core::datatools::{
 };
 
 #[tauri::command]
-pub fn sort_range(state: State<'_, AppState>, sheet: u32, range: CellRange, keys: Vec<SortKey>, has_header: bool) -> CmdResult<RecalcStats> {
+pub async fn sort_range(state: State<'_, AppState>, sheet: u32, range: CellRange, keys: Vec<SortKey>, has_header: bool) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.sort_range(sheet, range, &keys, has_header))
 }
 
 #[tauri::command]
-pub fn toggle_auto_filter(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<Option<AutoFilter>> {
+pub async fn toggle_auto_filter(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<Option<AutoFilter>> {
     edit(&state, |wb| wb.toggle_auto_filter(sheet, range))
 }
 
 #[tauri::command]
-pub fn auto_filter(state: State<'_, AppState>, sheet: u32) -> CmdResult<Option<AutoFilter>> {
+pub async fn auto_filter(state: State<'_, AppState>, sheet: u32) -> CmdResult<Option<AutoFilter>> {
     read(&state, |wb| Ok(wb.auto_filter(sheet)))
 }
 
 #[tauri::command]
-pub fn set_filter_column(state: State<'_, AppState>, sheet: u32, filter: SheetColumnFilter) -> CmdResult<RecalcStats> {
+pub async fn set_filter_column(state: State<'_, AppState>, sheet: u32, filter: SheetColumnFilter) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_filter_column(sheet, filter))
 }
 
 #[tauri::command]
-pub fn clear_filters(state: State<'_, AppState>, sheet: u32) -> CmdResult<RecalcStats> {
+pub async fn clear_filters(state: State<'_, AppState>, sheet: u32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.clear_filters(sheet))
 }
 
 #[tauri::command]
-pub fn apply_filter(state: State<'_, AppState>, sheet: u32) -> CmdResult<RecalcStats> {
+pub async fn apply_filter(state: State<'_, AppState>, sheet: u32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.apply_filter(sheet))
 }
 
 #[tauri::command]
-pub fn filter_values(state: State<'_, AppState>, sheet: u32, col: i32) -> CmdResult<Vec<FilterValue>> {
+pub async fn filter_values(state: State<'_, AppState>, sheet: u32, col: i32) -> CmdResult<Vec<FilterValue>> {
     read(&state, |wb| wb.filter_values(sheet, col))
 }
 
 #[tauri::command]
-pub fn text_to_columns(state: State<'_, AppState>, sheet: u32, range: CellRange, options: SplitOptions) -> CmdResult<RecalcStats> {
+pub async fn text_to_columns(state: State<'_, AppState>, sheet: u32, range: CellRange, options: SplitOptions) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.text_to_columns(sheet, range, &options))
 }
 
 #[tauri::command]
-pub fn remove_duplicates(state: State<'_, AppState>, sheet: u32, range: CellRange, cols: Vec<i32>, has_header: bool) -> CmdResult<DuplicateResult> {
+pub async fn remove_duplicates(state: State<'_, AppState>, sheet: u32, range: CellRange, cols: Vec<i32>, has_header: bool) -> CmdResult<DuplicateResult> {
     edit(&state, |wb| wb.remove_duplicates(sheet, range, &cols, has_header))
 }
 
 #[tauri::command]
-pub fn validation_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<Validation>> {
+pub async fn validation_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<Validation>> {
     read(&state, |wb| Ok(wb.validation_at(sheet, row, col)))
 }
 
 #[tauri::command]
-pub fn set_validation(state: State<'_, AppState>, sheet: u32, range: CellRange, validation: Validation) -> CmdResult<RecalcStats> {
+pub async fn set_validation(state: State<'_, AppState>, sheet: u32, range: CellRange, validation: Validation) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_validation(sheet, range, validation))
 }
 
 #[tauri::command]
-pub fn clear_validation(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
+pub async fn clear_validation(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.clear_validation(sheet, range))
 }
 
 #[tauri::command]
-pub fn validate_input(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<Option<ValidationFailure>> {
+pub async fn validate_input(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<Option<ValidationFailure>> {
     read(&state, |wb| Ok(wb.validate_input(sheet, row, col, &input)))
 }
 
 #[tauri::command]
-pub fn list_items(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<Vec<String>>> {
+pub async fn list_items(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<Vec<String>>> {
     read(&state, |wb| Ok(wb.list_items(sheet, row, col)))
 }
 
 #[tauri::command]
-pub fn flash_fill(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<(usize, RecalcStats)> {
+pub async fn flash_fill(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<(usize, RecalcStats)> {
     edit(&state, |wb| wb.flash_fill(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn replace_all(
+pub async fn replace_all(
     state: State<'_, AppState>,
     sheet: Option<u32>,
     find: String,
@@ -817,7 +836,7 @@ pub fn replace_all(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn replace_in_cell(
+pub async fn replace_in_cell(
     state: State<'_, AppState>,
     sheet: u32,
     row: i32,
@@ -831,17 +850,17 @@ pub fn replace_in_cell(
 }
 
 #[tauri::command]
-pub fn names(state: State<'_, AppState>) -> CmdResult<Vec<NameView>> {
+pub async fn names(state: State<'_, AppState>) -> CmdResult<Vec<NameView>> {
     read(&state, |wb| Ok(wb.names()))
 }
 
 #[tauri::command]
-pub fn add_name(state: State<'_, AppState>, name: String, scope: Option<u32>, formula: String) -> CmdResult<()> {
+pub async fn add_name(state: State<'_, AppState>, name: String, scope: Option<u32>, formula: String) -> CmdResult<()> {
     edit(&state, |wb| wb.add_name(&name, scope, &formula))
 }
 
 #[tauri::command]
-pub fn update_name(
+pub async fn update_name(
     state: State<'_, AppState>,
     name: String,
     scope: Option<u32>,
@@ -853,17 +872,17 @@ pub fn update_name(
 }
 
 #[tauri::command]
-pub fn delete_name(state: State<'_, AppState>, name: String, scope: Option<u32>) -> CmdResult<()> {
+pub async fn delete_name(state: State<'_, AppState>, name: String, scope: Option<u32>) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_name(&name, scope))
 }
 
 #[tauri::command]
-pub fn link_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<LinkView>> {
+pub async fn link_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<LinkView>> {
     read(&state, |wb| wb.link_at(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn set_link(
+pub async fn set_link(
     state: State<'_, AppState>,
     sheet: u32,
     row: i32,
@@ -876,19 +895,19 @@ pub fn set_link(
 }
 
 #[tauri::command]
-pub fn delete_link(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<RecalcStats> {
+pub async fn delete_link(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.delete_link(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn goal_seek(state: State<'_, AppState>, sheet: u32, set_cell: (i32, i32), target: f64, changing: (i32, i32)) -> CmdResult<GoalSeekResult> {
+pub async fn goal_seek(state: State<'_, AppState>, sheet: u32, set_cell: (i32, i32), target: f64, changing: (i32, i32)) -> CmdResult<GoalSeekResult> {
     edit(&state, |wb| wb.goal_seek(sheet, set_cell, target, changing))
 }
 
 /// Opens a hyperlink in the default browser or mail app. Only web and mail links:
 /// a link in a file must never start a program.
 #[tauri::command]
-pub fn open_link(app: tauri::AppHandle, url: String) -> CmdResult<()> {
+pub async fn open_link(app: tauri::AppHandle, url: String) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let lower = url.trim().to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")) {
@@ -899,7 +918,7 @@ pub fn open_link(app: tauri::AppHandle, url: String) -> CmdResult<()> {
 
 /// Ctrl+P: the system print dialog (PDF is one of its printers).
 #[tauri::command]
-pub fn print_page(window: tauri::WebviewWindow) -> CmdResult<()> {
+pub async fn print_page(window: tauri::WebviewWindow) -> CmdResult<()> {
     window.print().map_err(err)
 }
 
@@ -917,107 +936,107 @@ fn axis_of(rows: bool) -> Axis {
 }
 
 #[tauri::command]
-pub fn outline(state: State<'_, AppState>, sheet: u32) -> CmdResult<OutlineView> {
+pub async fn outline(state: State<'_, AppState>, sheet: u32) -> CmdResult<OutlineView> {
     read(&state, |wb| Ok(wb.outline(sheet)))
 }
 
 #[tauri::command]
-pub fn group(state: State<'_, AppState>, sheet: u32, rows: bool, from: i32, to: i32) -> CmdResult<RecalcStats> {
+pub async fn group(state: State<'_, AppState>, sheet: u32, rows: bool, from: i32, to: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.group(sheet, axis_of(rows), from, to))
 }
 
 #[tauri::command]
-pub fn ungroup(state: State<'_, AppState>, sheet: u32, rows: bool, from: i32, to: i32) -> CmdResult<RecalcStats> {
+pub async fn ungroup(state: State<'_, AppState>, sheet: u32, rows: bool, from: i32, to: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.ungroup(sheet, axis_of(rows), from, to))
 }
 
 #[tauri::command]
-pub fn clear_outline(state: State<'_, AppState>, sheet: u32) -> CmdResult<RecalcStats> {
+pub async fn clear_outline(state: State<'_, AppState>, sheet: u32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.clear_outline(sheet))
 }
 
 #[tauri::command]
-pub fn toggle_group(state: State<'_, AppState>, sheet: u32, rows: bool, index: i32, level: u8, collapse: bool) -> CmdResult<RecalcStats> {
+pub async fn toggle_group(state: State<'_, AppState>, sheet: u32, rows: bool, index: i32, level: u8, collapse: bool) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.toggle_group(sheet, axis_of(rows), index, level, collapse))
 }
 
 #[tauri::command]
-pub fn show_outline_level(state: State<'_, AppState>, sheet: u32, rows: bool, level: u8) -> CmdResult<RecalcStats> {
+pub async fn show_outline_level(state: State<'_, AppState>, sheet: u32, rows: bool, level: u8) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.show_outline_level(sheet, axis_of(rows), level))
 }
 
 #[tauri::command]
-pub fn subtotal(state: State<'_, AppState>, sheet: u32, range: CellRange, options: SubtotalOptions) -> CmdResult<RecalcStats> {
+pub async fn subtotal(state: State<'_, AppState>, sheet: u32, range: CellRange, options: SubtotalOptions) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.subtotal(sheet, range, &options))
 }
 
 #[tauri::command]
-pub fn remove_subtotals(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
+pub async fn remove_subtotals(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.remove_subtotals(sheet, range))
 }
 
 #[tauri::command]
-pub fn tables_on(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<TableView>> {
+pub async fn tables_on(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<TableView>> {
     read(&state, |wb| Ok(wb.tables_on(sheet)))
 }
 
 #[tauri::command]
-pub fn create_table(state: State<'_, AppState>, sheet: u32, range: CellRange, has_header: bool, style: String) -> CmdResult<TableView> {
+pub async fn create_table(state: State<'_, AppState>, sheet: u32, range: CellRange, has_header: bool, style: String) -> CmdResult<TableView> {
     edit(&state, |wb| wb.create_table(sheet, range, has_header, &style))
 }
 
 #[tauri::command]
-pub fn update_table(state: State<'_, AppState>, update: TableUpdate) -> CmdResult<RecalcStats> {
+pub async fn update_table(state: State<'_, AppState>, update: TableUpdate) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.update_table(&update))
 }
 
 #[tauri::command]
-pub fn convert_table_to_range(state: State<'_, AppState>, name: String) -> CmdResult<RecalcStats> {
+pub async fn convert_table_to_range(state: State<'_, AppState>, name: String) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.convert_table_to_range(&name))
 }
 
 #[tauri::command]
-pub fn protection(state: State<'_, AppState>, sheet: u32) -> CmdResult<ProtectionView> {
+pub async fn protection(state: State<'_, AppState>, sheet: u32) -> CmdResult<ProtectionView> {
     read(&state, |wb| Ok(wb.protection(sheet)))
 }
 
 #[tauri::command]
-pub fn protect_sheet(state: State<'_, AppState>, sheet: u32, password: Option<String>, options: ProtectOptions) -> CmdResult<()> {
+pub async fn protect_sheet(state: State<'_, AppState>, sheet: u32, password: Option<String>, options: ProtectOptions) -> CmdResult<()> {
     edit(&state, |wb| wb.protect_sheet(sheet, password.as_deref(), options))
 }
 
 #[tauri::command]
-pub fn unprotect_sheet(state: State<'_, AppState>, sheet: u32, password: Option<String>) -> CmdResult<()> {
+pub async fn unprotect_sheet(state: State<'_, AppState>, sheet: u32, password: Option<String>) -> CmdResult<()> {
     edit(&state, |wb| wb.unprotect_sheet(sheet, password.as_deref()))
 }
 
 #[tauri::command]
-pub fn set_locked(state: State<'_, AppState>, sheet: u32, range: CellRange, locked: bool) -> CmdResult<RecalcStats> {
+pub async fn set_locked(state: State<'_, AppState>, sheet: u32, range: CellRange, locked: bool) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_locked(sheet, range, locked))
 }
 
 #[tauri::command]
-pub fn page_setup(state: State<'_, AppState>, sheet: u32) -> CmdResult<PageSetup> {
+pub async fn page_setup(state: State<'_, AppState>, sheet: u32) -> CmdResult<PageSetup> {
     read(&state, |wb| Ok(wb.page_setup(sheet)))
 }
 
 #[tauri::command]
-pub fn set_page_setup(state: State<'_, AppState>, setup: PageSetup) -> CmdResult<()> {
+pub async fn set_page_setup(state: State<'_, AppState>, setup: PageSetup) -> CmdResult<()> {
     edit(&state, |wb| wb.set_page_setup(setup))
 }
 
 #[tauri::command]
-pub fn insert_page_break(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<()> {
+pub async fn insert_page_break(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<()> {
     edit(&state, |wb| wb.insert_page_break(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn remove_page_break(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<()> {
+pub async fn remove_page_break(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<()> {
     edit(&state, |wb| wb.remove_page_break(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn reset_page_breaks(state: State<'_, AppState>, sheet: u32) -> CmdResult<()> {
+pub async fn reset_page_breaks(state: State<'_, AppState>, sheet: u32) -> CmdResult<()> {
     edit(&state, |wb| wb.reset_page_breaks(sheet))
 }
 
@@ -1031,39 +1050,39 @@ pub async fn formula_dependency_graph(
 }
 
 #[tauri::command]
-pub fn trace_precedents(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Vec<TraceArea>> {
+pub async fn trace_precedents(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Vec<TraceArea>> {
     read(&state, |wb| Ok(wb.trace_precedents(sheet, row, col)))
 }
 
 #[tauri::command]
-pub fn trace_dependents(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Vec<TraceArea>> {
+pub async fn trace_dependents(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Vec<TraceArea>> {
     read(&state, |wb| Ok(wb.trace_dependents(sheet, row, col)))
 }
 
 #[tauri::command]
-pub fn formula_steps(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Vec<EvalStep>> {
+pub async fn formula_steps(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Vec<EvalStep>> {
     read(&state, |wb| wb.formula_steps(sheet, row, col))
 }
 
 use cellx_core::shapes::{Shape, ShapeKind};
 
 #[tauri::command]
-pub fn shapes(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Shape>> {
+pub async fn shapes(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Shape>> {
     read(&state, |wb| Ok(wb.shapes(sheet)))
 }
 
 #[tauri::command]
-pub fn add_shape(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, kind: ShapeKind) -> CmdResult<Shape> {
+pub async fn add_shape(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, kind: ShapeKind) -> CmdResult<Shape> {
     edit(&state, |wb| wb.add_shape(sheet, row, col, kind))
 }
 
 #[tauri::command]
-pub fn update_shape(state: State<'_, AppState>, shape: Shape) -> CmdResult<()> {
+pub async fn update_shape(state: State<'_, AppState>, shape: Shape) -> CmdResult<()> {
     edit(&state, |wb| wb.update_shape(shape))
 }
 
 #[tauri::command]
-pub fn delete_shape(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
+pub async fn delete_shape(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_shape(id))
 }
 
@@ -1071,59 +1090,59 @@ use cellx_core::slicers::{Slicer, SlicerView};
 use cellx_core::sparklines::{SparkKind, SparklineGroup, SparklineView};
 
 #[tauri::command]
-pub fn sparklines(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<SparklineView>> {
+pub async fn sparklines(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<SparklineView>> {
     read(&state, |wb| Ok(wb.sparklines(sheet)))
 }
 
 #[tauri::command]
-pub fn sparkline_groups(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<SparklineGroup>> {
+pub async fn sparkline_groups(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<SparklineGroup>> {
     read(&state, |wb| Ok(wb.sparkline_groups(sheet)))
 }
 
 #[tauri::command]
-pub fn add_sparklines(state: State<'_, AppState>, sheet: u32, kind: SparkKind, data: String, location: CellRange) -> CmdResult<SparklineGroup> {
+pub async fn add_sparklines(state: State<'_, AppState>, sheet: u32, kind: SparkKind, data: String, location: CellRange) -> CmdResult<SparklineGroup> {
     edit(&state, |wb| wb.add_sparklines(sheet, kind, &data, location))
 }
 
 #[tauri::command]
-pub fn update_sparkline_group(state: State<'_, AppState>, group: SparklineGroup) -> CmdResult<()> {
+pub async fn update_sparkline_group(state: State<'_, AppState>, group: SparklineGroup) -> CmdResult<()> {
     edit(&state, |wb| wb.update_sparkline_group(group))
 }
 
 #[tauri::command]
-pub fn delete_sparklines(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<()> {
+pub async fn delete_sparklines(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_sparklines(sheet, range))
 }
 
 #[tauri::command]
-pub fn slicers(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<SlicerView>> {
+pub async fn slicers(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<SlicerView>> {
     read(&state, |wb| Ok(wb.slicers(sheet)))
 }
 
 #[tauri::command]
-pub fn add_slicer(state: State<'_, AppState>, table: String, column: String, sheet: u32) -> CmdResult<Slicer> {
+pub async fn add_slicer(state: State<'_, AppState>, table: String, column: String, sheet: u32) -> CmdResult<Slicer> {
     edit(&state, |wb| wb.add_slicer(&table, &column, sheet))
 }
 
 #[tauri::command]
-pub fn update_slicer(state: State<'_, AppState>, slicer: Slicer) -> CmdResult<()> {
+pub async fn update_slicer(state: State<'_, AppState>, slicer: Slicer) -> CmdResult<()> {
     edit(&state, |wb| wb.update_slicer(slicer))
 }
 
 #[tauri::command]
-pub fn delete_slicer(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
+pub async fn delete_slicer(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_slicer(id))
 }
 
 #[tauri::command]
-pub fn slicer_select(state: State<'_, AppState>, id: u32, values: Option<Vec<String>>) -> CmdResult<RecalcStats> {
+pub async fn slicer_select(state: State<'_, AppState>, id: u32, values: Option<Vec<String>>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.slicer_select(id, values))
 }
 
 use cellx_core::whatif::Scenario;
 
 #[tauri::command]
-pub fn add_data_table(
+pub async fn add_data_table(
     state: State<'_, AppState>,
     sheet: u32,
     range: CellRange,
@@ -1134,73 +1153,73 @@ pub fn add_data_table(
 }
 
 #[tauri::command]
-pub fn delete_data_table(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<RecalcStats> {
+pub async fn delete_data_table(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.delete_data_table(sheet, row, col))
 }
 
 #[tauri::command]
-pub fn data_table_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<bool> {
+pub async fn data_table_at(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<bool> {
     read(&state, |wb| Ok(wb.data_table_at(sheet, row, col).is_some()))
 }
 
 #[tauri::command]
-pub fn scenarios(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Scenario>> {
+pub async fn scenarios(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<Scenario>> {
     read(&state, |wb| Ok(wb.scenarios(sheet)))
 }
 
 #[tauri::command]
-pub fn set_scenario(state: State<'_, AppState>, scenario: Scenario) -> CmdResult<()> {
+pub async fn set_scenario(state: State<'_, AppState>, scenario: Scenario) -> CmdResult<()> {
     edit(&state, |wb| wb.set_scenario(scenario))
 }
 
 #[tauri::command]
-pub fn delete_scenario(state: State<'_, AppState>, sheet: u32, name: String) -> CmdResult<()> {
+pub async fn delete_scenario(state: State<'_, AppState>, sheet: u32, name: String) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_scenario(sheet, &name))
 }
 
 #[tauri::command]
-pub fn show_scenario(state: State<'_, AppState>, sheet: u32, name: String) -> CmdResult<RecalcStats> {
+pub async fn show_scenario(state: State<'_, AppState>, sheet: u32, name: String) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.show_scenario(sheet, &name))
 }
 
 #[tauri::command]
-pub fn scenario_summary(state: State<'_, AppState>, sheet: u32, results: Vec<(i32, i32)>) -> CmdResult<u32> {
+pub async fn scenario_summary(state: State<'_, AppState>, sheet: u32, results: Vec<(i32, i32)>) -> CmdResult<u32> {
     edit(&state, |wb| wb.scenario_summary(sheet, &results))
 }
 
 use cellx_core::book::CustomView;
 
 #[tauri::command]
-pub fn set_date1904(state: State<'_, AppState>, on: bool) -> CmdResult<cellx_core::workbook::RecalcStats> {
+pub async fn set_date1904(state: State<'_, AppState>, on: bool) -> CmdResult<cellx_core::workbook::RecalcStats> {
     edit(&state, |wb| wb.set_date1904(on))
 }
 
 #[tauri::command]
-pub fn protect_book(state: State<'_, AppState>, password: Option<String>) -> CmdResult<()> {
+pub async fn protect_book(state: State<'_, AppState>, password: Option<String>) -> CmdResult<()> {
     edit(&state, |wb| wb.protect_book(password.as_deref()))
 }
 
 #[tauri::command]
-pub fn unprotect_book(state: State<'_, AppState>, password: Option<String>) -> CmdResult<()> {
+pub async fn unprotect_book(state: State<'_, AppState>, password: Option<String>) -> CmdResult<()> {
     edit(&state, |wb| wb.unprotect_book(password.as_deref()))
 }
 
 #[tauri::command]
-pub fn custom_views(state: State<'_, AppState>) -> CmdResult<Vec<CustomView>> {
+pub async fn custom_views(state: State<'_, AppState>) -> CmdResult<Vec<CustomView>> {
     read(&state, |wb| Ok(wb.custom_views()))
 }
 
 #[tauri::command]
-pub fn add_custom_view(state: State<'_, AppState>, name: String, active: u32) -> CmdResult<CustomView> {
+pub async fn add_custom_view(state: State<'_, AppState>, name: String, active: u32) -> CmdResult<CustomView> {
     edit(&state, |wb| wb.add_custom_view(&name, active))
 }
 
 #[tauri::command]
-pub fn delete_custom_view(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+pub async fn delete_custom_view(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_custom_view(&name))
 }
 
 #[tauri::command]
-pub fn show_custom_view(state: State<'_, AppState>, name: String) -> CmdResult<u32> {
+pub async fn show_custom_view(state: State<'_, AppState>, name: String) -> CmdResult<u32> {
     edit(&state, |wb| wb.show_custom_view(&name))
 }

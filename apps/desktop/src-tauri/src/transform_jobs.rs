@@ -58,7 +58,7 @@ fn update_job(
 }
 
 #[tauri::command]
-pub fn start_transform_job(
+pub async fn start_transform_job(
     state: State<'_, AppState>,
     jobs: State<'_, JobState>,
     pipeline_id: String,
@@ -259,7 +259,7 @@ pub fn start_transform_job(
 }
 
 #[tauri::command]
-pub fn list_transform_jobs(
+pub async fn list_transform_jobs(
     state: State<'_, AppState>,
     jobs: State<'_, JobState>,
 ) -> Result<Vec<TransformJobSnapshot>, String> {
@@ -291,7 +291,7 @@ pub fn list_transform_jobs(
 }
 
 #[tauri::command]
-pub fn get_transform_job(
+pub async fn get_transform_job(
     state: State<'_, AppState>,
     jobs: State<'_, JobState>,
     id: String,
@@ -319,7 +319,7 @@ pub fn get_transform_job(
 }
 
 #[tauri::command]
-pub fn cancel_transform_job(
+pub async fn cancel_transform_job(
     jobs: State<'_, JobState>,
     id: String,
 ) -> Result<TransformJobSnapshot, String> {
