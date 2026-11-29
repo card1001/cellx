@@ -224,7 +224,16 @@ export interface PivotDef {
   row: number;
   col: number;
   extent: [number, number];
+  /** Only rows whose field holds one of the values. */
+  filters?: { field: string; values: string[] }[];
+  /** Date fields grouped by year, quarter or month. */
+  date_groups?: { field: string; group: DateGroup }[];
+  /** Rows ordered by a value's row total instead of by label. */
+  sort?: { value: number; descending: boolean } | null;
+  /** Keep only the first this many rows. */
+  top?: number | null;
 }
+export type DateGroup = "Year" | "Quarter" | "Month" | "YearMonth";
 
 export type PasteWhat = "All" | "Formulas" | "Values" | "Formats" | "ColumnWidths";
 export type PasteOp = "None" | "Add" | "Subtract" | "Multiply" | "Divide";
@@ -769,6 +778,7 @@ export const api = {
   pasteSpecial: (sheet: number, row: number, col: number, options: PasteSpecial) =>
     invoke<RecalcStats>("paste_special", { sheet, row, col, options }),
   pivotFields: (source: PivotSource, sheet: number) => invoke<string[]>("pivot_fields", { source, sheet }),
+  pivotFieldValues: (def: PivotDef, field: string) => invoke<string[]>("pivot_field_values", { def, field }),
   pivotAt: (sheet: number, row: number, col: number) => invoke<PivotDef | null>("pivot_at", { sheet, row, col }),
   savePivot: (def: PivotDef, newSheet: boolean) => invoke<PivotDef>("save_pivot", { def, newSheet }),
   refreshPivots: () => invoke<RecalcStats>("refresh_pivots"),

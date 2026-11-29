@@ -255,4 +255,44 @@ pub struct PivotDef {
     /// Size of the last output (rows, columns), cleared on refresh.
     #[serde(default)]
     pub extent: (i32, i32),
+    /// Only rows whose field holds one of the listed values (like Excel's report filter).
+    #[serde(default)]
+    pub filters: Vec<PivotFilter>,
+    /// Row or column fields holding dates, grouped by year, quarter or month.
+    #[serde(default)]
+    pub date_groups: Vec<PivotDateGroup>,
+    /// Row order by a value's row total instead of by label.
+    #[serde(default)]
+    pub sort: Option<PivotSort>,
+    /// Keep only the first this many rows (after sorting).
+    #[serde(default)]
+    pub top: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PivotFilter {
+    pub field: String,
+    /// Values as their text; a row passes when its value is one of them.
+    pub values: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateGroup {
+    Year,
+    Quarter,
+    Month,
+    YearMonth,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PivotDateGroup {
+    pub field: String,
+    pub group: DateGroup,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct PivotSort {
+    /// Index into `values`.
+    pub value: usize,
+    pub descending: bool,
 }

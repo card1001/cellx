@@ -1168,7 +1168,7 @@ impl Workbook {
                 (quote_ident(PIVOT_TABLE), true)
             }
         };
-        let result = self.pivot_query(def, &table);
+        let result = self.pivot_source(def, &table).and_then(|source| self.pivot_query(def, &source));
         if temp {
             let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
         }
@@ -1229,6 +1229,65 @@ impl Workbook {
             sql.push_str(&format!("INSERT INTO {t} VALUES {};", values.join(", ")));
         }
         self.data().execute_internal(&sql)
+    }
+
+    /// The rows a pivot reads: the source with its filters applied and its
+    /// date fields replaced by their group (year, quarter, month).
+    fn pivot_source(&mut self, def: &PivotDef, table: &str) -> Result<String> {
+        if def.filters.is_empty() && def.date_groups.is_empty() {
+            return Ok(table.to_string());
+        }
+        let text = |v: &str| format!("'{}'", v.replace('\'', "''"));
+        let mut replace = Vec::new();
+        for g in &def.date_groups {
+            let f = quote_ident(&g.field);
+            // Dates from a sheet range are Excel serial numbers; from a data sheet, dates.
+            let d = format!(
+                "(CASE WHEN TRY_CAST({f} AS DOUBLE) IS NOT NULL AND TRY_CAST(CAST({f} AS VARCHAR) AS DATE) IS NULL \
+                 THEN DATE '1899-12-30' + CAST(floor(TRY_CAST({f} AS DOUBLE)) AS INTEGER) ELSE TRY_CAST({f} AS DATE) END)"
+            );
+            let expr = match g.group {
+                crate::extras::DateGroup::Year => format!("CAST(year({d}) AS VARCHAR)"),
+                crate::extras::DateGroup::Quarter => format!("CAST(year({d}) AS VARCHAR) || '-Q' || CAST(quarter({d}) AS VARCHAR)"),
+                crate::extras::DateGroup::Month => format!("printf('%02d', month({d}))"),
+                crate::extras::DateGroup::YearMonth => format!("strftime({d}, '%Y-%m')"),
+            };
+            replace.push(format!("{expr} AS {f}"));
+        }
+        let mut conditions = Vec::new();
+        for filter in &def.filters {
+            if filter.values.is_empty() {
+                continue;
+            }
+            let f = quote_ident(&filter.field);
+            let list = filter.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
+            conditions.push(format!("COALESCE(CAST({f} AS VARCHAR), '') IN ({list})"));
+        }
+        let replace = if replace.is_empty() { String::new() } else { format!(" REPLACE ({})", replace.join(", ")) };
+        let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
+        // Filters see the original values (a date filter lists dates, not groups).
+        Ok(format!("(SELECT *{replace} FROM {table}{filtered}) AS _pivot_source"))
+    }
+
+    /// The distinct values of a pivot field as filters compare them, for the
+    /// filter list in the pivot dialog (at most 1,000).
+    pub fn pivot_field_values(&mut self, def: &PivotDef, field: &str) -> Result<Vec<String>> {
+        let (table, temp) = match &def.source {
+            PivotSource::Table { name } => (quote_ident(name), false),
+            PivotSource::Range { range } => {
+                self.load_range_table(range, def.sheet)?;
+                (quote_ident(PIVOT_TABLE), true)
+            }
+        };
+        let f = quote_ident(field);
+        let result = self
+            .data()
+            .rows(&format!("SELECT DISTINCT COALESCE(CAST({f} AS VARCHAR), '') AS v FROM {table} ORDER BY v LIMIT 1000"), &[], 1000)
+            .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect());
+        if temp {
+            let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+        }
+        result
     }
 
     fn pivot_query(&mut self, def: &PivotDef, table: &str) -> Result<PivotGrid> {
@@ -1315,6 +1374,20 @@ impl Workbook {
             a.iter().zip(b.iter()).map(|(x, y)| compare_keys(x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         });
         col_keys.sort_by(compare_keys);
+        // Sorting by a value's row total (stable, so ties keep label order), then the top N.
+        if let Some(sort) = def.sort.filter(|s| s.value < nv) {
+            let total = |k: &Vec<Scalar>| match row_totals.get(&id(k)).and_then(|v| v.get(sort.value)) {
+                Some(Scalar::Number(n)) => *n,
+                _ => f64::NEG_INFINITY,
+            };
+            row_keys.sort_by(|a, b| {
+                let o = total(a).partial_cmp(&total(b)).unwrap_or(Ordering::Equal);
+                if sort.descending { o.reverse() } else { o }
+            });
+        }
+        if let Some(top) = def.top.filter(|t| *t > 0) {
+            row_keys.truncate(top as usize);
+        }
 
         let labels: Vec<String> = if def.values.is_empty() {
             vec!["개수".into()]
@@ -1551,6 +1624,10 @@ mod tests {
             row: 1,
             col: 6,
             extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
         };
         let def = wb.save_pivot(def, false).unwrap();
         // F1 caption, F2 headers: 지역 | A | B | 총합계; rows 부산, 서울; 총합계.
@@ -1564,6 +1641,60 @@ mod tests {
         wb.set_input(0, 3, 3, "70").unwrap();
         wb.refresh_pivots().unwrap();
         assert_eq!(wb.value(0, 5, 9).unwrap(), Scalar::Number(220.0));
+        assert!(wb.data().table_names().unwrap().is_empty());
+    }
+
+    #[test]
+    fn pivots_filter_group_dates_and_keep_the_top_rows() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "지역".into()), (1, 2, "날짜".into()), (1, 3, "금액".into()),
+            (2, 1, "서울".into()), (2, 2, "2026-01-15".into()), (2, 3, "100".into()),
+            (3, 1, "서울".into()), (3, 2, "2026-02-10".into()), (3, 3, "50".into()),
+            (4, 1, "부산".into()), (4, 2, "2026-01-20".into()), (4, 3, "70".into()),
+            (5, 1, "대구".into()), (5, 2, "2026-04-01".into()), (5, 3, "30".into()),
+            (6, 1, "제주".into()), (6, 2, "2026-04-05".into()), (6, 3, "500".into()),
+        ]).unwrap();
+        let base = |rows: Vec<String>, col: i32| PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "A1:C6".into() },
+            rows,
+            columns: None,
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            sheet: 0,
+            row: 1,
+            col,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+        };
+        let grid = |wb: &Workbook, col: i32, rows: i32| -> Vec<(String, Scalar)> {
+            (1..=rows).map(|r| (wb.value(0, r, col).unwrap().display(), wb.value(0, r, col + 1).unwrap())).collect()
+        };
+
+        let mut by_quarter = base(vec!["날짜".into()], 6);
+        by_quarter.date_groups = vec![crate::extras::PivotDateGroup { field: "날짜".into(), group: crate::extras::DateGroup::Quarter }];
+        let by_quarter = wb.save_pivot(by_quarter, false).unwrap();
+        let q = grid(&wb, 6, by_quarter.extent.0);
+        assert!(q.contains(&("2026-Q1".into(), Scalar::Number(220.0))), "{q:?}");
+        assert!(q.contains(&("2026-Q2".into(), Scalar::Number(530.0))), "{q:?}");
+
+        let mut top = base(vec!["지역".into()], 10);
+        top.filters = vec![crate::extras::PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into(), "제주".into()] }];
+        top.sort = Some(crate::extras::PivotSort { value: 0, descending: true });
+        top.top = Some(2);
+        let top = wb.save_pivot(top, false).unwrap();
+        let t = grid(&wb, 10, top.extent.0);
+        let labels: Vec<&str> = t.iter().map(|(l, _)| l.as_str()).collect();
+        let seoul = labels.iter().position(|l| *l == "서울").unwrap();
+        let jeju = labels.iter().position(|l| *l == "제주").unwrap();
+        assert!(jeju < seoul, "sorted by total, largest first: {t:?}");
+        assert!(!labels.contains(&"부산") && !labels.contains(&"대구"), "top 2 of the filtered rows: {t:?}");
+        assert_eq!(t.last().unwrap().1, Scalar::Number(720.0), "the grand total covers the filtered rows: {t:?}");
+
+        assert_eq!(wb.pivot_field_values(&top, "지역").unwrap(), vec!["대구", "부산", "서울", "제주"]);
         assert!(wb.data().table_names().unwrap().is_empty());
     }
 

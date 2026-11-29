@@ -494,3 +494,8 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
   width: 100%;
   min-width: 80px;
 }
+
+/* Pivot dialog: filter, date groups and row order. */
+.pivot-options { margin-top: 8px; }
+.pivot-options .cf-row { margin-top: 6px; align-items: end; }
+.pivot-filter-values { max-height: 160px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 2px 10px; padding: 4px 0; }

@@ -183,6 +183,10 @@ impl Workbook {
                 row: lr0,
                 col: lc0,
                 extent: (lr1 - lr0 + 1, lc1 - lc0 + 1),
+                filters: Vec::new(),
+                date_groups: Vec::new(),
+                sort: None,
+                top: None,
             });
         }
     }
@@ -217,6 +221,10 @@ mod tests {
             row: 1,
             col: 6,
             extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
         };
         wb.save_pivot(def, false).unwrap();
         let dir = crate::project::new_work_dir().unwrap();
@@ -287,6 +295,10 @@ fn write_feature_sample() {
             row: 20,
             col: 1,
             extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
         },
         true,
     )
