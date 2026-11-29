@@ -4047,6 +4047,14 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [replaceColumn, setReplaceColumn] = useState("");
   const [replaceFind, setReplaceFind] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
+  const [splitColumn, setSplitColumn] = useState("");
+  const [splitDelimiter, setSplitDelimiter] = useState("|");
+  const [splitOutputColumnsText, setSplitOutputColumnsText] = useState("part_1, part_2");
+  const [splitTrim, setSplitTrim] = useState(true);
+  const [mergeColumnsText, setMergeColumnsText] = useState("");
+  const [mergeAsName, setMergeAsName] = useState("combined");
+  const [mergeSeparator, setMergeSeparator] = useState(" ");
+  const [mergeSkipNulls, setMergeSkipNulls] = useState(true);
   const [name, setName] = useState("정제 파이프라인");
   const [output, setOutput] = useState("clean_result");
   const [incrementalMode, setIncrementalMode] = useState(false);
@@ -4095,6 +4103,14 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setReplaceColumn("");
       setReplaceFind("");
       setReplaceWith("");
+      setSplitColumn("");
+      setSplitDelimiter("|");
+      setSplitOutputColumnsText("part_1, part_2");
+      setSplitTrim(true);
+      setMergeColumnsText("");
+      setMergeAsName("combined");
+      setMergeSeparator(" ");
+      setMergeSkipNulls(true);
     }
     const selected = stored?.pipeline.steps.find((step) => step.type === "select_columns");
     setColumnsText(selected?.type === "select_columns"
@@ -4149,6 +4165,18 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (trimColumn) steps.push({ type: "trim_column", column: trimColumn });
     if (replaceColumn && replaceFind) {
       steps.push({ type: "replace_text", column: replaceColumn, find: replaceFind, replace: replaceWith });
+    }
+    if (splitColumn) {
+      const outputColumns = splitOutputColumnsText.split(",").map((value) => value.trim()).filter(Boolean);
+      if (!splitDelimiter) throw new Error("분할 구분자를 입력하세요.");
+      if (outputColumns.length < 2) throw new Error("분할 결과 열 이름을 2개 이상 입력하세요.");
+      steps.push({ type: "split_column", column: splitColumn, delimiter: splitDelimiter, output_columns: outputColumns, trim: splitTrim });
+    }
+    const mergeColumns = mergeColumnsText.split(",").map((value) => value.trim()).filter(Boolean);
+    if (mergeColumns.length) {
+      if (mergeColumns.length < 2) throw new Error("결합할 열을 2개 이상 선택하세요.");
+      if (!mergeAsName.trim()) throw new Error("결합 결과 열 이름을 입력하세요.");
+      steps.push({ type: "merge_columns", columns: mergeColumns, as_name: mergeAsName.trim(), separator: mergeSeparator, skip_nulls: mergeSkipNulls });
     }
     if (fillNullColumn) {
       const value: import("./api").TransformValue = fillNullValueType === "number"
@@ -4303,6 +4331,20 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setReplaceWith(replace.replace);
     } else {
       setReplaceColumn(""); setReplaceFind(""); setReplaceWith("");
+    }
+    const split = item.pipeline.steps.find((step) => step.type === "split_column");
+    if (split?.type === "split_column") {
+      setSplitColumn(split.column); setSplitDelimiter(split.delimiter);
+      setSplitOutputColumnsText(split.output_columns.join(", ")); setSplitTrim(split.trim);
+    } else {
+      setSplitColumn(""); setSplitDelimiter("|"); setSplitOutputColumnsText("part_1, part_2"); setSplitTrim(true);
+    }
+    const merge = item.pipeline.steps.find((step) => step.type === "merge_columns");
+    if (merge?.type === "merge_columns") {
+      setMergeColumnsText(merge.columns.join(", ")); setMergeAsName(merge.as_name);
+      setMergeSeparator(merge.separator); setMergeSkipNulls(merge.skip_nulls);
+    } else {
+      setMergeColumnsText(""); setMergeAsName("combined"); setMergeSeparator(" "); setMergeSkipNulls(true);
     }
     const fill = item.pipeline.steps.find((step) => step.type === "fill_nulls");
     if (fill?.type === "fill_nulls") {
@@ -4479,6 +4521,41 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           </label>
           <label>{tr("바꿀 문자열")}
             <input value={replaceWith} onChange={(e) => setReplaceWith(e.target.value)} />
+          </label>
+        </>}
+        <h5>{tr("열 분할")}</h5>
+        <label>{tr("분할 대상 열")}
+          <select value={splitColumn} onChange={(e) => setSplitColumn(e.target.value)}>
+            <option value="">{tr("분할 안 함")}</option>
+            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        {splitColumn && <>
+          <label>{tr("구분자")}
+            <input value={splitDelimiter} onChange={(e) => setSplitDelimiter(e.target.value)} />
+          </label>
+          <label>{tr("결과 열 이름 (쉼표로 구분, 2개 이상)")}
+            <input value={splitOutputColumnsText} onChange={(e) => setSplitOutputColumnsText(e.target.value)} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={splitTrim} onChange={(e) => setSplitTrim(e.target.checked)} />
+            {tr("분할 결과 앞뒤 공백 제거")}
+          </label>
+        </>}
+        <h5>{tr("열 결합")}</h5>
+        <label>{tr("결합할 열 이름 (쉼표로 구분)")}
+          <input value={mergeColumnsText} onChange={(e) => setMergeColumnsText(e.target.value)} placeholder={tr("열 이름, 열 이름")} />
+        </label>
+        {mergeColumnsText.trim() && <>
+          <label>{tr("결과 열 이름")}
+            <input value={mergeAsName} onChange={(e) => setMergeAsName(e.target.value)} />
+          </label>
+          <label>{tr("구분자")}
+            <input value={mergeSeparator} onChange={(e) => setMergeSeparator(e.target.value)} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={mergeSkipNulls} onChange={(e) => setMergeSkipNulls(e.target.checked)} />
+            {tr("NULL 값은 건너뛰기")}
           </label>
         </>}
         <label>{tr("NULL 대체 열")}
