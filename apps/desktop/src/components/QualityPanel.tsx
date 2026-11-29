@@ -15,9 +15,9 @@ const KINDS: { kind: Kind; label: string }[] = [
 
 const storageKey = (table: string) => `cellx.quality.${table}`;
 
-// Rules are remembered per data sheet on this machine, so a check can be run
-// again after the sheet is refreshed.
-function loadRules(table: string): QualityRule[] {
+// Rules used to be kept per data sheet on this machine; they now live in the
+// project. Old ones are moved into the project the first time they are seen.
+function loadLegacyRules(table: string): QualityRule[] {
   try {
     const raw = localStorage.getItem(storageKey(table));
     return raw ? (JSON.parse(raw) as QualityRule[]) : [];
@@ -26,18 +26,18 @@ function loadRules(table: string): QualityRule[] {
   }
 }
 
-function storeRules(table: string, rules: QualityRule[]) {
+function forgetLegacyRules(table: string) {
   try {
-    localStorage.setItem(storageKey(table), JSON.stringify(rules));
+    localStorage.removeItem(storageKey(table));
   } catch {
-    /* storage unavailable: rules last for this session only */
+    /* storage unavailable */
   }
 }
 
 const list = (text: string) => text.split(",").map((v) => v.trim()).filter(Boolean);
 
 export function QualityPanel(props: { table: string; columns: ColumnInfo[]; onSaved(table: TableInfo): Promise<void> | void }) {
-  const [rules, setRules] = useState<QualityRule[]>(() => loadRules(props.table));
+  const [rules, setRules] = useState<QualityRule[]>([]);
   const [kind, setKind] = useState<Kind>("not_empty");
   const [column, setColumn] = useState("");
   const [first, setFirst] = useState("");
@@ -48,15 +48,28 @@ export function QualityPanel(props: { table: string; columns: ColumnInfo[]; onSa
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setRules(loadRules(props.table));
+    let live = true;
     setReport(null);
     setOutput(`${props.table}_issues`);
+    api.qualityRules(props.table).then(async (saved) => {
+      if (!live) return;
+      const legacy = saved.length ? [] : loadLegacyRules(props.table);
+      if (legacy.length) {
+        await api.setQualityRules(props.table, legacy);
+        forgetLegacyRules(props.table);
+      }
+      if (live) setRules(saved.length ? saved : legacy);
+    }).catch((e) => live && setError(String(e)));
+    return () => {
+      live = false;
+    };
   }, [props.table]);
 
+  // Rules are saved with the project, so a check can be run again after a refresh.
   const update = (next: QualityRule[]) => {
     setRules(next);
-    storeRules(props.table, next);
     setReport(null);
+    api.setQualityRules(props.table, next).catch((e) => setError(String(e)));
   };
 
   const run = async (job: () => Promise<void>) => {

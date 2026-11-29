@@ -235,6 +235,22 @@ export interface PivotDef {
 }
 export type DateGroup = "Year" | "Quarter" | "Month" | "YearMonth";
 
+export type CardAggregate = "sum" | "count" | "count_distinct" | "average" | "min" | "max";
+export type DashboardWidget =
+  | {
+      type: "card"; title: string; table: string; column: string | null; aggregate: CardAggregate;
+      filter?: { column: string; values: string[] } | null; prefix?: string; suffix?: string; decimals?: number;
+    }
+  | { type: "chart"; chart_id: number }
+  | { type: "pivot"; pivot_id: number };
+export interface DashboardItem { widget: DashboardWidget; span: number }
+export interface Dashboard { id: number; name: string; items: DashboardItem[] }
+export type DashboardItemView =
+  | { type: "card"; title: string; value: number | null; text: string }
+  | { type: "chart"; chart_id: number; title: string }
+  | { type: "pivot"; title: string; cells: string[][] }
+  | { type: "missing"; message: string };
+
 export type PasteWhat = "All" | "Formulas" | "Values" | "Formats" | "ColumnWidths";
 export type PasteOp = "None" | "Add" | "Subtract" | "Multiply" | "Divide";
 export interface PasteSpecial {
@@ -779,6 +795,13 @@ export const api = {
     invoke<RecalcStats>("paste_special", { sheet, row, col, options }),
   pivotFields: (source: PivotSource, sheet: number) => invoke<string[]>("pivot_fields", { source, sheet }),
   pivotFieldValues: (def: PivotDef, field: string) => invoke<string[]>("pivot_field_values", { def, field }),
+  listPivots: () => invoke<PivotDef[]>("list_pivots"),
+  dashboards: () => invoke<Dashboard[]>("dashboards"),
+  saveDashboard: (dashboard: Dashboard) => invoke<Dashboard>("save_dashboard", { dashboard }),
+  deleteDashboard: (id: number) => invoke<void>("delete_dashboard", { id }),
+  dashboardView: (id: number) => invoke<DashboardItemView[]>("dashboard_view", { id }),
+  qualityRules: (table: string) => invoke<QualityRule[]>("quality_rules", { table }),
+  setQualityRules: (table: string, rules: QualityRule[]) => invoke<void>("set_quality_rules", { table, rules }),
   pivotAt: (sheet: number, row: number, col: number) => invoke<PivotDef | null>("pivot_at", { sheet, row, col }),
   savePivot: (def: PivotDef, newSheet: boolean) => invoke<PivotDef>("save_pivot", { def, newSheet }),
   refreshPivots: () => invoke<RecalcStats>("refresh_pivots"),

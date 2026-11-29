@@ -765,6 +765,54 @@ pub async fn delete_pivot(state: State<'_, AppState>, id: u32) -> CmdResult<Reca
     edit(&state, |wb| wb.delete_pivot(id))
 }
 
+// ---------------------------------------------------------------- dashboards
+
+use cellx_core::dashboard::{Dashboard, ItemView};
+
+/// Every pivot table in the workbook, for the dashboard editor.
+#[tauri::command]
+pub async fn list_pivots(state: State<'_, AppState>) -> CmdResult<Vec<cellx_core::extras::PivotDef>> {
+    read(&state, |wb| Ok(wb.pivots()))
+}
+
+#[tauri::command]
+pub async fn dashboards(state: State<'_, AppState>) -> CmdResult<Vec<Dashboard>> {
+    read(&state, |wb| Ok(wb.dashboards()))
+}
+
+#[tauri::command]
+pub async fn save_dashboard(state: State<'_, AppState>, dashboard: Dashboard) -> CmdResult<Dashboard> {
+    edit(&state, |wb| wb.save_dashboard(dashboard))
+}
+
+#[tauri::command]
+pub async fn delete_dashboard(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
+    edit(&state, |wb| {
+        wb.delete_dashboard(id);
+        Ok(())
+    })
+}
+
+/// What each item of a dashboard shows now.
+#[tauri::command]
+pub async fn dashboard_view(state: State<'_, AppState>, id: u32) -> CmdResult<Vec<ItemView>> {
+    read(&state, |wb| wb.dashboard_view(id))
+}
+
+/// The data quality rules saved with the project for a data sheet.
+#[tauri::command]
+pub async fn quality_rules(state: State<'_, AppState>, table: String) -> CmdResult<Vec<cellx_core::quality::QualityRule>> {
+    read(&state, |wb| Ok(wb.quality_rules(&table)))
+}
+
+#[tauri::command]
+pub async fn set_quality_rules(state: State<'_, AppState>, table: String, rules: Vec<cellx_core::quality::QualityRule>) -> CmdResult<()> {
+    edit(&state, |wb| {
+        wb.set_quality_rules(&table, rules);
+        Ok(())
+    })
+}
+
 // ---------------------------------------------------------------- data tools
 
 use cellx_core::datatools::{

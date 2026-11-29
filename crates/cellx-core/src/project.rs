@@ -5,6 +5,8 @@
 //! workbook.xlsx   the sheets, readable by Excel if extracted
 //! bridges.json    the original bridge formulas (the xlsx holds their results)
 //! pivots.json     pivot table definitions (the xlsx holds their output; memos and charts are in the xlsx)
+//! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
+//! quality.json    data quality rules per data sheet
 //! data.duckdb     the data sheets
 //! ```
 
@@ -189,6 +191,12 @@ pub fn save_project_with_execution_history(
         zip_err(zip.start_file("pivots.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivots()).map_err(json_err)?)?;
 
+        zip_err(zip.start_file("dashboards.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(&wb.dashboards()).map_err(json_err)?)?;
+
+        zip_err(zip.start_file("quality.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(&wb.all_quality_rules()).map_err(json_err)?)?;
+
         zip_err(zip.start_file("pipelines.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(pipelines).map_err(json_err)?)?;
 
@@ -272,6 +280,13 @@ pub fn open_project_with_execution_history(path: &Path) -> Result<(Workbook, Vec
     let mut wb = Workbook::from_model(model, store, Some(data_path))?;
     wb.set_bridges(bridges);
     wb.import_extras(&xlsx);
+    // Dashboards and quality rules came later than the format; older projects lack them.
+    if let Ok(bytes) = read_entry(&mut zip, "dashboards.json") {
+        wb.set_dashboards(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
+    if let Ok(bytes) = read_entry(&mut zip, "quality.json") {
+        wb.set_all_quality_rules(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
     // Older projects have no pivots.json.
     if let Ok(bytes) = read_entry(&mut zip, "pivots.json") {
         let pivots: Vec<PivotDef> = serde_json::from_slice(&bytes).map_err(json_err)?;
@@ -421,6 +436,25 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             finished_at_ms: Some(1_700_000_001_000),
         };
+        let dashboard = wb.save_dashboard(crate::dashboard::Dashboard {
+            id: 0,
+            name: "요약".into(),
+            items: vec![crate::dashboard::DashboardItem {
+                widget: crate::dashboard::Widget::Card {
+                    title: "합계".into(),
+                    table: "sales".into(),
+                    column: Some("v".into()),
+                    aggregate: crate::dashboard::CardAggregate::Sum,
+                    filter: None,
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    decimals: 0,
+                },
+                span: 2,
+            }],
+        }).unwrap();
+        let rules = vec![crate::quality::QualityRule::NotEmpty { column: "v".into() }];
+        wb.set_quality_rules("sales", rules.clone());
         save_project_with_execution_history(
             &mut wb,
             &path,
@@ -433,6 +467,8 @@ mod tests {
         assert_eq!(pipelines, vec![saved_pipeline]);
         assert_eq!(connectors, vec![saved_connector]);
         assert_eq!(runs, vec![saved_run]);
+        assert_eq!(reopened.dashboards(), vec![dashboard]);
+        assert_eq!(reopened.quality_rules("SALES"), rules);
         assert_eq!(reopened.value(0, 1, 2).unwrap(), Scalar::Number(40.0));
         assert_eq!(reopened.input(0, 1, 1).unwrap(), "=SUM(sales[v])");
         // The data sheet came back and the bridge still works against it.
