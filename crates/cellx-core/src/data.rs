@@ -2439,10 +2439,12 @@ mod tests {
         let info = store.import_file_with_locale(&path, "back", "ko-KR").unwrap();
         assert_eq!(info.columns[0].name, "지역");
 
+        // A failed export must not replace or delete a previously valid destination.
+        let previous = fs::read(&path).unwrap();
         store.create_table_from_sql("emoji", "SELECT '😀' AS a").unwrap();
         let e = store.export_with_encoding("emoji", &path, Some("cp949")).unwrap_err();
         assert_eq!(e.code(), "TEXT_ENCODING");
-        assert!(!path.exists(), "a failed export leaves no file");
+        assert_eq!(fs::read(&path).unwrap(), previous, "a failed export preserves the previous destination");
     }
 
     #[test]
