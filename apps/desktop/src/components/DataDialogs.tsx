@@ -1341,6 +1341,8 @@ export function ImportDataDialog(props: {
   spreadsheet?: boolean;
   preview(encoding: string | null): Promise<FilePreview>;
   sheets?(): Promise<string[]>;
+  /** Combining several files: the data sheet they all go into (no name to choose). */
+  combineInto?: string;
   onDone(r: ImportChoice | null): void;
 }) {
   const [name, setName] = useState(props.suggested);
@@ -1388,14 +1390,19 @@ export function ImportDataDialog(props: {
         className="modal-body"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim())
-            props.onDone({ name: name.trim(), encoding: encoding === "auto" ? null : encoding, sheet, header });
+          const chosen = props.combineInto ?? name.trim();
+          if (chosen)
+            props.onDone({ name: chosen, encoding: encoding === "auto" ? null : encoding, sheet, header });
         }}
       >
-        <label>
-          {tr("데이터 시트 이름 (수식에서 이름[열]로 참조합니다)")}
-          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
+        {props.combineInto ? (
+          <p className="muted">{tr("합쳐서 가져올 데이터 시트")}: {props.combineInto}</p>
+        ) : (
+          <label>
+            {tr("데이터 시트 이름 (수식에서 이름[열]로 참조합니다)")}
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+        )}
         {props.spreadsheet && (
           <>
             <label>

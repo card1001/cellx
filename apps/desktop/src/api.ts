@@ -499,6 +499,9 @@ export interface ColumnInfo {
   kind: ColumnKind;
 }
 
+/** One file of a combined import, with the choices its import dialog made. */
+export interface CombineSource { path: string; encoding: string | null; sheet: string | null; header: boolean }
+
 export interface TableInfo {
   name: string;
   rows: number;
@@ -841,6 +844,8 @@ export const api = {
     invoke<TableInfo>("import_data", { path, name, locale, encoding }),
   importSpreadsheet: (path: string, name: string, sheet: string | null, header: boolean) =>
     invoke<TableInfo>("import_spreadsheet", { path, name, sheet, header }),
+  importCombined: (sources: CombineSource[], name: string, locale: string) =>
+    invoke<TableInfo>("import_combined", { sources, name, locale }),
   spreadsheetSheets: (path: string) => invoke<string[]>("spreadsheet_sheets", { path }),
   previewDataFile: (path: string, locale: string, encoding: string | null) =>
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
