@@ -362,7 +362,9 @@ impl TransformPipeline {
                             }
                         }))
                         .collect::<Vec<_>>();
-                    parameters.push(value.clone());
+                    // This step wraps the previous query, so its placeholder
+                    // appears before all placeholders already in the inner query.
+                    parameters.insert(0, value.clone());
                     sql = wrap_select(&sql, &projection);
                 }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
