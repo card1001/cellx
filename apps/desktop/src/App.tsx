@@ -4043,6 +4043,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [fillNullColumn, setFillNullColumn] = useState("");
   const [fillNullValue, setFillNullValue] = useState("");
   const [fillNullValueType, setFillNullValueType] = useState<"text" | "number" | "boolean">("text");
+  const [trimColumn, setTrimColumn] = useState("");
+  const [replaceColumn, setReplaceColumn] = useState("");
+  const [replaceFind, setReplaceFind] = useState("");
+  const [replaceWith, setReplaceWith] = useState("");
   const [name, setName] = useState("정제 파이프라인");
   const [output, setOutput] = useState("clean_result");
   const [incrementalMode, setIncrementalMode] = useState(false);
@@ -4085,6 +4089,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setFillNullColumn("");
       setFillNullValue("");
       setFillNullValueType("text");
+      setTrimColumn("");
+      setReplaceColumn("");
+      setReplaceFind("");
+      setReplaceWith("");
     }
     const selected = stored?.pipeline.steps.find((step) => step.type === "select_columns");
     setColumnsText(selected?.type === "select_columns"
@@ -4135,6 +4143,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (joinTable) {
       if (!joinLeft || !joinRight) throw new Error("조인 기준 열을 모두 선택하세요.");
       steps.push({ type: "join", table: joinTable, left_column: joinLeft, right_column: joinRight, kind: "left", suffix: joinTable });
+    }
+    if (trimColumn) steps.push({ type: "trim_column", column: trimColumn });
+    if (replaceColumn && replaceFind) {
+      steps.push({ type: "replace_text", column: replaceColumn, find: replaceFind, replace: replaceWith });
     }
     if (fillNullColumn) {
       const value: import("./api").TransformValue = fillNullValueType === "number"
@@ -4279,6 +4291,16 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setJoinTable(join.table); setJoinLeft(join.left_column); setJoinRight(join.right_column);
     } else {
       setJoinTable(""); setJoinLeft(""); setJoinRight("");
+    }
+    const trim = item.pipeline.steps.find((step) => step.type === "trim_column");
+    setTrimColumn(trim?.type === "trim_column" ? trim.column : "");
+    const replace = item.pipeline.steps.find((step) => step.type === "replace_text");
+    if (replace?.type === "replace_text") {
+      setReplaceColumn(replace.column);
+      setReplaceFind(replace.find);
+      setReplaceWith(replace.replace);
+    } else {
+      setReplaceColumn(""); setReplaceFind(""); setReplaceWith("");
     }
     const fill = item.pipeline.steps.find((step) => step.type === "fill_nulls");
     if (fill?.type === "fill_nulls") {
@@ -4437,6 +4459,26 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       </details>
       <details>
         <summary>{tr("데이터 정제")}</summary>
+        <label>{tr("공백 제거 열")}
+          <select value={trimColumn} onChange={(e) => setTrimColumn(e.target.value)}>
+            <option value="">{tr("공백 제거 안 함")}</option>
+            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        <label>{tr("문자열 치환 열")}
+          <select value={replaceColumn} onChange={(e) => setReplaceColumn(e.target.value)}>
+            <option value="">{tr("문자열 치환 안 함")}</option>
+            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        {replaceColumn && <>
+          <label>{tr("찾을 문자열")}
+            <input value={replaceFind} onChange={(e) => setReplaceFind(e.target.value)} />
+          </label>
+          <label>{tr("바꿀 문자열")}
+            <input value={replaceWith} onChange={(e) => setReplaceWith(e.target.value)} />
+          </label>
+        </>}
         <label>{tr("NULL 대체 열")}
           <select value={fillNullColumn} onChange={(e) => setFillNullColumn(e.target.value)}>
             <option value="">{tr("NULL 대체 안 함")}</option>
