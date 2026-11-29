@@ -1436,6 +1436,7 @@ impl DataStore {
     }
 
     fn export_inner(&self, table: &str, path: &Path, encoding: Option<&str>) -> Result<()> {
+        static EXPORT_ID: AtomicU64 = AtomicU64::new(1);
         let legacy = match encoding.map(|e| e.trim().to_ascii_lowercase()) {
             None => None,
             Some(e) if e.is_empty() || e == "auto" || e == "utf-8" || e == "utf8" => None,
@@ -1444,28 +1445,66 @@ impl DataStore {
                 _ => return Err(CellxError::CsvEncoding(e)),
             },
         };
-        let is_parquet = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("parquet"));
-        if let (Some(enc), false) = (legacy, is_parquet) {
-            static EXPORT_ID: AtomicU64 = AtomicU64::new(1);
-            let id = EXPORT_ID.fetch_add(1, Ordering::Relaxed);
-            let temp = std::env::temp_dir().join(format!("cellx-export-{}-{id}.csv", std::process::id()));
-            // The destination is only opened once the UTF-8 copy is complete,
-            // so a failure or cancel before that leaves an existing file alone.
-            let mut writing = false;
-            let result = (|| -> Result<()> {
-                self.export_utf8(table, &temp, false)?;
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("csv");
+        let id = EXPORT_ID.fetch_add(1, Ordering::Relaxed);
+        let file_name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("cellx");
+        let temp_name = format!(".{file_name}.cellx-export-{}-{id}.{ext}", std::process::id());
+        let temp = path.with_file_name(temp_name);
+        let utf8_temp = if legacy.is_some() && !ext.eq_ignore_ascii_case("parquet") {
+            Some(path.with_file_name(format!(
+                ".{file_name}.cellx-export-{}-{id}.utf8.csv",
+                std::process::id()
+            )))
+        } else {
+            None
+        };
+
+        let result = (|| -> Result<()> {
+            if let (Some(enc), Some(utf8_path)) = (legacy, utf8_temp.as_deref()) {
+                self.export_utf8(table, utf8_path, false)?;
                 self.monitor.check()?;
-                writing = true;
-                transcode_from_utf8(&temp, path, enc, &self.monitor)
-            })();
-            let _ = fs::remove_file(&temp);
-            if result.is_err() && writing {
-                let _ = fs::remove_file(path);
+                transcode_from_utf8(utf8_path, &temp, enc, &self.monitor)?;
+            } else {
+                self.export_utf8(table, &temp, true)?;
             }
-            return result;
+            self.monitor.check()?;
+            Self::replace_export_file(&temp, path)?;
+            Ok(())
+        })();
+
+        let _ = fs::remove_file(&temp);
+        if let Some(utf8_path) = utf8_temp {
+            let _ = fs::remove_file(utf8_path);
         }
-        self.export_utf8(table, path, true)
+        result
     }
+
+/// Replaces an export destination only after the complete temporary file exists.
+/// On Windows, use a same-directory backup because rename does not overwrite files.
+fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp, destination)?;
+    }
+    #[cfg(windows)]
+    {
+        if destination.exists() {
+            static BACKUP_ID: AtomicU64 = AtomicU64::new(1);
+            let id = BACKUP_ID.fetch_add(1, Ordering::Relaxed);
+            let backup = destination.with_extension(format!("cellx-backup-{}-{id}", std::process::id()));
+            fs::rename(destination, &backup)?;
+            if let Err(error) = fs::rename(temp, destination) {
+                let _ = fs::rename(&backup, destination);
+                return Err(error.into());
+            }
+            let _ = fs::remove_file(backup);
+        } else {
+            fs::rename(temp, destination)?;
+        }
+    }
+    Ok(())
+}
+
 
     fn export_utf8(&self, table: &str, path: &Path, bom: bool) -> Result<()> {
         let path_text = path
@@ -2586,6 +2625,22 @@ mod tests {
     }
 
     #[test]
+    fn csv_export_replaces_an_existing_destination_after_success() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("exported", "SELECT 7 AS value").unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-atomic-export-{}.csv", std::process::id()));
+        fs::write(&path, "old contents").unwrap();
+
+        store.export("exported", &path).unwrap();
+
+        let text = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+        assert!(text.contains("value"));
+        assert!(text.contains("7"));
+        assert!(!text.contains("old contents"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn csv_export_quotes_header_names_and_handles_empty_tables() {
         let mut store = DataStore::open_in_memory().unwrap();
         store.create_table_from_sql("odd", "SELECT 1 AS \"a,b\", 'x' AS \"it's\" WHERE false").unwrap();
@@ -2640,10 +2695,12 @@ mod tests {
         let info = store.import_file_with_locale(&path, "back", "ko-KR").unwrap();
         assert_eq!(info.columns[0].name, "지역");
 
+        // A failed export must not replace or delete a previously valid destination.
+        let previous = fs::read(&path).unwrap();
         store.create_table_from_sql("emoji", "SELECT '😀' AS a").unwrap();
         let e = store.export_with_encoding("emoji", &path, Some("cp949")).unwrap_err();
         assert_eq!(e.code(), "TEXT_ENCODING");
-        assert!(!path.exists(), "a failed export leaves no file");
+        assert_eq!(fs::read(&path).unwrap(), previous, "a failed export preserves the previous destination");
     }
 
     #[test]
