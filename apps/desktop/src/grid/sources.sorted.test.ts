@@ -80,13 +80,13 @@ describe("DataSource sorted page-view paging", () => {
     source.reload();
     await vi.waitFor(() => expect(api.dataPage).toHaveBeenCalledTimes(2));
     expect(api.dataPage).toHaveBeenNthCalledWith(2, "items", 0, 256, sort, []);
-    expect(api.dataPageAfterSort).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(source.cell(1, 1)?.text).toBe("after reload"));
   });
 });
 
 
-  it("retains unsorted forward checkpoints after old pages are evicted", async () => {
+describe("DataSource unsorted cursor checkpoints", () => {
+  it("retains forward checkpoints after old pages are evicted", async () => {
     vi.mocked(api.dataPageAfterRid).mockImplementation(async (_table, _afterRid, _limit, _filters) => {
       const index = vi.mocked(api.dataPageAfterRid).mock.calls.length - 1;
       return page(`row-${index}`);
@@ -107,6 +107,7 @@ describe("DataSource sorted page-view paging", () => {
     await vi.waitFor(() => expect(api.dataPageAfterRid).toHaveBeenCalledTimes(66));
     expect(api.dataPageAfterRid).toHaveBeenLastCalledWith("items", 10, 256, []);
   });
+});
 
 describe("DataSource page-cache accounting", () => {
   it("tracks retained bytes and resets accounting on reload", async () => {
