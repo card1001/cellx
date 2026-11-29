@@ -2127,6 +2127,33 @@ mod tests {
     }
 
     #[test]
+    fn data_cleaning_pipeline_fills_nulls_then_keeps_first_duplicate_key() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "raw",
+            "SELECT * FROM (VALUES ('a', NULL::DOUBLE), ('a', 1.0), ('b', NULL), ('b', 2.0)) AS t(region, amount)",
+        ).unwrap();
+        let pipeline = TransformPipeline {
+            source_table: "raw".into(),
+            steps: vec![
+                TransformStep::FillNulls {
+                    column: "amount".into(),
+                    value: TransformValue::Number(0.0),
+                },
+                TransformStep::RemoveDuplicates {
+                    columns: vec!["region".into()],
+                },
+            ],
+        };
+        let info = store.execute_transform("cleaned", &pipeline).unwrap();
+        assert_eq!(info.rows, 2);
+        let (_, rows, _) = store.rows("SELECT region, amount FROM cleaned ORDER BY region", &[], 10).unwrap();
+        assert_eq!(rows[0], vec![Scalar::Text("a".into()), Scalar::Number(0.0)]);
+        assert_eq!(rows[1], vec![Scalar::Text("b".into()), Scalar::Number(0.0)]);
+        assert_eq!(store.table_info("raw").unwrap().rows, 4, "source table remains unchanged");
+    }
+
+    #[test]
     fn profile_reports_null_empty_distinct_and_range_statistics() {
         let mut store = store_with_sales();
         let profile = store.profile("sales").unwrap();
