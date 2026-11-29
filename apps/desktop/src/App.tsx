@@ -4218,28 +4218,35 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       ? [{ function: aggregateFunction, column: aggregateColumn.trim() || null, as_name: aggregateName.trim() }]
       : [];
     if (groups.length || aggregates.length) {
+      if (windowOrderColumn) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
       steps.push({ type: "group_by", columns: groups, aggregates });
     } else {
-      const selected = columnsText.split(",").map((v) => v.trim()).filter(Boolean);
-      if (selected.length) steps.push({ type: "select_columns", columns: selected });
-    }
-    if (windowOrderColumn) {
-      if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
-      const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
-      if (needsColumn && !windowColumn) throw new Error(tr("윈도 함수 대상 열을 선택하세요."));
-      const offset = Number(windowOffset);
-      if (["lag", "lead", "moving_average"].includes(windowFunction) && (!Number.isInteger(offset) || offset < 1)) {
-        throw new Error(tr("윈도 함수 오프셋은 1 이상의 정수여야 합니다."));
+      if (windowOrderColumn) {
+        if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
+        const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
+        if (needsColumn && !windowColumn) throw new Error(tr("윈도 함수 대상 열을 선택하세요."));
+        const offset = Number(windowOffset);
+        if (["lag", "lead", "moving_average"].includes(windowFunction) && (!Number.isInteger(offset) || offset < 1)) {
+          throw new Error(tr("윈도 함수 오프셋은 1 이상의 정수여야 합니다."));
+        }
+        if (windowFunction === "moving_average" && offset > 100000) {
+          throw new Error(tr("이동 평균 구간은 100,000 이하여야 합니다."));
+        }
+        steps.push({
+          type: "window",
+          function: windowFunction,
+          column: needsColumn ? windowColumn : null,
+          partition_by: windowPartitionText.split(",").map((v) => v.trim()).filter(Boolean),
+          order_by: [{ column: windowOrderColumn, descending: windowOrderDescending }],
+          offset: ["lag", "lead", "moving_average"].includes(windowFunction) ? offset : 0,
+          as_name: windowAsName.trim(),
+        });
       }
-      steps.push({
-        type: "window",
-        function: windowFunction,
-        column: needsColumn ? windowColumn : null,
-        partition_by: windowPartitionText.split(",").map((v) => v.trim()).filter(Boolean),
-        order_by: [{ column: windowOrderColumn, descending: windowOrderDescending }],
-        offset: ["lag", "lead", "moving_average"].includes(windowFunction) ? offset : 0,
-        as_name: windowAsName.trim(),
-      });
+      const selected = columnsText.split(",").map((v) => v.trim()).filter(Boolean);
+      if (windowOrderColumn && !selected.some((name) => name.toLowerCase() === windowAsName.trim().toLowerCase())) {
+        selected.push(windowAsName.trim());
+      }
+      if (selected.length) steps.push({ type: "select_columns", columns: selected });
     }
     return { source_table: source, steps };
   };
