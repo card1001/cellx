@@ -442,6 +442,10 @@ impl Workbook {
             series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
             legend: true,
             trendline: false,
+            series_kinds: Vec::new(),
+            secondary_axis_series: Vec::new(),
+            secondary_axis_min: None,
+            secondary_axis_max: None,
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         };
@@ -757,6 +761,10 @@ impl Workbook {
                 series_in_rows: rows_wise,
                 legend: ic.legend,
                 trendline: ic.trendline,
+                series_kinds: Vec::new(),
+                secondary_axis_series: Vec::new(),
+                secondary_axis_min: None,
+                secondary_axis_max: None,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
