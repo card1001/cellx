@@ -198,8 +198,8 @@ export function FormulaGraphDialog(props: { onClose(): void; onSelectCell(sheet:
         {error && <p role="alert" style={{ color: "var(--danger, #b42318)" }}>{error}</p>}
         {graph && <>
           <p className="muted">
-            수식 {graph.nodes.length.toLocaleString()}개 · 의존 관계 {graph.edges.length.toLocaleString()}개
-            {graph.truncated ? " · 표시 한도에 도달하여 일부 생략됨" : ""}
+            {tr("수식")} {graph.nodes.length.toLocaleString()}{tr("개")} · {tr("의존 관계")} {graph.edges.length.toLocaleString()}{tr("개")}
+            {graph.truncated ? " · " + tr("표시 한도에 도달하여 일부 생략됨") : ""}
           </p>
           <h4>{tr("참조 흐름 (선행 수식 → 종속 수식)")}</h4>
           <div style={{ maxHeight: 320, overflow: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
