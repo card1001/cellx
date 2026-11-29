@@ -3328,7 +3328,7 @@ export default function App() {
                 const s = sessionRef.current;
                 switchTab({ kind: "data", name: t.name }, !!s && pointable(s));
               }}
-              title={`${t.name}: ${formatCount(t.rows)}행 · 수식에서 ${t.name}[열이름]`}
+              title={`${t.name}: ${formatCount(t.rows)}${tr("행")} · ${tr("수식에서")} ${t.name}[${tr("열")}]`}
             >
               <span className="db">DB</span>
               {t.name}
@@ -3347,16 +3347,16 @@ export default function App() {
         {onSheetTab && detail?.bridge_error && <span className="msg err">{detail.bridge_error}</span>}
         <span className="spacer" />
         {source instanceof DataSource && (
-          <span>{formatCount(source.total)}행 · 조회 {source.lastQueryMs.toFixed(0)} ms</span>
+          <span>{formatCount(source.total)}{tr("행")} · {tr("조회")} {source.lastQueryMs.toFixed(0)} ms</span>
         )}
         {import.meta.env.DEV && source instanceof DataSource && (() => {
           const cache = source.getDiagnosticsSnapshot();
           const heapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
-          return <span className="grid-diagnostics" title="개발 전용 진단 정보입니다. JS 힙은 WebView가 제공할 때만 표시됩니다.">
-            캐시 {cache.cachedPages}/{cache.maxCachedPages}p · {(cache.cachedBytes / 1024 / 1024).toFixed(1)}/{(cache.maxCachedBytes / 1024 / 1024).toFixed(0)} MB · {formatCount(cache.cachedRows)}행 · 진행 중 {cache.inflightPages}p{heapBytes ? ` · JS 힙 ${(heapBytes / 1024 / 1024).toFixed(1)} MB` : ""} · 그리드 렌더 {gridPerf.current.renderMs.toFixed(1)} ms · {gridPerf.current.commits}회
+          return <span className="grid-diagnostics" title={tr("개발 전용 진단 정보입니다. JS 힙은 WebView가 제공할 때만 표시됩니다.")}>
+            {tr("캐시")} {cache.cachedPages}/{cache.maxCachedPages}p · {(cache.cachedBytes / 1024 / 1024).toFixed(1)}/{(cache.maxCachedBytes / 1024 / 1024).toFixed(0)} MB · {formatCount(cache.cachedRows)}{tr("행")} · {tr("진행 중")} {cache.inflightPages}p{heapBytes ? <> · {tr("JS 힙")} {(heapBytes / 1024 / 1024).toFixed(1)} MB</> : null} · {tr("그리드 렌더")} {gridPerf.current.renderMs.toFixed(1)} ms · {gridPerf.current.commits}{tr("회")}
           </span>;
         })()}
-        {stats && onSheetTab && stats.bridge_calls > 0 && <span title={tr("데이터 엔진 계산 시간")}>데이터 엔진 {stats.bridge_ms.toFixed(0)} ms</span>}
+        {stats && onSheetTab && stats.bridge_calls > 0 && <span title={tr("데이터 엔진 계산 시간")}>{tr("데이터 엔진")} {stats.bridge_ms.toFixed(0)} ms</span>}
         {stats?.not_converged && (
           <span className="warn" title={tr("데이터 시트 결과와 셀이 서로를 참조해 계산이 끝나지 않았습니다. 일부 값이 최신이 아닐 수 있습니다. 순환 참조를 확인하세요.")}>
             ⚠ {tr("계산이 수렴하지 않음")}
@@ -3364,17 +3364,16 @@ export default function App() {
         )}
         {filter && filter.columns.length > 0 && source instanceof SheetSource && (
           <span>
-            {formatCount(filter.range.r1 - filter.range.r0)}개 중 {formatCount(
+            {tr("표시")} {formatCount(
               Array.from({ length: filter.range.r1 - filter.range.r0 }, (_, i) => filter.range.r0 + 1 + i).filter((r) => source.rows.size(r) > 0).length,
-            )}
-            {tr("개의 레코드가 있습니다")}
+            )} / {tr("전체")} {formatCount(filter.range.r1 - filter.range.r0)}
           </span>
         )}
         {selStats && selStats.count > 1 && (
           <>
-            {selStats.average !== null && <span>평균: {formatNumber(selStats.average)}</span>}
-            <span>개수: {formatCount(selStats.count)}</span>
-            {selStats.numeric_count > 0 && <span>합계: {formatNumber(selStats.sum)}</span>}
+            {selStats.average !== null && <span>{tr("평균:")} {formatNumber(selStats.average)}</span>}
+            <span>{tr("개수:")} {formatCount(selStats.count)}</span>
+            {selStats.numeric_count > 0 && <span>{tr("합계:")} {formatNumber(selStats.sum)}</span>}
           </>
         )}
         <span className="zoom">
@@ -4069,7 +4068,7 @@ function DataBar(props: { source: DataSource; onChange(): void }) {
       ))}
       <span className="spacer" />
       <span className="hint">
-        {tr("수식에서")} <code>{source.info.name}[열]</code> {tr("· 수식 입력 중 열을 클릭하면 참조가 들어갑니다")}
+        {tr("수식에서")} <code>{source.info.name}[{tr("열")}]</code> {tr("· 수식 입력 중 열을 클릭하면 참조가 들어갑니다")}
       </span>
     </div>
   );
@@ -4937,7 +4936,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <button disabled={busy || !source} onClick={() => void previewNow()}>{tr("미리보기")}</button>
         <button disabled={busy || !source} onClick={() => void previewStepsNow()}>{tr("단계별 미리보기")}</button>
         <button disabled={busy || !source} onClick={() => void saveNow()}>{tr("저장")}</button>
-        <button disabled={busy || !selectedId} onClick={() => void executeNow()}>{incrementalMode ? "증분 실행" : "새 데이터 시트로 실행"}</button>
+        <button disabled={busy || !selectedId} onClick={() => void executeNow()}>{incrementalMode ? tr("증분 실행") : tr("새 데이터 시트로 실행")}</button>
         {job && (job.status === "queued" || job.status === "running" || job.status === "cancelling") && <button onClick={() => {
           void api.cancelTransformJob(job.id).then(setJob).catch((e) => setError(errorText(e)));
         }}>{tr("실행 취소")}</button>}
@@ -4947,16 +4946,16 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         })}>{tr("삭제")}</button>}
       </div>
       {error && <p role="alert" style={{ color: "var(--danger, #b42318)" }}>{error}</p>}
-      {job && <p className="muted" role="status">백그라운드 작업: {job.phase}{job.status === "failed" && job.error ? ` · ${job.error}` : ""}</p>}
+      {job && <p className="muted" role="status">{tr("백그라운드 작업:")} {job.phase}{job.status === "failed" && job.error ? ` · ${job.error}` : ""}</p>}
       {jobHistory.length > 0 && <details>
-        <summary>최근 변환 실행 이력 ({jobHistory.length})</summary>
+        <summary>{tr("최근 변환 실행 이력")} ({jobHistory.length})</summary>
         <div style={{ overflow: "auto", maxHeight: 220 }}>
           <table>
             <thead><tr><th>{tr("실행 시각")}</th><th>{tr("파이프라인")}</th><th>{tr("대상 시트")}</th><th>{tr("실행 방식")}</th><th>{tr("상태")}</th><th>{tr("결과 행")}</th><th>{tr("오류")}</th><th>{tr("작업")}</th></tr></thead>
             <tbody>{jobHistory.map((item) => <tr key={item.id}>
               <td>{new Date(item.started_at_ms).toLocaleString()}</td>
               <td>{saved.find((entry) => entry.id === item.pipeline_id)?.name ?? item.pipeline_id}</td>
-              <td>{item.output_table}</td><td>{item.incremental ? "증분" : "전체"}</td><td>{item.status}</td>
+              <td>{item.output_table}</td><td>{item.incremental ? tr("증분") : tr("전체")}</td><td>{item.status}</td>
               <td>{(item.result_rows ?? item.result?.rows)?.toLocaleString() ?? "—"}</td>
               <td>{item.error ?? "—"}</td>
               <td><button disabled={busy || item.status === "queued" || item.status === "running" || item.status === "cancelling" || !item.pipeline}
@@ -4986,7 +4985,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <p className="muted">{tr("단계별 결과")}</p>
         {stepPreviews.map(({ step, preview: result }) => (
           <details key={step}>
-            <summary>단계 {step} · {result.rows.length}행{result.truncated ? " 이상" : ""} · {result.columns.length}열</summary>
+            <summary>{tr("단계")} {step} · {result.rows.length}{tr("행")}{result.truncated ? " " + tr("이상") : ""} · {result.columns.length}{tr("열")}</summary>
             <div style={{ overflow: "auto", maxHeight: 160 }}>
               <table><thead><tr>{result.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
                 <tbody>{result.rows.slice(0, 10).map((row, rowIndex) => <tr key={rowIndex}>{row.map((value, colIndex) => <td key={colIndex}>{value.t === "Empty" ? "" : value.t === "Number" ? value.v : value.t === "Bool" ? String(value.v) : value.v}</td>)}</tr>)}</tbody>
@@ -4996,7 +4995,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         ))}
       </div>}
       {preview && <>
-        <p className="muted">미리보기: {preview.rows.length}행{preview.truncated ? " 이상" : ""} · {preview.columns.length}열</p>
+        <p className="muted">{tr("미리보기:")} {preview.rows.length}{tr("행")}{preview.truncated ? " " + tr("이상") : ""} · {preview.columns.length}{tr("열")}</p>
         <div style={{ overflow: "auto", maxHeight: 220 }}>
           <table><thead><tr>{preview.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
             <tbody>{preview.rows.map((row, i) => <tr key={i}>{row.map((v, j) => <td key={j}>{v.t === "Empty" ? "" : v.t === "Number" ? v.v : v.t === "Bool" ? String(v.v) : v.v}</td>)}</tr>)}</tbody>

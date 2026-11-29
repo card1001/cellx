@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as TypeScript from "typescript";
 import { DEFAULT_LOCALE, formatLocaleDate, formatLocaleNumber, formatLocaleTime, normalizeLocale, translate, translateText } from "./i18n";
 
 describe("locale selection", () => {
@@ -87,7 +88,7 @@ describe("translation coverage", () => {
   // preview sample are shown as they are.
   const untranslatable = (key: string) => key.startsWith("=") || key === "가나다 AaBbCc 123";
   // Every source file, as text (Vite reads them at test time).
-  const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./i18n.ts"], {
+  const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./**/*.test.tsx", "!./i18n.ts"], {
     query: "?raw",
     import: "default",
     eager: true,
@@ -101,5 +102,65 @@ describe("translation coverage", () => {
     expect(keys.size).toBeGreaterThan(400);
     const missing = [...keys].filter((k) => /[가-힣]/.test(k) && !untranslatable(k) && translateText(locale, k) === k);
     expect(missing).toEqual([]);
+  });
+  it("rejects untranslated Korean text in JSX content and user-facing attributes", () => {
+    const ts = TypeScript;
+    const missing: string[] = [];
+    const korean = /[가-힣]/;
+    const userFacingAttributes = new Set(["title", "placeholder", "aria-label", "alt", "label", "data-tooltip"]);
+
+    const inspectDisplayExpression = (expression: import("typescript").Expression, source: import("typescript").SourceFile, file: string) => {
+      // Only inspect expressions that directly produce displayed text. Do not
+      // inspect callbacks, state keys, command identifiers or function arguments.
+      if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression)
+        && (expression.expression.text === "tr" || expression.expression.text === "translateText")) return;
+      const values: string[] = [];
+      if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
+        values.push(expression.text);
+      } else if (ts.isTemplateExpression(expression)) {
+        values.push(expression.head.text, ...expression.templateSpans.map((span) => span.literal.text));
+      } else if (ts.isConditionalExpression(expression)) {
+        inspectDisplayExpression(expression.whenTrue, source, file);
+        inspectDisplayExpression(expression.whenFalse, source, file);
+        return;
+      } else if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        inspectDisplayExpression(expression.left, source, file);
+        inspectDisplayExpression(expression.right, source, file);
+        return;
+      }
+      for (const value of values) {
+        if (korean.test(value) && !untranslatable(value)) {
+          const { line } = source.getLineAndCharacterOfPosition(expression.getStart(source));
+          missing.push(file + ":" + (line + 1) + ": " + value.trim());
+        }
+      }
+    };
+
+    for (const [file, text] of Object.entries(sources)) {
+      if (!file.endsWith(".tsx")) continue;
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const visit = (node: import("typescript").Node): void => {
+        if (ts.isJsxText(node)) {
+          const value = node.getText(source).replace(/\s+/g, " ").trim();
+          if (korean.test(value) && !untranslatable(value)) {
+            const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+            missing.push(file + ":" + (line + 1) + ": " + value);
+          }
+        } else if (ts.isJsxAttribute(node) && userFacingAttributes.has(node.name.getText(source)) && node.initializer) {
+          if (ts.isStringLiteral(node.initializer)) {
+            inspectDisplayExpression(node.initializer, source, file);
+          } else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+            inspectDisplayExpression(node.initializer.expression, source, file);
+          }
+        } else if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)
+          && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+          inspectDisplayExpression(node.expression, source, file);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+
+    expect(missing, "Untranslated Korean JSX literals:\n" + missing.join("\n")).toEqual([]);
   });
 });
