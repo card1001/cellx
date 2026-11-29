@@ -2227,6 +2227,53 @@ mod tests {
     }
 
     #[test]
+    fn split_and_merge_steps_run_on_duckdb_with_bound_delimiters() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "raw",
+            "SELECT * FROM (VALUES ('Seoul | Gangnam', 'A', 1.0), ('Busan', NULL, 2.0), ('x''y | z', 'C', 3.0)) AS t(place, code, amount)",
+        ).unwrap();
+        let pipeline = TransformPipeline {
+            source_table: "raw".into(),
+            steps: vec![
+                TransformStep::Filter {
+                    predicate: crate::transform::FilterExpr::Compare {
+                        column: "amount".into(),
+                        operator: crate::transform::CompareOperator::GreaterThan,
+                        value: TransformValue::Number(0.0),
+                    },
+                },
+                TransformStep::SplitColumn {
+                    column: "place".into(),
+                    delimiter: "|".into(),
+                    output_columns: vec!["city".into(), "district".into()],
+                    trim: true,
+                },
+                TransformStep::MergeColumns {
+                    columns: vec!["city".into(), "code".into()],
+                    as_name: "skipped".into(),
+                    separator: "-".into(),
+                    skip_nulls: true,
+                },
+                TransformStep::MergeColumns {
+                    columns: vec!["city".into(), "code".into()],
+                    as_name: "strict".into(),
+                    separator: "-".into(),
+                    skip_nulls: false,
+                },
+            ],
+        };
+        store.execute_transform("out", &pipeline).unwrap();
+        let (_, rows, _) = store
+            .rows("SELECT city, district, skipped, strict FROM out ORDER BY amount", &[], 10)
+            .unwrap();
+        let text = |v: &str| Scalar::Text(v.into());
+        assert_eq!(rows[0], vec![text("Seoul"), text("Gangnam"), text("Seoul-A"), text("Seoul-A")]);
+        assert_eq!(rows[1], vec![text("Busan"), Scalar::Empty, text("Busan"), Scalar::Empty]);
+        assert_eq!(rows[2], vec![text("x'y"), text("z"), text("x'y-C"), text("x'y-C")]);
+    }
+
+    #[test]
     fn profile_reports_null_empty_distinct_and_range_statistics() {
         let mut store = store_with_sales();
         let profile = store.profile("sales").unwrap();
