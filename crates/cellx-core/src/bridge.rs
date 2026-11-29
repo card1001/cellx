@@ -963,6 +963,8 @@ mod tests {
     #[test]
     fn criteria_functions() {
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], B1)")), 400.0);
+        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], UPPER(\"서울\"))")), 400.0);
+        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], LOWER(\"서울\"))")), 400.0);
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], \"서울*\")")), 450.0);
         assert_eq!(num(run("=COUNTIFS(sales[status], \"<>취소\")")), 4.0);
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[order_date], \">=\"&B2)")), 600.0);
