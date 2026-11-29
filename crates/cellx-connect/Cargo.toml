@@ -1,0 +1,18 @@
+[package]
+name = "cellx-connect"
+description = "CellX connections to databases: a query's result as a CSV file the data store imports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["rt", "io-util", "fs", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "io-util", "fs", "time"] }

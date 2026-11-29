@@ -50,6 +50,29 @@ jobs:
       - name: 엔진 단위 테스트
         run: cargo test -p cellx-core -p cellx-cli
 
+  connect:
+    name: 데이터베이스 연결 테스트
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: cellxtest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 실제 서버로 연결·조회·읽기 전용 확인
+        env:
+          CELLX_TEST_POSTGRES: postgres://postgres@localhost/postgres?sslmode=disable
+          CELLX_TEST_POSTGRES_PASSWORD: cellxtest
+        run: cargo test -p cellx-connect
+
   vendored:
     name: IronCalc(내장 사본) 테스트
     needs: changes
@@ -132,7 +155,7 @@ jobs:
 
   desktop:
     name: 데스크톱 패키지 빌드 (${{ matrix.platform }})
-    needs: [core, vendored, compat, frontend, desktop-check]
+    needs: [core, connect, vendored, compat, frontend, desktop-check]
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false

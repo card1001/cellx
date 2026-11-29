@@ -64,7 +64,7 @@ pub async fn data_connector_statuses(state: State<'_, AppState>) -> CmdResult<Ve
     Ok(connectors
         .into_iter()
         .map(|(id, path, saved, source_type, credential_ref)| {
-            if source_type == "rest_api" {
+            if source_type != "local_file" {
                 ConnectorStatus { id, available: true, changed: false }
             } else {
                 match file_fingerprint(Path::new(&path)) {
@@ -122,8 +122,8 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
         book.connectors.iter().find(|item| item.id == id)
             .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?.clone()
     };
-    if saved_connector.source_type == "rest_api" {
-        let temp = fetch_api_to_temp(&saved_connector).await?;
+    if saved_connector.source_type != "local_file" {
+        let temp = fetch_remote_to_temp(&saved_connector).await?;
         let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
         let mut connector = book.connectors.iter().find(|item| item.id == id)
             .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?.clone();
@@ -142,7 +142,7 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
         let _ = std::fs::remove_file(&temp);
         let table = imported?;
         connector.schema = current_schema;
-        connector.fingerprint = "remote:rest_api".into();
+        connector.fingerprint = format!("remote:{}", connector.source_type);
         if let Some(saved) = book.connectors.iter_mut().find(|item| item.id == connector.id) { *saved = connector; }
         book.dirty = true;
         book.edits = book.edits.saturating_add(1);
@@ -272,13 +272,23 @@ struct StoredToken {
 }
 
 fn store_token(key: &str, url: &reqwest::Url, token: &str) -> CmdResult<()> {
-    let stored = serde_json::to_string(&StoredToken { origin: url_origin(url), token: token.to_string() })
+    store_secret(key, &url_origin(url), token)
+}
+
+/// Keeps `secret` in the OS credential store under `key`, tied to `origin`:
+/// [`secret_for`] gives it back only for that same origin.
+fn store_secret(key: &str, origin: &str, secret: &str) -> CmdResult<()> {
+    let stored = serde_json::to_string(&StoredToken { origin: origin.to_string(), token: secret.to_string() })
         .map_err(|e| e.to_string())?;
     credential_entry(key)?.set_password(&stored)
         .map_err(|e| format!("OS 자격증명 저장소에 토큰을 저장하지 못했습니다: {e}"))
 }
 
 fn connector_secret(connector: &SavedConnector, url: &reqwest::Url) -> CmdResult<Option<String>> {
+    secret_for(connector, &url_origin(url))
+}
+
+fn secret_for(connector: &SavedConnector, origin: &str) -> CmdResult<Option<String>> {
     let Some(key) = connector.credential_ref.as_deref() else { return Ok(None); };
     let stored = match credential_entry(key)?.get_password() {
         Ok(value) => value,
@@ -287,10 +297,10 @@ fn connector_secret(connector: &SavedConnector, url: &reqwest::Url) -> CmdResult
     };
     let stored: StoredToken = serde_json::from_str(&stored)
         .map_err(|_| "저장된 토큰 형식이 올바르지 않습니다. 연결을 다시 만들고 토큰을 입력하세요.".to_string())?;
-    if stored.origin != url_origin(url) {
+    if stored.origin != origin {
         return Err(format!(
-            "저장된 토큰은 {}용입니다. 다른 주소({})로는 보내지 않습니다. 이 주소가 맞다면 연결을 다시 만들고 토큰을 입력하세요.",
-            stored.origin, url_origin(url)
+            "저장된 자격 증명은 {}용입니다. 다른 주소({origin})로는 보내지 않습니다. 이 주소가 맞다면 연결을 다시 만들고 다시 입력하세요.",
+            stored.origin
         ));
     }
     Ok(Some(stored.token))
@@ -413,6 +423,61 @@ pub async fn save_api_connector(state: State<'_, AppState>, mut connector: Saved
     Ok(table)
 }
 
+/// Fetches a remote connector's data into a temporary CSV for import.
+async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+    match connector.source_type.as_str() {
+        "rest_api" => fetch_api_to_temp(connector).await,
+        "postgres" => fetch_postgres_to_temp(connector).await,
+        other => Err(format!("지원하지 않는 연결 종류입니다: {other}")),
+    }
+}
+
+async fn fetch_postgres_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+    let source = cellx_connect::postgres::parse(&connector.path).map_err(|e| e.to_string())?;
+    let password = secret_for(connector, &source.origin("postgres"))?;
+    let query = connector.query.as_deref().unwrap_or("");
+    let id = API_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("cellx-db-{}-{id}.csv", std::process::id()));
+    cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, cellx_connect::Limits::default())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Saves a database connection (PostgreSQL) and imports its query's result.
+/// The password goes to the OS credential store, tied to the server it was
+/// entered for; the project keeps the address (no password) and the query.
+#[tauri::command]
+pub async fn save_db_connector(state: State<'_, AppState>, mut connector: SavedConnector, password: Option<String>) -> CmdResult<TableInfo> {
+    if connector.id.trim().is_empty() || connector.id.len() > 80 { return Err("연결 ID가 올바르지 않습니다".into()); }
+    if connector.name.trim().is_empty() || connector.name.len() > 120 { return Err("연결 이름은 1~120자여야 합니다".into()); }
+    if !cellx_core::data::is_valid_table_name(&connector.table_name) { return Err("테이블 이름이 올바르지 않습니다".into()); }
+    let origin = match connector.source_type.as_str() {
+        "postgres" => cellx_connect::postgres::parse(&connector.path).map_err(|e| e.to_string())?.origin("postgres"),
+        other => return Err(format!("지원하지 않는 데이터베이스입니다: {other}")),
+    };
+    cellx_connect::check_read_query(connector.query.as_deref().unwrap_or("")).map_err(|e| e.to_string())?;
+    if connector.credential_ref.as_deref().unwrap_or("").is_empty() {
+        connector.credential_ref = Some(format!("db-{}", connector.id));
+    }
+    if let Some(secret) = password.filter(|value| !value.is_empty()) {
+        store_secret(connector.credential_ref.as_deref().unwrap(), &origin, &secret)?;
+    }
+    let temp = fetch_remote_to_temp(&connector).await?;
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    let imported = book.wb.import_data_with_locale(&temp, &connector.table_name, &connector.locale)
+        .map_err(crate::commands::err);
+    let _ = std::fs::remove_file(&temp);
+    let table = imported?;
+    connector.schema = table.columns.iter().map(|column| (column.name.clone(), column.sql_type.clone())).collect();
+    connector.fingerprint = format!("remote:{}", connector.source_type);
+    if let Some(existing) = book.connectors.iter_mut().find(|item| item.id == connector.id) { *existing = connector; }
+    else { book.connectors.push(connector); }
+    book.connectors.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    book.dirty = true;
+    book.edits = book.edits.saturating_add(1);
+    Ok(table)
+}
 
 #[cfg(test)]
 mod remote_api_tests {

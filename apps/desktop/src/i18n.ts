@@ -1154,6 +1154,51 @@ Object.assign(traditionalChinese, {
   "최신 상태":"最新",
   "API 데이터":"API 資料",
 });
+// Database connections.
+Object.assign(english, {
+  "DB 데이터":"DB data",
+  "PostgreSQL 연결":"PostgreSQL connection",
+  "조회 쿼리 하나를 읽기 전용 트랜잭션으로 실행해 결과를 데이터 시트로 가져옵니다. 비밀번호는 OS 자격 증명 저장소에 보관되고, 입력한 서버로만 보냅니다.":"Runs one query in a read-only transaction and imports the result as a data sheet. The password is kept in the OS credential store and sent only to the server it was entered for.",
+  "연결 이름":"Connection name",
+  "연결 주소":"Connection address",
+  "비밀번호 (선택)":"Password (optional)",
+  "조회 쿼리":"Query",
+  "PostgreSQL 연결 및 가져오기":"Connect to PostgreSQL and import",
+  "DB 연결 설정됨":"Database connection set up",
+});
+Object.assign(japanese, {
+  "DB 데이터":"DB データ",
+  "PostgreSQL 연결":"PostgreSQL 接続",
+  "조회 쿼리 하나를 읽기 전용 트랜잭션으로 실행해 결과를 데이터 시트로 가져옵니다. 비밀번호는 OS 자격 증명 저장소에 보관되고, 입력한 서버로만 보냅니다.":"1 つのクエリを読み取り専用トランザクションで実行し、結果をデータシートとしてインポートします。パスワードは OS の資格情報ストアに保存され、入力したサーバーにのみ送信されます。",
+  "연결 이름":"接続名",
+  "연결 주소":"接続アドレス",
+  "비밀번호 (선택)":"パスワード (任意)",
+  "조회 쿼리":"クエリ",
+  "PostgreSQL 연결 및 가져오기":"PostgreSQL に接続してインポート",
+  "DB 연결 설정됨":"DB 接続を設定済み",
+});
+Object.assign(simplifiedChinese, {
+  "DB 데이터":"数据库数据",
+  "PostgreSQL 연결":"PostgreSQL 连接",
+  "조회 쿼리 하나를 읽기 전용 트랜잭션으로 실행해 결과를 데이터 시트로 가져옵니다. 비밀번호는 OS 자격 증명 저장소에 보관되고, 입력한 서버로만 보냅니다.":"在只读事务中运行一条查询，并将结果导入为数据表。密码保存在操作系统凭据存储中，只发送到输入它的服务器。",
+  "연결 이름":"连接名称",
+  "연결 주소":"连接地址",
+  "비밀번호 (선택)":"密码（可选）",
+  "조회 쿼리":"查询",
+  "PostgreSQL 연결 및 가져오기":"连接 PostgreSQL 并导入",
+  "DB 연결 설정됨":"已设置数据库连接",
+});
+Object.assign(traditionalChinese, {
+  "DB 데이터":"資料庫資料",
+  "PostgreSQL 연결":"PostgreSQL 連線",
+  "조회 쿼리 하나를 읽기 전용 트랜잭션으로 실행해 결과를 데이터 시트로 가져옵니다. 비밀번호는 OS 자격 증명 저장소에 보관되고, 입력한 서버로만 보냅니다.":"在唯讀交易中執行一條查詢，並將結果匯入為資料工作表。密碼儲存在作業系統認證存放區中，只傳送到輸入它的伺服器。",
+  "연결 이름":"連線名稱",
+  "연결 주소":"連線位址",
+  "비밀번호 (선택)":"密碼（選填）",
+  "조회 쿼리":"查詢",
+  "PostgreSQL 연결 및 가져오기":"連線 PostgreSQL 並匯入",
+  "DB 연결 설정됨":"已設定資料庫連線",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });

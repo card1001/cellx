@@ -558,7 +558,7 @@ export interface SavedConnector {
   /** xlsx, xls, ods: the worksheet (null: the first) and whether row 1 holds column names. */
   sheet?: string | null;
   header?: boolean;
-  source_type?: "local_file" | "rest_api";
+  source_type?: "local_file" | "rest_api" | "postgres";
   query?: string | null;
   credential_ref?: string | null;
 }
@@ -870,6 +870,8 @@ export const api = {
   listTransformJobs: () => invoke<TransformJobSnapshot[]>("list_transform_jobs"),
   cancelTransformJob: (id: string) => invoke<TransformJobSnapshot>("cancel_transform_job", { id }),
   dataConnectors: () => invoke<SavedConnector[]>("data_connectors"),
+  saveDbConnector: (connector: SavedConnector, password: string | null) =>
+    invoke<TableInfo>("save_db_connector", { connector, password }),
   saveApiConnector: (connector: SavedConnector, token: string | null) =>
     invoke<TableInfo>("save_api_connector", { connector, token }),
   dataConnectorStatuses: () => invoke<ConnectorStatus[]>("data_connector_statuses"),
