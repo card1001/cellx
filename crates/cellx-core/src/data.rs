@@ -1603,6 +1603,9 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
             return Ok(());
         }
 
+        // DuckDB's own date and timestamp text is ISO already (2026-01-31,
+        // 2026-01-31 10:20:30), keeps fractions of a second, and is about a
+        // quarter faster than formatting every value through a pattern.
         // The BOM and the header go in DuckDB's PREFIX (it cannot be combined
         // with HEADER), so the file is written once, straight to its place.
         let names = self.export_column_names(table)?;
@@ -1622,7 +1625,7 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
         let prefix = format!("{bom}{header}\n").replace('\'', "''");
         let path_sql = path_text.replace('\'', "''");
         let sql = format!(
-            "COPY (SELECT * EXCLUDE (_rid) FROM {t} ORDER BY _rid) TO '{path_sql}' (FORMAT csv, HEADER false, DELIMITER ',', DATEFORMAT '%Y-%m-%d', TIMESTAMPFORMAT '%Y-%m-%d %H:%M:%S', PREFIX '{prefix}', SUFFIX '\n')",
+            "COPY (SELECT * EXCLUDE (_rid) FROM {t} ORDER BY _rid) TO '{path_sql}' (FORMAT csv, HEADER false, DELIMITER ',', PREFIX '{prefix}', SUFFIX '\n')",
             t = quote_ident(table)
         );
         if let Err(error) = self.conn.execute_batch(&sql) {
@@ -2745,6 +2748,21 @@ mod tests {
         assert_eq!(store.table_info("sales").unwrap().rows, 3);
         assert!(store.table_names().unwrap().iter().all(|n| !n.starts_with("_cellx")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn csv_export_writes_iso_dates_and_keeps_fractions_of_a_second() {
+        let mut s = DataStore::open_in_memory().unwrap();
+        s.create_table_from_sql(
+            "t",
+            "SELECT DATE '2026-01-31' AS d, TIMESTAMP '2026-01-31 10:20:30' AS whole, TIMESTAMP '2026-01-31 10:20:30.25' AS part",
+        )
+        .unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-export-dates-{}.csv", std::process::id()));
+        s.export("t", &path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert_eq!(text.trim_start_matches('\u{feff}').lines().collect::<Vec<_>>(), vec!["d,whole,part", "2026-01-31,2026-01-31 10:20:30,2026-01-31 10:20:30.25"]);
     }
 
     #[test]
