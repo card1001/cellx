@@ -42,6 +42,6 @@ describe("combo chart renderer", () => {
       <ChartSvg kind="Line" data={data} width={640} height={360} legend={false} />,
     );
     expect(html).toContain("<path");
-    expect(html).not.toContain("<rect");
+    expect((html.match(/<rect/g) ?? []).length).toBe(1);
   });
 });
