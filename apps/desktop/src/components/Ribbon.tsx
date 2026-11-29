@@ -1,5 +1,5 @@
 // The ribbon, laid out like Korean Excel's: 파일 · 홈 · 삽입 · 수식 · 데이터 · 보기.
-import { tr } from "../i18n";
+import { getActiveLocale, tr } from "../i18n";
 import { SHAPE_KINDS } from "./Shape";
 import { SPARK_KINDS } from "./Sparkline";
 import { useState, type ReactNode } from "react";
@@ -9,6 +9,12 @@ import { COLOR_SCALES, DATA_BARS, HIGHLIGHT, type HighlightKind, ICON_SETS } fro
 import { CHART_KINDS } from "./Chart";
 import { FORMAT_CHOICES, formatLabel } from "../formats";
 import { ColorPicker } from "./ColorPicker";
+
+/** The letter on the font buttons: 가 in Korean Excel, B / I / U / S / A elsewhere. */
+function glyph(kind: "a" | "b" | "i" | "u" | "s"): string {
+  if (getActiveLocale() === "ko-KR") return "가";
+  return { a: "A", b: "B", i: "I", u: "U", s: "S" }[kind];
+}
 import { FONTS, SIZES } from "./Dialogs";
 import { Dropdown, type MenuItem } from "./Menu";
 
@@ -336,24 +342,24 @@ export function Ribbon(props: Props) {
                     ))}
                   </select>
                   <Btn title={tr("글꼴 크기 크게 (Ctrl+Shift+>)")} onClick={() => a.growFont(1)}>
-                    {tr("가<sup>▲</sup>")}
+                    {glyph("a")}<sup>▲</sup>
                   </Btn>
                   <Btn title={tr("글꼴 크기 작게 (Ctrl+Shift+<)")} onClick={() => a.growFont(-1)}>
-                    {tr("가<sup>▼</sup>")}
+                    {glyph("a")}<sup>▼</sup>
                   </Btn>
                 </div>
                 <div className="row">
                   <Btn title={tr("굵게 (Ctrl+B)")} on={s?.bold} onClick={() => a.toggle("font.b")}>
-                    <b>{tr("가")}</b>
+                    <b>{glyph("b")}</b>
                   </Btn>
                   <Btn title={tr("기울임꼴 (Ctrl+I)")} on={s?.italic} onClick={() => a.toggle("font.i")}>
-                    <i>{tr("가")}</i>
+                    <i>{glyph("i")}</i>
                   </Btn>
                   <Btn title={tr("밑줄 (Ctrl+U)")} on={s?.underline} onClick={() => a.toggle("font.u")}>
-                    <u>{tr("가")}</u>
+                    <u>{glyph("u")}</u>
                   </Btn>
                   <Btn title={tr("취소선 (Ctrl+5)")} on={s?.strike} onClick={() => a.toggle("font.strike")}>
-                    <s>{tr("가")}</s>
+                    <s>{glyph("s")}</s>
                   </Btn>
                   <Dropdown label="⊞" title={tr("테두리")} items={borderItems} />
                   <Dropdown
@@ -370,7 +376,7 @@ export function Ribbon(props: Props) {
                     )}
                   />
                   <Dropdown
-                    label={<span className="color-ic">{tr("가")}</span>}
+                    label={<span className="color-ic">{glyph("a")}</span>}
                     title={tr("글꼴 색")}
                     panel={(close) => (
                       <ColorPicker

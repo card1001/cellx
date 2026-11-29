@@ -201,10 +201,10 @@ export function FormulaGraphDialog(props: { onClose(): void; onSelectCell(sheet:
             수식 {graph.nodes.length.toLocaleString()}개 · 의존 관계 {graph.edges.length.toLocaleString()}개
             {graph.truncated ? " · 표시 한도에 도달하여 일부 생략됨" : ""}
           </p>
-          <h4>참조 흐름 (선행 수식 → 종속 수식)</h4>
+          <h4>{tr("참조 흐름 (선행 수식 → 종속 수식)")}</h4>
           <div style={{ maxHeight: 320, overflow: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
             {visibleEdges.length === 0
-              ? <p className="muted" style={{ padding: 12 }}>수식 셀 간 의존 관계가 없습니다. 상수 셀을 참조하는 관계는 그래프에 포함하지 않습니다.</p>
+              ? <p className="muted" style={{ padding: 12 }}>{tr("수식 셀 간 의존 관계가 없습니다. 상수 셀을 참조하는 관계는 그래프에 포함하지 않습니다.")}</p>
               : visibleEdges.map((edge, index) => {
                 const from = nodes.get(edge.from);
                 const to = nodes.get(edge.to);
@@ -221,14 +221,14 @@ export function FormulaGraphDialog(props: { onClose(): void; onSelectCell(sheet:
                   </div>
                 </div>;
               })}
-            {graph.edges.length > visibleEdges.length && <p className="muted" style={{ padding: 8 }}>상위 150개 의존 관계만 표시합니다.</p>}
+            {graph.edges.length > visibleEdges.length && <p className="muted" style={{ padding: 8 }}>{tr("상위 150개 의존 관계만 표시합니다.")}</p>}
           </div>
-          <h4>수식 셀 목록</h4>
+          <h4>{tr("수식 셀 목록")}</h4>
           <div style={{ maxHeight: 180, overflow: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
             {visibleNodes.map((node) => <div key={node.id} style={{ display: "flex", gap: 12, padding: "5px 10px", borderBottom: "1px solid var(--border)" }}>
               <button type="button" className="formula-graph-cell-link formula-graph-cell-link-node" onClick={() => props.onSelectCell(node.sheet, node.row, node.col)}>{nodeLabel(node)}</button><code style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.formula}</code>
             </div>)}
-            {graph.nodes.length > visibleNodes.length && <p className="muted" style={{ padding: 8 }}>상위 150개 수식 셀만 표시합니다.</p>}
+            {graph.nodes.length > visibleNodes.length && <p className="muted" style={{ padding: 8 }}>{tr("상위 150개 수식 셀만 표시합니다.")}</p>}
           </div>
         </>}
         <div className="actions"><button onClick={props.onClose}>{tr("닫기")}</button></div>
