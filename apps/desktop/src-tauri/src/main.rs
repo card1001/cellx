@@ -89,6 +89,7 @@ fn main() {
             transform_jobs::start_transform_job,
             data_jobs::data_job_progress,
             commands::import_spreadsheet,
+            commands::import_combined,
             commands::spreadsheet_sheets,
             data_jobs::cancel_data_job,
             transform_jobs::get_transform_job,

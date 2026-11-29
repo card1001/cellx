@@ -470,6 +470,19 @@ fn file_label(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// Imports several data files into one data sheet.
+#[tauri::command]
+pub async fn import_combined(
+    state: State<'_, AppState>,
+    jobs: State<'_, DataJobState>,
+    sources: Vec<cellx_core::data::CombineSource>,
+    name: String,
+    locale: String,
+) -> CmdResult<TableInfo> {
+    let label = format!("{} files", sources.len());
+    data_jobs::run(&state, &jobs, "import", label, true, |wb| wb.import_combined_data(&sources, &name, &locale))
+}
+
 /// Imports one worksheet of an Excel or OpenDocument file as a data sheet.
 #[tauri::command]
 pub async fn import_spreadsheet(

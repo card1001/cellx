@@ -40,7 +40,7 @@ export type Dialog =
   | { kind: "print" }
   | { kind: "subtotal"; range: Range }
   | { kind: "createTable"; range: Range; header: boolean; style: string }
-  | { kind: "importData"; path: string; suggested: string; csv: boolean; spreadsheet: boolean; resolve(v: ImportChoice | null): void }
+  | { kind: "importData"; path: string; suggested: string; csv: boolean; spreadsheet: boolean; combineInto?: string; resolve(v: ImportChoice | null): void }
   | { kind: "exportEncoding"; resolve(v: string | null | undefined): void }
   | { kind: "protect" }
   | { kind: "unprotect" }

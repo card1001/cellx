@@ -323,7 +323,7 @@ impl DataStore {
         self.monitored(|store| store.import_spreadsheet_inner(path, table, sheet, header))
     }
 
-    fn import_spreadsheet_inner(
+    pub(super) fn import_spreadsheet_inner(
         &mut self,
         path: &Path,
         table: &str,

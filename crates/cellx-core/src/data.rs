@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use duckdb::{params_from_iter, Connection, InterruptHandle};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{CellxError, Result};
 use crate::value::{from_duckdb, Scalar};
@@ -432,7 +432,7 @@ impl DataStore {
         let csv_reader = |encoding: &str| {
             let delimiter = if ext == "tsv" { ", delim = '\\t'" } else { "" };
             format!(
-                "read_csv(?, auto_detect = true, sample_size = 20480, ignore_errors = false, encoding = '{encoding}', decimal_separator = '.'{delimiter})"
+                "read_csv(?, auto_detect = true, sample_size = {CSV_TYPE_SAMPLE_ROWS}, ignore_errors = false, encoding = '{encoding}', decimal_separator = '.'{delimiter})"
             )
         };
         let chosen = match encoding.map(|e| e.trim().to_ascii_lowercase()) {
@@ -465,6 +465,76 @@ impl DataStore {
                 other => other,
             },
         }
+    }
+
+    /// Imports several files into one data sheet: rows of the first file, then
+    /// the next, each in its own order. Columns are matched by name; a column
+    /// one file lacks is empty in its rows, and a column whose types differ
+    /// between files takes the type that holds both (number and text: text).
+    /// A `source_file` column (or `source_file_2`… when taken) says where each
+    /// row came from. Nothing changes unless every file imports.
+    pub fn import_combined(&mut self, sources: &[CombineSource], table: &str, locale: &str) -> Result<TableInfo> {
+        if !is_valid_table_name(table) {
+            return Err(CellxError::InvalidName(table.to_string()));
+        }
+        if sources.len() < 2 {
+            return Err(CellxError::Bridge("합칠 파일을 2개 이상 선택하세요".into()));
+        }
+        self.monitored(|store| {
+            let parts: Vec<String> = (0..sources.len()).map(|i| format!("_cellx_combine_{i}")).collect();
+            let result = (|| -> Result<TableInfo> {
+                let mut columns: Vec<String> = Vec::new();
+                for (source, part) in sources.iter().zip(&parts) {
+                    store.monitor.check()?;
+                    let path = Path::new(&source.path);
+                    let info = if spreadsheet::is_spreadsheet(path) {
+                        store.import_spreadsheet_inner(path, part, source.sheet.as_deref(), source.header)?
+                    } else {
+                        store.import_inner(path, part, locale, source.encoding.as_deref())?
+                    };
+                    for column in info.columns {
+                        if !columns.iter().any(|c| c.eq_ignore_ascii_case(&column.name)) {
+                            columns.push(column.name);
+                        }
+                    }
+                }
+                let mut origin = "source_file".to_string();
+                let mut n = 2;
+                while columns.iter().any(|c| c.eq_ignore_ascii_case(&origin)) {
+                    origin = format!("source_file_{n}");
+                    n += 1;
+                }
+                let selects = parts.iter().enumerate().map(|(i, part)| {
+                    format!(
+                        "SELECT {i} AS _cellx_part, _rid AS _cellx_row, ? AS {}, * EXCLUDE (_rid) FROM {}",
+                        quote_ident(&origin),
+                        quote_ident(part)
+                    )
+                }).collect::<Vec<_>>().join(" UNION ALL BY NAME ");
+                let order = ["\"_cellx_part\"", "\"_cellx_row\""].join(", ");
+                let projection = std::iter::once(quote_ident(&origin))
+                    .chain(columns.iter().map(|c| quote_ident(c)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let sql = format!(
+                    "CREATE OR REPLACE TABLE {} AS SELECT row_number() OVER (ORDER BY {order}) AS _rid, {projection} FROM ({selects}) AS _cellx_combined",
+                    quote_ident(table)
+                );
+                let labels: Vec<String> = sources.iter().map(|s| {
+                    Path::new(&s.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s.path.clone())
+                }).collect();
+                store.monitor.check()?;
+                store.monitor.set_phase(JobPhase::Querying);
+                store.conn.execute(&sql, duckdb::params_from_iter(labels.iter()))?;
+                store.monitor.set_phase(JobPhase::Finishing);
+                store.touch(table);
+                store.table_info(table)
+            })();
+            for part in &parts {
+                let _ = store.conn.execute_batch(&format!("DROP TABLE IF EXISTS {}", quote_ident(part)));
+            }
+            result
+        })
     }
 
     /// The first lines of a text file as they would be read with `encoding`
@@ -513,6 +583,15 @@ impl DataStore {
             if diagnostic.contains("utf-8") || diagnostic.contains("utf8") || diagnostic.contains("unicode") {
                 return Err(CellxError::CsvEncoding("non-UTF-8 input".into()));
             }
+            // Column types are guessed from a sample. When a value further down
+            // does not fit (a "N/A" in a number column, a note in a date column),
+            // guess again from every row, so the column becomes text instead of
+            // the whole import failing.
+            let sampled = format!("sample_size = {CSV_TYPE_SAMPLE_ROWS}");
+            if is_csv_conversion_error(&diagnostic) && reader.contains(&sampled) {
+                let full = reader.replace(&sampled, "sample_size = -1");
+                return self.import_with_reader(path, table, full);
+            }
             return Err(error.into());
         }
         self.monitor.set_phase(JobPhase::Finishing);
@@ -546,7 +625,7 @@ impl DataStore {
         let csv_reader = |encoding: &str| {
             let delimiter = if ext == "tsv" { ", delim = '\\t'" } else { "" };
             format!(
-                "read_csv(?, auto_detect = true, sample_size = 20480, ignore_errors = false, encoding = '{encoding}', decimal_separator = '.'{delimiter})"
+                "read_csv(?, auto_detect = true, sample_size = {CSV_TYPE_SAMPLE_ROWS}, ignore_errors = false, encoding = '{encoding}', decimal_separator = '.'{delimiter})"
             )
         };
         let mut head = Vec::with_capacity(64 * 1024);
@@ -1630,6 +1709,32 @@ pub struct FilePreview {
 /// Guesses the encoding of the start of a file: a BOM, else UTF-8 when it is
 /// valid, else the legacy encoding whose script best fits the text, the UI
 /// language's own first on a tie.
+/// One file of [`DataStore::import_combined`], with the choices its import dialog made.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CombineSource {
+    pub path: String,
+    /// CSV text encoding; `None` detects it.
+    #[serde(default)]
+    pub encoding: Option<String>,
+    /// Worksheet of an xlsx, xls or ods file; `None` takes the first.
+    #[serde(default)]
+    pub sheet: Option<String>,
+    #[serde(default = "combine_header_default")]
+    pub header: bool,
+}
+
+fn combine_header_default() -> bool {
+    true
+}
+
+/// Rows DuckDB reads to guess CSV column types before a full rescan is needed.
+const CSV_TYPE_SAMPLE_ROWS: usize = 20480;
+
+/// DuckDB's error when a CSV value does not fit the type guessed for its column.
+fn is_csv_conversion_error(diagnostic: &str) -> bool {
+    diagnostic.contains("conversion error") || diagnostic.contains("could not convert")
+}
+
 pub fn detect_encoding(head: &[u8], locale: &str) -> Result<TextEncoding> {
     if head.starts_with(&[0xff, 0xfe, 0x00, 0x00]) || head.starts_with(&[0x00, 0x00, 0xfe, 0xff]) {
         return Err(CellxError::CsvEncoding("UTF-32".into()));
@@ -2589,6 +2694,57 @@ mod tests {
         assert_eq!(rows, vec![vec![Scalar::Number(1.0)]]);
         let (_, rows, _) = store.rows("SELECT max(_rid) FROM distinct_out", &[], 1).unwrap();
         assert_eq!(rows[0][0], Scalar::Number(400000.0), "row ids have no gaps");
+    }
+
+    #[test]
+    fn a_value_past_the_type_sample_makes_the_column_text_instead_of_failing() {
+        let path = std::env::temp_dir().join(format!("cellx-mixed-{}.csv", std::process::id()));
+        let mut csv = String::from("id,amount,code\n");
+        for i in 0..(CSV_TYPE_SAMPLE_ROWS + 5000) {
+            let amount = if i == CSV_TYPE_SAMPLE_ROWS + 4000 { "N/A".to_string() } else { i.to_string() };
+            csv.push_str(&format!("{i},{amount},{:05}\n", i % 1000));
+        }
+        fs::write(&path, csv).unwrap();
+        let mut store = DataStore::open_in_memory().unwrap();
+        let info = store.import_file(&path, "mixed").unwrap();
+        let _ = fs::remove_file(&path);
+        assert_eq!(info.rows as usize, CSV_TYPE_SAMPLE_ROWS + 5000);
+        let kind = |name: &str| info.columns.iter().find(|c| c.name == name).unwrap().kind;
+        assert_eq!(kind("id"), ColumnKind::Number);
+        assert_eq!(kind("amount"), ColumnKind::Text, "the late N/A keeps every value as text");
+        assert_eq!(kind("code"), ColumnKind::Text, "leading zeros are kept");
+        let (_, rows, _) = store.rows("SELECT code FROM mixed WHERE id = 7", &[], 1).unwrap();
+        assert_eq!(rows[0][0], Scalar::Text("00007".into()));
+    }
+
+    #[test]
+    fn import_combined_appends_files_by_column_name_with_their_origin() {
+        let dir = std::env::temp_dir().join(format!("cellx-combine-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("jan.csv");
+        let b = dir.join("feb.csv");
+        fs::write(&a, "region,amount\nSeoul,10\nBusan,20\n").unwrap();
+        // Columns in another order, one extra, and a text value where jan had numbers.
+        fs::write(&b, "amount,region,note\nn/a,Daegu,late\n").unwrap();
+        let source = |p: &Path| CombineSource { path: p.display().to_string(), encoding: None, sheet: None, header: true };
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("sales", "SELECT 1 AS keep").unwrap();
+        let info = store.import_combined(&[source(&a), source(&b)], "sales", "ko-KR").unwrap();
+        assert_eq!(info.rows, 3);
+        let names: Vec<_> = info.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["source_file", "region", "amount", "note"]);
+        let (_, rows, _) = store.rows("SELECT _rid, source_file, region, amount, note FROM sales ORDER BY _rid", &[], 10).unwrap();
+        let t = |v: &str| Scalar::Text(v.into());
+        assert_eq!(rows[0], vec![Scalar::Number(1.0), t("jan.csv"), t("Seoul"), t("10"), Scalar::Empty]);
+        assert_eq!(rows[2], vec![Scalar::Number(3.0), t("feb.csv"), t("Daegu"), t("n/a"), t("late")]);
+        assert!(store.table_names().unwrap().iter().all(|n| !n.starts_with("_cellx")), "parts are dropped");
+
+        // A file that fails leaves the existing sheet as it was.
+        let missing = dir.join("missing.csv");
+        assert!(store.import_combined(&[source(&a), source(&missing)], "sales", "ko-KR").is_err());
+        assert_eq!(store.table_info("sales").unwrap().rows, 3);
+        assert!(store.table_names().unwrap().iter().all(|n| !n.starts_with("_cellx")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
