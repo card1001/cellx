@@ -106,7 +106,17 @@ export function tokenizeFormula(input: string): FormulaToken[] {
     if (isLetter(ch) || ch === "$") {
       i++;
       while (i < text.length && (isWord(text[i]) || text[i] === "$")) i++;
-      if (text[i] === "!") {
+      if (text[i] === "[") {
+        let depth = 0;
+        while (i < text.length) {
+          if (text[i] === "[") depth++;
+          if (text[i] === "]") depth--;
+          i++;
+          if (depth === 0) break;
+        }
+        if (depth !== 0) throw { message: "구조화 참조의 대괄호가 닫히지 않았습니다.", offset: start + offset } satisfies FormulaParseError;
+        push("reference", start, i);
+      } else if (text[i] === "!") {
         i++;
         while (i < text.length && /[A-Za-z0-9_$:.]/.test(text[i])) i++;
         push("reference", start, i);
@@ -146,17 +156,18 @@ class Parser {
 
   private expression(min: number): FormulaAst {
     let left = this.prefix();
-    while (this.current.kind === "operator" && this.current.value !== "%") {
+    while (this.current.kind === "operator") {
+      if (this.current.value === "%") {
+        const op = this.take();
+        left = { type: "unary", operator: "postfix%", operand: left, start: left.start, end: op.end };
+        continue;
+      }
       const op = this.current.value;
       const precedence = PRECEDENCE[op];
       if (precedence === undefined || precedence < min) break;
       this.take();
       const right = this.expression(precedence + (op === "^" ? 0 : 1));
       left = { type: "binary", operator: op, left, right, start: left.start, end: right.end };
-    }
-    while (this.current.kind === "operator" && this.current.value === "%") {
-      const op = this.take();
-      left = { type: "unary", operator: "postfix%", operand: left, start: left.start, end: op.end };
     }
     return left;
   }
