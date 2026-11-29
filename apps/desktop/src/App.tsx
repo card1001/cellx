@@ -4120,6 +4120,11 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   // A workbook picked as a connector source with several sheets: which one to connect.
   const [sheetPick, setSheetPick] = useState<{ connector: SavedConnector; sheets: string[] } | null>(null);
   const [connectorStatuses, setConnectorStatuses] = useState<ConnectorStatus[]>([]);
+  const [apiEndpoint, setApiEndpoint] = useState("");
+  const [apiName, setApiName] = useState(() => tr("API 데이터"));
+  const [apiTable, setApiTable] = useState("api_data");
+  const [apiJsonPath, setApiJsonPath] = useState("data");
+  const [apiToken, setApiToken] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [preview, setPreview] = useState<TransformPreview | null>(null);
   const [profile, setProfile] = useState<TableProfile | null>(null);
@@ -4323,6 +4328,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       fingerprint: "",
       sheet: null,
       header: true,
+      source_type: "local_file",
     };
     const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
     if (SPREADSHEET_EXTENSIONS.includes(ext)) {
@@ -4334,6 +4340,18 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       connector.sheet = sheets[0] ?? null;
     }
     await connect(connector);
+  });
+  const connectApi = () => runBusy(async () => {
+    const connector: SavedConnector = {
+      id: crypto.randomUUID(), name: apiName.trim(), path: apiEndpoint.trim(),
+      table_name: apiTable.trim(), locale: getActiveLocale(), schema: [], fingerprint: "",
+      source_type: "rest_api", query: apiJsonPath.trim() || null, credential_ref: null,
+    };
+    const table = await api.saveApiConnector(connector, apiToken || null);
+    setApiToken("");
+    setConnectors(await api.dataConnectors());
+    setConnectorStatuses(await api.dataConnectorStatuses());
+    await props.onExecuted(table);
   });
   const connect = async (connector: SavedConnector) => {
     const table = await api.saveDataConnector(connector);
@@ -4489,6 +4507,14 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       <h4>{tr("로컬 파일 연결")}</h4>
       <p className="muted">{tr("CSV, TSV, Parquet, Excel 파일을 로컬에서 가져오고 필요할 때 다시 불러옵니다. 파일 경로는 .cellx 프로젝트에 이 PC의 로컬 경로로 저장됩니다. CellX가 자동 전송하지 않지만 프로젝트 파일을 공유하면 경로 문자열도 함께 전달될 수 있습니다.")}</p>
       <button disabled={busy} onClick={() => void addConnector()}>{tr("로컬 파일 연결 추가")}</button>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginTop: 8 }}>
+        <label>{tr("API 이름")}<input value={apiName} onChange={(e) => setApiName(e.target.value)} /></label>
+        <label>{tr("대상 테이블")}<input value={apiTable} onChange={(e) => setApiTable(e.target.value)} /></label>
+        <label style={{ gridColumn: "1 / -1" }}>{tr("REST API URL")}<input value={apiEndpoint} onChange={(e) => setApiEndpoint(e.target.value)} placeholder="https://api.example.com/v1/items" /></label>
+        <label>{tr("JSON 배열 경로")}<input value={apiJsonPath} onChange={(e) => setApiJsonPath(e.target.value)} placeholder="data.items" /></label>
+        <label>{tr("Bearer 토큰 (선택)")}<input type="password" value={apiToken} onChange={(e) => setApiToken(e.target.value)} autoComplete="new-password" /></label>
+      </div>
+      <button disabled={busy || !apiEndpoint.trim() || !apiName.trim() || !apiTable.trim()} onClick={() => void connectApi()}>{tr("REST API 연결 및 가져오기")}</button>
       {sheetPick && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
           <label>
@@ -4523,7 +4549,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}</span>
             <span className="muted"> · {(() => {
               const status = connectorStatuses.find((item) => item.id === connector.id);
-              return !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태";
+              return tr(connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태");
             })()}</span>
           </span>
           <button disabled={busy} onClick={() => void runBusy(async () => {

@@ -54,18 +54,24 @@ pub struct ConnectorStatus {
 /// without the workbook lock: the lock is held only to copy the connector list.
 #[tauri::command]
 pub async fn data_connector_statuses(state: State<'_, AppState>) -> CmdResult<Vec<ConnectorStatus>> {
-    let connectors: Vec<(String, String, String)> = {
+    let connectors: Vec<(String, String, String, String, Option<String>)> = {
         let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
         book.connectors
             .iter()
-            .map(|c| (c.id.clone(), c.path.clone(), c.fingerprint.clone()))
+            .map(|c| (c.id.clone(), c.path.clone(), c.fingerprint.clone(), c.source_type.clone(), c.credential_ref.clone()))
             .collect()
     };
     Ok(connectors
         .into_iter()
-        .map(|(id, path, saved)| match file_fingerprint(Path::new(&path)) {
-            Ok(current) => ConnectorStatus { id, available: true, changed: saved.is_empty() || saved != current },
-            Err(_) => ConnectorStatus { id, available: false, changed: true },
+        .map(|(id, path, saved, source_type, credential_ref)| {
+            if source_type == "rest_api" {
+                ConnectorStatus { id, available: true, changed: false }
+            } else {
+                match file_fingerprint(Path::new(&path)) {
+                    Ok(current) => ConnectorStatus { id, available: true, changed: saved.is_empty() || saved != current },
+                    Err(_) => ConnectorStatus { id, available: false, changed: true },
+                }
+            }
         })
         .collect())
 }
@@ -83,6 +89,9 @@ pub async fn save_data_connector(state: State<'_, AppState>, mut connector: Save
     }
     if connector.name.trim().is_empty() || connector.name.len() > 120 {
         return Err("연결 이름은 1~120자여야 합니다".into());
+    }
+    if connector.source_type != "local_file" {
+        return Err("원격 연결은 원격 커넥터 명령을 사용해야 합니다".into());
     }
     if connector.path.trim().is_empty() {
         return Err("로컬 파일 경로가 비어 있습니다".into());
@@ -108,13 +117,38 @@ pub async fn save_data_connector(state: State<'_, AppState>, mut connector: Save
 
 #[tauri::command]
 pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, accept_schema_change: bool) -> CmdResult<TableInfo> {
-    let path = {
+    let saved_connector = {
         let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
         book.connectors.iter().find(|item| item.id == id)
-            .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?
-            .path
-            .clone()
+            .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?.clone()
     };
+    if saved_connector.source_type == "rest_api" {
+        let temp = fetch_api_to_temp(&saved_connector).await?;
+        let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+        let mut connector = book.connectors.iter().find(|item| item.id == id)
+            .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?.clone();
+        let current_schema = book.wb.data().inspect_file_schema(&temp, &connector.locale)
+            .map_err(crate::commands::err)?
+            .into_iter().map(|column| (column.name, column.sql_type)).collect::<Vec<_>>();
+        if !connector.schema.is_empty() && connector.schema != current_schema && !accept_schema_change {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!(
+                "SCHEMA_DRIFT: API 응답의 열 구조가 변경되었습니다. 기존 {}개 열, 현재 {}개 열입니다. 구조 변경을 수락하고 새로 고치시겠습니까?",
+                connector.schema.len(), current_schema.len()
+            ));
+        }
+        let imported = book.wb.import_data_with_locale(&temp, &connector.table_name, &connector.locale)
+            .map_err(crate::commands::err);
+        let _ = std::fs::remove_file(&temp);
+        let table = imported?;
+        connector.schema = current_schema;
+        connector.fingerprint = "remote:rest_api".into();
+        if let Some(saved) = book.connectors.iter_mut().find(|item| item.id == connector.id) { *saved = connector; }
+        book.dirty = true;
+        book.edits = book.edits.saturating_add(1);
+        return Ok(table);
+    }
+    let path = saved_connector.path.clone();
     let fingerprint = file_fingerprint(Path::new(&path))?;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let mut connector = book.connectors.iter().find(|item| item.id == id)
@@ -165,7 +199,9 @@ fn import_source(wb: &mut cellx_core::Workbook, connector: &SavedConnector) -> C
 pub async fn delete_data_connector(state: State<'_, AppState>, id: String) -> CmdResult<Vec<SavedConnector>> {
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let before = book.connectors.len();
+    let secret_key = book.connectors.iter().find(|item| item.id == id).and_then(|item| item.credential_ref.clone());
     book.connectors.retain(|item| item.id != id);
+    if let Some(key) = secret_key { let _ = delete_credential(&key); }
     if before != book.connectors.len() {
         // Removing a connector does not delete the imported data sheet.
         book.dirty = true;
@@ -198,5 +234,232 @@ mod tests {
         let second = file_fingerprint(&path).unwrap();
         assert_eq!(first, second);
         let _ = std::fs::remove_file(path);
+    }
+}
+
+
+// REST API connector. Secrets are held in the operating-system credential store.
+const CREDENTIAL_SERVICE: &str = "com.cellx.desktop.remote-connector";
+const MAX_API_RESPONSE_BYTES: usize = 50 * 1024 * 1024;
+const MAX_API_ROWS: usize = 250_000;
+static API_TEMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn credential_entry(key: &str) -> CmdResult<keyring::Entry> {
+    keyring::Entry::new(CREDENTIAL_SERVICE, key)
+        .map_err(|e| format!("OS 자격증명 저장소를 사용할 수 없습니다: {e}"))
+}
+fn credential_exists(key: &str) -> bool {
+    credential_entry(key).and_then(|entry| entry.get_password()
+        .map_err(|e| format!("자격증명을 읽을 수 없습니다: {e}"))).is_ok()
+}
+/// The scheme, host and port a token was entered for. The token is sent only
+/// there: a project file names the URL, so a changed or shared project must not
+/// be able to send a saved token somewhere else.
+fn url_origin(url: &reqwest::Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+/// A token may travel over plain HTTP only to this machine.
+fn may_carry_token(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        || matches!(url.host_str(), Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1"))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredToken {
+    origin: String,
+    token: String,
+}
+
+fn store_token(key: &str, url: &reqwest::Url, token: &str) -> CmdResult<()> {
+    let stored = serde_json::to_string(&StoredToken { origin: url_origin(url), token: token.to_string() })
+        .map_err(|e| e.to_string())?;
+    credential_entry(key)?.set_password(&stored)
+        .map_err(|e| format!("OS 자격증명 저장소에 토큰을 저장하지 못했습니다: {e}"))
+}
+
+fn connector_secret(connector: &SavedConnector, url: &reqwest::Url) -> CmdResult<Option<String>> {
+    let Some(key) = connector.credential_ref.as_deref() else { return Ok(None); };
+    let stored = match credential_entry(key)?.get_password() {
+        Ok(value) => value,
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(e) => return Err(format!("OS 자격증명을 읽을 수 없습니다: {e}")),
+    };
+    let stored: StoredToken = serde_json::from_str(&stored)
+        .map_err(|_| "저장된 토큰 형식이 올바르지 않습니다. 연결을 다시 만들고 토큰을 입력하세요.".to_string())?;
+    if stored.origin != url_origin(url) {
+        return Err(format!(
+            "저장된 토큰은 {}용입니다. 다른 주소({})로는 보내지 않습니다. 이 주소가 맞다면 연결을 다시 만들고 토큰을 입력하세요.",
+            stored.origin, url_origin(url)
+        ));
+    }
+    Ok(Some(stored.token))
+}
+fn delete_credential(key: &str) -> CmdResult<()> {
+    match credential_entry(key)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("OS 자격증명을 삭제하지 못했습니다: {e}")),
+    }
+}
+fn api_rows(payload: serde_json::Value, path: &str) -> CmdResult<Vec<serde_json::Map<String, serde_json::Value>>> {
+    let mut value = &payload;
+    if !path.trim().is_empty() {
+        for segment in path.split('.').filter(|part| !part.is_empty()) {
+            value = value.get(segment).ok_or_else(|| format!("JSON 경로 '{path}'를 찾을 수 없습니다"))?;
+        }
+    } else if !value.is_array() {
+        value = value.get("data").or_else(|| value.get("results")).or_else(|| value.get("items"))
+            .ok_or_else(|| "응답이 배열이 아닙니다. JSON 배열 경로를 지정해 주세요.".to_string())?;
+    }
+    let rows = value.as_array().ok_or_else(|| "지정한 JSON 경로의 값이 배열이 아닙니다".to_string())?;
+    if rows.len() > MAX_API_ROWS { return Err(format!("API 응답 행이 제한({MAX_API_ROWS})을 초과했습니다")); }
+    rows.iter().enumerate().map(|(index, row)| {
+        row.as_object().cloned().ok_or_else(|| format!("API 응답의 {}번째 행이 JSON 객체가 아닙니다", index + 1))
+    }).collect()
+}
+fn json_cell(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(value) => value.clone(),
+        serde_json::Value::Number(value) => value.to_string(),
+        serde_json::Value::Bool(value) => value.to_string(),
+        other => other.to_string(),
+    }
+}
+async fn fetch_api_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+    let parsed = reqwest::Url::parse(&connector.path).map_err(|e| format!("API URL이 올바르지 않습니다: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("API 주소는 사용자 정보가 포함되지 않은 HTTP 또는 HTTPS URL이어야 합니다".into());
+    }
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::limited(5)).build()
+        .map_err(|e| format!("HTTP 클라이언트를 만들 수 없습니다: {e}"))?;
+    let token = connector_secret(connector, &parsed)?.filter(|token| !token.trim().is_empty());
+    if token.is_some() && !may_carry_token(&parsed) {
+        return Err("토큰은 HTTPS 주소로만 보냅니다 (이 PC의 localhost는 예외)".into());
+    }
+    let mut request = client.get(parsed);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let mut response = request.send().await.map_err(|e| format!("API 요청에 실패했습니다: {e}"))?;
+    if !response.status().is_success() { return Err(format!("API 응답 오류: HTTP {}", response.status())); }
+    if response.content_length().is_some_and(|size| size > MAX_API_RESPONSE_BYTES as u64) {
+        return Err("API 응답이 50MB 제한을 초과했습니다".into());
+    }
+    // Read in chunks so a response without a length cannot grow past the limit in memory.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("API 응답을 읽지 못했습니다: {e}"))? {
+        if body.len() + chunk.len() > MAX_API_RESPONSE_BYTES {
+            return Err("API 응답이 50MB 제한을 초과했습니다".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let payload: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|e| format!("API 응답이 유효한 JSON이 아닙니다: {e}"))?;
+    let rows = api_rows(payload, connector.query.as_deref().unwrap_or(""))?;
+    if rows.is_empty() { return Err("API 응답에 가져올 행이 없습니다".into()); }
+    let mut columns = Vec::<String>::new();
+    for row in &rows {
+        for key in row.keys() {
+            if !columns.iter().any(|column| column == key) { columns.push(key.clone()); }
+        }
+    }
+    if columns.is_empty() { return Err("API 응답에 열이 없습니다".into()); }
+    let id = API_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("cellx-api-{}-{id}.csv", std::process::id()));
+    let write_result = (|| -> CmdResult<()> {
+        let mut writer = csv::Writer::from_path(&path).map_err(|e| format!("API 임시 파일을 만들 수 없습니다: {e}"))?;
+        writer.write_record(&columns).map_err(|e| format!("API 열 이름을 기록하지 못했습니다: {e}"))?;
+        for row in &rows {
+            let values = columns.iter().map(|column| row.get(column).map(json_cell).unwrap_or_default());
+            writer.write_record(values).map_err(|e| format!("API 데이터를 기록하지 못했습니다: {e}"))?;
+        }
+        writer.flush().map_err(|e| format!("API 임시 파일을 저장하지 못했습니다: {e}"))?;
+        Ok(())
+    })();
+    if let Err(error) = write_result { let _ = std::fs::remove_file(&path); return Err(error); }
+    Ok(path)
+}
+#[tauri::command]
+pub async fn save_api_connector(state: State<'_, AppState>, mut connector: SavedConnector, token: Option<String>) -> CmdResult<TableInfo> {
+    if connector.id.trim().is_empty() || connector.id.len() > 80 { return Err("연결 ID가 올바르지 않습니다".into()); }
+    if connector.name.trim().is_empty() || connector.name.len() > 120 { return Err("연결 이름은 1~120자여야 합니다".into()); }
+    if !cellx_core::data::is_valid_table_name(&connector.table_name) { return Err("테이블 이름이 올바르지 않습니다".into()); }
+    connector.source_type = "rest_api".into();
+    if connector.credential_ref.as_deref().unwrap_or("").is_empty() {
+        connector.credential_ref = Some(format!("rest-api-{}", connector.id));
+    }
+    if let Some(secret) = token.filter(|value| !value.trim().is_empty()) {
+        let url = reqwest::Url::parse(&connector.path).map_err(|e| format!("API URL이 올바르지 않습니다: {e}"))?;
+        if !may_carry_token(&url) {
+            return Err("토큰은 HTTPS 주소로만 보냅니다 (이 PC의 localhost는 예외)".into());
+        }
+        store_token(connector.credential_ref.as_deref().unwrap(), &url, &secret)?;
+    }
+    let temp = fetch_api_to_temp(&connector).await?;
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    let imported = book.wb.import_data_with_locale(&temp, &connector.table_name, &connector.locale)
+        .map_err(crate::commands::err);
+    let _ = std::fs::remove_file(&temp);
+    let table = imported?;
+    connector.schema = table.columns.iter().map(|column| (column.name.clone(), column.sql_type.clone())).collect();
+    connector.fingerprint = "remote:rest_api".into();
+    if let Some(existing) = book.connectors.iter_mut().find(|item| item.id == connector.id) { *existing = connector; }
+    else { book.connectors.push(connector); }
+    book.connectors.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    book.dirty = true;
+    book.edits = book.edits.saturating_add(1);
+    Ok(table)
+}
+
+
+#[cfg(test)]
+mod remote_api_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_records_from_nested_json_path() {
+        let payload = serde_json::json!({
+            "data": { "items": [
+                { "id": 1, "name": "alpha" },
+                { "id": 2, "name": "beta" }
+            ]}
+        });
+        let rows = api_rows(payload, "data.items").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("name").and_then(|v| v.as_str()), Some("alpha"));
+    }
+
+    #[test]
+    fn accepts_top_level_array_without_path() {
+        let payload = serde_json::json!([{ "value": 10 }]);
+        let rows = api_rows(payload, "").unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn rejects_missing_or_non_array_json_path() {
+        let payload = serde_json::json!({ "data": { "item": { "id": 1 } } });
+        assert!(api_rows(payload.clone(), "missing").is_err());
+        assert!(api_rows(payload, "data.item").is_err());
+    }
+
+    #[test]
+    fn tokens_go_only_to_https_or_this_machine() {
+        let url = |s: &str| reqwest::Url::parse(s).unwrap();
+        assert!(may_carry_token(&url("https://api.example.com/v1")));
+        assert!(may_carry_token(&url("http://localhost:8080/x")));
+        assert!(may_carry_token(&url("http://127.0.0.1/x")));
+        assert!(!may_carry_token(&url("http://api.example.com/v1")));
+        assert_eq!(url_origin(&url("https://api.example.com/v1/items?x=1")), "https://api.example.com");
+        assert_ne!(url_origin(&url("https://api.example.com/")), url_origin(&url("https://api.example.com.evil.test/")));
+        assert_ne!(url_origin(&url("https://api.example.com/")), url_origin(&url("https://api.example.com:8443/")));
+    }
+
+    #[test]
+    fn serializes_nested_values_as_json_text() {
+        let value = serde_json::json!({ "nested": [1, 2, 3] });
+        assert_eq!(json_cell(&value), r#"{"nested":[1,2,3]}"#);
     }
 }
