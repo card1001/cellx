@@ -212,15 +212,27 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
 }
 
 fn mentions_table(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
+    let chars: Vec<(usize, char)> = inner.char_indices().collect();
     let mut in_string = false;
     let mut start: Option<usize> = None;
-    for (off, c) in inner.char_indices() {
+    let mut i = 0;
+
+    while i < chars.len() {
+        let (off, c) = chars[i];
         if c == '"' {
+            // Excel escapes a quote inside a string by doubling it (""), so
+            // an escaped quote must not end the string literal.
+            if in_string && i + 1 < chars.len() && chars[i + 1].1 == '"' {
+                i += 2;
+                continue;
+            }
             in_string = !in_string;
             start = None;
+            i += 1;
             continue;
         }
         if in_string {
+            i += 1;
             continue;
         }
         if c.is_alphanumeric() || c == '_' {
@@ -237,6 +249,7 @@ fn mentions_table(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
             }
             start = None;
         }
+        i += 1;
     }
     false
 }
@@ -818,6 +831,26 @@ mod tests {
         assert_eq!(&f[c.span.0..c.span.1], "SUMIFS(sales[amount], sales[region], \"서울\")");
         // SUM(A1:A3) is a normal range and stays with the calculation engine.
         assert!(find_calls("=SUM(A1:A3)", &|n| n == "sales").is_empty());
+    }
+
+    #[test]
+    fn escaped_quotes_do_not_create_false_table_references() {
+        let formula = r#"=SUM("say ""sales[amount]""")"#;
+        assert!(
+            find_calls(formula, &|name| name.eq_ignore_ascii_case("sales")).is_empty(),
+            "table-like text inside an escaped string must remain a string"
+        );
+    }
+
+    #[test]
+    fn escaped_quotes_do_not_hide_real_table_references() {
+        let formula = r#"=SUMIFS("say ""sales[x]""", sales[amount], sales[region])"#;
+        let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            &formula[calls[0].as_ref().unwrap().span.0..calls[0].as_ref().unwrap().span.1],
+            r#"SUMIFS("say ""sales[x]""", sales[amount], sales[region])"#
+        );
     }
 
     #[test]
