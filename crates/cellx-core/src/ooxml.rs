@@ -1439,6 +1439,10 @@ pub struct ImportedChart {
     /// Size in EMU for one-cell anchors.
     pub ext: Option<(i64, i64)>,
     pub trendline: bool,
+    /// Chart kind for each flattened series; empty means all use `kind`.
+    pub series_kinds: Vec<Option<ChartKind>>,
+    /// Series indexes attached to the secondary value axis.
+    pub secondary_axis_series: Vec<usize>,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
@@ -1813,23 +1817,23 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
 fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let doc = roxmltree::Document::parse(xml).ok()?;
     let plot = doc.descendants().find(|n| n.has_tag_name("plotArea"))?;
-    let chart = plot.children().find(|n| n.is_element() && n.tag_name().name().ends_with("Chart"))?;
-    let kind = match chart.tag_name().name() {
-        "barChart" | "bar3DChart" => {
-            let dir = chart.children().find(|n| n.has_tag_name("barDir")).and_then(|n| n.attribute("val"));
-            if dir == Some("bar") {
-                ChartKind::Bar
-            } else {
-                ChartKind::Column
+    let chart_groups: Vec<_> = plot.children().filter(|n| n.is_element() && n.tag_name().name().ends_with("Chart")).collect();
+    let first = *chart_groups.first()?;
+    let kind_of = |chart: roxmltree::Node| -> Option<ChartKind> {
+        Some(match chart.tag_name().name() {
+            "barChart" | "bar3DChart" => {
+                let dir = chart.children().find(|n| n.has_tag_name("barDir")).and_then(|n| n.attribute("val"));
+                if dir == Some("bar") { ChartKind::Bar } else { ChartKind::Column }
             }
-        }
-        "lineChart" | "line3DChart" => ChartKind::Line,
-        "pieChart" | "pie3DChart" => ChartKind::Pie,
-        "doughnutChart" => ChartKind::Doughnut,
-        "areaChart" | "area3DChart" => ChartKind::Area,
-        "scatterChart" => ChartKind::Scatter,
-        _ => return None,
+            "lineChart" | "line3DChart" => ChartKind::Line,
+            "pieChart" | "pie3DChart" => ChartKind::Pie,
+            "doughnutChart" => ChartKind::Doughnut,
+            "areaChart" | "area3DChart" => ChartKind::Area,
+            "scatterChart" => ChartKind::Scatter,
+            _ => return None,
+        })
     };
+    let kind = kind_of(first)?;
     let formula = |n: roxmltree::Node, tag: &str| -> Option<String> {
         n.children()
             .find(|c| c.has_tag_name(tag))?
@@ -1838,41 +1842,39 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
             .and_then(|f| f.text())
             .map(|t| t.trim().to_string())
     };
+    let primary_value_axis = first.children().filter(|n| n.has_tag_name("axId"))
+        .filter_map(|n| n.attribute("val")).nth(1).map(str::to_string);
     let mut names = Vec::new();
     let mut categories = Vec::new();
     let mut values = Vec::new();
-    for ser in chart.children().filter(|n| n.has_tag_name("ser")) {
-        if let Some(f) = formula(ser, "tx") {
-            names.push(f);
-        }
-        if let Some(f) = formula(ser, "cat").or_else(|| formula(ser, "xVal")) {
-            categories.push(f);
-        }
-        if let Some(f) = formula(ser, "val").or_else(|| formula(ser, "yVal")) {
-            values.push(f);
+    let mut series_kinds = Vec::new();
+    let mut secondary_axis_series = Vec::new();
+    for group in chart_groups {
+        let group_kind = kind_of(group)?;
+        let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
+            .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
+        let secondary = group_axes.get(1).is_some() && primary_value_axis.as_ref() != group_axes.get(1);
+        for ser in group.children().filter(|n| n.has_tag_name("ser")) {
+            if let Some(f) = formula(ser, "tx") { names.push(f); }
+            if let Some(f) = formula(ser, "cat").or_else(|| formula(ser, "xVal")) { categories.push(f); }
+            if let Some(f) = formula(ser, "val").or_else(|| formula(ser, "yVal")) { values.push(f); }
+            if group_kind == kind { series_kinds.push(None); } else { series_kinds.push(Some(group_kind)); }
+            if secondary { secondary_axis_series.push(values.len().saturating_sub(1)); }
         }
     }
     let chart_el = doc.descendants().find(|n| n.has_tag_name("chart"))?;
-    let title = chart_el
-        .children()
-        .find(|n| n.has_tag_name("title"))
+    let title = chart_el.children().find(|n| n.has_tag_name("title"))
         .map(|t| t.descendants().filter(|n| n.has_tag_name("t")).filter_map(|n| n.text()).collect::<String>())
         .unwrap_or_default();
     let legend = chart_el.children().any(|n| n.has_tag_name("legend"));
     Some(ImportedChart {
-        sheet: 0,
-        kind,
-        title,
-        legend,
-        names,
-        categories,
-        values,
+        sheet: 0, kind, title, legend, names, categories, values,
         from: Marker { col: 0, col_off: 0, row: 0, row_off: 0 },
-        to: None,
-        ext: None,
+        to: None, ext: None,
         trendline: plot.descendants().any(|n| n.has_tag_name("trendline")),
-        raw: None,
-        parts: Vec::new(),
+        series_kinds: if series_kinds.iter().all(|k| k.is_none()) { Vec::new() } else { series_kinds },
+        secondary_axis_series,
+        raw: None, parts: Vec::new(),
     })
 }
 
