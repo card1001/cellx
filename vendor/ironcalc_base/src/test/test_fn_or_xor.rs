@@ -270,3 +270,17 @@ fn fn_or_xor_missing_arguments() {
         assert_eq!(model._get_text("A5"), *"FALSE");
     }
 }
+
+#[test]
+fn fn_and_rejects_non_logical_direct_text() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"=AND("1", 1)"#);
+    model._set("A2", r#"=AND("TRUE", 1)"#);
+    model._set("A3", r#"=AND(A4, 1)"#);
+    model._set("A4", "1");
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), *"#VALUE!");
+    assert_eq!(model._get_text("A2"), *"TRUE");
+    assert_eq!(model._get_text("A3"), *"TRUE");
+}
