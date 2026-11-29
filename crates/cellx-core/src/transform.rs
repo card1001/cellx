@@ -363,7 +363,7 @@ impl TransformPipeline {
                         }))
                         .collect::<Vec<_>>();
                     parameters.push(value.clone());
-                    sql = wrap_select(&sql, &projection.collect::<Vec<_>>());
+                    sql = wrap_select(&sql, &projection);
                 }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
                     if groups.is_empty() && aggregates.is_empty() {
