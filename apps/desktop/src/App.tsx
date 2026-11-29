@@ -91,6 +91,7 @@ import { DataSource, SheetSource } from "./grid/sources";
 import { START, tabKey, type Session, type Tab } from "./appTypes";
 import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
+import { QualityPanel } from "./components/QualityPanel";
 import { useDialogController } from "./hooks/useDialogController";
 
 const ARROWS: Record<string, Direction> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
@@ -4894,8 +4895,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           </table>
         </div>
       </details>}
+      {source && <QualityPanel table={source} columns={current?.columns ?? []} onSaved={props.onExecuted} />}
       {profile && profile.table === source && <div>
-        <p className="muted">데이터 프로파일 · {profile.row_count.toLocaleString()}행 · {profile.columns.length}열</p>
+        <p className="muted">{tr("데이터 프로파일")} · {profile.row_count.toLocaleString()} {tr("행")} · {profile.columns.length} {tr("열")}</p>
         <div style={{ overflow: "auto", maxHeight: 220 }}>
           <table>
             <thead><tr><th>{tr("열")}</th><th>{tr("형식")}</th><th>NULL</th><th>{tr("빈 문자열")}</th><th>{tr("고유값")}</th><th>{tr("최솟값")}</th><th>{tr("최댓값")}</th></tr></thead>

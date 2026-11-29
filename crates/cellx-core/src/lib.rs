@@ -20,6 +20,7 @@ pub mod audit;
 pub mod book;
 pub mod pictures;
 pub mod pivotxml;
+pub mod quality;
 pub mod ooxml;
 pub mod project;
 pub mod refs;
