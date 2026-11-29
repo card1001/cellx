@@ -4003,6 +4003,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [aggregateColumn, setAggregateColumn] = useState("");
   const [aggregateName, setAggregateName] = useState("total");
   const [aggregateFunction, setAggregateFunction] = useState<AggregateFunction>("sum");
+  const [dedupeColumnsText, setDedupeColumnsText] = useState("");
+  const [fillNullColumn, setFillNullColumn] = useState("");
+  const [fillNullValue, setFillNullValue] = useState("");
+  const [fillNullValueType, setFillNullValueType] = useState<"text" | "number" | "boolean">("text");
   const [name, setName] = useState("정제 파이프라인");
   const [output, setOutput] = useState("clean_result");
   const [incrementalMode, setIncrementalMode] = useState(false);
@@ -4041,6 +4045,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setAggregateColumn("");
       setAggregateFunction("sum");
       setAggregateName("total");
+      setDedupeColumnsText("");
+      setFillNullColumn("");
+      setFillNullValue("");
+      setFillNullValueType("text");
     }
     const selected = stored?.pipeline.steps.find((step) => step.type === "select_columns");
     setColumnsText(selected?.type === "select_columns"
@@ -4092,6 +4100,19 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       if (!joinLeft || !joinRight) throw new Error("조인 기준 열을 모두 선택하세요.");
       steps.push({ type: "join", table: joinTable, left_column: joinLeft, right_column: joinRight, kind: "left", suffix: joinTable });
     }
+    if (fillNullColumn) {
+      const value: import("./api").TransformValue = fillNullValueType === "number"
+        ? { type: "number", value: Number(fillNullValue) }
+        : fillNullValueType === "boolean"
+          ? { type: "boolean", value: fillNullValue === "true" }
+          : { type: "text", value: fillNullValue };
+      if (fillNullValueType === "number" && !Number.isFinite(Number(fillNullValue))) {
+        throw new Error(tr("NULL 대체 값은 유효한 숫자여야 합니다."));
+      }
+      steps.push({ type: "fill_nulls", column: fillNullColumn, value });
+    }
+    const dedupeColumns = dedupeColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
+    if (dedupeColumns.length) steps.push({ type: "remove_duplicates", columns: dedupeColumns });
     const groups = groupColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
     const aggregates = (aggregateColumn.trim() || aggregateFunction === "count") && aggregateName.trim()
       ? [{ function: aggregateFunction, column: aggregateColumn.trim() || null, as_name: aggregateName.trim() }]
@@ -4223,6 +4244,18 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     } else {
       setJoinTable(""); setJoinLeft(""); setJoinRight("");
     }
+    const fill = item.pipeline.steps.find((step) => step.type === "fill_nulls");
+    if (fill?.type === "fill_nulls") {
+      setFillNullColumn(fill.column);
+      setFillNullValueType(fill.value.type);
+      setFillNullValue(String(fill.value.value));
+    } else {
+      setFillNullColumn("");
+      setFillNullValueType("text");
+      setFillNullValue("");
+    }
+    const dedupe = item.pipeline.steps.find((step) => step.type === "remove_duplicates");
+    setDedupeColumnsText(dedupe?.type === "remove_duplicates" ? dedupe.columns.join(", ") : "");
     const group = item.pipeline.steps.find((step) => step.type === "group_by");
     if (group?.type === "group_by") {
       setGroupColumnsText(group.columns.join(", "));
@@ -4365,6 +4398,35 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
                   onChange={(e) => setFilterValue(e.target.value)} placeholder={tr("비우면 필터 미적용")} />
               </label>}
         </>}
+      </details>
+      <details>
+        <summary>{tr("데이터 정제")}</summary>
+        <label>{tr("NULL 대체 열")}
+          <select value={fillNullColumn} onChange={(e) => setFillNullColumn(e.target.value)}>
+            <option value="">{tr("NULL 대체 안 함")}</option>
+            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        {fillNullColumn && <>
+          <label>{tr("대체 값 형식")}
+            <select value={fillNullValueType} onChange={(e) => setFillNullValueType(e.target.value as "text" | "number" | "boolean")}>
+              <option value="text">{tr("텍스트")}</option><option value="number">{tr("숫자")}</option><option value="boolean">{tr("논리값")}</option>
+            </select>
+          </label>
+          {fillNullValueType === "boolean"
+            ? <label>{tr("대체 값")}
+                <select value={fillNullValue} onChange={(e) => setFillNullValue(e.target.value)}>
+                  <option value="true">TRUE</option><option value="false">FALSE</option>
+                </select>
+              </label>
+            : <label>{tr("대체 값")}
+                <input type={fillNullValueType === "number" ? "number" : "text"} value={fillNullValue} onChange={(e) => setFillNullValue(e.target.value)} />
+              </label>}
+        </>}
+        <label>{tr("중복 제거 기준 열 (쉼표 구분)")}
+          <input value={dedupeColumnsText} onChange={(e) => setDedupeColumnsText(e.target.value)} placeholder={tr("주문번호, 지역")} />
+        </label>
+        <p className="muted">{tr("중복 제거는 기준 열 값이 같은 행 중 원본 순서상 첫 행을 유지합니다.")}</p>
       </details>
       <details>
         <summary>{tr("테이블 조인")}</summary>
