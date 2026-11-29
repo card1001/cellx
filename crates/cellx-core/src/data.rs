@@ -1292,14 +1292,14 @@ impl DataStore {
 
         let result = (|| -> Result<()> {
             if let (Some(enc), Some(utf8_path)) = (legacy, utf8_temp.as_deref()) {
-                self.export_utf8(utf8_path, false)?;
+                self.export_utf8(table, utf8_path, false)?;
                 self.monitor.check()?;
                 transcode_from_utf8(utf8_path, &temp, enc, &self.monitor)?;
             } else {
-                self.export_utf8(&temp, true)?;
+                self.export_utf8(table, &temp, true)?;
             }
             self.monitor.check()?;
-            replace_export_file(&temp, path)?;
+            Self::replace_export_file(&temp, path)?;
             Ok(())
         })();
 
