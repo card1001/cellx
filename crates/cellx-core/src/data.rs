@@ -2121,7 +2121,7 @@ mod tests {
     fn failed_import_does_not_replace_an_existing_data_sheet() {
         let mut store = store_with_sales();
         let path = std::env::temp_dir().join(format!("cellx-invalid-import-{}.csv", std::process::id()));
-        fs::write(&path, b"region,amount\\n\\xff,not-a-number\\n").unwrap();
+        fs::write(&path, b"region,amount\n\xff,not-a-number\n").unwrap();
 
         let result = store.import_file_with_encoding(&path, "sales", "ko-KR", Some("utf-8"));
         assert!(result.is_err(), "invalid UTF-8 input must fail");
