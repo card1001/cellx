@@ -28,6 +28,13 @@ The endpoint and JSON path are stored in the project metadata. The token itself 
 - It runs inside `START TRANSACTION READ ONLY`, with `MAX_EXECUTION_TIME` (MySQL) or `max_statement_time` (MariaDB) as the timeout. Rows are read over the text protocol, so values arrive as the server's text and are typed by the CSV import.
 - Tests: `CELLX_TEST_MYSQL` and `CELLX_TEST_MYSQL_PASSWORD`; CI starts MySQL 8.4 as a service.
 
-## Planned database connectors
+## SQL Server
 
-SQL Server is next; it reuses the same address, credential and CSV handoff.
+- Address: `sqlserver://user@host:1433/database?sslmode=require` (`mssql://` also works); SQL Server authentication. Passwords, TLS and their origin work as above.
+- SQL Server has no read-only transaction. The query (one SELECT/WITH statement) runs inside a transaction that is always rolled back, so `SELECT … INTO` leaves nothing; the connection asks for read-only application intent. **Use a login that can only read**: that is the real guard.
+- Values: numbers as they are, dates and times in ISO form, `bit` as TRUE/FALSE, binary as hex.
+- Tests: `CELLX_TEST_SQLSERVER` and `CELLX_TEST_SQLSERVER_PASSWORD`; CI starts SQL Server 2022 as a service.
+
+## Not yet
+
+Cancelling a running query from the app (queries stop at the server's timeout), Windows authentication for SQL Server, named instances.

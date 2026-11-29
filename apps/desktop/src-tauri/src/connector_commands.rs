@@ -427,7 +427,7 @@ pub async fn save_api_connector(state: State<'_, AppState>, mut connector: Saved
 async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
     match connector.source_type.as_str() {
         "rest_api" => fetch_api_to_temp(connector).await,
-        "postgres" | "mysql" => fetch_db_to_temp(connector).await,
+        "postgres" | "mysql" | "sqlserver" => fetch_db_to_temp(connector).await,
         other => Err(format!("지원하지 않는 연결 종류입니다: {other}")),
     }
 }
@@ -438,6 +438,7 @@ fn db_source(connector: &SavedConnector) -> CmdResult<(cellx_connect::SqlSource,
     let source = match kind {
         "postgres" => cellx_connect::postgres::parse(&connector.path),
         "mysql" => cellx_connect::mysql::parse(&connector.path),
+        "sqlserver" => cellx_connect::sqlserver::parse(&connector.path),
         other => return Err(format!("지원하지 않는 데이터베이스입니다: {other}")),
     }
     .map_err(|e| e.to_string())?;
@@ -454,13 +455,14 @@ async fn fetch_db_to_temp(connector: &SavedConnector) -> CmdResult<std::path::Pa
     let limits = cellx_connect::Limits::default();
     match connector.source_type.as_str() {
         "mysql" => cellx_connect::mysql::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
+        "sqlserver" => cellx_connect::sqlserver::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
         _ => cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, limits).await,
     }
     .map_err(|e| e.to_string())?;
     Ok(path)
 }
 
-/// Saves a database connection (PostgreSQL, MySQL/MariaDB) and imports its query's result.
+/// Saves a database connection (PostgreSQL, MySQL/MariaDB, SQL Server) and imports its query's result.
 /// The password goes to the OS credential store, tied to the server it was
 /// entered for; the project keeps the address (no password) and the query.
 #[tauri::command]

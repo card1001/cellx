@@ -11,6 +11,7 @@
 
 pub mod mysql;
 pub mod postgres;
+pub mod sqlserver;
 mod sql;
 
 pub use sql::{check_read_query, ReadQueryError};
