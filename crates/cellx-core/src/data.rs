@@ -2118,6 +2118,23 @@ mod tests {
     }
 
     #[test]
+    fn failed_import_does_not_replace_an_existing_data_sheet() {
+        let mut store = store_with_sales();
+        let path = std::env::temp_dir().join(format!("cellx-invalid-import-{}.csv", std::process::id()));
+        fs::write(&path, b"region,amount\\n\\xff,not-a-number\\n").unwrap();
+
+        let result = store.import_file_with_encoding(&path, "sales", "ko-KR", Some("utf-8"));
+        assert!(result.is_err(), "invalid UTF-8 input must fail");
+        let info = store.table_info("sales").unwrap();
+        assert_eq!(info.rows, 4, "the previous table must remain intact");
+        let (_, rows, _) = store.rows("SELECT region FROM sales ORDER BY _rid", &[], 4).unwrap();
+        assert_eq!(rows[0][0], Scalar::Text("서울".into()));
+        assert_eq!(rows[1][0], Scalar::Text("부산".into()));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn import_assigns_row_ids_and_types() {
         let mut s = store_with_sales();
         let info = s.table_info("sales").unwrap();
