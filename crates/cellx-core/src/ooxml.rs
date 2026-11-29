@@ -1468,6 +1468,8 @@ pub struct ImportedChart {
     pub series_kinds: Vec<Option<ChartKind>>,
     /// Series indexes attached to the secondary value axis.
     pub secondary_axis_series: Vec<usize>,
+    pub secondary_axis_min: Option<f64>,
+    pub secondary_axis_max: Option<f64>,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
@@ -1874,11 +1876,13 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let mut values = Vec::new();
     let mut series_kinds = Vec::new();
     let mut secondary_axis_series = Vec::new();
+    let mut secondary_axis_id: Option<String> = None;
     for group in chart_groups {
         let group_kind = kind_of(group)?;
         let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
             .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
         let secondary = group_axes.get(1).is_some() && primary_value_axis.as_ref() != group_axes.get(1);
+        if secondary && secondary_axis_id.is_none() { secondary_axis_id = group_axes.get(1).cloned(); }
         for ser in group.children().filter(|n| n.has_tag_name("ser")) {
             if let Some(f) = formula(ser, "tx") { names.push(f); }
             if let Some(f) = formula(ser, "cat").or_else(|| formula(ser, "xVal")) { categories.push(f); }
@@ -1892,6 +1896,10 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         .map(|t| t.descendants().filter(|n| n.has_tag_name("t")).filter_map(|n| n.text()).collect::<String>())
         .unwrap_or_default();
     let legend = chart_el.children().any(|n| n.has_tag_name("legend"));
+    let secondary_axis = secondary_axis_id.as_ref().and_then(|id| plot.children().find(|axis| {
+        axis.has_tag_name("valAx") && axis.children().find(|n| n.has_tag_name("axId")).and_then(|n| n.attribute("val")) == Some(id.as_str())
+    }));
+    let axis_bound = |name: &str| secondary_axis.and_then(|axis| axis.descendants().find(|n| n.has_tag_name(name))).and_then(|n| n.attribute("val")).and_then(|v| v.parse::<f64>().ok());
     Some(ImportedChart {
         sheet: 0, kind, title, legend, names, categories, values,
         from: Marker { col: 0, col_off: 0, row: 0, row_off: 0 },
@@ -1899,6 +1907,8 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         trendline: plot.descendants().any(|n| n.has_tag_name("trendline")),
         series_kinds: if series_kinds.iter().all(|k| k.is_none()) { Vec::new() } else { series_kinds },
         secondary_axis_series,
+        secondary_axis_min: axis_bound("min"),
+        secondary_axis_max: axis_bound("max"),
         raw: None, parts: Vec::new(),
     })
 }
