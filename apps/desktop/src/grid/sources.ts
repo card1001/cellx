@@ -6,7 +6,6 @@ import {
   type ColumnKind,
   type Memo,
   type Page,
-  type SortCursor,
   type Scalar,
   type SheetLayout,
   type Sort,
@@ -239,7 +238,6 @@ export class SheetSource extends Emitter implements GridSource {
 const PAGE = 256;
 const MAX_CACHED_PAGES = 64;
 const MAX_CACHED_BYTES = 64 * 1024 * 1024;
-const MAX_CURSOR_CHECKPOINTS = 256;
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
@@ -292,7 +290,6 @@ export class DataSource extends Emitter implements GridSource {
   private inflight = new Map<number, number>();
   private pagePromises = new Map<number, Promise<void>>();
   private pageCursors = new Map<number, number>();
-  private sortedCursors = new Map<number, SortCursor>();
   private pageAccess = new Map<number, number>();
   private pageBytes = new Map<number, number>();
   private cachedBytes = 0;
@@ -388,44 +385,28 @@ export class DataSource extends Emitter implements GridSource {
   }
 
   /**
-   * Sequential unsorted navigation uses the previous page's `_rid` checkpoint.
-   * A random jump falls back to offset once, then seeds a cursor checkpoint so
-   * subsequent forward pages return to keyset pagination.
+   * Unsorted sequential navigation uses `_rid` checkpoints. Sorted navigation
+   * always uses DataStore::page so its saved sorted row-order view is reused.
    */
   private async fetchPage(p: number, gen: number, token: number) {
     try {
-      if (p > 0 && ((!this.sort && !this.pageCursors.has(p - 1)) || (this.sort && !this.sortedCursors.has(p - 1)))) {
+      if (p > 0 && !this.sort && !this.pageCursors.has(p - 1)) {
         await this.pagePromises.get(p - 1)?.catch(() => undefined);
       }
       if (!isCurrentPageRequest(this.generation, gen, this.inflight.get(p), token)) return;
       const started = performance.now();
       const cursor = p > 0 ? this.pageCursors.get(p - 1) : undefined;
       let page: Page;
-      let nextSortedCursor: SortCursor | null | undefined;
       if (!this.sort && (p === 0 || cursor !== undefined)) {
         page = await api.dataPageAfterRid(this.info.name, p === 0 ? null : cursor!, PAGE, this.filters);
-      } else if (this.sort && (p === 0 || this.sortedCursors.has(p - 1))) {
-        const result = await api.dataPageAfterSort(
-          this.info.name, p === 0 ? null : this.sortedCursors.get(p - 1)!, PAGE, this.sort, this.filters,
-        );
-        page = result.page;
-        nextSortedCursor = result.next_cursor;
       } else {
+        // Sorted views must use DataStore::page: after TOP_N_ROWS it builds
+        // and reuses a saved row-order table, making deep scrolling O(page).
+        // A per-page keyset query re-runs DuckDB top-N over the full table
+        // when the sort column has no supporting index.
         page = await api.dataPage(this.info.name, p * PAGE, PAGE, this.sort, this.filters);
       }
       if (!isCurrentPageRequest(this.generation, gen, this.inflight.get(p), token)) return;
-      if (this.sort) {
-        if (nextSortedCursor) {
-          this.sortedCursors.set(p, nextSortedCursor);
-          while (this.sortedCursors.size > MAX_CURSOR_CHECKPOINTS) {
-            const oldest = this.sortedCursors.keys().next().value;
-            if (oldest === undefined) break;
-            this.sortedCursors.delete(oldest);
-          }
-        } else {
-          this.sortedCursors.delete(p);
-        }
-      }
       this.lastQueryMs = performance.now() - started;
       this.applyPage(p, page);
     } finally {
@@ -493,7 +474,6 @@ export class DataSource extends Emitter implements GridSource {
     this.inflight.clear();
     this.pagePromises.clear();
     this.pageCursors.clear();
-    this.sortedCursors.clear();
     this.pageAccess.clear();
     this.pageBytes.clear();
     this.cachedBytes = 0;
