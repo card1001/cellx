@@ -175,6 +175,14 @@ impl<'a> Lexer<'a> {
     // FIXME: This is used to get the "marked tokens"
     // I think a better API would be to return the marked tokens
     /// Returns the position of the lexer
+    /// CellX: whether the next character is whitespace, the intersection
+    /// operator when it stands between two references (`A1:B2 B2:C3`).
+    pub fn at_whitespace(&self) -> bool {
+        self.chars
+            .get(self.position)
+            .is_some_and(|c| c.is_whitespace())
+    }
+
     pub fn get_position(&self) -> i32 {
         self.position as i32
     }

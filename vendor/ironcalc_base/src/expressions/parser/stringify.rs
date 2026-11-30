@@ -187,6 +187,8 @@ fn prefix_bound_variables(node: &mut Node, bound: &mut Vec<String>) {
             }
         }
         Node::OpRangeKind { left, right }
+        | Node::OpIntersectKind { left, right }
+        | Node::OpUnionKind { left, right }
         | Node::OpConcatenateKind { left, right }
         | Node::OpSumKind { left, right, .. }
         | Node::OpProductKind { left, right, .. }
@@ -707,6 +709,21 @@ fn stringify(
                 language
             )
         ),
+        OpIntersectKind { left, right } => format!(
+            "{} {}",
+            stringify(left, context, displace_data, export_to_excel, locale, language),
+            stringify(right, context, displace_data, export_to_excel, locale, language)
+        ),
+        OpUnionKind { .. } => {
+            let separator = if locale.numbers.symbols.decimal == "." { "," } else { ";" };
+            let parts: Vec<String> = super::union_parts(node)
+                .into_iter()
+                .map(|part| {
+                    stringify(part, context, displace_data, export_to_excel, locale, language)
+                })
+                .collect();
+            format!("({})", parts.join(separator))
+        }
         // CellX: a comparison binds more loosely than & (and than another
         // comparison on its right), so it keeps its parentheses there:
         // "its "&(2<3)&" blue" lost them and became "its 2"<"3 blue".
@@ -889,6 +906,8 @@ fn stringify(
                     language,
                 ),
                 OpRangeKind { .. }
+                | OpIntersectKind { .. }
+                | OpUnionKind { .. }
                 | OpConcatenateKind { .. }
                 | OpProductKind { .. }
                 | OpPowerKind { .. }
@@ -934,6 +953,8 @@ fn stringify(
                     language,
                 ),
                 OpRangeKind { .. }
+                | OpIntersectKind { .. }
+                | OpUnionKind { .. }
                 | OpConcatenateKind { .. }
                 | OpProductKind { .. }
                 | OpPowerKind { .. }
@@ -1032,6 +1053,8 @@ fn stringify(
                     | WrongReferenceKind { .. }
                     | WrongRangeKind { .. }
                     | OpRangeKind { .. }
+                    | OpIntersectKind { .. }
+                    | OpUnionKind { .. }
                     | OpProductKind { .. }
                     | FunctionKind { .. }
                     | NamedFunctionKind { .. }
@@ -1225,6 +1248,7 @@ fn stringify(
             let compound = matches!(
                 **child,
                 OpRangeKind { .. }
+                    | OpIntersectKind { .. }
                     | OpConcatenateKind { .. }
                     | OpSumKind { .. }
                     | OpProductKind { .. }
@@ -1276,7 +1300,9 @@ pub(crate) fn rename_sheet_in_node(node: &mut Node, sheet_index: u32, new_name: 
         }
 
         // Go next level
-        Node::OpRangeKind { left, right } => {
+        Node::OpRangeKind { left, right }
+        | Node::OpIntersectKind { left, right }
+        | Node::OpUnionKind { left, right } => {
             rename_sheet_in_node(left, sheet_index, new_name);
             rename_sheet_in_node(right, sheet_index, new_name);
         }
@@ -1394,7 +1420,9 @@ pub(crate) fn rename_defined_name_in_node(
             }
         }
         // Go next level
-        Node::OpRangeKind { left, right } => {
+        Node::OpRangeKind { left, right }
+        | Node::OpIntersectKind { left, right }
+        | Node::OpUnionKind { left, right } => {
             rename_defined_name_in_node(left, name, scope, new_name);
             rename_defined_name_in_node(right, name, scope, new_name);
         }
