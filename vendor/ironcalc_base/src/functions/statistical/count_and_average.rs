@@ -192,6 +192,10 @@ impl<'a> Model<'a> {
                         }
                     }
                 }
+                // CellX: a single cell counts as a cell of a range does:
+                // TRUE is 1 and text is 0 (MINA(B16,…) with B16 TRUE).
+                CalcResult::Boolean(b) => f(if b { 1.0 } else { 0.0 }),
+                CalcResult::String(_) => f(0.0),
                 error @ CalcResult::Error { .. } => return Err(error),
                 // Everything else is ignored
                 _ => {}
@@ -681,11 +685,8 @@ impl<'a> Model<'a> {
         if let Some(mina) = mina {
             CalcResult::Number(mina)
         } else {
-            CalcResult::Error {
-                error: Error::VALUE,
-                origin: cell,
-                message: "No numeric values for MINA".to_string(),
-            }
+            // Excel: with no values at all the result is 0.
+            CalcResult::Number(0.0)
         }
     }
 
@@ -706,11 +707,8 @@ impl<'a> Model<'a> {
         if let Some(maxa) = maxa {
             CalcResult::Number(maxa)
         } else {
-            CalcResult::Error {
-                error: Error::VALUE,
-                origin: cell,
-                message: "No numeric values for MAXA".to_string(),
-            }
+            // Excel: with no values at all the result is 0.
+            CalcResult::Number(0.0)
         }
     }
 

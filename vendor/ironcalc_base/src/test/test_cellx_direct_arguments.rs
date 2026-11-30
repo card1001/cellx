@@ -80,3 +80,51 @@ fn sumx_functions_without_number_pairs() {
     model.evaluate();
     assert_eq!(model._get_text("C1"), *"#DIV/0!");
 }
+
+#[test]
+fn mode_rejects_direct_text_and_single_empty_cells() {
+    let mut model = new_empty_model();
+    model._set("B1", "2");
+    model._set("A1", r#"=MODE("1",1,1)"#);
+    model._set("A2", "=MODE(B1,2,B2)");
+    model._set("A3", "=MODE(1,1,1/0)");
+    model._set("A4", "=MODE(B1:B3,2)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"#VALUE!");
+    assert_eq!(model._get_text("A2"), *"#VALUE!");
+    assert_eq!(model._get_text("A3"), *"#DIV/0!");
+    assert_eq!(model._get_text("A4"), *"2");
+}
+
+#[test]
+fn offset_keeps_the_size_of_an_omitted_height_or_width() {
+    let mut model = new_empty_model();
+    for (cell, value) in [("A1", "1"), ("B1", "2"), ("A2", "3"), ("B2", "4")] {
+        model._set(cell, value);
+    }
+    model._set("C1", "=SUM(OFFSET(A1:B2,0,0,1,))");
+    model._set("C2", "=SUM(OFFSET(A1:B2,0,0,,1))");
+    model._set("C3", "=SUM(OFFSET(A1:B2,0,0,,))");
+    model._set("C4", "=SUM(OFFSET(A1:B2,0,0,))");
+    model.evaluate();
+    assert_eq!(model._get_text("C1"), *"3");
+    assert_eq!(model._get_text("C2"), *"4");
+    assert_eq!(model._get_text("C3"), *"10");
+    assert_eq!(model._get_text("C4"), *"10");
+}
+
+#[test]
+fn mina_maxa_count_single_cells_like_range_cells() {
+    let mut model = new_empty_model();
+    model._set("B1", "TRUE");
+    model._set("B2", "534");
+    model._set("B3", "2");
+    model._set("B4", "text");
+    model._set("A1", "=MINA(B1,B2,B3)");
+    model._set("A2", "=MAXA(B4,-1)");
+    model._set("A3", "=MAXA(C1:C3)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"1");
+    assert_eq!(model._get_text("A2"), *"0");
+    assert_eq!(model._get_text("A3"), *"0");
+}

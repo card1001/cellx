@@ -30,6 +30,27 @@ impl<'a> Model<'a> {
                     }
                 },
                 CalcResult::Number(n) => values.push(n),
+                // CellX: as in Excel (Apache POI FormulaEvalTestData), an
+                // error propagates, text or a logical value given directly is
+                // #VALUE! (MODE("1",1,1)), and so is a single empty cell
+                // (MODE(B9,2,D7) with D7 empty).
+                error @ CalcResult::Error { .. } => return Err(error),
+                CalcResult::EmptyCell if matches!(arg, Node::ReferenceKind { .. }) => {
+                    return Err(CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Empty cell".to_string(),
+                    ))
+                }
+                CalcResult::String(_) | CalcResult::Boolean(_)
+                    if !matches!(arg, Node::ReferenceKind { .. }) =>
+                {
+                    return Err(CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Expecting a number".to_string(),
+                    ))
+                }
                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
                 _ => {}
             }
