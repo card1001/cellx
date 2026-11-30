@@ -122,6 +122,11 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
         book.connectors.iter().find(|item| item.id == id)
             .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?.clone()
     };
+    if !accept_schema_change {
+        if let Some(table) = refresh_db_incrementally(&state, &saved_connector).await? {
+            return Ok(table);
+        }
+    }
     if saved_connector.source_type != "local_file" {
         let temp = fetch_remote_to_temp(&saved_connector).await?;
         let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
@@ -170,6 +175,66 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
     book.dirty = true;
     book.edits = book.edits.saturating_add(1);
     Ok(table)
+}
+
+/// The query of an incremental refresh: the connector's query, keeping only
+/// the rows whose key is larger than `after` (an SQL literal).
+fn incremental_query(kind: &str, query: &str, key: &str, after: &str) -> String {
+    let column = match kind {
+        "mysql" => format!("`{}`", key.replace('`', "``")),
+        "sqlserver" => format!("[{}]", key.replace(']', "]]")),
+        _ => format!("\"{}\"", key.replace('"', "\"\"")),
+    };
+    let query = query.trim().trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+    // The query on lines of its own, so a trailing `--` comment ends before `)`.
+    format!("SELECT * FROM (\n{query}\n) AS cellx_incremental WHERE {column} > {after}")
+}
+
+/// Refreshes a database connection that has a key column by fetching only
+/// the rows past the largest key already in its data sheet and adding them.
+/// `None`: not such a connection, or nothing imported yet (refresh it all).
+async fn refresh_db_incrementally(state: &State<'_, AppState>, connector: &SavedConnector) -> CmdResult<Option<TableInfo>> {
+    let kind = connector.source_type.as_str();
+    let Some(key) = connector.incremental_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) else { return Ok(None) };
+    if !matches!(kind, "postgres" | "mysql" | "sqlserver") {
+        return Ok(None);
+    }
+    let after = {
+        let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+        if !book.wb.data().has_table(&connector.table_name) {
+            return Ok(None);
+        }
+        book.wb.data().max_literal(&connector.table_name, key).map_err(crate::commands::err)?
+    };
+    let Some(after) = after else { return Ok(None) };
+    let mut delta = connector.clone();
+    delta.query = Some(incremental_query(kind, connector.query.as_deref().unwrap_or(""), key, &after));
+    let temp = fetch_remote_to_temp(&delta).await?;
+    // Only a header: nothing new.
+    let rows = std::fs::read_to_string(&temp).map(|text| text.lines().skip(1).any(|l| !l.is_empty())).unwrap_or(true);
+    let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    let result = if !rows {
+        book.wb.data().table_info(&connector.table_name).map_err(crate::commands::err)
+    } else {
+        // Column names must match; their types are guessed from few rows here.
+        let names: Vec<String> = book.wb.data().inspect_file_schema(&temp, &connector.locale)
+            .map_err(crate::commands::err)?
+            .into_iter().map(|column| column.name).collect();
+        let saved: Vec<String> = connector.schema.iter().map(|(name, _)| name.clone()).collect();
+        if !saved.is_empty() && names != saved {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!(
+                "SCHEMA_DRIFT: 쿼리 결과의 열 구조가 변경되었습니다. 기존 {}개 열, 현재 {}개 열입니다. 구조 변경을 수락하고 전체를 다시 가져오시겠습니까?",
+                saved.len(), names.len()
+            ));
+        }
+        book.wb.append_data_with_locale(&temp, &connector.table_name, &connector.locale).map_err(crate::commands::err)
+    };
+    let _ = std::fs::remove_file(&temp);
+    let table = result?;
+    book.dirty = true;
+    book.edits = book.edits.saturating_add(1);
+    Ok(Some(table))
 }
 
 /// Column names and types the source imports as: from DuckDB's readers for
@@ -629,6 +694,19 @@ pub async fn save_db_connector(state: State<'_, AppState>, mut connector: SavedC
 #[cfg(test)]
 mod remote_api_tests {
     use super::*;
+
+    #[test]
+    fn incremental_queries_wrap_the_saved_query() {
+        assert_eq!(
+            incremental_query("postgres", "SELECT * FROM orders -- all\n;", "id", "41"),
+            "SELECT * FROM (\nSELECT * FROM orders -- all\n) AS cellx_incremental WHERE \"id\" > 41"
+        );
+        assert_eq!(
+            incremental_query("mysql", "SELECT * FROM t", "updated at", "'2024-01-02 09:30:00'"),
+            "SELECT * FROM (\nSELECT * FROM t\n) AS cellx_incremental WHERE `updated at` > '2024-01-02 09:30:00'"
+        );
+        assert!(incremental_query("sqlserver", "SELECT 1 AS [a]]b]", "a]b", "1").ends_with("WHERE [a]]b] > 1"));
+    }
 
     #[test]
     fn extracts_records_from_nested_json_path() {

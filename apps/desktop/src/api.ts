@@ -602,6 +602,8 @@ export interface SavedConnector {
   credential_ref?: string | null;
   /** Refresh every this many minutes while the project is open (null: only when asked). */
   refresh_minutes?: number | null;
+  /** Database connections: refresh only the rows past the largest value of this column. */
+  incremental_key?: string | null;
 }
 export interface ConnectorStatus { id: string; available: boolean; changed: boolean }
 export interface TransformPreview { columns: string[]; rows: Scalar[][]; truncated: boolean }

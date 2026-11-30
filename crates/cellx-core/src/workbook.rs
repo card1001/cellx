@@ -1640,6 +1640,15 @@ impl Workbook {
         Ok(info)
     }
 
+    /// Adds the rows of a CSV, TSV or Parquet file to an existing data sheet
+    /// (an incremental refresh of a database connection).
+    pub fn append_data_with_locale(&mut self, path: &Path, table: &str, locale: &str) -> Result<TableInfo> {
+        let info = self.data.append_file(path, table, locale)?;
+        self.reclassify_bridges()?;
+        self.recalc()?;
+        Ok(info)
+    }
+
     /// Imports several files into one data sheet (see [`crate::data::DataStore::import_combined`]).
     pub fn import_combined_data(&mut self, sources: &[crate::data::CombineSource], table: &str, locale: &str) -> Result<TableInfo> {
         let info = self.data.import_combined(sources, table, locale)?;

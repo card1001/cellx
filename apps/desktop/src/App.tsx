@@ -4180,6 +4180,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [dbAddress, setDbAddress] = useState("");
   const [dbPassword, setDbPassword] = useState("");
   const [dbQuery, setDbQuery] = useState("");
+  const [dbKey, setDbKey] = useState("");
   const [dbName, setDbName] = useState(() => tr("DB 데이터"));
   const [dbTable, setDbTable] = useState("db_data");
   const [selectedId, setSelectedId] = useState("");
@@ -4426,6 +4427,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       id, name: dbName.trim(), path: dbAddress.trim(),
       table_name: dbTable.trim(), locale: getActiveLocale(), schema: [], fingerprint: "",
       source_type: dbKind, query: dbQuery.trim(), credential_ref: null,
+      incremental_key: dbKey.trim() || null,
     };
     const table = await cancellable(id, () => api.saveDbConnector(connector, dbPassword || null));
     setDbPassword("");
@@ -4614,6 +4616,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         }[dbKind]} /></label>
         <label style={{ gridColumn: "1 / -1" }}>{tr("비밀번호 (선택)")}<input type="password" value={dbPassword} onChange={(e) => setDbPassword(e.target.value)} autoComplete="new-password" /></label>
         <label style={{ gridColumn: "1 / -1" }}>{tr("조회 쿼리")}<textarea rows={4} value={dbQuery} onChange={(e) => setDbQuery(e.target.value)} placeholder="SELECT * FROM orders WHERE order_date >= '2026-01-01'" /></label>
+        <label style={{ gridColumn: "1 / -1" }} title={tr("새로 고칠 때 이 열의 값이 이미 가져온 최댓값보다 큰 행만 가져와 덧붙입니다")}>{tr("증분 키 열 (선택)")}<input value={dbKey} onChange={(e) => setDbKey(e.target.value)} placeholder="id, updated_at" /></label>
       </div>
       <button disabled={busy || !dbAddress.trim() || !dbQuery.trim() || !dbName.trim() || !dbTable.trim()} onClick={() => void connectDb()}>{tr("데이터베이스 연결 및 가져오기")}</button>
       {fetching && <button onClick={() => void api.cancelConnectorFetch(fetching)}>{tr("쿼리 취소")}</button>}

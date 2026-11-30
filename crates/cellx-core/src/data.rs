@@ -694,6 +694,42 @@ impl DataStore {
         })
     }
 
+    /// The largest value of `column` in data sheet `table`, as a literal for
+    /// a source database's SQL: numbers bare, anything else (dates, times,
+    /// text) quoted. `None` when the column holds no value.
+    pub fn max_literal(&self, table: &str, column: &str) -> Result<Option<String>> {
+        let c = quote_ident(column);
+        let (value, kind): (Option<String>, String) = self.conn.query_row(
+            &format!("SELECT CAST(max({c}) AS VARCHAR), typeof(max({c})) FROM {}", quote_ident(table)),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let numeric = matches!(
+            kind.split('(').next().unwrap_or(""),
+            "TINYINT" | "SMALLINT" | "INTEGER" | "BIGINT" | "HUGEINT" | "UTINYINT" | "USMALLINT" | "UINTEGER" | "UBIGINT" | "FLOAT" | "DOUBLE" | "DECIMAL"
+        );
+        Ok(value.map(|v| if numeric { v } else { format!("'{}'", v.replace('\'', "''")) }))
+    }
+
+    /// Adds the rows of a CSV, TSV or Parquet file to data sheet `table`,
+    /// matching columns by name; the new rows are numbered after the last.
+    pub fn append_file(&mut self, path: &Path, table: &str, locale: &str) -> Result<TableInfo> {
+        if !is_valid_table_name(table) {
+            return Err(CellxError::InvalidName(table.to_string()));
+        }
+        const STAGING: &str = "_cellx_append_staging";
+        self.import_inner(path, STAGING, locale, None)?;
+        let t = quote_ident(table);
+        let result = self.conn.execute_batch(&format!(
+            "INSERT INTO {t} BY NAME SELECT * EXCLUDE (_rid), (SELECT coalesce(max(_rid), 0) FROM {t}) + _rid AS _rid FROM {}",
+            quote_ident(STAGING)
+        ));
+        self.drop_table(STAGING)?;
+        result?;
+        self.touch(table);
+        self.table_info(table)
+    }
+
     pub fn drop_table(&mut self, table: &str) -> Result<()> {
         let canonical = self.canonical_table(table).unwrap_or_else(|| table.to_string());
         self.conn
@@ -2014,6 +2050,30 @@ mod tests {
             }
             best
         })
+    }
+
+    #[test]
+    fn appending_rows_and_the_largest_key_as_a_literal() {
+        let dir = std::env::temp_dir().join(format!("cellx-append-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first.csv");
+        let more = dir.join("more.csv");
+        fs::write(&first, "id,name,updated\n1,a,2024-01-01 10:00:00\n2,b,2024-01-02 09:30:00\n").unwrap();
+        // Columns in another order: matched by name.
+        fs::write(&more, "name,id,updated\nc,3,2024-01-03 08:00:00\n").unwrap();
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.import_file(&first, "orders").unwrap();
+        assert_eq!(store.max_literal("orders", "id").unwrap().as_deref(), Some("2"));
+        assert_eq!(store.max_literal("orders", "updated").unwrap().as_deref(), Some("'2024-01-02 09:30:00'"));
+        let info = store.append_file(&more, "orders", "ko-KR").unwrap();
+        assert_eq!(info.rows, 3);
+        assert_eq!(store.max_literal("orders", "id").unwrap().as_deref(), Some("3"));
+        let (rid, name): (i64, String) = store.conn.query_row("SELECT _rid, name FROM orders WHERE id = 3", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((rid, name.as_str()), (3, "c"));
+        assert!(!store.has_table("_cellx_append_staging"));
+        store.create_table_from_sql("empty", "SELECT 1 AS id WHERE false").unwrap();
+        assert_eq!(store.max_literal("empty", "id").unwrap(), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
