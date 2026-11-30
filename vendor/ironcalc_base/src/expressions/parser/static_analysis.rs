@@ -1204,8 +1204,10 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Days360 => args_signature_scalars(arg_count, 2, 1),
         Function::Weekday => args_signature_scalars(arg_count, 1, 1),
         Function::Weeknum => args_signature_scalars(arg_count, 1, 1),
-        Function::Workday => args_signature_scalars(arg_count, 2, 1),
-        Function::WorkdayIntl => args_signature_scalars(arg_count, 2, 2),
+        // CellX: the holidays are a range, as for NETWORKDAYS; they were
+        // intersected with the formula's row (Apache POI 59106.xlsx).
+        Function::Workday => args_signature_networkdays(arg_count),
+        Function::WorkdayIntl => args_signature_networkdays_intl(arg_count),
         Function::Yearfrac => args_signature_scalars(arg_count, 2, 1),
         Function::Isoweeknum => args_signature_scalars(arg_count, 1, 0),
         Function::Accrint => args_signature_scalars(arg_count, 6, 2),
