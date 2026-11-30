@@ -436,6 +436,12 @@ pub(crate) struct Evaluation {
     pub(crate) deps: Option<crate::dependencies::DepIndex>,
     /// CellX: how many formulas the last evaluation ran, and whether it was incremental.
     pub(crate) last_partial: Option<usize>,
+    /// CellX: formulas are read as their stored values instead of being
+    /// evaluated. Set while conditional formatting is applied to a workbook
+    /// just loaded: its formulas hold the values the file was saved with, and
+    /// evaluating them one by one outside a pass (no lookup cache, nothing
+    /// kept) took minutes on large files.
+    pub(crate) stored_only: bool,
     /// CellX: lookup ranges read in the current pass (see `lookup_cache`).
     pub(crate) lookup_cache: HashMap<(u32, i32, i32, i32, i32), Arc<crate::functions::lookup_cache::LookupVector>>,
 }
@@ -495,6 +501,7 @@ impl Default for Evaluation {
             parallel_min_ms: crate::parallel::MIN_SERIAL_MS,
             deps: None,
             last_partial: None,
+            stored_only: false,
             lookup_cache: HashMap::new(),
         }
     }
@@ -978,6 +985,7 @@ impl<'a> Model<'a> {
                 CalcResult::EmptyCell
             }
             Found::Spill(anchor) => self.evaluate_spill_cell(cell_reference, anchor),
+            Found::Formula(_) if self.evaluation.stored_only => self.stored_value(cell_reference),
             Found::Formula(formula_cell) => {
                 self.evaluate_formula_cell(cell_reference, formula_cell)
             }

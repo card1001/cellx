@@ -111,7 +111,9 @@ impl Model<'_> {
         right: CellReferenceIndex,
     ) -> Arc<LookupVector> {
         let key = (left.sheet, left.row, left.column, right.row, right.column);
-        if self.evaluation.in_pass {
+        // Values also stay put while only stored values are read.
+        let cached = self.evaluation.in_pass || self.evaluation.stored_only;
+        if cached {
             if let Some(v) = self.evaluation.lookup_cache.get(&key) {
                 return v.clone();
             }
@@ -134,7 +136,7 @@ impl Model<'_> {
             equal: OnceLock::new(),
         });
         // A read cut short by an unwind or a restart is not the real thing.
-        if self.evaluation.in_pass && !self.evaluation.unwinding && self.evaluation.restart.is_none() {
+        if cached && !self.evaluation.unwinding && self.evaluation.restart.is_none() {
             self.evaluation.lookup_cache.insert(key, vector.clone());
         }
         vector

@@ -15,7 +15,7 @@
 - [x] 피벗 날짜 그룹(연·분기·월)을 xlsx 피벗 캐시의 fieldGroup으로 기록하고 다시 읽기 (#67)
 - [x] DB 연결 증분 새로 고침: 키 열(예: id, 수정 시각)보다 큰 행만 가져와 덧붙이기 (#68)
 - [x] Strict OOXML(`SampleSS.strict.xlsx` 등) 읽기 (#69)
-- [ ] 큰 구조화 참조 파일 성능: POI `StructuredRefs-lots-with-lookups.xlsx`가 30초를 넘김
+- [x] 큰 구조화 참조 파일 성능: POI `StructuredRefs-lots-with-lookups.xlsx`가 30초를 넘김 → 불러올 때 조건부 서식이 수식을 하나씩 다시 계산하던 문제, 약 6분 → 1초(디버그 빌드) (#70)
 
 ## 나중
 - [ ] 대시보드를 시트 탭으로 열기, PDF·이미지로 내보내기
