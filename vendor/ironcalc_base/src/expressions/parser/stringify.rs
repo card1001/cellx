@@ -707,45 +707,70 @@ fn stringify(
                 language
             )
         ),
-        OpConcatenateKind { left, right } => format!(
-            "{}&{}",
-            stringify(
-                left,
-                context,
-                displace_data,
-                export_to_excel,
-                locale,
-                language
-            ),
-            stringify(
+        // CellX: a comparison binds more loosely than & (and than another
+        // comparison on its right), so it keeps its parentheses there:
+        // "its "&(2<3)&" blue" lost them and became "its 2"<"3 blue".
+        OpConcatenateKind { left, right } => {
+            let wrap = |node: &Node, text: String| {
+                if matches!(node, CompareKind { .. }) {
+                    format!("({text})")
+                } else {
+                    text
+                }
+            };
+            format!(
+                "{}&{}",
+                wrap(
+                    left,
+                    stringify(
+                        left,
+                        context,
+                        displace_data,
+                        export_to_excel,
+                        locale,
+                        language
+                    )
+                ),
+                wrap(
+                    right,
+                    stringify(
+                        right,
+                        context,
+                        displace_data,
+                        export_to_excel,
+                        locale,
+                        language
+                    )
+                )
+            )
+        }
+        CompareKind { kind, left, right } => {
+            let right_text = stringify(
                 right,
                 context,
                 displace_data,
                 export_to_excel,
                 locale,
-                language
+                language,
+            );
+            format!(
+                "{}{}{}",
+                stringify(
+                    left,
+                    context,
+                    displace_data,
+                    export_to_excel,
+                    locale,
+                    language
+                ),
+                kind,
+                if matches!(**right, CompareKind { .. }) {
+                    format!("({right_text})")
+                } else {
+                    right_text
+                }
             )
-        ),
-        CompareKind { kind, left, right } => format!(
-            "{}{}{}",
-            stringify(
-                left,
-                context,
-                displace_data,
-                export_to_excel,
-                locale,
-                language
-            ),
-            kind,
-            stringify(
-                right,
-                context,
-                displace_data,
-                export_to_excel,
-                locale,
-                language
-            )
-        ),
+        }
         OpSumKind { kind, left, right } => {
             // CompareKind has lower precedence than +/-, so wrap it to preserve semantics
             let left_str = if matches!(**left, CompareKind { .. }) {
