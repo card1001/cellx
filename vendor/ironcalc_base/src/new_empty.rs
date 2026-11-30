@@ -119,7 +119,8 @@ impl<'a> Model<'a> {
             // CellX: a name with relative references (`Sheet1!A1`) moves with the
             // cell that uses it, counted from A1 as in Excel, so it is kept as a
             // formula and not as a fixed reference.
-            let reference = if has_relative_reference(&formula, self.locale) {
+            let deleted = formula.ends_with("!#REF!") || formula.trim_start_matches('=') == "#REF!";
+            let reference = if deleted || has_relative_reference(&formula, self.locale) {
                 Err(String::new())
             } else {
                 ParsedReference::parse_reference_formula(None, &formula, self.locale, |n| {
@@ -152,12 +153,18 @@ impl<'a> Model<'a> {
                 // Defined-name formulas are stored internally in English, so
                 // they must be parsed with the English parser regardless of the
                 // user's active language.
+                // CellX: a name whose cells were deleted (`Sheet1!#REF!`) is
+                // #REF! where it is used, as in Excel (Apache POI 49783.xlsx).
+                if deleted {
+                    ParsedDefinedName::Formula(Box::new(Node::ErrorKind(crate::expressions::token::Error::REF)))
+                } else {
                 match self.parse_internal_formula(formula_body, &dummy_ref) {
                     Node::LambdaDefKind { parameters, body } => {
                         ParsedDefinedName::LambdaDefinition(parameters, *body)
                     }
                     Node::ParseErrorKind { .. } => ParsedDefinedName::InvalidDefinedNameFormula,
                     node => ParsedDefinedName::Formula(Box::new(node)),
+                }
                 }
             };
 
