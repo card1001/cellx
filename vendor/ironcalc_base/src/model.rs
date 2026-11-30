@@ -369,6 +369,7 @@ impl<'a> Model<'a> {
                     },
                 }
             }
+            Node::OpIntersectKind { left, right } => self.get_intersection(left, right, cell),
             Node::ImplicitIntersection { automatic: _, child }
                 if lifted_call_under_intersection(child).is_some() =>
             {
@@ -489,6 +490,72 @@ impl<'a> Model<'a> {
                 message: "Invalid range".to_string(),
             },
         }
+    }
+
+    /// CellX: the intersection operator, `C2:D3 D3:E4` is `D3`. References on
+    /// different sheets give #VALUE!, references that do not meet give #NULL!.
+    fn get_intersection(&mut self, left: &Node, right: &Node, cell: CellReferenceIndex) -> CalcResult {
+        let left_result = self.evaluate_node_with_reference(left, cell);
+        let right_result = self.evaluate_node_with_reference(right, cell);
+        let (l1, r1, l2, r2) = match (left_result, right_result) {
+            (
+                CalcResult::Range { left: l1, right: r1 },
+                CalcResult::Range { left: l2, right: r2 },
+            ) => (l1, r1, l2, r2),
+            (error @ CalcResult::Error { .. }, _) | (_, error @ CalcResult::Error { .. }) => {
+                return error
+            }
+            _ => {
+                return CalcResult::new_error(Error::VALUE, cell, "Intersection of values".to_string())
+            }
+        };
+        if l1.sheet != l2.sheet {
+            return CalcResult::new_error(
+                Error::VALUE,
+                cell,
+                "Intersection of references on different sheets".to_string(),
+            );
+        }
+        let row1 = l1.row.min(r1.row).max(l2.row.min(r2.row));
+        let row2 = l1.row.max(r1.row).min(l2.row.max(r2.row));
+        let column1 = l1.column.min(r1.column).max(l2.column.min(r2.column));
+        let column2 = l1.column.max(r1.column).min(l2.column.max(r2.column));
+        if row1 > row2 || column1 > column2 {
+            return CalcResult::new_error(Error::NULL, cell, "Empty intersection".to_string());
+        }
+        CalcResult::Range {
+            left: CellReferenceIndex { sheet: l1.sheet, row: row1, column: column1 },
+            right: CellReferenceIndex { sheet: l1.sheet, row: row2, column: column2 },
+        }
+    }
+
+    /// CellX: the union operator, `(B1,B2:B3)`. A union cannot be one range, so
+    /// it is the values of its references in order, as one row (what RANK, SUM,
+    /// COUNT and the like read from it). Whole columns stop at the used area.
+    fn get_union(&mut self, node: &Node, cell: CellReferenceIndex) -> CalcResult {
+        use crate::cast::calc_result_to_array_node;
+        let mut values = Vec::new();
+        for part in crate::expressions::parser::union_parts(node) {
+            match self.evaluate_node_with_reference(part, cell) {
+                CalcResult::Range { left, right } => {
+                    let (mut row2, mut column2) = (left.row.max(right.row), left.column.max(right.column));
+                    if let Ok(sheet) = self.workbook.worksheet(left.sheet) {
+                        let dimension = sheet.dimension();
+                        row2 = row2.min(dimension.max_row);
+                        column2 = column2.min(dimension.max_column);
+                    }
+                    for row in left.row.min(right.row)..=row2 {
+                        for column in left.column.min(right.column)..=column2 {
+                            let value = self.evaluate_cell(CellReferenceIndex { sheet: left.sheet, row, column });
+                            values.push(calc_result_to_array_node(value));
+                        }
+                    }
+                }
+                CalcResult::Array(array) => values.extend(array.into_iter().flatten()),
+                other => values.push(calc_result_to_array_node(other)),
+            }
+        }
+        CalcResult::Array(vec![values])
     }
 
     /// Collapses a reference-context result to a value: a Range is implicitly
@@ -716,6 +783,11 @@ impl<'a> Model<'a> {
                 CalcResult::new_error(Error::REF, cell, "Wrong reference".to_string())
             }
             OpRangeKind { left, right } => self.get_range(left, right, cell),
+            OpIntersectKind { left, right } => match self.get_intersection(left, right, cell) {
+                CalcResult::Range { left, right } if left == right => self.evaluate_cell(left),
+                other => other,
+            },
+            OpUnionKind { .. } => self.get_union(node, cell),
             WrongRangeKind { .. } => {
                 CalcResult::new_error(Error::REF, cell, "Wrong range".to_string())
             }

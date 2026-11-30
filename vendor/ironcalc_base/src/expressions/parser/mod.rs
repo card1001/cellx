@@ -58,6 +58,32 @@ pub mod stringify;
 #[cfg(test)]
 mod tests;
 
+/// CellX: the references of a union, `(A1,B2:B3,C4)`, in order.
+pub(crate) fn union_parts(node: &Node) -> Vec<&Node> {
+    match node {
+        Node::OpUnionKind { left, right } => {
+            let mut parts = union_parts(left);
+            parts.extend(union_parts(right));
+            parts
+        }
+        other => vec![other],
+    }
+}
+
+/// CellX: whether a node can be an operand of the intersection operator.
+fn is_reference_operand(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::ReferenceKind { .. }
+            | Node::RangeKind { .. }
+            | Node::OpRangeKind { .. }
+            | Node::OpIntersectKind { .. }
+            | Node::DefinedNameKind(_)
+            | Node::WrongReferenceKind { .. }
+            | Node::WrongRangeKind { .. }
+    )
+}
+
 pub(crate) fn parse_range(formula: &str) -> Result<(i32, i32, i32, i32), String> {
     let mut lexer = lexer::Lexer::new(
         formula,
@@ -262,6 +288,16 @@ pub enum Node {
         column2: i32,
     },
     OpRangeKind {
+        left: Box<Node>,
+        right: Box<Node>,
+    },
+    /// CellX: `A1:B2 B2:C3`, the cells both references share.
+    OpIntersectKind {
+        left: Box<Node>,
+        right: Box<Node>,
+    },
+    /// CellX: `(A1,B2:B3)`, several references as one argument.
+    OpUnionKind {
         left: Box<Node>,
         right: Box<Node>,
     },
@@ -661,7 +697,7 @@ impl<'a> Parser<'a> {
             next_token = self.lexer.peek_token();
         }
 
-        let mut t = self.parse_range();
+        let mut t = self.parse_intersect();
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
@@ -681,6 +717,32 @@ impl<'a> Parser<'a> {
             next_token = self.lexer.peek_token();
         }
         t
+    }
+
+    /// CellX: the intersection operator, whitespace between two references
+    /// (`C2:D3 D3:E4`, `Sheet2!E:E Sheet2!11:11`). It binds looser than `:`.
+    fn parse_intersect(&mut self) -> Node {
+        let mut t = self.parse_range();
+        loop {
+            if let Node::ParseErrorKind { .. } = t {
+                return t;
+            }
+            if !is_reference_operand(&t) || !self.lexer.at_whitespace() {
+                return t;
+            }
+            match self.lexer.peek_token() {
+                TokenType::Reference { .. } | TokenType::Range { .. } | TokenType::Ident(_) => {}
+                _ => return t,
+            }
+            let right = self.parse_range();
+            if let Node::ParseErrorKind { .. } = right {
+                return right;
+            }
+            t = Node::OpIntersectKind {
+                left: Box::new(t),
+                right: Box::new(right),
+            };
+        }
     }
 
     fn parse_range(&mut self) -> Node {
@@ -809,9 +871,23 @@ impl<'a> Parser<'a> {
         let next_token = self.lexer.next_token();
         match next_token {
             TokenType::LeftParenthesis => {
-                let t = self.parse_expr();
+                let mut t = self.parse_expr();
                 if let Node::ParseErrorKind { .. } = t {
                     return t;
+                }
+                // CellX: the union operator, `(B1,B2,B3)`, a list of references
+                // inside parentheses.
+                let separator = self.get_argument_separator_token();
+                while self.lexer.peek_token() == separator {
+                    self.lexer.advance_token();
+                    let right = self.parse_expr();
+                    if let Node::ParseErrorKind { .. } = right {
+                        return right;
+                    }
+                    t = Node::OpUnionKind {
+                        left: Box::new(t),
+                        right: Box::new(right),
+                    };
                 }
 
                 if let Err(err) = self.lexer.expect(TokenType::RightParenthesis) {

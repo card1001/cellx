@@ -393,6 +393,19 @@ fn to_string_moved(
             to_string_moved(left, move_context, locale, language),
             to_string_moved(right, move_context, locale, language),
         ),
+        OpIntersectKind { left, right } => format!(
+            "{} {}",
+            to_string_moved(left, move_context, locale, language),
+            to_string_moved(right, move_context, locale, language),
+        ),
+        OpUnionKind { .. } => {
+            let separator = if locale.numbers.symbols.decimal == "." { "," } else { ";" };
+            let parts: Vec<String> = super::union_parts(node)
+                .into_iter()
+                .map(|part| to_string_moved(part, move_context, locale, language))
+                .collect();
+            format!("({})", parts.join(separator))
+        }
         OpConcatenateKind { left, right } => format!(
             "{}&{}",
             to_string_moved(left, move_context, locale, language),

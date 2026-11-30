@@ -230,7 +230,10 @@ pub(crate) fn collect(node: &Node, out: &mut Vec<RelArea>) -> bool {
             }
             known
         }
-        OpConcatenateKind { left, right }
+        // The cells an intersection or a union reads are among those of its operands.
+        OpIntersectKind { left, right }
+        | OpUnionKind { left, right }
+        | OpConcatenateKind { left, right }
         | OpSumKind { left, right, .. }
         | OpProductKind { left, right, .. }
         | OpPowerKind { left, right }

@@ -386,6 +386,14 @@ impl<'a> Model<'a> {
                         }
                     }
                 }
+                // CellX: the numbers of an array ({1,2,"a"}, a union) count
+                CalcResult::Array(array) => {
+                    for node in array.iter().flatten() {
+                        if matches!(node, crate::expressions::parser::ArrayNode::Number(_)) {
+                            result += 1.0;
+                        }
+                    }
+                }
                 _ => {
                     // Ignore everything else
                 }

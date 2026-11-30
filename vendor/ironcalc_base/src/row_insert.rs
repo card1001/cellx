@@ -179,6 +179,10 @@ fn displace(node: &Node, ins: &RowShift, old: i32, new: i32) -> Option<Node> {
         OpConcatenateKind { left, right } => {
             pair(left, right).map(|(left, right)| OpConcatenateKind { left, right })
         }
+        OpIntersectKind { left, right } => {
+            pair(left, right).map(|(left, right)| OpIntersectKind { left, right })
+        }
+        OpUnionKind { left, right } => pair(left, right).map(|(left, right)| OpUnionKind { left, right }),
         OpSumKind { kind, left, right } => pair(left, right).map(|(left, right)| OpSumKind {
             kind: kind.clone(),
             left,
