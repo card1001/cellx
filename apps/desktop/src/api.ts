@@ -683,6 +683,8 @@ export interface BookInfo {
   book_protected: boolean;
   /** 1904 날짜 체계 */
   date1904: boolean;
+  /** 반복 계산 */
+  iterate: boolean;
   book_password: boolean;
 }
 
@@ -739,6 +741,7 @@ export const api = {
   scenarioSummary: (sheet: number, results: [number, number][]) => invoke<number>("scenario_summary", { sheet, results }),
   protectBook: (password: string | null) => invoke<void>("protect_book", { password }),
   setDate1904: (on: boolean) => invoke<RecalcStats>("set_date1904", { on }),
+  setIteration: (on: boolean) => invoke<RecalcStats>("set_iteration", { on }),
   unprotectBook: (password: string | null) => invoke<void>("unprotect_book", { password }),
   customViews: () => invoke<{ name: string; active_sheet: number }[]>("custom_views"),
   addCustomView: (name: string, active: number) => invoke<unknown>("add_custom_view", { name, active }),

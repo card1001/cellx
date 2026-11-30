@@ -7,6 +7,8 @@
 //! undoing restores both. Bridge *results* are written straight into the model
 //! (outside IronCalc's history): they are recomputed, never undone.
 
+/// Iterative calculation limits (반복 계산).
+pub use ironcalc_base::types::Iteration;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -1547,6 +1549,20 @@ impl Workbook {
     /// they show move by 1462 days, as in Excel; everything is recalculated.
     pub fn set_date1904(&mut self, on: bool) -> Result<RecalcStats> {
         self.model_mut().workbook.settings.date1904 = on;
+        self.untracked = true;
+        self.recalc()
+    }
+
+    /// Whether circular references are calculated iteratively (Excel's
+    /// "Enable iterative calculation"), and with which limits.
+    pub fn iteration(&self) -> Option<ironcalc_base::types::Iteration> {
+        self.model().workbook.settings.iteration
+    }
+
+    /// Turns iterative calculation on (Excel's defaults: 100 iterations,
+    /// maximum change 0.001) or off; everything is recalculated.
+    pub fn set_iteration(&mut self, iteration: Option<ironcalc_base::types::Iteration>) -> Result<RecalcStats> {
+        self.model_mut().workbook.settings.iteration = iteration;
         self.untracked = true;
         self.recalc()
     }

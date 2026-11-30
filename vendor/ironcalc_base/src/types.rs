@@ -102,12 +102,29 @@ pub struct Metadata {
     pub last_modified: String, //"2020-11-20T16:24:35"
 }
 
-#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
+#[derive(Encode, Decode, Debug, PartialEq, Clone)]
 pub struct WorkbookSettings {
     pub tz: String,
     pub locale: String,
     /// CellX: the workbook uses the 1904 date system (`<workbookPr date1904="1"/>`).
     pub date1904: bool,
+    /// CellX: iterative calculation (`<calcPr iterate="1"/>`): circular
+    /// references are calculated over and over instead of giving #CIRC!.
+    pub iteration: Option<Iteration>,
+}
+
+/// CellX: the limits of iterative calculation, Excel's "Maximum Iterations"
+/// (`iterateCount`, 100) and "Maximum Change" (`iterateDelta`, 0.001).
+#[derive(Encode, Decode, Debug, PartialEq, Clone, Copy)]
+pub struct Iteration {
+    pub count: i32,
+    pub delta: f64,
+}
+
+impl Default for Iteration {
+    fn default() -> Self {
+        Iteration { count: 100, delta: 0.001 }
+    }
 }
 
 /// An internal representation of an IronCalc Workbook

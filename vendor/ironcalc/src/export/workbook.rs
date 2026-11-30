@@ -106,6 +106,14 @@ pub(crate) fn get_workbook_xml(workbook: &Workbook, selected_sheet: u32) -> Stri
     }
 
     let date1904 = if workbook.settings.date1904 { "<workbookPr date1904=\"1\"/>" } else { "" };
+    // CellX: iterative calculation
+    let calc_pr = match workbook.settings.iteration {
+        Some(iteration) => format!(
+            "<calcPr iterate=\"1\" iterateCount=\"{}\" iterateDelta=\"{}\"/>",
+            iteration.count, iteration.delta
+        ),
+        None => "<calcPr/>".to_string(),
+    };
     let sheets = sheets_str.join("");
     let defined_names = defined_names_str.join("");
     format!("{XML_DECLARATION}\n\
@@ -119,6 +127,6 @@ pub(crate) fn get_workbook_xml(workbook: &Workbook, selected_sheet: u32) -> Stri
       <definedNames>\
         {defined_names}\
       </definedNames>\
-      <calcPr/>\
+      {calc_pr}\
     </workbook>")
 }

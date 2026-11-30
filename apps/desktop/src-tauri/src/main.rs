@@ -159,6 +159,7 @@ fn main() {
             commands::scenario_summary,
             commands::protect_book,
             commands::set_date1904,
+            commands::set_iteration,
             commands::preview_data_file,
             commands::unprotect_book,
             commands::custom_views,

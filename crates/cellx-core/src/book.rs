@@ -402,6 +402,22 @@ mod tests {
     }
 
     #[test]
+    fn iterative_calculation_switch_and_round_trip() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_inputs(0, &[(1, 1, "=A1+1".to_string())]).unwrap();
+        assert!(matches!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Error(_)));
+        wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 5, delta: 0.001 })).unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Number(5.0));
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("iterate.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.iteration().map(|i| i.count), Some(5));
+        wb.set_iteration(None).unwrap();
+        assert!(matches!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Error(_)));
+    }
+
+    #[test]
     fn date1904_switch_and_round_trip() {
         let mut wb = Workbook::new().unwrap();
         wb.set_inputs(0, &[(1, 1, "0".to_string()), (1, 2, "=YEAR(A1)".to_string())]).unwrap();

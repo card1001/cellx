@@ -2662,6 +2662,11 @@ export default function App() {
       void run("통합 문서 보호 해제", () => api.unprotectBook(null)).then(() => refreshInfo());
     },
     customViews: () => setDialog({ kind: "customViews" }),
+    iterate: () => {
+      void run("반복 계산 변경", () => api.setIteration(!info?.iterate)).then((st) => {
+        if (st) void afterChange(st);
+      });
+    },
     date1904: () => {
       const on = !info?.date1904;
       const msg = on
@@ -2814,6 +2819,7 @@ export default function App() {
         showFormulas={sheetIndex >= 0 && formulaSheets.has(sheetIndex)}
         protectedBook={!!info?.book_protected}
         date1904={!!info?.date1904}
+        iterate={!!info?.iterate}
         hasArrows={arrows.length > 0}
       />
 

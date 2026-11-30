@@ -117,6 +117,7 @@ export interface RibbonActions {
   protectSheet(): void;
   protectBook(): void;
   date1904(): void;
+  iterate(): void;
   customViews(): void;
   orientation(landscape: boolean): void;
   fitWidth(fit: FitMode): void;
@@ -149,6 +150,7 @@ interface Props {
   protectedBook: boolean;
   hasArrows: boolean;
   date1904: boolean;
+  iterate: boolean;
 }
 
 const TABS = ["파일", "홈", "삽입", "페이지 레이아웃", "수식", "데이터", "검토", "보기"] as const;
@@ -275,6 +277,14 @@ export function Ribbon(props: Props) {
                 onClick={a.date1904}
               >
                 <span className="ic">📅</span>{tr("1904 날짜 체계")}
+              </Btn>
+              <Btn
+                big
+                title={tr("반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다")}
+                on={props.iterate}
+                onClick={a.iterate}
+              >
+                <span className="ic">🔁</span>{tr("반복 계산")}
               </Btn>
             </Group>
             <Group label={tr("정보")}>
