@@ -389,6 +389,8 @@ impl Workbook {
     /// Opens an xlsx file. Cached values from Excel are kept until the first recalculation.
     pub fn open_xlsx(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)?;
+        // A Strict Open XML file is read as the transitional file it maps to.
+        let bytes = crate::strict::to_transitional(&bytes).into_owned();
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
         let model = model_from_xlsx_bytes(&bytes, &name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
@@ -1816,10 +1818,11 @@ pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'s
 }
 
 pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
-    let p = path
-        .to_str()
-        .ok_or_else(|| CellxError::Xlsx(format!("경로를 읽을 수 없습니다: {}", path.display())))?;
-    ironcalc::import::load_from_xlsx(p, LOCALE, TIMEZONE, LANGUAGE).map_err(|e| CellxError::Xlsx(e.to_string()))
+    let bytes = std::fs::read(path)?;
+    let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
+    let bytes = crate::strict::to_transitional(&bytes);
+    let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
+    Ok(Model::from_workbook(workbook, LANGUAGE)?)
 }
 
 pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {

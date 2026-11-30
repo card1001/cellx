@@ -661,14 +661,15 @@ pub(super) fn get_cell_from_excel(
                     Cell::SharedString { si, s: cell_style }
                 }
             }
-            "d" => {
-                // Not implemented
-                println!("Invalid type (d) in {sheet_name}!{cell_ref}");
-                Cell::ErrorCell {
-                    ei: Error::NIMPL,
+            // CellX: an ISO 8601 date (Strict Open XML writes dates so) is
+            // the serial number Excel shows it as.
+            "d" => match cell_value.and_then(iso_date_serial) {
+                Some(v) => Cell::NumberCell { v, s: cell_style },
+                None => Cell::ErrorCell {
+                    ei: Error::VALUE,
                     s: cell_style,
-                }
-            }
+                },
+            },
             "inlineStr" => {
                 let s = rich_text_inline.unwrap_or_default();
                 let si = shared_strings.index_of(&s);
@@ -742,15 +743,14 @@ pub(super) fn get_cell_from_excel(
                     cell_value.unwrap_or(""),
                 )))
             }
-            "d" => {
-                // Not implemented
-                println!("Invalid type (d) in {sheet_name}!{cell_ref}");
-                make_cell(FormulaValue::new_error(
-                    Error::NIMPL,
+            "d" => match cell_value.and_then(iso_date_serial) {
+                Some(v) => make_cell(FormulaValue::Number(v)),
+                None => make_cell(FormulaValue::new_error(
+                    Error::VALUE,
                     format!("{sheet_name}!{cell_ref}"),
-                    Error::NIMPL.to_string(),
-                ))
-            }
+                    Error::VALUE.to_string(),
+                )),
+            },
             "inlineStr" => {
                 // NB: This is untested, I don't know of any engine that uses inline strings in formulas
                 make_cell(FormulaValue::Text(
@@ -1275,3 +1275,49 @@ mod tests {
         assert_eq!(links.get(&(1, 6)), None);
     }
 }
+
+/// CellX: the Excel serial number (1900 system) of an ISO 8601 date or date
+/// and time: "1990-01-01", "1990-01-01T12:30:00", "1990-01-01T12:30:00.5Z",
+/// or a time alone, "T12:30:00".
+fn iso_date_serial(text: &str) -> Option<f64> {
+    let text = text.trim().trim_end_matches('Z');
+    let (date, time) = match text.split_once('T') {
+        Some((d, t)) => (d, Some(t)),
+        None => (text, None),
+    };
+    let mut serial = 0.0;
+    if !date.is_empty() {
+        let mut parts = date.splitn(3, '-');
+        let y: i64 = parts.next()?.parse().ok()?;
+        let m: i64 = parts.next()?.parse().ok()?;
+        let d: i64 = parts.next()?.parse().ok()?;
+        if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+            return None;
+        }
+        // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+        let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+        let era = y2.div_euclid(400);
+        let yoe = y2 - era * 400;
+        let doy = (153 * m2 + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146097 + doe - 719468;
+        let mut s = days + 25569;
+        // Excel's 29 February 1900: dates before 1 March 1900 are one less.
+        if s < 61 {
+            s -= 1;
+        }
+        if s < 0 {
+            return None;
+        }
+        serial = s as f64;
+    }
+    if let Some(time) = time {
+        let mut parts = time.splitn(3, ':');
+        let h: f64 = parts.next()?.parse().ok()?;
+        let mi: f64 = parts.next().unwrap_or("0").parse().ok()?;
+        let se: f64 = parts.next().unwrap_or("0").parse().ok()?;
+        serial += (h * 3600.0 + mi * 60.0 + se) / 86400.0;
+    }
+    Some(serial)
+}
+
