@@ -559,7 +559,7 @@ export function Ribbon(props: Props) {
             </Group>
             <Group label={tr("편집")}>
               <div className="col">
-                <div className="row">
+                <div className="row tight">
                   <Btn title={tr("자동 합계 (Alt+=)")} onClick={() => a.autosum("SUM")}>
                     {tr("Σ 자동 합계")}
                   </Btn>
@@ -575,44 +575,44 @@ export function Ribbon(props: Props) {
                     ]}
                   />
                 </div>
-                <div className="row">
-                  <Dropdown
-                    label={tr("⬇ 채우기")}
-                    items={[
-                      { label: tr("아래로"), shortcut: "Ctrl+D", onClick: () => a.fill("down") },
-                      { label: tr("오른쪽"), shortcut: "Ctrl+R", onClick: () => a.fill("right") },
-                    ]}
-                  />
-                  <Dropdown
-                    label={tr("⌫ 지우기")}
-                    items={[
-                      { label: tr("모두 지우기"), onClick: () => a.clear("all") },
-                      { label: tr("서식 지우기"), onClick: () => a.clear("formats") },
-                      { label: tr("내용 지우기"), shortcut: "Delete", onClick: () => a.clear("contents") },
-                    ]}
-                  />
-                  <Dropdown
-                    label={tr("⇅ 정렬 및 필터")}
-                    items={[
-                      { label: tr("텍스트 오름차순 정렬"), icon: "↑", onClick: a.sortAsc },
-                      { label: tr("텍스트 내림차순 정렬"), icon: "↓", onClick: a.sortDesc },
-                      { label: tr("사용자 지정 정렬..."), onClick: a.sortDialog },
-                      { separator: true },
-                      { label: tr("필터"), shortcut: "Ctrl+Shift+L", checked: props.filterOn, onClick: a.toggleFilter },
-                      { label: tr("지우기"), disabled: !props.filterOn, onClick: a.clearFilter },
-                      { label: tr("다시 적용"), disabled: !props.filterOn, onClick: a.reapplyFilter },
-                    ]}
-                  />
-                  <Dropdown
-                    label={tr("🔍 찾기 및 선택")}
-                    items={[
-                      { label: tr("찾기..."), shortcut: "Ctrl+F", onClick: a.find },
-                      { label: tr("바꾸기..."), shortcut: "Ctrl+H", onClick: a.replace },
-                      { label: tr("이동..."), shortcut: "Ctrl+G", onClick: a.goToDialog },
-                    ]}
-                  />
-                </div>
+                <Dropdown
+                  label={tr("⬇ 채우기")}
+                  items={[
+                    { label: tr("아래로"), shortcut: "Ctrl+D", onClick: () => a.fill("down") },
+                    { label: tr("오른쪽"), shortcut: "Ctrl+R", onClick: () => a.fill("right") },
+                  ]}
+                />
+                <Dropdown
+                  label={tr("⌫ 지우기")}
+                  items={[
+                    { label: tr("모두 지우기"), onClick: () => a.clear("all") },
+                    { label: tr("서식 지우기"), onClick: () => a.clear("formats") },
+                    { label: tr("내용 지우기"), shortcut: "Delete", onClick: () => a.clear("contents") },
+                  ]}
+                />
               </div>
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">⇅</span>{tr("정렬 및 필터")}</span>}
+                className="big-dd"
+                items={[
+                  { label: tr("텍스트 오름차순 정렬"), icon: "↑", onClick: a.sortAsc },
+                  { label: tr("텍스트 내림차순 정렬"), icon: "↓", onClick: a.sortDesc },
+                  { label: tr("사용자 지정 정렬..."), onClick: a.sortDialog },
+                  { separator: true },
+                  { label: tr("필터"), shortcut: "Ctrl+Shift+L", checked: props.filterOn, onClick: a.toggleFilter },
+                  { label: tr("지우기"), disabled: !props.filterOn, onClick: a.clearFilter },
+                  { label: tr("다시 적용"), disabled: !props.filterOn, onClick: a.reapplyFilter },
+                ]}
+              />
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">🔍</span>{tr("찾기 및 선택")}</span>}
+                className="big-dd"
+                items={[
+                  { label: tr("찾기..."), shortcut: "Ctrl+F", onClick: a.find },
+                  { label: tr("바꾸기..."), shortcut: "Ctrl+H", onClick: a.replace },
+                  { label: tr("이동..."), shortcut: "Ctrl+G", onClick: a.goToDialog },
+                ]}
+              />
             </Group>
           </>
         )}

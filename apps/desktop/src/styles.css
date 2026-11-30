@@ -515,3 +515,45 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 
 /* Local AI answers. */
 .ai-answer { white-space: pre-wrap; background: #f7f7f9; border: 1px solid #e5e5ea; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; font-family: inherit; }
+
+/* ---------------------------------------------------------------- ribbon layout
+   One set of metrics for every tab: a 32px tab strip, a 98px body whose groups
+   are separated by short dividers, big buttons of one size (icon, then at most
+   two lines of label), and small controls 24px high, centred in their group. */
+.rtabs { height: 32px; padding: 0 8px; gap: 0; align-items: flex-end; }
+.rtab { height: 28px; padding: 0 14px; font-size: 12.5px; color: rgba(255,255,255,.92); border-radius: 4px 4px 0 0; }
+.rtab:hover { background: rgba(255,255,255,.14); color: #fff; }
+.rtab.on { background: var(--panel); color: var(--accent); font-weight: 600; }
+.rtab.contextual { margin-left: 10px; }
+.qat { align-self: center; gap: 2px; padding-left: 12px; }
+.qat .rb { height: 24px; min-width: 26px; border-radius: 4px; }
+.rbody { height: 98px; padding: 4px 4px 0; align-items: stretch; scrollbar-width: thin; }
+.rgroup { position: relative; padding: 0 8px; border-right: 0; }
+.rgroup + .rgroup::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 6px; width: 1px; background: var(--border); opacity: .7; }
+.rgroup-body { align-items: center; gap: 4px; padding-top: 0; min-height: 0; }
+.rgroup-label { height: 20px; line-height: 20px; font-size: 11px; color: var(--muted); }
+.rgroup .col { gap: 4px; justify-content: center; }
+.rgroup .row { gap: 2px; }
+.rb { height: 24px; min-width: 24px; padding: 0 6px; border-radius: 4px; gap: 4px; }
+.rb.big,
+.big-dd .rb.dd { flex-direction: column; justify-content: flex-start; height: 72px; min-width: 56px; max-width: 84px; padding: 4px 6px; gap: 2px; font-size: 11px; line-height: 14px; white-space: normal; text-align: center; overflow: hidden; }
+.rb.big .ic,
+.dd-big .ic { display: block; height: 30px; font-size: 22px; line-height: 30px; }
+.dd-big { gap: 2px; }
+.big-dd .rb.dd .caret { line-height: 8px; margin-top: -1px; }
+.split { align-items: flex-start; }
+.split .rb.big { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split .dropdown .rb.dd { height: 72px; min-width: 16px; padding: 0 2px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.font-name, .font-size, .num-fmt { height: 24px; border-radius: 4px; background: #fff; }
+.rcheck { height: 24px; padding: 0 6px; }
+.about { padding: 0 8px; }
+.rgroup .row.tight { gap: 0; }
+.rgroup .row.tight > .rb { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.rgroup .row.tight .dropdown .rb.dd { min-width: 16px; padding: 0 2px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+/* Big button labels break between words (Korean included), not inside one. */
+.rb.big, .big-dd .rb.dd { overflow-wrap: normal; word-break: keep-all; }
+/* Compact enough for the busiest tabs (홈, 삽입) to fit a 1440px window. */
+.rgroup { padding: 0 6px; }
+.rb.big, .big-dd .rb.dd { min-width: 48px; max-width: 68px; padding: 4px 4px; }
+.font-name { width: 112px; }
+.num-fmt { width: 116px; }
