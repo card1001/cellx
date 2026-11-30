@@ -182,7 +182,9 @@ impl StructuredRef {
             DataTotals => "#Data],[#Totals",
         };
         match (&self.specifier, &self.reference) {
-            (None, None) => format!("{name}[]"),
+            // Excel shows a whole table by its name alone.
+            (None, None) if !implicit => name.to_string(),
+            (None, None) => "[]".to_string(),
             (None, Some(TableReference::ColumnReference(c))) if simple(c) => format!("{name}[{c}]"),
             (None, Some(r)) => format!("{name}[{}]", reference(r)),
             (Some(ThisRow), None) => format!("{name}[@]"),
@@ -1127,10 +1129,15 @@ impl<'a> Parser<'a> {
                     return Node::DefinedNameKind((name, scope, formula));
                 }
                 let name_lower = name.to_lowercase();
-                for table_name in self.tables.keys() {
-                    if table_name.to_lowercase() == name_lower {
-                        return Node::TableNameKind(name);
-                    }
+                // CellX: a table's name alone (`Table1`, or `Table1[]`) is its
+                // data, as in Excel: VLOOKUP(x,Gender_lookup,2,0) (Apache
+                // POI's 63934.xlsx) was #NAME?.
+                if self.tables.keys().any(|table_name| table_name.to_lowercase() == name_lower) {
+                    return self.structured_reference(StructuredRef {
+                        table: name,
+                        specifier: None,
+                        reference: None,
+                    });
                 }
                 // xlpm: Excel Lambda Parameter
                 let name = name.trim_start_matches("_xlpm.").to_string();

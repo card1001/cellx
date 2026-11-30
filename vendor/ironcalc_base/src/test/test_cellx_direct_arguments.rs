@@ -237,3 +237,16 @@ fn names_of_this_workbook_and_names_starting_with_a_backslash() {
     assert_eq!(model._get_text("B2"), *"142");
     assert_eq!(model._get_text("B3"), *"143");
 }
+
+#[test]
+fn sheet_of_a_reference() {
+    let mut model = new_empty_model();
+    model.add_sheet("Second").unwrap();
+    model._set("A1", "=SHEET(Second!B2)");
+    model._set("A2", "=SHEET(B2)");
+    model._set("A3", "=SHEET(Second!B2:C3)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"2");
+    assert_eq!(model._get_text("A2"), *"1");
+    assert_eq!(model._get_text("A3"), *"2");
+}

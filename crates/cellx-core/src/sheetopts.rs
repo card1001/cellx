@@ -964,6 +964,21 @@ mod tests {
         wb
     }
 
+    /// A table's name alone is its data, as in Excel (`VLOOKUP(x,표1,2,0)`).
+    #[test]
+    fn a_table_name_alone_is_its_data() {
+        let mut wb = book();
+        wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }, true, "TableStyleMedium2").unwrap();
+        let other = wb.add_sheet().unwrap();
+        wb.set_input(other, 1, 1, "=SUM(INDEX(표1,0,2))").unwrap();
+        wb.set_input(other, 2, 1, "=ROWS(표1)").unwrap();
+        wb.set_input(other, 3, 1, "=ROWS(표1[])").unwrap();
+        assert_eq!(wb.input(other, 2, 1).unwrap(), "=ROWS(표1)");
+        assert_eq!(wb.value(other, 1, 1).unwrap(), Scalar::Number(220.0));
+        assert_eq!(wb.value(other, 2, 1).unwrap(), Scalar::Number(3.0));
+        assert_eq!(wb.value(other, 3, 1).unwrap(), Scalar::Number(3.0));
+    }
+
     #[test]
     fn structured_refs_stay_as_written_and_follow_the_table() {
         let mut wb = book();
