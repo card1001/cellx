@@ -163,3 +163,34 @@ fn address_with_another_workbook_sheet() {
     assert_eq!(model._get_text("A1"), *"[Book1]Sheet1!$C2");
     assert_eq!(model._get_text("A2"), *"'[My Book]Sheet1'!$C2");
 }
+
+#[test]
+fn lookup_on_unsorted_text_follows_excel_midpoints() {
+    let mut model = new_empty_model();
+    for (cell, value) in [("A1", "DOUBLE"), ("B1", "BLANK"), ("C1", "STRING"), ("D1", "REF"), ("E1", "AREA")] {
+        model._set(cell, value);
+    }
+    for (cell, value) in [("A2", "1.1"), ("C2", "x"), ("D2", "y"), ("E2", "z")] {
+        model._set(cell, value);
+    }
+    model._set("F1", r#"=LOOKUP("DOUBLE",A1:E1,A2:E2)"#);
+    model._set("F2", "=LOOKUP(5,{1,3,5,7,9})");
+    model._set("F3", "=LOOKUP(6,{1,3,5,7,9})");
+    model._set("F4", "=LOOKUP(0,{1,3,5,7,9})");
+    model.evaluate();
+    assert_eq!(model._get_text("F1"), *"1.1");
+    assert_eq!(model._get_text("F2"), *"5");
+    assert_eq!(model._get_text("F3"), *"5");
+    assert_eq!(model._get_text("F4"), *"#N/A");
+}
+
+#[test]
+fn approximate_match_answers_the_last_equal_value() {
+    let mut model = new_empty_model();
+    for (cell, value) in [("A1", "Alpha"), ("A2", "Beta"), ("A3", "Delta"), ("A4", "Delta"), ("A5", "Gamma"), ("A6", "Omega")] {
+        model._set(cell, value);
+    }
+    model._set("B1", r#"=MATCH("delta",A1:A6)"#);
+    model.evaluate();
+    assert_eq!(model._get_text("B1"), *"4");
+}

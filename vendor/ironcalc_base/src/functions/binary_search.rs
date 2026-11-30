@@ -176,27 +176,32 @@ impl<'a> Model<'a> {
 /// Returns the index of the matching element or the largest element smaller
 /// than `target`. Returns `-2` if `target` is smaller than every element.
 pub(crate) fn binary_search_on_array(target: &CalcResult, array: &[CalcResult]) -> i32 {
-    // We apply binary search leftmost for value in the array
-    let mut l = 0;
-    let mut r = array.len();
-    while l < r {
-        let m = (l + r) / 2;
-        match compare_values(&array[m], target) {
-            -1 => {
-                l = m + 1;
-            }
-            1 => {
-                r = m;
-            }
+    // CellX: Excel's own midpoints, on inclusive bounds. The answer is the
+    // same on sorted data, but on unsorted data (which LOOKUP and approximate
+    // VLOOKUP do not check) it decides which value is found:
+    // LOOKUP("DOUBLE",{"DOUBLE","BLANK","STRING","REF","AREA"}) finds the
+    // first one in Excel (Apache POI FormulaEvalTestData).
+    let mut low: i64 = 0;
+    let mut high: i64 = array.len() as i64 - 1;
+    while low <= high {
+        let middle = (low + high) / 2;
+        match compare_values(&array[middle as usize], target) {
+            -1 => low = middle + 1,
+            1 => high = middle - 1,
             _ => {
-                return m as i32;
+                // Excel answers with the last of equal neighbours
+                // (MATCH("delta",{"Alpha","Beta","Delta","Delta","Gamma"}) is 4).
+                let mut index = middle as usize;
+                while index + 1 < array.len() && compare_values(&array[index + 1], target) == 0 {
+                    index += 1;
+                }
+                return index as i32;
             }
         }
     }
-    // If target is less than the minimum return #N/A
-    if l == 0 {
+    // high is the largest element smaller than target; -1 if there is none.
+    if high < 0 {
         return -2;
     }
-    // Now l points to the leftmost element
-    (l - 1) as i32
+    high as i32
 }
