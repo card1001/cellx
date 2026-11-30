@@ -222,3 +222,18 @@ fn cell_width_in_characters() {
     model.evaluate();
     assert_eq!(model._get_text("A1"), *"8");
 }
+
+#[test]
+fn names_of_this_workbook_and_names_starting_with_a_backslash() {
+    let mut model = new_empty_model();
+    model._set("A1", "142");
+    model.new_defined_name("NR_Global", None, "Sheet1!$A$1").unwrap();
+    model.new_defined_name("\\_Prime", None, "Sheet1!$A$1").unwrap();
+    model._set("B1", "=[0]!NR_Global");
+    model._set("B2", "=IF(A1=142,[0]!NR_Global,-1)");
+    model._set("B3", "=\\_Prime+1");
+    model.evaluate();
+    assert_eq!(model._get_text("B1"), *"142");
+    assert_eq!(model._get_text("B2"), *"142");
+    assert_eq!(model._get_text("B3"), *"143");
+}
