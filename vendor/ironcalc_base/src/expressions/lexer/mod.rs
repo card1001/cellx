@@ -253,7 +253,9 @@ impl<'a> Lexer<'a> {
                     ':' => TokenType::Colon,
                     ';' => TokenType::Semicolon,
                     '@' => TokenType::At,
-                    '\\' => TokenType::Backslash,
+                    // CellX: a name may start with a backslash (`\\_Prime.1`, a
+                    // table name in Apache POI's StructuredReferences.xlsx).
+                    '\\' if !self.peek_char().is_some_and(|c| c.is_alphabetic() || c == '_') => TokenType::Backslash,
                     ',' => {
                         if self.locale.numbers.symbols.decimal == "," {
                             match self.consume_number(',') {
@@ -351,7 +353,7 @@ impl<'a> Lexer<'a> {
                         }
                     }
                     _ => {
-                        if char.is_alphabetic() || char == '_' {
+                        if char.is_alphabetic() || char == '_' || char == '\\' {
                             // At this point is one of the following:
                             //   1. A range with sheet: Sheet3!A3:D7
                             //   2. A boolean: TRUE or FALSE (dependent on the language)
@@ -692,6 +694,10 @@ impl<'a> Lexer<'a> {
     // Consumes an identifier from the input stream
     fn consume_identifier(&mut self) -> String {
         let mut position = self.position;
+        // A name may start with a backslash.
+        if position < self.len && self.chars[position] == '\\' {
+            position += 1;
+        }
         while position < self.len {
             let next_char = self.chars[position];
             if next_char.is_alphanumeric() || next_char == '_' || next_char == '.' {
@@ -854,6 +860,12 @@ impl<'a> Lexer<'a> {
             return None;
         }
         let book: String = self.chars[start..i].iter().collect();
+        // CellX: `[0]!Name` is a defined name of this workbook (book 0 is the
+        // workbook itself in OOXML formulas, Apache POI's 56737.xlsx).
+        if book == "0" && self.chars.get(i + 1) == Some(&'!') {
+            self.position = i + 2;
+            return Some(self.next_token());
+        }
         self.position = i + 1;
         let sheet = if self.peek_char() == Some('\'') {
             self.position += 1;
