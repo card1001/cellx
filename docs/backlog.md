@@ -11,7 +11,8 @@
 - [x] 함수 오차: POI FormulaEvalTestData 불일치 52개 → 5개 (#56, #57, #62, #63, #64, #65). 남은 5개(SUMIF 범위 조건, SUMPRODUCT 한 칸 텍스트, `T(@범위)` 3개)는 예전 Excel이 저장한 값으로 보여 현재 Excel 동작 확인 전에는 맞추지 않습니다.
 
 ## 보통
-- [ ] 피벗 필터·날짜 그룹·정렬 옵션을 xlsx 피벗 정의(pivotTable XML)에 기록
+- [x] 피벗 필터·정렬·상위 N을 xlsx 피벗 정의(pivotTable XML)에 기록하고 다시 읽기 (#66)
+- [ ] 피벗 날짜 그룹(연·분기·월)을 xlsx 피벗 캐시의 fieldGroup으로 기록 (연-월은 Excel에서 필드 두 개)
 - [ ] DB 연결 증분 새로 고침: 키 열(예: id, 수정 시각)보다 큰 행만 가져와 덧붙이기
 - [ ] Strict OOXML(`SampleSS.strict.xlsx` 등) 읽기
 - [ ] 큰 구조화 참조 파일 성능: POI `StructuredRefs-lots-with-lookups.xlsx`가 30초를 넘김

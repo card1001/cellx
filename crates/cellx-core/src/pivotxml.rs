@@ -2,7 +2,7 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
-use crate::extras::{parse_range, Aggregate, PivotDef, PivotSource, PivotValue};
+use crate::extras::{parse_range, Aggregate, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
@@ -59,12 +59,17 @@ impl Workbook {
             let fields = crate::objects::header_names_pub(self, src, r0, c0, c1);
             let index = |name: &str| fields.iter().position(|f| f.eq_ignore_ascii_case(name));
             let axis: Vec<usize> = def.rows.iter().chain(def.columns.iter()).filter_map(|f| index(f)).collect();
+            // Fields with a filter: their items are listed too, the values left
+            // out of the filter hidden (h="1"); off the axes they are page fields.
+            let filter_of = |i: usize| def.filters.iter().find(|f| index(&f.field) == Some(i));
+            let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some()).collect();
+            let page_fields: Vec<usize> = listed.iter().copied().filter(|i| !axis.contains(i)).collect();
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
             let mut cache_fields = String::new();
             for (i, name) in fields.iter().enumerate() {
                 let col = c0 + i as i32;
-                if axis.contains(&i) {
+                if listed.contains(&i) {
                     let mut vals: Vec<(Scalar, String)> = Vec::new();
                     for row in (r0 + 1)..=r1 {
                         let text = self.model().get_formatted_cell_value(src, row, col).unwrap_or_default();
@@ -97,13 +102,38 @@ impl Workbook {
                         Some("axisRow")
                     } else if col_field == Some(i) {
                         Some("axisCol")
+                    } else if page_fields.contains(&i) {
+                        Some("axisPage")
                     } else {
                         None
                     };
                     match axis_attr {
                         Some(a) => {
-                            let its: String = (0..items[i].len()).map(|x| format!(r#"<item x="{x}"/>"#)).collect();
-                            format!(r#"<pivotField axis="{a}"{data} showAll="0"><items count="{}">{its}<item t="default"/></items></pivotField>"#, items[i].len() + 1)
+                            let filter = filter_of(i);
+                            let its: String = items[i]
+                                .iter()
+                                .enumerate()
+                                .map(|(x, text)| {
+                                    let hidden = filter.is_some_and(|f| !f.values.iter().any(|v| v == text));
+                                    if hidden { format!(r#"<item x="{x}" h="1"/>"#) } else { format!(r#"<item x="{x}"/>"#) }
+                                })
+                                .collect();
+                            let multiple = if filter.is_some() { r#" multipleItemSelectionAllowed="1""# } else { "" };
+                            // Rows sorted by a value: the first row field, ordered by that data field.
+                            let sorted = def.sort.filter(|_| def.rows.first().and_then(|f| index(f)) == Some(i));
+                            let sort_type = match sorted {
+                                Some(s) if s.descending => r#" sortType="descending""#,
+                                Some(_) => r#" sortType="ascending""#,
+                                None => "",
+                            };
+                            let scope = match sorted {
+                                Some(s) => format!(
+                                    r#"<autoSortScope><pivotArea dataOnly="0" outline="0" fieldPosition="0"><references count="1"><reference field="4294967294" count="1" selected="0"><x v="{}"/></reference></references></pivotArea></autoSortScope>"#,
+                                    s.value
+                                ),
+                                None => String::new(),
+                            };
+                            format!(r#"<pivotField axis="{a}"{data}{multiple} showAll="0"{sort_type}><items count="{}">{its}<item t="default"/></items>{scope}</pivotField>"#, items[i].len() + 1)
                         }
                         None => format!(r#"<pivotField{data} showAll="0"/>"#),
                     }
@@ -130,8 +160,25 @@ impl Workbook {
             let (rows, colsn) = (def.extent.0.max(1), def.extent.1.max(1));
             let location = a1(def.row, def.col, def.row + rows - 1, def.col + colsn - 1);
             let header_rows = if col_field.is_some() { 2 } else { 1 };
+            let page_count = if page_fields.is_empty() { String::new() } else { format!(r#" rowPageCount="{}" colPageCount="1""#, page_fields.len()) };
+            let page_xml = if page_fields.is_empty() {
+                String::new()
+            } else {
+                let p: String = page_fields.iter().map(|i| format!(r#"<pageField fld="{i}" hier="-1"/>"#)).collect();
+                format!(r#"<pageFields count="{}">{p}</pageFields>"#, page_fields.len())
+            };
+            // Keep the first N rows: Excel's top-10 filter on the first row
+            // field, by the sorted value (largest first when descending).
+            let top_xml = match (def.top, def.sort, def.rows.first().and_then(|f| index(f))) {
+                (Some(n), Some(s), Some(f)) => format!(
+                    r#"<filters count="1"><filter fld="{f}" type="count" evalOrder="-1" id="1" iMeasureFld="{}"><autoFilter ref="A1"><filterColumn colId="0"><top10{} val="{n}" filterVal="{n}"/></filterColumn></autoFilter></filter></filters>"#,
+                    s.value,
+                    if s.descending { "" } else { r#" top="0""# }
+                ),
+                _ => String::new(),
+            };
             let table = format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="피벗 테이블{}" cacheId="{}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="값" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1" multipleFieldFilters="0"><location ref="{location}" firstHeaderRow="1" firstDataRow="{header_rows}" firstDataCol="{}"/><pivotFields count="{}">{pivot_fields}</pivotFields>{}{}{}<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/></pivotTableDefinition>"#,
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="피벗 테이블{}" cacheId="{}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="값" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1" multipleFieldFilters="0"><location ref="{location}" firstHeaderRow="1" firstDataRow="{header_rows}" firstDataCol="{}"{page_count}/><pivotFields count="{}">{pivot_fields}</pivotFields>{}{}{page_xml}{}<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>{top_xml}</pivotTableDefinition>"#,
                 k + 1,
                 CACHE_ID_BASE + k as u32,
                 def.rows.len().max(1),
@@ -166,6 +213,47 @@ impl Workbook {
                     Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")) })
                 })
                 .collect();
+            // Items of each cache field, as text, for the filters.
+            let shared: Vec<Vec<String>> = c
+                .descendants()
+                .filter(|n| n.has_tag_name("cacheField"))
+                .map(|f| {
+                    f.children()
+                        .find(|n| n.has_tag_name("sharedItems"))
+                        .map(|si| si.children().filter(|n| n.is_element()).map(|n| n.attribute("v").unwrap_or("").to_string()).collect())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let mut filters = Vec::new();
+            let mut sort = None;
+            for (i, pf) in t.descendants().filter(|n| n.has_tag_name("pivotField")).enumerate() {
+                let Some(name) = fields.get(i) else { continue };
+                let items: Vec<roxmltree::Node> = pf.descendants().filter(|n| n.has_tag_name("item") && n.attribute("t").is_none()).collect();
+                if items.iter().any(|n| n.attribute("h") == Some("1")) {
+                    let values = items
+                        .iter()
+                        .filter(|n| n.attribute("h") != Some("1"))
+                        .filter_map(|n| n.attribute("x")?.parse::<usize>().ok())
+                        .filter_map(|x| shared.get(i)?.get(x).cloned())
+                        .collect();
+                    filters.push(PivotFilter { field: name.clone(), values });
+                }
+                if let Some(order) = pf.attribute("sortType").filter(|o| *o != "manual") {
+                    let value = pf
+                        .descendants()
+                        .find(|n| n.has_tag_name("reference") && n.attribute("field") == Some("4294967294"))
+                        .and_then(|r| r.children().find(|n| n.has_tag_name("x")))
+                        .and_then(|x| x.attribute("v")?.parse::<usize>().ok());
+                    if let Some(value) = value {
+                        sort = Some(PivotSort { value, descending: order == "descending" });
+                    }
+                }
+            }
+            let top = t
+                .descendants()
+                .find(|n| n.has_tag_name("top10"))
+                .and_then(|n| n.attribute("val")?.parse::<f64>().ok())
+                .map(|v| v as u32);
             let Some(loc) = t.descendants().find(|n| n.has_tag_name("location")).and_then(|l| l.attribute("ref")) else { continue };
             let Some((_, lr0, lc0, lr1, lc1)) = parse_range(loc) else { continue };
             if values.is_empty() && rows.is_empty() {
@@ -183,10 +271,10 @@ impl Workbook {
                 row: lr0,
                 col: lc0,
                 extent: (lr1 - lr0 + 1, lc1 - lc0 + 1),
-                filters: Vec::new(),
+                filters,
                 date_groups: Vec::new(),
-                sort: None,
-                top: None,
+                sort,
+                top,
             });
         }
     }
@@ -252,6 +340,61 @@ mod tests {
         let p = &back.pivots()[0];
         assert_eq!((p.rows.clone(), p.columns.clone(), p.values[0].field.as_str(), p.row, p.col), (vec!["지역".to_string()], Some("상품".to_string()), "금액", 1, 6));
         assert!(matches!(&p.source, PivotSource::Range { range } if range == "Sheet1!A1:C4"));
+    }
+
+    #[test]
+    fn pivot_filters_sort_and_top_are_written_and_read_back() {
+        let mut wb = Workbook::new().unwrap();
+        let rows = [["지역", "상품", "금액"], ["서울", "A", "100"], ["부산", "A", "50"], ["서울", "B", "30"], ["대구", "B", "70"]];
+        let mut cells = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            for (j, v) in r.iter().enumerate() {
+                cells.push((i as i32 + 1, j as i32 + 1, v.to_string()));
+            }
+        }
+        wb.set_inputs(0, &cells).unwrap();
+        let def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "Sheet1!A1:C5".into() },
+            rows: vec!["지역".into()],
+            columns: None,
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            sheet: 0,
+            row: 1,
+            col: 6,
+            extent: (0, 0),
+            // A filter on a field off the axes (a page field) and one on the row field.
+            filters: vec![
+                PivotFilter { field: "상품".into(), values: vec!["A".into()] },
+                PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into()] },
+            ],
+            date_groups: Vec::new(),
+            sort: Some(PivotSort { value: 0, descending: true }),
+            top: Some(2),
+        };
+        wb.save_pivot(def, false).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("pivot-options.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut table = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("xl/pivotTables/pivotTable1.xml").unwrap(), &mut table).unwrap();
+        roxmltree::Document::parse(&table).unwrap();
+        // 지역 items sorted: 대구, 부산, 서울 — 대구 is filtered out.
+        assert!(table.contains(r#"<item x="0" h="1"/><item x="1"/><item x="2"/>"#), "{table}");
+        assert!(table.contains(r#"sortType="descending""#));
+        assert!(table.contains(r#"<pageFields count="1"><pageField fld="1" hier="-1"/></pageFields>"#));
+        assert!(table.contains(r#"rowPageCount="1""#));
+        assert!(table.contains(r#"<top10 val="2" filterVal="2"/>"#));
+        let back = Workbook::open_xlsx(&path).unwrap();
+        let p = &back.pivots()[0];
+        let mut filters = p.filters.clone();
+        filters.sort_by(|a, b| a.field.cmp(&b.field));
+        assert_eq!(filters.len(), 2);
+        assert_eq!(filters.iter().find(|f| f.field == "상품").unwrap().values, vec!["A".to_string()]);
+        assert_eq!(filters.iter().find(|f| f.field == "지역").unwrap().values, vec!["부산".to_string(), "서울".to_string()]);
+        assert_eq!(p.sort, Some(PivotSort { value: 0, descending: true }));
+        assert_eq!(p.top, Some(2));
     }
 }
 
