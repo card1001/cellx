@@ -28,8 +28,10 @@ const NAMESPACES: &[(&str, &str)] = &[
 
 const STRICT_MARK: &str = "http://purl.oclc.org/ooxml/";
 
-/// The file as a transitional xlsx: a Strict file with its namespaces
-/// renamed, any other file as it is.
+/// The file as a transitional xlsx the reader takes: a Strict file with its
+/// namespaces renamed, part names written with backslashes or in another case
+/// (`xl\\sharedstrings.xml`, as some generators write them) under their
+/// standard names; any other file as it is.
 pub fn to_transitional(bytes: &[u8]) -> Cow<'_, [u8]> {
     match convert(bytes) {
         Some(converted) => Cow::Owned(converted),
@@ -37,26 +39,73 @@ pub fn to_transitional(bytes: &[u8]) -> Cow<'_, [u8]> {
     }
 }
 
+/// Part names the reader looks up by their exact standard spelling.
+const STANDARD_PARTS: &[&str] = &[
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "xl/workbook.xml",
+    "xl/_rels/workbook.xml.rels",
+    "xl/styles.xml",
+    "xl/sharedStrings.xml",
+    "xl/theme/theme1.xml",
+    "docProps/core.xml",
+    "docProps/app.xml",
+];
+
+/// The standard name of a part, if `name` spells one differently.
+fn standard_name(name: &str, targets: &[String]) -> Option<String> {
+    let slashed = name.replace('\\', "/");
+    let lower = slashed.to_lowercase();
+    let known = STANDARD_PARTS.iter().map(|s| s.to_string()).chain(targets.iter().cloned());
+    for part in known {
+        if part.to_lowercase() == lower {
+            return (part != name).then_some(part);
+        }
+    }
+    (slashed != name).then_some(slashed)
+}
+
 fn convert(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let names: Vec<String> = zip.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect();
+    let find = |zip: &mut zip::ZipArchive<Cursor<&[u8]>>, wanted: &str| -> Option<String> {
+        let name = names.iter().find(|n| n.replace('\\', "/").eq_ignore_ascii_case(wanted))?.clone();
+        let mut text = String::new();
+        zip.by_name(&name).ok()?.read_to_string(&mut text).ok()?;
+        Some(text)
+    };
     // The package relationships name the workbook part with a Strict type.
-    let mut root = String::new();
-    zip.by_name("_rels/.rels").ok()?.read_to_string(&mut root).ok()?;
-    if !root.contains(STRICT_MARK) {
+    let strict = find(&mut zip, "_rels/.rels").is_some_and(|root| root.contains(STRICT_MARK));
+    // The parts the workbook names, as the reader will look them up.
+    let targets: Vec<String> = find(&mut zip, "xl/_rels/workbook.xml.rels")
+        .map(|rels| {
+            rels.split("Target=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .map(|t| match t.strip_prefix('/') {
+                    Some(absolute) => absolute.to_string(),
+                    None => format!("xl/{t}"),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let renamed = names.iter().any(|n| standard_name(n, &targets).is_some());
+    if !strict && !renamed {
         return None;
     }
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).ok()?;
-        let name = entry.name().ok()?.to_string();
+        let original = entry.name().ok()?.to_string();
+        let name = standard_name(&original, &targets).unwrap_or(original);
         if entry.is_dir() {
             continue;
         }
         let mut data = Vec::new();
         entry.read_to_end(&mut data).ok()?;
         let is_xml = name.ends_with(".xml") || name.ends_with(".rels") || name.ends_with(".vml");
-        if is_xml {
+        if is_xml && strict {
             if let Ok(text) = String::from_utf8(data.clone()) {
                 let mut text = text;
                 for (strict, transitional) in NAMESPACES {
@@ -133,6 +182,25 @@ mod tests {
     }
 
     #[test]
+    fn part_names_with_backslashes_or_another_case_are_standardised() {
+        let bytes = zip_of(&[
+            ("[content_types].xml", "<Types/>"),
+            ("_rels\\.rels", "<Relationships/>"),
+            ("xl\\_rels\\workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Target="worksheets/Sheet1.xml"/></Relationships>"#),
+            ("xl\\sharedstrings.xml", "<sst/>"),
+            ("xl\\worksheets\\sheet1.xml", "<worksheet/>"),
+        ]);
+        let converted = to_transitional(&bytes).into_owned();
+        let zip = zip::ZipArchive::new(Cursor::new(converted)).unwrap();
+        let mut names: Vec<String> = zip.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["[Content_Types].xml", "_rels/.rels", "xl/_rels/workbook.xml.rels", "xl/sharedStrings.xml", "xl/worksheets/Sheet1.xml"]
+        );
+    }
+
+    #[test]
     fn poi_strict_samples_open() {
         let dir = std::path::Path::new("/tmp/poi/test-data/spreadsheet");
         for name in ["SampleSS.strict.xlsx", "SimpleStrict.xlsx", "sample.strict.xlsx"] {
@@ -142,6 +210,22 @@ mod tests {
             }
             let wb = crate::workbook::Workbook::open_xlsx(&path);
             assert!(wb.is_ok(), "{name}: {:?}", wb.err());
+        }
+        // Other files the reader used to refuse.
+        for name in [
+            "49609.xlsx",
+            "56278.xlsx",
+            "59021.xlsx",
+            "60825.xlsx",
+            "invalid_cell_reference.xlsx",
+            "poc-shared-strings.xlsx",
+            "style-alternate-content.xlsx",
+        ] {
+            let path = dir.join(name);
+            if path.exists() {
+                let wb = crate::workbook::Workbook::open_xlsx(&path);
+                assert!(wb.is_ok(), "{name}: {:?}", wb.err());
+            }
         }
         // Strict writes dates as ISO 8601 (t="d"): 1990-01-01 is serial 32874.
         let path = dir.join("SimpleStrict.xlsx");

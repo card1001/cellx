@@ -91,7 +91,13 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     theme: &Theme,
 ) -> Result<Styles, XlsxError> {
-    let file = archive.by_name("xl/styles.xml")?;
+    // CellX: a package without a styles part (some generators leave it out)
+    // gets the default styles, as Excel opens it.
+    let file = match archive.by_name("xl/styles.xml") {
+        Ok(file) => file,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(Styles::default()),
+        Err(e) => return Err(e.into()),
+    };
     let doc = XmlNode::parse(BufReader::new(file))?;
     let style_sheet = &doc;
 
@@ -308,7 +314,11 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         .children()
         .find(|n| n.has_tag_name("cellStyles"));
     for cell_style in cell_style_nodes.iter().flat_map(|n| n.children()) {
-        let name = get_attribute(cell_style, "name")?.to_string();
+        // CellX: a cell style without a name (seen inside mc:AlternateContent)
+        // is skipped rather than failing the whole file.
+        let Ok(name) = get_attribute(cell_style, "name").map(str::to_string) else {
+            continue;
+        };
         let xf_id = get_number(cell_style, "xfId");
         let builtin_id = get_number(cell_style, "builtinId");
         // NB: A builtin style could be hidden (this is removed in the UI)
