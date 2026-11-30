@@ -77,6 +77,11 @@ pub struct SavedConnector {
     /// open (`None`: only when asked).
     #[serde(default)]
     pub refresh_minutes: Option<u32>,
+    /// For a database connection: refresh by fetching only the rows whose
+    /// value in this column is larger than the largest already imported, and
+    /// adding them (`None`: fetch everything again).
+    #[serde(default)]
+    pub incremental_key: Option<String>,
 }
 
 fn default_connector_source() -> String { "local_file".into() }
@@ -422,6 +427,7 @@ mod tests {
             query: None,
             credential_ref: None,
             refresh_minutes: Some(15),
+            incremental_key: Some("id".into()),
         };
         let saved_run = SavedTransformRun {
             id: "transform-1".into(),

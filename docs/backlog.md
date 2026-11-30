@@ -13,7 +13,7 @@
 ## 보통
 - [x] 피벗 필터·정렬·상위 N을 xlsx 피벗 정의(pivotTable XML)에 기록하고 다시 읽기 (#66)
 - [x] 피벗 날짜 그룹(연·분기·월)을 xlsx 피벗 캐시의 fieldGroup으로 기록하고 다시 읽기 (#67)
-- [ ] DB 연결 증분 새로 고침: 키 열(예: id, 수정 시각)보다 큰 행만 가져와 덧붙이기
+- [x] DB 연결 증분 새로 고침: 키 열(예: id, 수정 시각)보다 큰 행만 가져와 덧붙이기 (#68)
 - [ ] Strict OOXML(`SampleSS.strict.xlsx` 등) 읽기
 - [ ] 큰 구조화 참조 파일 성능: POI `StructuredRefs-lots-with-lookups.xlsx`가 30초를 넘김
 

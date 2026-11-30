@@ -1614,6 +1614,23 @@ Object.assign(simplifiedChinese, {
 Object.assign(traditionalChinese, {
   "쿼리 취소":"取消查詢",
 });
+// Incremental refresh of database connections.
+Object.assign(english, {
+  "증분 키 열 (선택)":"Incremental key column (optional)",
+  "새로 고칠 때 이 열의 값이 이미 가져온 최댓값보다 큰 행만 가져와 덧붙입니다":"On refresh, fetch only the rows whose value in this column is larger than the largest one already imported, and add them",
+});
+Object.assign(japanese, {
+  "증분 키 열 (선택)":"増分キー列 (任意)",
+  "새로 고칠 때 이 열의 값이 이미 가져온 최댓값보다 큰 행만 가져와 덧붙입니다":"更新時、この列の値が取り込み済みの最大値より大きい行だけを取得して追加します",
+});
+Object.assign(simplifiedChinese, {
+  "증분 키 열 (선택)":"增量键列（可选）",
+  "새로 고칠 때 이 열의 값이 이미 가져온 최댓값보다 큰 행만 가져와 덧붙입니다":"刷新时只获取此列的值大于已导入最大值的行并追加",
+});
+Object.assign(traditionalChinese, {
+  "증분 키 열 (선택)":"增量索引欄（選用）",
+  "새로 고칠 때 이 열의 값이 이미 가져온 최댓값보다 큰 행만 가져와 덧붙입니다":"重新整理時只取得此欄的值大於已匯入最大值的列並附加",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
