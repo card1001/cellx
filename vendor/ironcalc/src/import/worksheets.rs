@@ -1084,7 +1084,24 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         show_grid_lines: sheet_view.show_grid_lines,
         conditional_formatting,
         links,
+        default_column_chars: get_default_column_chars(ws),
     })
+}
+
+/// CellX: the width Excel shows for a column without its own width, in
+/// characters: `defaultColWidth` when given, otherwise `baseColWidth` plus
+/// the 5 pixels of padding (at 7 pixels a character), otherwise 8.43.
+fn get_default_column_chars(ws: &XmlNode) -> f64 {
+    let Some(format) = ws.children().find(|n| n.has_tag_name("sheetFormatPr")) else {
+        return 8.43;
+    };
+    if let Some(w) = format.attribute("defaultColWidth").and_then(|w| w.parse::<f64>().ok()) {
+        return w;
+    }
+    match format.attribute("baseColWidth").and_then(|w| w.parse::<f64>().ok()) {
+        Some(base) => base + 5.0 / 7.0,
+        None => 8.43,
+    }
 }
 
 pub(super) fn load_sheets<R: Read + std::io::Seek>(

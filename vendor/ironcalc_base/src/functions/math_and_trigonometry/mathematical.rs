@@ -552,6 +552,9 @@ impl<'a> Model<'a> {
     /// The `criteria` argument may be a single value, a range or an array; in the
     /// latter two cases SUMIF spills one sum per criterion (see [`Model::sumif`]).
     pub(crate) fn fn_sumif(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, std::iter::once(1), Self::fn_sumif) {
+            return lifted;
+        }
         // When sum_range is missing, criteria_range doubles as the sum_range.
         let (criteria_range, criteria, sum_range) = match args.len() {
             2 => (&args[0], &args[1], &args[0]),
@@ -563,6 +566,9 @@ impl<'a> Model<'a> {
 
     /// SUMIFS(sum_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)
     pub(crate) fn fn_sumifs(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, (2..args.len()).step_by(2), Self::fn_sumifs) {
+            return lifted;
+        }
         let mut total = 0.0;
         let sum = |value| total += value;
         if let Err(e) = self.apply_ifs(args, cell, sum) {

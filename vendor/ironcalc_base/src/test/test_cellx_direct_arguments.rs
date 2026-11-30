@@ -194,3 +194,31 @@ fn approximate_match_answers_the_last_equal_value() {
     model.evaluate();
     assert_eq!(model._get_text("B1"), *"4");
 }
+
+#[test]
+fn ifs_functions_take_an_array_of_criteria() {
+    let mut model = new_empty_model();
+    for (cell, value) in [("A1", "foo"), ("B1", "bar"), ("C1", "baz"), ("D1", "bar"), ("E1", "foo"), ("F1", "baz")] {
+        model._set(cell, value);
+    }
+    for (cell, value) in [("A2", "1"), ("B2", "2"), ("C2", "3"), ("D2", "4"), ("E2", "5"), ("F2", "6")] {
+        model._set(cell, value);
+    }
+    model._set("G1", r#"=SUM(COUNTIFS(A1:F1,{"bar","baz"}))"#);
+    model._set("G2", r#"=SUM(COUNTIF(A1:F1,{"foo";"bar"}))"#);
+    model._set("G3", r#"=SUM(SUMIFS(A2:F2,A1:F1,{"foo","baz"}))"#);
+    model._set("G4", r#"=SUM(SUMIF(A1:F1,{"bar"},A2:F2))"#);
+    model.evaluate();
+    assert_eq!(model._get_text("G1"), *"4");
+    assert_eq!(model._get_text("G2"), *"4");
+    assert_eq!(model._get_text("G3"), *"15");
+    assert_eq!(model._get_text("G4"), *"6");
+}
+
+#[test]
+fn cell_width_in_characters() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"=CELL("width",B1)"#);
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"8");
+}
