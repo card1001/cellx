@@ -250,3 +250,22 @@ fn sheet_of_a_reference() {
     assert_eq!(model._get_text("A2"), *"1");
     assert_eq!(model._get_text("A3"), *"2");
 }
+
+#[test]
+fn general_format_text_of_logicals_matrices_and_deleted_names() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"=TEXT(0.000000001,"General")"#);
+    model._set("A2", r#"=TEXT(0.0000000015,"General")"#);
+    model._set("A3", r#"=ISTEXT(TEXT(TRUE,"General"))"#);
+    model._set("A4", "=MDETERM(C1:D2)");
+    model._set("A5", "=ISERROR(MINVERSE(C1:D2))");
+    model.new_defined_name("gone", None, "Sheet1!#REF!").unwrap();
+    model._set("A6", "=gone*2");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"0.000000001");
+    assert_eq!(model._get_text("A2"), *"1.5E-09");
+    assert_eq!(model._get_text("A3"), *"TRUE");
+    assert_eq!(model._get_text("A4"), *"#VALUE!");
+    assert_eq!(model._get_text("A5"), *"TRUE");
+    assert_eq!(model._get_text("A6"), *"#REF!");
+}

@@ -180,12 +180,19 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
             // FIXME: This is "General formatting"
             // We should have different codepaths for general formatting and errors
             let value_abs = value.abs();
-            if (1.0e-8..1.0e+11).contains(&value_abs) {
+            // CellX: General shows a number in 11 characters: 0.000000001 still
+            // fits, 0.0000000015 does not and is 1.5E-09 (Apache POI
+            // GeneralFormatTests).
+            let fits_eleven = (1.0e-9..1.0e-8).contains(&value_abs) && {
+                let t = format!("{value_abs:.10}");
+                t.trim_end_matches('0').len() <= 11
+            };
+            if fits_eleven || (1.0e-8..1.0e+11).contains(&value_abs) {
                 // CellX: at most 15 significant digits, so that the binary
                 // noise past them does not show (12345678.123456, not
                 // 12345678.123455999).
                 let int_digits = if value_abs < 1.0 { 0 } else { value_abs.log10().floor() as i32 + 1 };
-                let decimals = (15 - int_digits).clamp(0, 9) as usize;
+                let decimals = (15 - int_digits).clamp(0, if fits_eleven { 10 } else { 9 }) as usize;
                 let mut text = format!("{value:.decimals$}");
                 if text.contains('.') {
                     text = text.trim_end_matches('0').trim_end_matches('.').to_string();

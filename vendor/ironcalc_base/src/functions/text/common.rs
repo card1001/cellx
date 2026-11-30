@@ -410,10 +410,10 @@ impl<'a> Model<'a> {
                                     ArrayNode::String(d.text)
                                 }
                             }
-                            ArrayNode::Boolean(b) => match crate::formatter::format_text(if b { "TRUE" } else { "FALSE" }, &format_code) {
-                                Some(s) => ArrayNode::String(s),
-                                None => ArrayNode::Boolean(b),
-                            },
+                            ArrayNode::Boolean(b) => {
+                                let text = if b { "TRUE" } else { "FALSE" };
+                                ArrayNode::String(crate::formatter::format_text(text, &format_code).unwrap_or_else(|| text.to_string()))
+                            }
                             ArrayNode::String(s) => {
                                 ArrayNode::String(crate::formatter::format_text(&s, &format_code).unwrap_or(s))
                             }
@@ -441,10 +441,10 @@ impl<'a> Model<'a> {
                     // A logical value goes through the text section as TRUE or FALSE.
                     CalcResult::Boolean(b) => {
                         let text = if b { "TRUE" } else { "FALSE" };
-                        return match crate::formatter::format_text(text, &format_code) {
-                            Some(s) => CalcResult::String(s),
-                            None => CalcResult::Boolean(b),
-                        };
+                        // TEXT always gives text: TEXT(TRUE,"General") is "TRUE".
+                        return CalcResult::String(
+                            crate::formatter::format_text(text, &format_code).unwrap_or_else(|| text.to_string()),
+                        );
                     }
                     CalcResult::Range { .. } => {
                         return CalcResult::Error {
