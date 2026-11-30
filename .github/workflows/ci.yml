@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -146,6 +151,22 @@ jobs:
           path: |
             compat.json
             compat-poi.json
+      # The change against main, short enough to read from the API: an
+      # annotation of this job (scripts/compat-diff.sh ci <PR> prints it).
+      - name: main과 비교
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n compat-report -D base
+          { python3 scripts/compat_diff.py base/compat.json compat.json IronCalc
+            python3 scripts/compat_diff.py base/compat-poi.json compat-poi.json POI; } > compat-diff.txt
+          cat compat-diff.txt
+          { echo '### main과 비교'; echo '```'; cat compat-diff.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          msg=$(head -c 3500 compat-diff.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+          echo "::notice title=호환성 비교::$msg"
 
   frontend:
     name: 화면 테스트

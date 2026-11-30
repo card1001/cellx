@@ -1,0 +1,58 @@
+# 자동 개발 절차
+
+예약 작업이 새 세션에서 이 문서를 읽고 그대로 진행합니다. 상태는 저장소에 있습니다: `docs/backlog.md`, PR 기록, CI의 호환성 비교.
+
+## 0. 준비 (새 세션)
+- 저장소: `card1001/cellx`. 받아 둔 사본이 없으면 `git clone`하고, 있으면 `git checkout main && git pull`.
+- 디스크가 부족하면 빌드 산출물만 지웁니다: `target/debug/incremental`, 오래된 `target/debug/deps` 바이너리, `target/release`, `target/vendored`.
+- 로컬 호환성 측정이 필요할 때만 코퍼스를 받습니다(`.github/workflows/ci.yml`의 compat 작업과 같은 sparse clone, `/tmp/ironcalc`, `/tmp/poi`). 보통은 CI의 비교로 충분합니다.
+
+## 1. 열린 PR 점검
+- `gh api repos/card1001/cellx/pulls`로 열린 PR을 봅니다. diff를 검토하고 고칠 수 있는 문제는 고칩니다.
+- `i18n.ts` 충돌은 `python3 scripts/merge_i18n.py <branch> origin/main`으로 풉니다(main 파일 + 브랜치에만 있는 번역).
+- 머지는 `scripts/ci-merge.sh <PR>`로 합니다(CI 대기 → 모두 통과하면 머지, 한 줄 출력).
+- 판단이 필요한 문제나 Draft PR은 머지하지 않고 보고만 합니다.
+
+## 2. 개발 거리 찾기
+- `docs/backlog.md`에서 체크되지 않은 항목이 3개 미만이면 새 항목을 추가합니다.
+- 찾는 곳
+  - 호환성 불일치: 최근 PR의 `scripts/compat-diff.sh ci <PR>`, 또는 로컬 `cellx compat ... -v`
+  - 최근 PR 본문과 문서의 '제한'
+  - 벤치마크
+  - TODO
+  - 번역·테스트 누락
+- 비용, 외부 계정, 큰 설계 판단이 필요한 것은 '사용자 확인 필요' 섹션에 적기만 합니다.
+
+## 3. 개발
+- 체크되지 않은 항목을 위에서부터 진행합니다. 한 번에 여러 항목을 할 수 있으면 여러 개를 진행합니다.
+  - 서로 독립적인 항목은 항목별 브랜치·PR로 나눕니다.
+  - 작고 관련된 항목은 한 PR로 묶어도 됩니다.
+- 항목마다 테스트를 추가합니다.
+  - 엔진(`vendor/ironcalc_base`): `scripts/test-vendored.sh [필터]`
+  - 앱 코어: `cargo test -q -p cellx-core`
+  - DB 연결: `cargo test -q -p cellx-connect`
+  - 화면: `apps/desktop`에서 `npx tsc --noEmit -p .`와 `npx vitest run`
+- 같은 PR에서 백로그 항목을 `[x]`와 PR 번호로 체크합니다.
+- 토큰을 아끼는 습관
+  - 파일 전체를 읽지 않고 `grep -n`으로 위치를 찾은 뒤 필요한 줄만 봅니다.
+  - 명령 출력은 `tail`/`grep`으로 줄이고, 호환성은 `scripts/compat-diff.sh`의 요약만 봅니다.
+  - 불일치 예시는 `CELLX_EXAMPLES`를 작게 둡니다.
+
+## 4. PR과 머지
+- 커밋 메시지 끝에 다음 두 줄을 붙입니다.
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+  `Claude-Session: <이 세션 URL>`
+- PR 본문 끝: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`, 빈 줄, 세션 URL.
+- 푸시는 `git -c push.negotiate=true push -u origin <branch>`로 합니다.
+- `scripts/ci-merge.sh <PR>`로 머지합니다. 실패하면 고쳐서 다시 확인합니다.
+- 여러 PR이면 하나씩 머지합니다. 충돌이 나면 main에 맞춰 고친 뒤 CI를 다시 확인합니다.
+- 호환성 변화는 `scripts/compat-diff.sh ci <PR>`로 확인해 PR 본문과 보고에 적습니다.
+- Excel 결과에 맞춘 규칙은 근거(POI·IronCalc 테스트 파일)를 적습니다. 직접 확인하지 못한 것은 확인하지 못했다고 적습니다.
+
+## 5. 보고와 다음 예약
+- 사용자에게 한국어(존댓말)로 짧게 보고합니다(SendUserMessage). 내용: 머지한 PR, 호환성 변화, 확인이 필요한 것.
+- 작업을 마친 뒤 30분 뒤에 다음 실행을 예약합니다.
+  - 한 번 실행되는 예약 작업으로 만듭니다(`create_trigger`, `run_once_at` = 지금 + 30분).
+  - 실행마다 새 세션이 열립니다.
+  - 프롬프트: `CellX 자동 개발 차례입니다. card1001/cellx의 docs/auto-dev.md 절차대로 진행하세요.`
+- 이미 다음 실행이 예약되어 있으면 새로 만들지 않습니다(`list_triggers`로 확인).
