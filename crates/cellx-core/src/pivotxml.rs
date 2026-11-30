@@ -2,7 +2,7 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
-use crate::extras::{parse_range, Aggregate, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
+use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
@@ -36,6 +36,49 @@ fn aggregate(s: &str) -> Aggregate {
     }
 }
 
+/// The civil date (year, month, day) of an Excel serial number (1900 system,
+/// with its 29 February 1900).
+fn serial_date(serial: f64) -> (i64, u32, u32) {
+    let serial = serial.floor() as i64;
+    // Days since 1970-01-01: serial 25569 is 1970-01-01; before 1 March 1900
+    // Excel counts the day that never was.
+    let z = serial - 25569 + if serial < 61 { 1 } else { 0 } + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+fn iso((y, m, d): (i64, u32, u32)) -> String {
+    format!("{y:04}-{m:02}-{d:02}T00:00:00")
+}
+
+/// Excel's name for a date grouping in `rangePr groupBy`.
+fn group_by(g: DateGroup) -> &'static str {
+    match g {
+        DateGroup::Year => "years",
+        DateGroup::Quarter => "quarters",
+        DateGroup::Month | DateGroup::YearMonth => "months",
+    }
+}
+
+/// The items of a date grouping: Excel's "<start" and ">end" items around
+/// the years present, the four quarters or the twelve months.
+fn group_items(by: &str, years: (i64, i64), start: &str, end: &str) -> Vec<String> {
+    let mut items = vec![format!("<{start}")];
+    match by {
+        "years" => items.extend((years.0..=years.1).map(|y| y.to_string())),
+        "quarters" => items.extend((1..=4).map(|q| format!("{q}사분기"))),
+        _ => items.extend((1..=12).map(|m| format!("{m}월"))),
+    }
+    items.push(format!(">{end}"));
+    items
+}
+
 fn a1(r0: i32, c0: i32, r1: i32, c1: i32) -> String {
     format!("{}{}:{}{}", column_name(c0), r0, column_name(c1), r1)
 }
@@ -67,8 +110,68 @@ impl Workbook {
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
             let mut cache_fields = String::new();
+            // Date groups of axis fields: Excel groups the field itself (by
+            // years, quarters or months); quarters and months within a year add
+            // a years field to the cache, before the field on the axis.
+            let group_of = |i: usize| def.date_groups.iter().find(|g| index(&g.field) == Some(i)).map(|g| g.group);
+            let mut year_fields: Vec<(usize, usize)> = Vec::new(); // (base field, added field)
+            let mut extra_fields = String::new();
+            let mut extra_items: Vec<Vec<String>> = Vec::new();
             for (i, name) in fields.iter().enumerate() {
                 let col = c0 + i as i32;
+                // Quarters and months within years need the years field
+                // before them on the rows; a column field keeps its dates.
+                let group = group_of(i).filter(|g| {
+                    axis.contains(&i) && (!matches!(g, DateGroup::Quarter | DateGroup::YearMonth) || def.rows.iter().any(|f| index(f) == Some(i)))
+                });
+                let dates: Vec<f64> = match group {
+                    Some(_) => {
+                        let mut d: Vec<f64> = ((r0 + 1)..=r1)
+                            .filter_map(|row| match self.value(src, row, col) {
+                                Ok(Scalar::Number(n)) if n >= 1.0 => Some(n.floor()),
+                                _ => None,
+                            })
+                            .collect();
+                        d.sort_by(|a, b| a.total_cmp(b));
+                        d.dedup();
+                        d
+                    }
+                    None => Vec::new(),
+                };
+                if let (Some(g), Some(first), Some(last)) = (group, dates.first(), dates.last()) {
+                    let (start, end) = (serial_date(*first), serial_date(*last + 1.0));
+                    let (start_iso, end_iso) = (iso(start), iso(end));
+                    let label = |d: (i64, u32, u32)| format!("{:04}-{:02}-{:02}", d.0, d.1, d.2);
+                    let years = (start.0, serial_date(*last).0);
+                    let by = group_by(g);
+                    let shared: String = dates.iter().map(|d| format!(r#"<d v="{}"/>"#, iso(serial_date(*d)))).collect();
+                    let two_level = matches!(g, DateGroup::Quarter | DateGroup::YearMonth);
+                    let par = if two_level {
+                        let added = fields.len() + year_fields.len();
+                        year_fields.push((i, added));
+                        let y_items = group_items("years", years, &label(start), &label(end));
+                        let gi: String = y_items.iter().map(|t| format!(r#"<s v="{}"/>"#, esc(t))).collect();
+                        extra_fields.push_str(&format!(
+                            r#"<cacheField name="{}" numFmtId="0" databaseField="0"><fieldGroup base="{i}"><rangePr groupBy="years" startDate="{start_iso}" endDate="{end_iso}"/><groupItems count="{}">{gi}</groupItems></fieldGroup></cacheField>"#,
+                            esc(&format!("{name} 연")),
+                            y_items.len()
+                        ));
+                        extra_items.push(y_items);
+                        format!(r#" par="{added}""#)
+                    } else {
+                        String::new()
+                    };
+                    items[i] = group_items(by, years, &label(start), &label(end));
+                    let gi: String = items[i].iter().map(|t| format!(r#"<s v="{}"/>"#, esc(t))).collect();
+                    cache_fields.push_str(&format!(
+                        r#"<cacheField name="{}" numFmtId="14"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="{start_iso}" maxDate="{}" count="{}">{shared}</sharedItems><fieldGroup{par} base="{i}"><rangePr groupBy="{by}" startDate="{start_iso}" endDate="{end_iso}"/><groupItems count="{}">{gi}</groupItems></fieldGroup></cacheField>"#,
+                        esc(name),
+                        iso(serial_date(*last)),
+                        dates.len(),
+                        items[i].len()
+                    ));
+                    continue;
+                }
                 if listed.contains(&i) {
                     let mut vals: Vec<(Scalar, String)> = Vec::new();
                     for row in (r0 + 1)..=r1 {
@@ -86,11 +189,11 @@ impl Workbook {
                 }
             }
             let cache = format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" refreshOnLoad="1" saveData="0" refreshedBy="CellX" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="{}"><cacheSource type="worksheet"><worksheetSource ref="{}" sheet="{}"/></cacheSource><cacheFields count="{}">{cache_fields}</cacheFields></pivotCacheDefinition>"#,
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" refreshOnLoad="1" saveData="0" refreshedBy="CellX" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="{}"><cacheSource type="worksheet"><worksheetSource ref="{}" sheet="{}"/></cacheSource><cacheFields count="{}">{cache_fields}{extra_fields}</cacheFields></pivotCacheDefinition>"#,
                 (r1 - r0).max(0),
                 a1(r0, c0, r1, c1),
                 esc(names.get(src as usize).map(String::as_str).unwrap_or("")),
-                fields.len()
+                fields.len() + year_fields.len()
             );
             // The table: its fields, axes and values.
             let col_field = def.columns.as_deref().and_then(index);
@@ -114,7 +217,8 @@ impl Workbook {
                                 .iter()
                                 .enumerate()
                                 .map(|(x, text)| {
-                                    let hidden = filter.is_some_and(|f| !f.values.iter().any(|v| v == text));
+                                    // A filter lists dates, not their groups: grouped items stay shown.
+                                    let hidden = group_of(i).is_none() && filter.is_some_and(|f| !f.values.iter().any(|v| v == text));
                                     if hidden { format!(r#"<item x="{x}" h="1"/>"#) } else { format!(r#"<item x="{x}"/>"#) }
                                 })
                                 .collect();
@@ -138,8 +242,19 @@ impl Workbook {
                         None => format!(r#"<pivotField{data} showAll="0"/>"#),
                     }
                 })
+                .chain(extra_items.iter().map(|its| {
+                    let x: String = (0..its.len()).map(|x| format!(r#"<item x="{x}"/>"#)).collect();
+                    format!(r#"<pivotField axis="axisRow" showAll="0" defaultSubtotal="0"><items count="{}">{x}</items></pivotField>"#, its.len())
+                }))
                 .collect();
-            let row_fields: String = def.rows.iter().filter_map(|f| index(f)).map(|i| format!(r#"<field x="{i}"/>"#)).collect();
+            // A field grouped within years has its years field just before it.
+            let row_indices: Vec<usize> = def
+                .rows
+                .iter()
+                .filter_map(|f| index(f))
+                .flat_map(|i| year_fields.iter().filter(move |(base, _)| *base == i).map(|(_, added)| *added).chain(std::iter::once(i)))
+                .collect();
+            let row_fields: String = row_indices.iter().map(|i| format!(r#"<field x="{i}"/>"#)).collect();
             let mut cols: Vec<i32> = col_field.map(|i| i as i32).into_iter().collect();
             if def.values.len() > 1 {
                 cols.push(-2);
@@ -181,9 +296,9 @@ impl Workbook {
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="피벗 테이블{}" cacheId="{}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="값" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1" multipleFieldFilters="0"><location ref="{location}" firstHeaderRow="1" firstDataRow="{header_rows}" firstDataCol="{}"{page_count}/><pivotFields count="{}">{pivot_fields}</pivotFields>{}{}{page_xml}{}<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>{top_xml}</pivotTableDefinition>"#,
                 k + 1,
                 CACHE_ID_BASE + k as u32,
-                def.rows.len().max(1),
-                fields.len(),
-                if row_fields.is_empty() { String::new() } else { format!(r#"<rowFields count="{}">{row_fields}</rowFields>"#, def.rows.len()) },
+                row_indices.len().max(1),
+                fields.len() + year_fields.len(),
+                if row_fields.is_empty() { String::new() } else { format!(r#"<rowFields count="{}">{row_fields}</rowFields>"#, row_indices.len()) },
                 if col_fields.is_empty() { String::new() } else { format!(r#"<colFields count="{}">{col_fields}</colFields>"#, cols.len()) },
                 if data_fields.is_empty() { String::new() } else { format!(r#"<dataFields count="{}">{data_fields}</dataFields>"#, def.values.len()) },
             );
@@ -203,7 +318,44 @@ impl Workbook {
             let src_sheet = ws.attribute("sheet").map(str::to_string).or_else(|| names.get(sheet as usize).cloned()).unwrap_or_default();
             let fields: Vec<String> = c.descendants().filter(|n| n.has_tag_name("cacheField")).map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
             let field = |n: roxmltree::Node| n.attribute("x").and_then(|x| x.parse::<i64>().ok()).filter(|x| *x >= 0).and_then(|x| fields.get(x as usize).cloned());
-            let rows: Vec<String> = t.descendants().filter(|n| n.has_tag_name("rowFields")).flat_map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(field).collect::<Vec<_>>()).collect();
+            // Cache fields Excel adds for grouping (years above months) are not source columns.
+            let cache_nodes: Vec<roxmltree::Node> = c.descendants().filter(|n| n.has_tag_name("cacheField")).collect();
+            let added: Vec<String> = cache_nodes.iter().filter(|n| n.attribute("databaseField") == Some("0")).map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
+            let rows: Vec<String> = t
+                .descendants()
+                .filter(|n| n.has_tag_name("rowFields"))
+                .flat_map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(field).collect::<Vec<_>>())
+                .filter(|name| !added.contains(name))
+                .collect();
+            let group_by_of = |n: &roxmltree::Node| {
+                n.children()
+                    .find(|g| g.has_tag_name("fieldGroup"))
+                    .and_then(|g| g.children().find(|r| r.has_tag_name("rangePr")))
+                    .and_then(|r| r.attribute("groupBy"))
+                    .map(str::to_string)
+            };
+            let date_groups: Vec<PivotDateGroup> = cache_nodes
+                .iter()
+                .filter(|n| n.attribute("databaseField") != Some("0"))
+                .filter_map(|n| {
+                    let by = group_by_of(n)?;
+                    let within_years = n
+                        .children()
+                        .find(|g| g.has_tag_name("fieldGroup"))
+                        .and_then(|g| g.attribute("par")?.parse::<usize>().ok())
+                        .and_then(|p| cache_nodes.get(p))
+                        .and_then(group_by_of)
+                        .is_some_and(|b| b == "years");
+                    let group = match (by.as_str(), within_years) {
+                        ("years", _) => DateGroup::Year,
+                        ("quarters", _) => DateGroup::Quarter,
+                        ("months", true) => DateGroup::YearMonth,
+                        ("months", false) => DateGroup::Month,
+                        _ => return None,
+                    };
+                    Some(PivotDateGroup { field: n.attribute("name")?.to_string(), group })
+                })
+                .collect();
             let columns = t.descendants().filter(|n| n.has_tag_name("colFields")).flat_map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(field).collect::<Vec<_>>()).next();
             let values: Vec<PivotValue> = t
                 .descendants()
@@ -272,7 +424,7 @@ impl Workbook {
                 col: lc0,
                 extent: (lr1 - lr0 + 1, lc1 - lc0 + 1),
                 filters,
-                date_groups: Vec::new(),
+                date_groups,
                 sort,
                 top,
             });
@@ -395,6 +547,79 @@ mod tests {
         assert_eq!(filters.iter().find(|f| f.field == "지역").unwrap().values, vec!["부산".to_string(), "서울".to_string()]);
         assert_eq!(p.sort, Some(PivotSort { value: 0, descending: true }));
         assert_eq!(p.top, Some(2));
+    }
+
+    #[test]
+    fn serial_numbers_to_dates() {
+        assert_eq!(serial_date(1.0), (1900, 1, 1));
+        assert_eq!(serial_date(59.0), (1900, 2, 28));
+        assert_eq!(serial_date(61.0), (1900, 3, 1));
+        assert_eq!(serial_date(45292.0), (2024, 1, 1));
+        assert_eq!(serial_date(45351.5), (2024, 2, 29));
+    }
+
+    #[test]
+    fn pivot_date_groups_are_written_and_read_back() {
+        for (group, by, years_field) in [
+            (DateGroup::Year, "years", false),
+            (DateGroup::Month, "months", false),
+            (DateGroup::Quarter, "quarters", true),
+            (DateGroup::YearMonth, "months", true),
+        ] {
+            let mut wb = Workbook::new().unwrap();
+            // 2024-01-15, 2024-05-02, 2025-11-30 as serial numbers.
+            let rows = [["날짜", "금액"], ["45306", "10"], ["45414", "20"], ["45991", "30"]];
+            let mut cells = Vec::new();
+            for (i, r) in rows.iter().enumerate() {
+                for (j, v) in r.iter().enumerate() {
+                    cells.push((i as i32 + 1, j as i32 + 1, v.to_string()));
+                }
+            }
+            wb.set_inputs(0, &cells).unwrap();
+            let def = PivotDef {
+                id: 0,
+                source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
+                rows: vec!["날짜".into()],
+                columns: None,
+                values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+                sheet: 0,
+                row: 1,
+                col: 5,
+                extent: (0, 0),
+                filters: Vec::new(),
+                date_groups: vec![PivotDateGroup { field: "날짜".into(), group }],
+                sort: None,
+                top: None,
+            };
+            wb.save_pivot(def, false).unwrap();
+            let dir = crate::project::new_work_dir().unwrap();
+            let path = dir.join("pivot-dates.xlsx");
+            wb.save_xlsx(&path).unwrap();
+            let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut read = |n: &str| {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut z.by_name(n).unwrap(), &mut s).unwrap();
+                s
+            };
+            let cache = read("xl/pivotCache/pivotCacheDefinition1.xml");
+            let table = read("xl/pivotTables/pivotTable1.xml");
+            roxmltree::Document::parse(&cache).unwrap();
+            roxmltree::Document::parse(&table).unwrap();
+            assert!(cache.contains(&format!(r#"<rangePr groupBy="{by}" startDate="2024-01-15T00:00:00" endDate="2025-12-01T00:00:00"/>"#)), "{cache}");
+            assert!(cache.contains(r#"<d v="2024-05-02T00:00:00"/>"#));
+            if years_field {
+                assert!(cache.contains(r#"<cacheFields count="3">"#));
+                assert!(cache.contains(r#"<fieldGroup par="2" base="0">"#));
+                assert!(cache.contains(r#"<s v="2024"/><s v="2025"/>"#));
+                assert!(table.contains(r#"<rowFields count="2"><field x="2"/><field x="0"/></rowFields>"#), "{table}");
+            } else {
+                assert!(table.contains(r#"<rowFields count="1"><field x="0"/></rowFields>"#));
+            }
+            let back = Workbook::open_xlsx(&path).unwrap();
+            let p = &back.pivots()[0];
+            assert_eq!(p.rows, vec!["날짜".to_string()]);
+            assert_eq!(p.date_groups, vec![PivotDateGroup { field: "날짜".into(), group }]);
+        }
     }
 }
 
