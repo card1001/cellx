@@ -284,8 +284,19 @@ impl<'a> Model<'a> {
             return CalcResult::Number(cell.sheet as f64 + 1.0);
         }
         // The arg could be a defined name or a table
-        // let  = &args[0];
-        match &args[0] {
+        // CellX: or a reference, its sheet's number: SHEET(Sheet2!A1), and a
+        // table's name alone is now its data range: SHEET(@Table1). The `@`
+        // Excel puts in front of it changes nothing here.
+        let mut arg = &args[0];
+        if let Node::ImplicitIntersection { child, .. } = arg {
+            arg = child;
+        }
+        if matches!(arg, Node::ReferenceKind { .. } | Node::RangeKind { .. }) {
+            if let Ok(range) = self.get_reference(arg, cell) {
+                return CalcResult::Number(range.left.sheet as f64 + 1.0);
+            }
+        }
+        match arg {
             Node::DefinedNameKind((name, scope, _)) => {
                 // Let's see if it is a defined name
                 if let Some(defined_name) = self
