@@ -396,8 +396,15 @@ impl SheetDataReader<'_, '_> {
         let Some(row) = self.row.as_mut() else {
             return Err(XlsxError::Xml("Cell outside of a row".to_string()));
         };
+        // CellX: a reference that is not a cell ("B", "A0") is treated as a
+        // missing one: the cell is the next in its row (Apache POI's
+        // invalid_cell_reference.xlsx and poc-shared-strings.xlsx).
+        if !cell.reference.is_empty() && parse_cell_reference(&cell.reference).is_err() {
+            cell.reference.clear();
+        }
         if cell.reference.is_empty() {
-            let r = row.index.unwrap_or(self.last_row + 1);
+            // A row numbered 0 (no such row) is the next row too.
+            let r = row.index.filter(|r| *r >= 1).unwrap_or(self.last_row + 1);
             let column = ironcalc_base::expressions::utils::number_to_column(self.last_col + 1)
                 .ok_or_else(|| XlsxError::Xml("Too many cells in a row".to_string()))?;
             cell.reference.push_str(&column);

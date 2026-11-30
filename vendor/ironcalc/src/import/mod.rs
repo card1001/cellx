@@ -110,6 +110,10 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
     };
     let mut workbook = load_workbook(&mut archive)?;
     let rels = load_relationships(&mut archive)?;
+    // CellX: a sheet whose relationship is missing (an Excel 4 macro or VBA
+    // module sheet with r:id="", as in Apache POI's 60825.xlsx) has no part to
+    // read; the other sheets open.
+    workbook.worksheets.retain(|sheet| rels.contains_key(&sheet.id));
     let theme_path = resolve_theme_path(&rels);
     let theme = theme::load(&mut archive, theme_path.as_deref());
     let mut tables = HashMap::new();
