@@ -30,6 +30,7 @@ pub mod sheetopts;
 pub mod shapes;
 pub mod sheets;
 pub mod slicers;
+pub mod strict;
 pub mod sparklines;
 pub mod transform;
 pub mod value;
