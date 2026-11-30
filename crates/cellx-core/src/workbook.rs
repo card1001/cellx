@@ -1842,6 +1842,22 @@ pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
 
+    /// Conditional formatting applied at load reads the values the file was
+    /// saved with: Apache POI's StructuredRefs-lots-with-lookups.xlsx (rules
+    /// over thousands of VLOOKUPs on a whole column) took six minutes to open.
+    #[test]
+    fn a_file_with_conditional_formatting_over_lookups_opens_quickly() {
+        let path = std::path::Path::new("/tmp/poi/test-data/spreadsheet/StructuredRefs-lots-with-lookups.xlsx");
+        if !path.exists() {
+            return;
+        }
+        let start = std::time::Instant::now();
+        let mut wb = Workbook::open_xlsx(path).unwrap();
+        wb.recalc().unwrap();
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+    }
+
+
     /// Rewrites one part of an xlsx in memory.
     fn replace_part(xlsx: &[u8], part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};

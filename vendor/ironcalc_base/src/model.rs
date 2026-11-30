@@ -1880,7 +1880,13 @@ impl<'a> Model<'a> {
 
         model.parse_formulas();
         model.parse_defined_names();
+        // CellX: conditional formatting of the values the file was saved with
+        // (see `Evaluation::stored_only`).
+        model.evaluation.stored_only = true;
+        model.evaluation.lookup_cache.clear();
         model.evaluate_conditional_formatting();
+        model.evaluation.stored_only = false;
+        model.evaluation.lookup_cache.clear();
 
         Ok(model)
     }
