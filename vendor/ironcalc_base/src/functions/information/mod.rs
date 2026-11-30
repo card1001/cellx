@@ -472,7 +472,29 @@ impl<'a> Model<'a> {
                 CalcResult::String(address)
             }
             "COL" => CalcResult::Number(reference.column as f64),
-            "COLOR" | "FORMAT" | "PARENTHESES" | "PREFIX" | "PROTECT" | "WIDTH" => {
+            // CellX: the column's width in whole characters, as Excel shows
+            // it (Apache POI 47804.xlsx: a column 12 wide shows 11.29 → 11).
+            "WIDTH" => {
+                let Ok(ws) = self.workbook.worksheet(reference.sheet) else {
+                    return CalcResult::new_error(Error::VALUE, cell, "Invalid sheet".to_string());
+                };
+                let custom = ws
+                    .cols
+                    .iter()
+                    .find(|c| c.min <= reference.column && reference.column <= c.max && c.custom_width);
+                let chars = match custom {
+                    Some(c) if c.hidden => 0.0,
+                    // A stored width counts the 5 pixels of padding; at
+                    // 7 pixels a character that is what Excel shows.
+                    Some(c) => {
+                        let px = (((256.0 * c.width + (128.0f64 / 7.0).trunc()) / 256.0) * 7.0).trunc();
+                        (((px - 5.0) / 7.0 * 100.0 + 0.5).trunc() / 100.0).max(0.0)
+                    }
+                    None => ws.default_column_chars,
+                };
+                CalcResult::Number(chars.trunc())
+            }
+            "COLOR" | "FORMAT" | "PARENTHESES" | "PREFIX" | "PROTECT" => {
                 CalcResult::Error {
                     error: Error::VALUE,
                     origin: cell,

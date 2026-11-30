@@ -51,8 +51,50 @@ impl<'a> Model<'a> {
         }
     }
 
+
+    /// CellX: a criterion written as an array (`COUNTIFS(A1:F1,{"bar","baz"})`)
+    /// gives an array of results, one per value, as in Excel:
+    /// `SUM(COUNTIFS(A1:F1,{"bar","baz"}))` counts both (Apache POI's
+    /// 70005-countifs.xlsx). `criteria` are the positions of the criteria;
+    /// `f` is the function itself, run once per value.
+    pub(crate) fn lift_array_criteria(
+        &mut self,
+        args: &[Node],
+        cell: CellReferenceIndex,
+        criteria: impl Iterator<Item = usize>,
+        f: fn(&mut Self, &[Node], CellReferenceIndex) -> CalcResult,
+    ) -> Option<CalcResult> {
+        use crate::expressions::parser::ArrayNode;
+        for i in criteria {
+            let Some(Node::ArrayKind(matrix)) = args.get(i) else { continue };
+            let matrix = matrix.clone();
+            let mut out = Vec::with_capacity(matrix.len());
+            for row in &matrix {
+                let mut out_row = Vec::with_capacity(row.len());
+                for value in row {
+                    let node = match value {
+                        ArrayNode::Number(n) => Node::NumberKind(*n),
+                        ArrayNode::String(s) => Node::StringKind(s.clone()),
+                        ArrayNode::Boolean(b) => Node::BooleanKind(*b),
+                        ArrayNode::Error(e) => Node::ErrorKind(e.clone()),
+                        ArrayNode::Empty => Node::StringKind(String::new()),
+                    };
+                    let mut one = args.to_vec();
+                    one[i] = node;
+                    out_row.push(crate::cast::calc_result_to_array_node(f(self, &one, cell)));
+                }
+                out.push(out_row);
+            }
+            return Some(CalcResult::Array(out));
+        }
+        None
+    }
+
     // FIXME: This function shares a lot of code with apply_ifs. Can we merge them?
     pub(crate) fn fn_countifs(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, (1..args.len()).step_by(2), Self::fn_countifs) {
+            return lifted;
+        }
         let args_count = args.len();
         if args_count < 2 || !args_count.is_multiple_of(2) {
             return CalcResult::new_args_number_error(cell);
@@ -450,6 +492,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_averageifs(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, (2..args.len()).step_by(2), Self::fn_averageifs) {
+            return lifted;
+        }
         let mut total = 0.0;
         let mut count = 0.0;
 
@@ -472,6 +517,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_minifs(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, (2..args.len()).step_by(2), Self::fn_minifs) {
+            return lifted;
+        }
         let mut min = f64::INFINITY;
         let apply_min = |value: f64| min = value.min(min);
         if let Err(e) = self.apply_ifs(args, cell, apply_min) {
@@ -485,6 +533,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_maxifs(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, (2..args.len()).step_by(2), Self::fn_maxifs) {
+            return lifted;
+        }
         let mut max = -f64::INFINITY;
         let apply_max = |value: f64| max = value.max(max);
         if let Err(e) = self.apply_ifs(args, cell, apply_max) {

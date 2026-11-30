@@ -239,6 +239,9 @@ pub struct Worksheet {
     pub conditional_formatting: Vec<ConditionalFormatting>,
     /// Hyperlinks in the worksheet, keyed by (row, column) of the cell they are attached to
     pub links: HashMap<(i32, i32), Link>,
+    /// CellX: the width of a column without its own width, in characters as
+    /// Excel shows it (8.43 by default; `baseColWidth` 10 shows 10.71).
+    pub default_column_chars: f64,
 }
 
 /// Internal representation of Excel's sheet_data
