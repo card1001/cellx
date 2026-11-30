@@ -67,7 +67,12 @@ fn text_num_arg(node: &ArrayNode) -> Result<f64, Error> {
         ArrayNode::Number(v) => Ok(*v),
         ArrayNode::Empty => Ok(0.0),
         ArrayNode::Error(e) => Err(e.clone()),
-        ArrayNode::Boolean(_) | ArrayNode::String(_) => Err(Error::VALUE),
+        // CellX: like any number argument, TRUE/FALSE are 1/0 and text that
+        // reads as a number is that number: LEFT("a string","6") is "a stri".
+        ArrayNode::Boolean(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        ArrayNode::String(s) => {
+            crate::number_format::parse_finite_number(s.trim()).ok_or(Error::VALUE)
+        }
     }
 }
 
