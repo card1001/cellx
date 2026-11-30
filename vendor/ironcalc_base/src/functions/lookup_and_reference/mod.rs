@@ -1037,45 +1037,29 @@ impl<'a> Model<'a> {
         };
         let row_start = reference.left.row + rows;
         let column_start = reference.left.column + cols;
-        let width;
-        let height;
-        if l == 4 {
-            height = match self.get_number(&args[3], cell) {
-                Ok(c) => {
-                    if c < 1.0 {
+        // CellX: an omitted height or width (OFFSET(A1:B2,0,0,,1)) keeps the
+        // reference's own, as Excel does (Apache POI FormulaEvalTestData).
+        let mut size = |index: usize, own: i32| -> Result<i32, CalcResult> {
+            match args.get(index) {
+                None | Some(Node::EmptyArgKind) => Ok(own),
+                Some(node) => {
+                    let c = self.get_number(node, cell)?;
+                    Ok(if c < 1.0 {
                         c.ceil() as i32 - 1
                     } else {
                         c.floor() as i32 - 1
-                    }
+                    })
                 }
-                Err(s) => return s,
-            };
-            width = reference.right.column - reference.left.column;
-        } else if l == 5 {
-            height = match self.get_number(&args[3], cell) {
-                Ok(c) => {
-                    if c < 1.0 {
-                        c.ceil() as i32 - 1
-                    } else {
-                        c.floor() as i32 - 1
-                    }
-                }
-                Err(s) => return s,
-            };
-            width = match self.get_number(&args[4], cell) {
-                Ok(c) => {
-                    if c < 1.0 {
-                        c.ceil() as i32 - 1
-                    } else {
-                        c.floor() as i32 - 1
-                    }
-                }
-                Err(s) => return s,
-            };
-        } else {
-            width = reference.right.column - reference.left.column;
-            height = reference.right.row - reference.left.row;
-        }
+            }
+        };
+        let height = match size(3, reference.right.row - reference.left.row) {
+            Ok(h) => h,
+            Err(s) => return s,
+        };
+        let width = match size(4, reference.right.column - reference.left.column) {
+            Ok(w) => w,
+            Err(s) => return s,
+        };
         // This is what Excel does
         if width == -1 || height == -1 {
             return CalcResult::Error {
