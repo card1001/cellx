@@ -17,6 +17,11 @@
 - [x] Strict OOXML(`SampleSS.strict.xlsx` 등) 읽기 (#69)
 - [x] 큰 구조화 참조 파일 성능: POI `StructuredRefs-lots-with-lookups.xlsx`가 30초를 넘김 → 불러올 때 조건부 서식이 수식을 하나씩 다시 계산하던 문제, 약 6분 → 1초(디버그 빌드) (#70)
 
+## 새로 찾은 항목 (호환성 측정 기준)
+- [x] 지수 서식: 소문자 `e+`/`e-`, 공학 표기(`##0.0E+0`), 지수 앞뒤의 리터럴, `%`·쉼표가 섞인 지수 서식 (POI NumberFormatApproxTests 248개 불일치) (#71)
+- [ ] 손상·비표준 xlsx 관용 읽기: 매크로 시트(`Module`) 관계 누락, 셀 참조 `B`·`A0`, `name` 속성 누락, 너무 큰 숫자 (POI 열기 실패 중 복구 가능한 것)
+- [ ] COUNTIFS·SUMIFS·FLOOR·CELL 불일치 (POI 코퍼스 남은 함수 오차)
+
 ## 나중
 - [ ] 대시보드를 시트 탭으로 열기, PDF·이미지로 내보내기
 - [ ] 3D 참조 의존성: 항상 재계산 대신 시트 범위를 의존성에 기록

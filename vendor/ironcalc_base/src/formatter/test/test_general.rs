@@ -375,3 +375,23 @@ fn cellx_scaled_negative() {
     assert_eq!(format_number(-1234567.0, "#,,", locale).text, "-1");
     assert_eq!(format_number(-1234567.0, "0,", locale).text, "-1235");
 }
+
+#[test]
+fn cellx_scientific_formats() {
+    let locale = get_default_locale();
+    let f = |v: f64, code: &str| format_number(v, code, locale).text;
+    assert_eq!(f(123456.789, "0.00E+00"), "1.23E+05");
+    assert_eq!(f(0.000123, "0.0E+0"), "1.2E-4");
+    // Engineering notation: the exponent is a multiple of the integer digits.
+    assert_eq!(f(12345.0, "##0.0E+0"), "12.3E+3");
+    assert_eq!(f(0.0012345, "##0.0E+0"), "1.2E-3");
+    assert_eq!(f(123456.789, "0.0e-0"), "1.2e5");
+    // Apache POI NumberFormatApproxTests (Excel's results).
+    assert_eq!(f(123456.789, "|#.#|E+|#|"), "|1.2|E|+5|");
+    assert_eq!(f(123456.789, "|####.####|e-|#|"), "|12.3457|e|4|");
+    assert_eq!(f(123456.789, "|?,??????.????|e-|?|"), "|  123,456.789 |e|0|");
+    assert_eq!(f(123456.789, "|#%e-#|"), "|1%e5|");
+    assert_eq!(f(0.0, "|#,######.####|e+|#|"), "|0,000,000.|e|+0|");
+    assert_eq!(f(-1.23456789e-5, "|0000000.0000|e+|0|"), "-|0000123.4568|e|-7|");
+    assert_eq!(f(1.2345678e142, "|#.#|e+|0000|"), "|1.2|e|+0142|");
+}

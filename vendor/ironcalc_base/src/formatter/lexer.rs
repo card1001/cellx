@@ -6,6 +6,8 @@ pub struct Lexer {
     chars: Vec<char>,
     error_message: String,
     error_position: usize,
+    /// CellX: the last exponent mark read was a lowercase `e`.
+    pub exponent_lower: bool,
 }
 
 #[derive(PartialEq, Debug)]
@@ -98,6 +100,7 @@ impl Lexer {
             len,
             error_message: "".to_string(),
             error_position: 0,
+            exponent_lower: false,
         }
     }
 
@@ -440,7 +443,17 @@ impl Lexer {
                         Token::ILLEGAL
                     }
                 }
+                // CellX: `e+`/`e-` is an exponent too, written in lowercase.
+                'e' if matches!(self.peek_char(), Some('+' | '-')) => {
+                    self.exponent_lower = true;
+                    if self.read_next_char() == Some('+') {
+                        Token::Scientific
+                    } else {
+                        Token::ScientificMinus
+                    }
+                }
                 'E' => {
+                    self.exponent_lower = false;
                     if let Some(s) = self.read_next_char() {
                         if s == '+' {
                             Token::Scientific

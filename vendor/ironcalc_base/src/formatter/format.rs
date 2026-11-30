@@ -475,6 +475,7 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
                         let ampm = if hours < 12.0 { "AM" } else { "PM" };
                         text = format!("{text}{ampm}");
                     }
+                    TextToken::ExponentMark(_) => {}
                     TextToken::AMPMLetter(upper) => {
                         let letter = match (hours < 12.0, upper) {
                             (true, true) => 'A',
@@ -534,6 +535,13 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
             }
         }
         ParsePart::Number(p) => {
+            if let Some(text) = format_scientific(p, value, locale) {
+                return Formatted {
+                    text,
+                    color: p.color,
+                    error: None,
+                };
+            }
             if let Some(text) = format_fraction(p, value) {
                 return Formatted {
                     text,
@@ -757,7 +765,7 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
                     TextToken::MinutePadded => {}
                     TextToken::Second => {}
                     TextToken::SecondPadded => {}
-                    TextToken::AMPM | TextToken::AMPMLetter(_) => {}
+                    TextToken::AMPM | TextToken::AMPMLetter(_) | TextToken::ExponentMark(_) => {}
                     TextToken::ElapsedHour => {}
                     TextToken::ElapsedHourPadded => {}
                     TextToken::ElapsedMinute => {}
@@ -773,6 +781,152 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
             }
         }
     }
+}
+
+/// CellX: scientific formats (`0.00E+00`, `##0.0E+0`, `0.0e-0`). With more
+/// than one integer digit the exponent is a multiple of their number
+/// (engineering notation: `##0.0E+0` shows 12.3E+3). The exponent's letter
+/// goes where it is written and its sign before its first digit, so
+/// literals between them stay in place (`#.#|E+|#` shows 1.2|E|+5). Percent
+/// signs and commas after the digits stay as they are: they do not scale a
+/// number shown with an exponent (Apache POI NumberFormatApproxTests).
+fn format_scientific(p: &super::parser::NumberPart, value: f64, locale: &Locale) -> Option<String> {
+    if !p.is_scientific {
+        return None;
+    }
+    let tokens = &p.tokens;
+    let mark = tokens.iter().position(|t| matches!(t, TextToken::ExponentMark(_)))?;
+    let digits = |pred: fn(&super::parser::Digit) -> bool| -> Vec<char> {
+        tokens
+            .iter()
+            .filter_map(|t| match t {
+                TextToken::Digit(d) if pred(d) => Some(d.kind),
+                _ => None,
+            })
+            .collect()
+    };
+    let int_kinds = digits(|d| d.number.is_integer());
+    let dec_kinds = digits(|d| d.number.is_decimal());
+    let n = int_kinds.len() as i32;
+    let d = dec_kinds.len();
+    let step = n.max(1);
+    let v = value.abs();
+    let round = |m: f64| -> f64 {
+        let f = 10f64.powi(d as i32);
+        (m * f).round() / f
+    };
+    let (mut e, mut m) = (0i32, 0.0);
+    if v != 0.0 && v.is_finite() {
+        e = (v.log10().floor() as i32).div_euclid(step) * step;
+        m = round(v / 10f64.powi(e));
+        if m >= 10f64.powi(step) {
+            e += step;
+            m = round(v / 10f64.powi(e));
+        } else if m < 1.0 && n > 0 {
+            e -= step;
+            m = round(v / 10f64.powi(e));
+        }
+    }
+    let shown = format!("{m:.d$}");
+    let (int_text, frac_text) = shown.split_once('.').unwrap_or((shown.as_str(), ""));
+    // A zero mantissa shows its zero digits (Excel: 0 in `####.##E+0` is "0000.").
+    let int_text = if m == 0.0 { "" } else { int_text.trim_start_matches('0') };
+    let int_digits: Vec<char> = int_text.chars().collect();
+    let frac: Vec<char> = frac_text.chars().collect();
+    let last_nonzero = frac.iter().rposition(|c| *c != '0').map_or(0, |i| i + 1);
+    let group = locale.numbers.symbols.group.as_str();
+    let decimal = locale.numbers.symbols.decimal.as_str();
+    let exp_text = e.unsigned_abs().to_string();
+    let exp_digits: Vec<char> = exp_text.chars().collect();
+    let exp_count = tokens[mark..].iter().filter(|t| matches!(t, TextToken::Digit(_))).count();
+
+    let mut text = String::new();
+    if value < 0.0 && m != 0.0 {
+        text.push('-');
+    }
+    let (mut int_i, mut dec_i, mut exp_i) = (0usize, 0usize, 0usize);
+    let mut letter_written = false;
+    for token in tokens {
+        match token {
+            TextToken::Literal(c) => text.push(*c),
+            TextToken::Text(t) => text.push_str(t),
+            TextToken::Ghost(_) | TextToken::Spacer(_) => text.push(' '),
+            TextToken::Period => text.push_str(decimal),
+            TextToken::ExponentMark(upper) => {
+                text.push(if *upper { 'E' } else { 'e' });
+                letter_written = true;
+            }
+            TextToken::Digit(digit) if digit.number.is_integer() => {
+                // Right-aligned; a missing digit is 0 for `0` (and for every
+                // digit of a zero mantissa), a space for `?`, nothing for `#`.
+                let from_right = n as usize - 1 - int_i;
+                let at = int_digits.len() as i64 - 1 - from_right as i64;
+                if int_i == 0 && at > 0 {
+                    for (k, c) in int_digits[..at as usize].iter().enumerate() {
+                        text.push(*c);
+                        let left = int_digits.len() - 1 - k;
+                        if p.use_thousands && left % 3 == 0 {
+                            text.push_str(group);
+                        }
+                    }
+                }
+                let c = if at >= 0 {
+                    Some(int_digits[at as usize])
+                } else {
+                    match digit.kind {
+                        _ if m == 0.0 || digit.kind == '0' => Some('0'),
+                        '?' => Some(' '),
+                        _ => None,
+                    }
+                };
+                if let Some(c) = c {
+                    text.push(c);
+                    if p.use_thousands && from_right > 0 && from_right % 3 == 0 {
+                        text.push_str(if c == ' ' { " " } else { group });
+                    }
+                }
+                int_i += 1;
+            }
+            TextToken::Digit(digit) if digit.number.is_decimal() => {
+                let c = frac.get(dec_i).copied().unwrap_or('0');
+                if dec_i < last_nonzero || digit.kind == '0' {
+                    text.push(c);
+                } else if digit.kind == '?' {
+                    text.push(' ');
+                }
+                dec_i += 1;
+            }
+            TextToken::Digit(digit) => {
+                if !letter_written {
+                    continue;
+                }
+                if exp_i == 0 {
+                    if e < 0 {
+                        text.push('-');
+                    } else if !p.scientific_minus {
+                        text.push('+');
+                    }
+                }
+                let at = exp_digits.len() as i64 - (exp_count - exp_i) as i64;
+                if exp_i == 0 && at > 0 {
+                    text.extend(&exp_digits[..at as usize]);
+                }
+                if at >= 0 {
+                    text.push(exp_digits[at as usize]);
+                } else {
+                    match digit.kind {
+                        '0' => text.push('0'),
+                        '?' => text.push(' '),
+                        _ => {}
+                    }
+                }
+                exp_i += 1;
+            }
+            TextToken::Raw => text.push_str(&value.to_string()),
+            _ => {}
+        }
+    }
+    Some(text)
 }
 
 /// CellX: fraction formats (`# ?/?`, `# ??/16`, `?/?`). The last run of digit

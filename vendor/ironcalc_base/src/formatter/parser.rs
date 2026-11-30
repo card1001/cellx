@@ -44,6 +44,9 @@ pub enum TextToken {
     AMPM,
     /// CellX: `A/P` (true) or `a/p`: one letter.
     AMPMLetter(bool),
+    /// CellX: where the exponent's letter goes: `E` (true) or `e`; the
+    /// exponent's sign goes before its first digit.
+    ExponentMark(bool),
 }
 pub struct NumberPart {
     pub color: Option<i32>,
@@ -389,6 +392,7 @@ impl Parser {
                     if !is_scientific {
                         index = 0;
                         number = NumberState::Exponent;
+                        tokens.push(TextToken::ExponentMark(!self.lexer.exponent_lower));
                     }
                     is_scientific = true;
                 }
@@ -396,6 +400,7 @@ impl Parser {
                     if !is_scientific {
                         index = 0;
                         number = NumberState::Exponent;
+                        tokens.push(TextToken::ExponentMark(!self.lexer.exponent_lower));
                     }
                     is_scientific = true;
                     scientific_minus = true;
