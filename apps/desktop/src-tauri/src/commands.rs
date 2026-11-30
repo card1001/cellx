@@ -146,6 +146,8 @@ pub struct BookInfo {
     book_password: bool,
     /// 1904 날짜 체계.
     date1904: bool,
+    /// 반복 계산.
+    iterate: bool,
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
@@ -162,6 +164,7 @@ pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
         book_protected: book.wb.book_protection().is_some(),
         book_password: book.wb.book_protection().is_some_and(|p| p.hash.is_some() || p.legacy.is_some()),
         date1904: book.wb.date1904(),
+        iterate: book.wb.iteration().is_some(),
     })
 }
 
@@ -1265,6 +1268,12 @@ use cellx_core::book::CustomView;
 #[tauri::command]
 pub async fn set_date1904(state: State<'_, AppState>, on: bool) -> CmdResult<cellx_core::workbook::RecalcStats> {
     edit(&state, |wb| wb.set_date1904(on))
+}
+
+/// 반복 계산 켜기/끄기 (Excel 기본값: 100회, 최대 변화 0.001).
+#[tauri::command]
+pub async fn set_iteration(state: State<'_, AppState>, on: bool) -> CmdResult<cellx_core::workbook::RecalcStats> {
+    edit(&state, |wb| wb.set_iteration(on.then(cellx_core::workbook::Iteration::default)))
 }
 
 #[tauri::command]

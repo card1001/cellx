@@ -23,7 +23,7 @@ use ironcalc_base::{
         parser::{new_parser_english, stringify::to_english_string},
         types::CellReferenceRC,
     },
-    types::{Metadata, Workbook, WorkbookSettings},
+    types::{Iteration, Metadata, Workbook, WorkbookSettings},
     Model,
 };
 
@@ -98,15 +98,41 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
 
     let mut shared_strings = SharedStringTable::new(read_shared_strings(&mut archive)?);
     // CellX: the 1904 date system flag.
-    let date1904 = {
+    let (date1904, iteration) = {
         let mut xml = String::new();
         if let Ok(mut f) = archive.by_name("xl/workbook.xml") {
             let _ = f.read_to_string(&mut xml);
         }
-        xml.find("<workbookPr").is_some_and(|i| {
-            let tag = &xml[i..xml[i..].find('>').map_or(xml.len(), |j| i + j)];
-            tag.contains("date1904=\"1\"") || tag.contains("date1904=\"true\"")
-        })
+        let tag = |name: &str| {
+            xml.find(name)
+                .map(|i| xml[i..xml[i..].find('>').map_or(xml.len(), |j| i + j)].to_string())
+        };
+        let attribute = |tag: &str, name: &str| {
+            let key = format!(" {name}=\"");
+            tag.find(&key).and_then(|i| {
+                let rest = &tag[i + key.len()..];
+                rest.find('"').map(|j| rest[..j].to_string())
+            })
+        };
+        let date1904 = tag("<workbookPr").is_some_and(|t| {
+            matches!(attribute(&t, "date1904").as_deref(), Some("1" | "true"))
+        });
+        // CellX: iterative calculation, `<calcPr iterate="1" iterateCount="100"
+        // iterateDelta="0.001"/>`.
+        let iteration = tag("<calcPr").and_then(|t| {
+            if !matches!(attribute(&t, "iterate").as_deref(), Some("1" | "true")) {
+                return None;
+            }
+            let mut iteration = Iteration::default();
+            if let Some(count) = attribute(&t, "iterateCount").and_then(|v| v.parse::<i32>().ok()) {
+                iteration.count = count.max(1);
+            }
+            if let Some(delta) = attribute(&t, "iterateDelta").and_then(|v| v.parse::<f64>().ok()) {
+                iteration.delta = delta.abs();
+            }
+            Some(iteration)
+        });
+        (date1904, iteration)
     };
     let mut workbook = load_workbook(&mut archive)?;
     let rels = load_relationships(&mut archive)?;
@@ -162,6 +188,7 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
             tz: tz.to_string(),
             locale: locale.to_string(),
             date1904,
+            iteration,
         },
         metadata,
         tables,

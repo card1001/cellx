@@ -389,6 +389,9 @@ pub(crate) struct Evaluation {
     /// loop, or by the driver when an anchor's spill contradicts its own inputs;
     /// the latter survive restarts within one evaluation.
     pub(crate) circular: HashSet<CellKey, KeyBuild>,
+    /// CellX: with iterative calculation on, the cells found on a loop. A read
+    /// that closes a loop gives the cell's previous value instead of #CIRC!.
+    pub(crate) iterative: HashSet<CellKey, KeyBuild>,
     /// What formulas saw at the positions they read in the current pass, and
     /// the root of the recursion the read was made in (the cell the driver was
     /// evaluating at the time), one record per kind.
@@ -484,6 +487,7 @@ impl Default for Evaluation {
             stack: Vec::new(),
             root: None,
             circular: HashSet::default(),
+            iterative: HashSet::default(),
             seen: HashMap::default(),
             seen_ranges: Vec::new(),
             restart: None,
@@ -539,10 +543,61 @@ impl<'a> Model<'a> {
         crate::formatter::dates::set_date1904(self.workbook.settings.date1904);
         self.evaluation.last_partial = None;
         self.evaluation.last_threads = 1;
-        if self.evaluate_in_parallel() {
+        let iteration = self.workbook.settings.iteration;
+        if iteration.is_none() && self.evaluate_in_parallel() {
             return;
         }
         let started = std::time::Instant::now();
+        self.evaluation.iterative.clear();
+        let mut restarts = self.run_passes();
+        // CellX: iterative calculation. The loops were calculated once, each
+        // read closing a loop giving the previous value. Calculate again until
+        // no cell on a loop changes by more than the maximum change, or the
+        // maximum number of iterations is reached.
+        if let Some(iteration) = iteration {
+            let mut done = 1;
+            while done < iteration.count && !self.evaluation.iterative.is_empty() {
+                let before = self.iterative_values();
+                restarts += self.run_passes();
+                done += 1;
+                let after = self.iterative_values();
+                let change = before
+                    .iter()
+                    .zip(&after)
+                    .map(|(a, b)| match (a, b) {
+                        (Some(a), Some(b)) => (a - b).abs(),
+                        (None, None) => 0.0,
+                        _ => f64::INFINITY,
+                    })
+                    .fold(0.0, f64::max);
+                if change < iteration.delta {
+                    break;
+                }
+            }
+        }
+        self.evaluation.restarts_in_last_evaluation = restarts;
+        self.evaluate_conditional_formatting();
+        self.evaluation.last_full_ms = started.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// CellX: the numbers held by the cells found on a loop, in a fixed order.
+    fn iterative_values(&self) -> Vec<Option<f64>> {
+        let mut cells: Vec<CellKey> = self.evaluation.iterative.iter().copied().collect();
+        cells.sort_unstable();
+        cells
+            .into_iter()
+            .map(|(sheet, row, column)| {
+                match self.stored_value(CellReferenceIndex { sheet, row, column }) {
+                    CalcResult::Number(n) => Some(n),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Runs passes until one completes without a restart; returns how many
+    /// restarts there were.
+    fn run_passes(&mut self) -> u32 {
         self.sync_anchor_order();
         // Every pass starts from the same sheet: what an abandoned pass wrote
         // is undone. This is what makes a pass a function of the anchor order.
@@ -568,9 +623,7 @@ impl<'a> Model<'a> {
             });
             self.restore_dynamic_spills(&spills_before);
         }
-        self.evaluation.restarts_in_last_evaluation = log.restarts;
-        self.evaluate_conditional_formatting();
-        self.evaluation.last_full_ms = started.elapsed().as_secs_f64() * 1000.0;
+        log.restarts
     }
 
     /// CellX: forgets which formulas read which cells. Call it after anything
@@ -591,6 +644,11 @@ impl<'a> Model<'a> {
     /// those of a complete evaluation. Falls back to `evaluate()` when the
     /// workbook has array formulas, or when most formulas are affected anyway.
     pub fn evaluate_changed(&mut self, changed: &[CellKey]) {
+        // CellX: loops are calculated over the whole workbook.
+        if self.workbook.settings.iteration.is_some() {
+            self.evaluate();
+            return;
+        }
         let mut deps = match self.evaluation.deps.take() {
             Some(d) if d.still_valid(self) => d,
             _ => crate::dependencies::DepIndex::build(self),
@@ -1072,6 +1130,28 @@ impl<'a> Model<'a> {
         let key = key(cell_reference);
         match self.evaluation.cells.get(&key) {
             Some(CellState::Evaluating) => {
+                // CellX: iterative calculation, the previous value.
+                if self.workbook.settings.iteration.is_some() {
+                    if let Some(start) =
+                        self.evaluation.stack.iter().rposition(|c| *c == cell_reference)
+                    {
+                        for cell in &self.evaluation.stack[start..] {
+                            self.evaluation.iterative.insert(self::key(*cell));
+                        }
+                    }
+                    // A formula never calculated starts from 0, and so does
+                    // one left at #CIRC! by a calculation without iteration.
+                    let unevaluated = matches!(
+                        self.fetch_cell(cell_reference).as_deref(),
+                        Some(Cell::CellFormula { v: crate::types::FormulaValue::Unevaluated, .. })
+                            | Some(Cell::ArrayFormula { v: crate::types::FormulaValue::Unevaluated, .. })
+                    );
+                    return match self.stored_value(cell_reference) {
+                        _ if unevaluated => CalcResult::Number(0.0),
+                        CalcResult::Error { error: Error::CIRC, .. } => CalcResult::Number(0.0),
+                        value => value,
+                    };
+                }
                 self.mark_cycle(cell_reference);
                 return circular_reference(cell_reference);
             }

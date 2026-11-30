@@ -2341,6 +2341,27 @@ Object.assign(traditionalChinese, {
   "표시": "已顯示",
 });
 
+Object.assign(english, {
+  "반복 계산": "Iterative Calculation",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "Iterative calculation: instead of #CIRC!, circular references are recalculated up to 100 times, until the change is smaller than 0.001",
+  "반복 계산 변경": "Change iterative calculation",
+});
+Object.assign(japanese, {
+  "반복 계산": "反復計算",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "反復計算: 循環参照を #CIRC! にせず、変化が 0.001 未満になるまで最大 100 回再計算します",
+  "반복 계산 변경": "反復計算の変更",
+});
+Object.assign(simplifiedChinese, {
+  "반복 계산": "迭代计算",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "迭代计算：循环引用不显示 #CIRC!，而是最多重新计算 100 次，直到变化小于 0.001",
+  "반복 계산 변경": "更改迭代计算",
+});
+Object.assign(traditionalChinese, {
+  "반복 계산": "反覆運算",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "反覆運算：循環參照不顯示 #CIRC!，而是最多重新計算 100 次，直到變化小於 0.001",
+  "반복 계산 변경": "變更反覆運算",
+});
+
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,
