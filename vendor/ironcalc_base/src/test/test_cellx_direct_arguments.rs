@@ -128,3 +128,38 @@ fn mina_maxa_count_single_cells_like_range_cells() {
     assert_eq!(model._get_text("A2"), *"0");
     assert_eq!(model._get_text("A3"), *"0");
 }
+
+#[test]
+fn parenthesized_comparison_inside_concatenation() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"="its "&(2<3)&" blue""#);
+    model._set("A2", r#"=("a"&(1<2))"#);
+    model._set("A3", r#"=1&(2=2)"#);
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"its TRUE blue");
+    assert_eq!(model._get_text("A2"), *"aTRUE");
+    assert_eq!(model._get_text("A3"), *"1TRUE");
+}
+
+#[test]
+fn comparisons_keep_their_parentheses_when_written_back() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"="its "&(2<3)&" blue""#);
+    model._set("A2", "=1=(2<3)");
+    model._set("A3", "=(1<2)=TRUE");
+    model.evaluate();
+    assert_eq!(model._get_formula("A1"), r#"="its "&(2<3)&" blue""#);
+    assert_eq!(model._get_formula("A2"), "=1=(2<3)");
+    assert_eq!(model._get_formula("A3"), "=1<2=TRUE");
+    assert_eq!(model._get_text("A2"), *"FALSE");
+}
+
+#[test]
+fn address_with_another_workbook_sheet() {
+    let mut model = new_empty_model();
+    model._set("A1", r#"=ADDRESS(2,3,3,TRUE,"[Book1]Sheet1")"#);
+    model._set("A2", r#"=ADDRESS(2,3,3,TRUE,"[My Book]Sheet1")"#);
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"[Book1]Sheet1!$C2");
+    assert_eq!(model._get_text("A2"), *"'[My Book]Sheet1'!$C2");
+}

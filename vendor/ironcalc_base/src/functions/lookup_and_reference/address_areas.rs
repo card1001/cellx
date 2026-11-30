@@ -1,6 +1,6 @@
 use crate::{
     calc_result::CalcResult,
-    expressions::{parser::Node, token::Error, types::CellReferenceIndex, utils::quote_name},
+    expressions::{parser::Node, token::Error, types::CellReferenceIndex, utils::{name_needs_quoting, quote_name}},
     model::Model,
 };
 
@@ -67,7 +67,7 @@ impl<'a> Model<'a> {
         // `sheet_text` that is omitted entirely produces no prefix.
         let sheet_prefix = if args.len() == 5 {
             match self.get_string(&args[4], cell) {
-                Ok(s) => format!("{}!", quote_name(&s)),
+                Ok(s) => format!("{}!", address_sheet(&s)),
                 Err(e) => return e,
             }
         } else {
@@ -133,4 +133,16 @@ impl<'a> Model<'a> {
         }
         CalcResult::Number(1.0)
     }
+}
+
+/// CellX: the sheet text of ADDRESS. A sheet of another workbook,
+/// "[Book1]Sheet1", stays unquoted when neither part needs quotes, as Excel
+/// writes it (Apache POI FormulaEvalTestData: "[Book1]Sheet1!$C2").
+fn address_sheet(name: &str) -> String {
+    if let Some((book, sheet)) = name.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+        if !book.is_empty() && !name_needs_quoting(book) && !name_needs_quoting(sheet) {
+            return name.to_string();
+        }
+    }
+    quote_name(name)
 }
