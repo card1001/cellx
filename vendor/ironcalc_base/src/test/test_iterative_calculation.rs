@@ -36,6 +36,17 @@ fn a_loop_converges() {
 }
 
 #[test]
+fn turning_iteration_on_after_circ() {
+    let mut model = new_empty_model();
+    model._set("A1", "=A1+1");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "#CIRC!");
+    model.workbook.settings.iteration = Some(Iteration { count: 5, delta: 0.001 });
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "5");
+}
+
+#[test]
 fn iterations_stop_at_the_maximum() {
     let mut model = new_empty_model();
     model.workbook.settings.iteration = Some(Iteration { count: 100, delta: 0.001 });

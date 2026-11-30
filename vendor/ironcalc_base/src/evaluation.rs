@@ -1139,16 +1139,18 @@ impl<'a> Model<'a> {
                             self.evaluation.iterative.insert(self::key(*cell));
                         }
                     }
-                    // A formula never calculated starts from 0.
+                    // A formula never calculated starts from 0, and so does
+                    // one left at #CIRC! by a calculation without iteration.
                     let unevaluated = matches!(
                         self.fetch_cell(cell_reference).as_deref(),
                         Some(Cell::CellFormula { v: crate::types::FormulaValue::Unevaluated, .. })
                             | Some(Cell::ArrayFormula { v: crate::types::FormulaValue::Unevaluated, .. })
                     );
-                    if unevaluated {
-                        return CalcResult::Number(0.0);
-                    }
-                    return self.stored_value(cell_reference);
+                    return match self.stored_value(cell_reference) {
+                        _ if unevaluated => CalcResult::Number(0.0),
+                        CalcResult::Error { error: Error::CIRC, .. } => CalcResult::Number(0.0),
+                        value => value,
+                    };
                 }
                 self.mark_cycle(cell_reference);
                 return circular_reference(cell_reference);
