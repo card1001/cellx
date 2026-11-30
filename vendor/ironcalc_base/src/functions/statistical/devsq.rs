@@ -92,16 +92,18 @@ impl<'a> Model<'a> {
                     }
                 }
                 error @ CalcResult::Error { .. } => return error,
-                _ => {
-                    // We ignore booleans and strings
-                }
+                other => match self.direct_scalar_number(arg, &other, cell) {
+                    Some(Ok(value)) => accumulate(&mut sum, &mut sumsq, &mut count, value),
+                    Some(Err(error)) => return error,
+                    None => {}
+                },
             };
         }
 
         if count == 0 {
             // No numeric data at all
             return CalcResult::new_error(
-                Error::DIV,
+                Error::NUM,
                 cell,
                 "DEVSQ with no numeric data".to_string(),
             );

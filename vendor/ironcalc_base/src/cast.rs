@@ -58,6 +58,28 @@ pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
 }
 
 impl<'a> Model<'a> {
+    /// CellX: a scalar given directly to VAR, STDEV, DEVSQ, SUMSQ or AVEDEV
+    /// (not through a cell reference): TRUE/FALSE count as 1/0, text that
+    /// reads as a number counts, other text is #VALUE! (Excel, as recorded in
+    /// Apache POI's FormulaEvalTestData). None: the value is ignored.
+    pub(crate) fn direct_scalar_number(
+        &self,
+        arg: &Node,
+        result: &CalcResult,
+        cell: CellReferenceIndex,
+    ) -> Option<Result<f64, CalcResult>> {
+        if matches!(arg, Node::ReferenceKind { .. }) {
+            return None;
+        }
+        match result {
+            CalcResult::Boolean(b) => Some(Ok(if *b { 1.0 } else { 0.0 })),
+            CalcResult::String(text) => Some(self.cast_number(text).ok_or_else(|| {
+                CalcResult::new_error(Error::VALUE, cell, "Expecting number".to_string())
+            })),
+            _ => None,
+        }
+    }
+
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
         match parse_finite_number(s.trim()) {
             Some(f) => Some(f),

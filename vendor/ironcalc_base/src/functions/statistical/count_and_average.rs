@@ -559,9 +559,11 @@ impl<'a> Model<'a> {
                     }
                 }
                 error @ CalcResult::Error { .. } => return error,
-                _ => {
-                    // ignore non-numeric
-                }
+                other => match self.direct_scalar_number(arg, &other, cell) {
+                    Some(Ok(value)) => accumulate(&mut values, &mut sum, &mut count, value),
+                    Some(Err(error)) => return error,
+                    None => {}
+                },
             }
         }
 
