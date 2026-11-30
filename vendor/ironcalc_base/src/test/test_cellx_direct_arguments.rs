@@ -269,3 +269,17 @@ fn general_format_text_of_logicals_matrices_and_deleted_names() {
     assert_eq!(model._get_text("A5"), *"TRUE");
     assert_eq!(model._get_text("A6"), *"#REF!");
 }
+
+#[test]
+fn workday_holidays_are_a_range() {
+    let mut model = new_empty_model();
+    // 2016-03-01 is a Tuesday; holidays on 2016-03-02 and 2016-03-03.
+    model._set("C2", "42430");
+    model._set("D2", "42431");
+    model._set("D3", "42432");
+    model._set("B2", "=WORKDAY(C2,6,D2:D3)");
+    model._set("B3", "=WORKDAY.INTL(C2,6,1,D2:D3)");
+    model.evaluate();
+    assert_eq!(model._get_text("B2"), *"42440");
+    assert_eq!(model._get_text("B3"), *"42440");
+}

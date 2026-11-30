@@ -28,7 +28,7 @@
 - [x] General 서식의 아주 작은 수(0.000000001), TEXT(TRUE)가 텍스트, 빈 칸이 있는 MDETERM·MINVERSE는 #VALUE!, 삭제된 셀을 가리키는 이름(`Sheet1!#REF!`)은 #REF! (#77)
 - [ ] 참조 연산자: 교집합(공백, `(C2:D3 D3:E4)`)과 합집합(`(B1,B2,B3)`, RANK 등의 인수) (POI Intersection-52111, 61063)
 - [ ] 반복 계산: 통합 문서의 반복 계산 설정(`calcPr iterate`)이 켜진 파일의 순환 참조를 Excel처럼 반복해 계산 (POI 57535)
-- [ ] 범위를 받는 인수 앞의 `@`(WORKDAY의 휴일 `@D2:D5`, `T(@범위)`)는 범위 그대로 — 예전 Excel 파일을 열 때 붙는 `@` (POI 59106)
+- [x] WORKDAY·WORKDAY.INTL의 휴일 범위가 수식 행과 교차(암시적 교집합)되던 문제 (#78). `T(범위)`는 예전 Excel 의미(첫 칸)라 남겨 둠
 - [ ] GETPIVOTDATA: CellX 피벗과 xlsx에서 읽은 피벗에서 값 찾기 (POI 54436)
 
 ## 사용자 확인 필요
