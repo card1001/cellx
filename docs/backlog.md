@@ -31,7 +31,7 @@
 - [x] WORKDAY·WORKDAY.INTL의 휴일 범위가 수식 행과 교차(암시적 교집합)되던 문제 (#78). `T(범위)`는 예전 Excel 의미(첫 칸)라 남겨 둠
 - [x] GETPIVOTDATA: CellX 피벗과 xlsx에서 읽은 피벗에서 값 찾기 (POI 54436) (#83). 행 필드가 여럿인 Excel 피벗(압축 형식)은 총합계만, 값 필드가 여럿이면서 열 필드가 있는 Excel 피벗은 찾지 못함
 - [x] GETPIVOTDATA 보완: Excel 피벗은 파일의 행·열 항목(rowItems·colItems)으로 찾음 — 행 필드 여럿(압축·개요·테이블 형식), 부분합, 값 필드 여럿 + 열 필드, 날짜 항목을 날짜 값으로 (#84). 연·분기·월로 묶은 날짜 그룹 항목은 그룹 이름("Jan", "Qtr1")으로만 찾음
-- [x] IronCalc 테스트 파일 불일치 405개 분류 (#PR): NOW·TODAY·난수 243개, LibreOffice가 계산한 기대값 79개, openpyxl이 0으로 저장한 2개를 빼면 비교할 만한 것은 83개. 가장 큰 CORREL·PEARSON·RSQ·SLOPE·INTERCEPT·STEYX·FORECAST의 큰 값 정밀도(1e9 근처 값이 #DIV/0!) 22개는 평균을 뺀 합으로 계산해 고침(#PR). 나머지는 아래 항목으로
+- [x] IronCalc 테스트 파일 불일치 405개 분류 (#91): NOW·TODAY·난수 243개, LibreOffice가 계산한 기대값 79개, openpyxl이 0으로 저장한 2개를 빼면 비교할 만한 것은 83개. 가장 큰 CORREL·PEARSON·RSQ·SLOPE·INTERCEPT·STEYX·FORECAST의 큰 값 정밀도(1e9 근처 값이 #DIV/0!) 22개는 평균을 뺀 합으로 계산해 고침(#91). 나머지는 아래 항목으로
 - [x] 셀에 단독으로 쓴 합집합 참조(`=(A1,B1)`)와 합집합의 산술(`=(A1,B1)+1`)은 Excel처럼 #VALUE! (#86). 함수 인수(`SUM((A1,B1))`)는 그대로 값 목록
 - [x] 반복 계산 옵션 화면: 리본 '반복 계산'이 대화 상자를 열어 사용 여부·최대 반복 횟수(1~32767)·최대 변화를 바꾸고 xlsx `calcPr`(`iterateCount`, `iterateDelta`)로 저장 (#87)
 - [x] SUMIFS·AVERAGEIFS·COUNTIFS·MINIFS·MAXIFS의 범위 모양이 다르면 #VALUE!(이전에는 합계 범위만큼만 읽어 조용히 다른 값), SUMIF·AVERAGEIF의 합계 범위는 왼쪽 위 칸부터 조건 범위 모양으로 읽기(`SUMIF(A1:A3,">1",B1)`은 B1:B3), 조건 범위·합계 범위에 셀 하나(`COUNTIF(A2,">1")`) (#89). AVERAGEIF의 배열 조건은 펼치지 않고 첫 값만 보임(정적 분석의 기존 제한)
