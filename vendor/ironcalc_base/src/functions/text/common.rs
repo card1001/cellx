@@ -1183,15 +1183,23 @@ impl<'a> Model<'a> {
         if arg_count == 0 {
             return CalcResult::new_args_number_error(cell);
         }
-        let mut text_array = Vec::new();
+        // CellX: like `&`, a range or array argument gives one result per
+        // element (Excel 365: `CONCATENATE(A1:A3,"!")` spills three values).
+        let mut operands = Vec::with_capacity(arg_count);
         for arg in args {
-            let text = match self.get_string(arg, cell) {
-                Ok(s) => s,
-                Err(error) => return error,
-            };
-            text_array.push(text)
+            match self.text_arg(arg, cell) {
+                Ok(o) => operands.push(o),
+                Err(e) => return e,
+            }
         }
-        CalcResult::String(text_array.join(""))
+        let refs: Vec<&TextArg> = operands.iter().collect();
+        broadcast_text(cell, &refs, |i, j| {
+            let mut text = String::new();
+            for operand in &operands {
+                text.push_str(&array_node_to_string(operand.elem(i, j))?);
+            }
+            Ok(ArrayNode::String(text))
+        })
     }
 
     // EXACT(text1, text2)
