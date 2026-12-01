@@ -180,6 +180,11 @@ impl<'a> Model<'a> {
         };
 
         let x = super::guarded_inverse(|| dist.inverse_cdf(p));
+        let x = if p > 0.0 && p < 1.0 {
+            super::polish_root(|t| dist.cdf(t) - p, |t| dist.pdf(t), x).max(0.0)
+        } else {
+            x
+        };
 
         if x.is_nan() || x.is_infinite() || x < 0.0 {
             return CalcResult::new_error(
@@ -245,6 +250,12 @@ impl<'a> Model<'a> {
         // Right-tail inverse: p = P(X > x) = SF(x) = 1 - CDF(x)
         // So x = inverse_cdf(1 - p).
         let x = super::guarded_inverse(|| dist.inverse_cdf(1.0 - p));
+        // CellX: refine on the right tail itself, where 1 - p loses digits.
+        let x = if p > 0.0 && p < 1.0 {
+            super::polish_root(|t| dist.sf(t) - p, |t| -dist.pdf(t), x).max(0.0)
+        } else {
+            x
+        };
 
         if x.is_nan() || x.is_infinite() || x < 0.0 {
             return CalcResult::new_error(
