@@ -164,3 +164,4 @@ mod test_trigonometric_reciprocals;
 mod test_types;
 mod text_functions;
 pub(crate) mod user_model;
+mod test_cellx_regression_precision;
