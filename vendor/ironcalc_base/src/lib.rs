@@ -81,6 +81,7 @@ pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;
 pub use model::FmtSettings;
 pub use model::Model;
+pub use functions::pivot::{PivotColumn, PivotLookup};
 pub use user_model::BorderArea;
 pub use user_model::{Clipboard, ClipboardCell, ClipboardData};
 pub use user_model::UserModel;

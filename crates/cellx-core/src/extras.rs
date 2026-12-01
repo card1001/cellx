@@ -267,6 +267,27 @@ pub struct PivotDef {
     /// Keep only the first this many rows (after sorting).
     #[serde(default)]
     pub top: Option<u32>,
+    /// How Excel laid out the table's cells, while they are still the cells
+    /// read from an xlsx file (CellX lays them out again when it refreshes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excel_layout: Option<ExcelPivotLayout>,
+}
+
+/// The layout of an Excel pivot table's cells (`location` and the fields of
+/// its pivotTableDefinition), for GETPIVOTDATA.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct ExcelPivotLayout {
+    /// Offsets from the table's first cell: the row of the column items, the
+    /// first row and column of values.
+    pub first_header_row: i32,
+    pub first_data_row: i32,
+    pub first_data_col: i32,
+    pub row_grand_totals: bool,
+    pub col_grand_totals: bool,
+    /// The values' captions ("Sum of Score").
+    pub data_names: Vec<String>,
+    /// The values are laid out down the rows instead of across the columns.
+    pub data_on_rows: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

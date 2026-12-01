@@ -1277,6 +1277,7 @@ impl Workbook {
     /// Recalculates after the content of `changes` was set: only the formulas
     /// that depend on them, or everything (`None`, or after an untracked change).
     pub(crate) fn recalc_changes(&mut self, changes: Option<Vec<(u32, i32, i32)>>) -> Result<RecalcStats> {
+        self.sync_pivot_lookups();
         let mut stats = RecalcStats::default();
         let mut changes = if self.untracked { None } else { changes };
         self.untracked = false;
@@ -1838,7 +1839,9 @@ pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
     let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
     let bytes = crate::strict::to_transitional(&bytes);
     let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
-    Ok(Model::from_workbook(workbook, LANGUAGE)?)
+    let mut model = Model::from_workbook(workbook, LANGUAGE)?;
+    model.pivot_lookups = crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names());
+    Ok(model)
 }
 
 pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {

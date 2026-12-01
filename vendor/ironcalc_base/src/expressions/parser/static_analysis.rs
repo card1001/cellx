@@ -1422,6 +1422,7 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         }
         Function::N => args_signature_scalars(arg_count, 1, 0),
         Function::Sheets => args_signature_scalars(arg_count, 0, 1),
+        Function::Getpivotdata => args_signature_scalars(arg_count, 2, 252),
         Function::Cell => args_signature_scalars(arg_count, 1, 1),
         Function::Info => args_signature_scalars(arg_count, 1, 1),
         Function::Daverage => vec![Signature::Vector, Signature::Scalar, Signature::Vector],
@@ -2067,6 +2068,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Percentof => StaticResult::Scalar,
         Function::N => scalar_arguments(args),
         Function::Sheets => scalar_arguments(args),
+        Function::Getpivotdata => StaticResult::Scalar,
         Function::Cell => StaticResult::Unknown,
         Function::Info => StaticResult::Unknown,
         Function::Dget => not_implemented(args),

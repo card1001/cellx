@@ -191,7 +191,7 @@ const FN_CATEGORIES: [string, string[]][] = [
   ["논리", ["IF", "IFS", "IFERROR", "AND", "OR", "NOT", "XOR", "SWITCH"]],
   ["텍스트", ["CONCAT", "TEXTJOIN", "LEFT", "RIGHT", "MID", "LEN", "FIND", "SUBSTITUTE", "TRIM", "UPPER", "LOWER", "TEXT", "VALUE"]],
   ["날짜 및 시간", ["TODAY", "NOW", "DATE", "YEAR", "MONTH", "DAY", "EOMONTH", "EDATE", "WEEKDAY", "NETWORKDAYS", "DATEDIF"]],
-  ["찾기/참조", ["XLOOKUP", "VLOOKUP", "HLOOKUP", "INDEX", "MATCH", "XMATCH", "OFFSET", "INDIRECT", "FILTER", "SORT", "UNIQUE"]],
+  ["찾기/참조", ["XLOOKUP", "VLOOKUP", "HLOOKUP", "INDEX", "MATCH", "XMATCH", "OFFSET", "INDIRECT", "FILTER", "SORT", "UNIQUE", "GETPIVOTDATA"]],
   ["수학/삼각", ["SUM", "SUMIF", "SUMIFS", "SUMPRODUCT", "ROUND", "ROUNDUP", "ROUNDDOWN", "INT", "MOD", "ABS", "POWER", "SQRT"]],
   ["통계", ["AVERAGE", "AVERAGEIF", "AVERAGEIFS", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS", "MAX", "MIN", "MEDIAN", "STDEV.S", "RANK.EQ"]],
   ["데이터 시트", ["SUMIFS", "COUNTIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "XLOOKUP", "DQUERY"]],

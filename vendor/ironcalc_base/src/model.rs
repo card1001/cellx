@@ -233,6 +233,9 @@ pub struct Model<'a> {
     /// (`parse_formulas`), extended when a formula is added. See
     /// `shared_formula_index`.
     pub(crate) shared_formula_lookup: Vec<SharedFormulaLookup>,
+    /// CellX: where the pivot tables' values are, for GETPIVOTDATA (set by
+    /// the application, which knows the pivot tables).
+    pub pivot_lookups: Vec<crate::functions::pivot::PivotLookup>,
 }
 
 /// Formula text to index in `Worksheet::shared_formulas`, for one sheet.
@@ -1935,6 +1938,7 @@ impl<'a> Model<'a> {
             workbook,
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
+            pivot_lookups: Vec::new(),
             shared_strings,
             parsed_defined_names: HashMap::new(),
             parser,

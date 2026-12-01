@@ -98,6 +98,7 @@ impl Model<'_> {
             cf_cache: HashMap::new(),
             links: HashMap::new(),
             shared_formula_lookup: Vec::new(),
+            pivot_lookups: self.pivot_lookups.clone(),
         }
     }
 

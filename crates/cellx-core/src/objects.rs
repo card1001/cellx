@@ -1155,6 +1155,7 @@ impl Workbook {
             }
         }
         def.extent = (rows, cols);
+        def.excel_layout = None;
         Ok(())
     }
 
@@ -1628,6 +1629,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            excel_layout: None,
         };
         let def = wb.save_pivot(def, false).unwrap();
         // F1 caption, F2 headers: 지역 | A | B | 총합계; rows 부산, 서울; 총합계.
@@ -1642,6 +1644,97 @@ mod tests {
         wb.refresh_pivots().unwrap();
         assert_eq!(wb.value(0, 5, 9).unwrap(), Scalar::Number(220.0));
         assert!(wb.data().table_names().unwrap().is_empty());
+    }
+
+    #[test]
+    fn getpivotdata_finds_values_in_cellx_pivots() {
+        let mut wb = sample();
+        let def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "A1:C5".into() },
+            rows: vec!["지역".into()],
+            columns: Some("상품".into()),
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            sheet: 0,
+            row: 1,
+            col: 6,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+            excel_layout: None,
+        };
+        wb.save_pivot(def, false).unwrap();
+        let formulas = [
+            (10, r#"=GETPIVOTDATA("금액",F1,"지역","서울","상품","A")"#),
+            (11, r#"=GETPIVOTDATA("합계 : 금액",$G$4)"#),
+            (12, r#"=GETPIVOTDATA("Sum of 금액",F1,"지역","서울")"#),
+            (13, r#"=GETPIVOTDATA("금액",F1,"상품","b")"#),
+            (14, r#"=GETPIVOTDATA("금액",F1,"지역","대구")"#),
+            (15, r#"=GETPIVOTDATA("금액",A1,"지역","서울")"#),
+            (16, r#"=GETPIVOTDATA("수량",F1)"#),
+            (17, r#"=GETPIVOTDATA("금액",F1,"지역","부산","상품","B")"#),
+        ];
+        for (r, f) in formulas {
+            wb.set_input(0, r, 1, f).unwrap();
+        }
+        let n = |wb: &Workbook, r| wb.value(0, r, 1).unwrap();
+        assert_eq!(n(&wb, 10), Scalar::Number(120.0));
+        assert_eq!(n(&wb, 11), Scalar::Number(200.0));
+        assert_eq!(n(&wb, 12), Scalar::Number(150.0));
+        assert_eq!(n(&wb, 13), Scalar::Number(30.0));
+        for r in 14..=17 {
+            assert_eq!(n(&wb, r), Scalar::Error("#REF!".into()), "row {r}");
+        }
+        // The value follows the table when it is refreshed.
+        wb.set_input(0, 2, 3, "200").unwrap();
+        wb.refresh_pivots().unwrap();
+        assert_eq!(n(&wb, 10), Scalar::Number(220.0));
+        assert_eq!(n(&wb, 11), Scalar::Number(300.0));
+    }
+
+    #[test]
+    fn getpivotdata_reads_pivots_laid_out_by_excel() {
+        // POI 54436.xlsx: compact form, one row field, cells as Excel left them.
+        let mut wb = Workbook::new().unwrap();
+        let cells = [
+            (1, 1, "Category"), (1, 2, "Score"),
+            (2, 1, "Category 1"), (2, 2, "2"), (3, 1, "Category 2"), (3, 2, "3"), (4, 1, "Category 1"), (4, 2, "4"),
+            (8, 1, "Row Labels"), (8, 2, "Sum of Score"),
+            (9, 1, "Category 1"), (9, 2, "6"), (10, 1, "Category 2"), (10, 2, "3"), (11, 1, "Grand Total"), (11, 2, "9"),
+        ];
+        wb.set_inputs(0, &cells.iter().map(|(r, c, v)| (*r, *c, v.to_string())).collect::<Vec<_>>()).unwrap();
+        wb.set_pivots(vec![PivotDef {
+            id: 1,
+            source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
+            rows: vec!["Category".into()],
+            columns: None,
+            values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum }],
+            sheet: 0,
+            row: 8,
+            col: 1,
+            extent: (4, 2),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+            excel_layout: Some(crate::extras::ExcelPivotLayout {
+                first_header_row: 1,
+                first_data_row: 1,
+                first_data_col: 1,
+                row_grand_totals: true,
+                col_grand_totals: true,
+                data_names: vec!["Sum of Score".into()],
+                data_on_rows: false,
+            }),
+        }]);
+        wb.set_input(0, 13, 1, r#"=GETPIVOTDATA("Sum of Score",A8, "Category", "Category 1")"#).unwrap();
+        wb.set_input(0, 14, 1, r#"=GETPIVOTDATA("Score",B10)"#).unwrap();
+        wb.set_input(0, 15, 1, r#"=GETPIVOTDATA("Sum of Score",A8,"Category","Grand Total")"#).unwrap();
+        assert_eq!(wb.value(0, 13, 1).unwrap(), Scalar::Number(6.0));
+        assert_eq!(wb.value(0, 14, 1).unwrap(), Scalar::Number(9.0));
+        assert_eq!(wb.value(0, 15, 1).unwrap(), Scalar::Error("#REF!".into()));
     }
 
     #[test]
@@ -1669,6 +1762,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            excel_layout: None,
         };
         let grid = |wb: &Workbook, col: i32, rows: i32| -> Vec<(String, Scalar)> {
             (1..=rows).map(|r| (wb.value(0, r, col).unwrap().display(), wb.value(0, r, col + 1).unwrap())).collect()
