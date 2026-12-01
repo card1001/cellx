@@ -36,7 +36,7 @@
 - [x] 반복 계산 옵션 화면: 리본 '반복 계산'이 대화 상자를 열어 사용 여부·최대 반복 횟수(1~32767)·최대 변화를 바꾸고 xlsx `calcPr`(`iterateCount`, `iterateDelta`)로 저장 (#87)
 - [x] SUMIFS·AVERAGEIFS·COUNTIFS·MINIFS·MAXIFS의 범위 모양이 다르면 #VALUE!(이전에는 합계 범위만큼만 읽어 조용히 다른 값), SUMIF·AVERAGEIF의 합계 범위는 왼쪽 위 칸부터 조건 범위 모양으로 읽기(`SUMIF(A1:A3,">1",B1)`은 B1:B3), 조건 범위·합계 범위에 셀 하나(`COUNTIF(A2,">1")`) (#89). AVERAGEIF의 배열 조건은 펼치지 않고 첫 값만 보임(정적 분석의 기존 제한)
 - [x] COUNTIF 등 조건의 비교 연산자를 오류·논리값에 쓰기(`"<=TRUE"`, `">#N/A"`): 논리값끼리(FALSE<TRUE), 오류끼리 오류 코드 순으로 비교 (#89). 근거는 Apache POI의 COUNTIF 구현(BooleanMatcher·ErrorMatcher)이며 Excel에서 직접 확인하지는 못함
-- [x] GETPIVOTDATA: 연·분기·월로 묶은 날짜 그룹 항목을 그룹 번호(월 1~12, 분기 1~4, 연도)와 날짜 값으로 찾기 — Excel 피벗은 파일의 그룹 항목 순서로(언어와 무관), CellX 피벗은 "2026-Q1"·"2026-03" 같은 이름으로 (#PR). 12보다 큰 수는 날짜로 봄. Excel이 그룹 번호·날짜를 받는지는 직접 확인하지 못함
+- [x] GETPIVOTDATA: 연·분기·월로 묶은 날짜 그룹 항목을 그룹 번호(월 1~12, 분기 1~4, 연도)와 날짜 값으로 찾기 — Excel 피벗은 파일의 그룹 항목 순서로(언어와 무관), CellX 피벗은 "2026-Q1"·"2026-03" 같은 이름으로 (#90). 12보다 큰 수는 날짜로 봄. Excel이 그룹 번호·날짜를 받는지는 직접 확인하지 못함
 - [ ] GETPIVOTDATA: 일·시간 단위 날짜 그룹과 숫자 구간 그룹(`rangePr` `groupBy="range"`, "1-10") 항목을 값으로 찾기
 - [ ] AVERAGEIF·SUMIF 등의 배열 조건(`AVERAGEIF(A1:A5,{">1","<3"})`)을 조건마다 펼친 배열로 계산 (#89의 제한: 지금은 첫 값만)
 
