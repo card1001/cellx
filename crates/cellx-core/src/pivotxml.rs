@@ -6,7 +6,7 @@ use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef,
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
-use ironcalc_base::{PivotDateGroup as LookupDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotTableLookup};
+use ironcalc_base::{PivotDateGroup as LookupDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotRange, PivotTableLookup};
 use std::sync::Arc;
 use crate::workbook::Workbook;
 
@@ -574,6 +574,7 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
                 DateGroup::YearMonth => PivotGroupBy::YearMonths,
             },
             items: Vec::new(),
+            range: None,
         })
         .collect();
     Some(PivotLayout {
@@ -652,25 +653,44 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
                 .collect()
         })
         .collect();
-    // Fields grouped by years, quarters or months (`rangePr groupBy`), with
+    // Fields grouped by dates, times or numbers in steps (`rangePr`), with
     // their group items in order.
     let date_groups: Vec<LookupDateGroup> = cache_fields
         .iter()
         .zip(&shared)
         .filter_map(|(f, items)| {
-            let by = f
+            let range = f
                 .children()
                 .find(|n| n.has_tag_name("fieldGroup"))?
                 .children()
-                .find(|n| n.has_tag_name("rangePr"))?
-                .attribute("groupBy")?;
-            let by = match by {
+                .find(|n| n.has_tag_name("rangePr"))?;
+            // `groupBy` is "range" when it is left out.
+            let by = match range.attribute("groupBy").unwrap_or("range") {
                 "years" => PivotGroupBy::Years,
                 "quarters" => PivotGroupBy::Quarters,
                 "months" => PivotGroupBy::Months,
+                "days" => PivotGroupBy::Days,
+                "hours" => PivotGroupBy::Hours,
+                "minutes" => PivotGroupBy::Minutes,
+                "seconds" => PivotGroupBy::Seconds,
+                "range" => PivotGroupBy::Range,
                 _ => return None,
             };
-            Some(LookupDateGroup { field: f.attribute("name")?.to_string(), by, items: items.clone() })
+            let number = |num: &str, date: &str| {
+                range.attribute(num).and_then(|v| v.parse::<f64>().ok()).or_else(|| range.attribute(date).and_then(date_serial))
+            };
+            let steps = match (number("startNum", "startDate"), number("endNum", "endDate")) {
+                (Some(start), Some(end)) => Some(PivotRange {
+                    start: if by == PivotGroupBy::Days { start.floor() } else { start },
+                    end,
+                    interval: range.attribute("groupInterval").and_then(|v| v.parse().ok()).unwrap_or(1.0),
+                }),
+                _ => None,
+            };
+            if by == PivotGroupBy::Range && steps.is_none() {
+                return None;
+            }
+            Some(LookupDateGroup { field: f.attribute("name")?.to_string(), by, items: items.clone(), range: steps })
         })
         .collect();
     let item_text = |field: usize, v: usize| -> Option<String> {
@@ -804,6 +824,23 @@ mod tests {
         assert_eq!(l.rows[1], line(2, &[("Years", "2024"), ("Date", "Jan")], None));
         let by: Vec<(&str, PivotGroupBy, usize)> = l.date_groups.iter().map(|g| (g.field.as_str(), g.by, g.items.len())).collect();
         assert_eq!(by, vec![("Date", PivotGroupBy::Months, 14), ("Years", PivotGroupBy::Years, 3)]);
+    }
+
+    #[test]
+    fn excel_number_steps_and_hours_are_part_of_the_getpivotdata_layout() {
+        // Price grouped from 10 to 29 in steps of 10 (no `groupBy`: a range),
+        // Time grouped by hours.
+        let table = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><location ref="A3:B6" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisRow"><items count="3"><item x="1"/><item x="2"/><item t="default"/></items></pivotField><pivotField dataField="1"/><pivotField/></pivotFields><rowFields count="1"><field x="0"/></rowFields><rowItems count="3"><i><x/></i><i><x v="1"/></i><i t="grand"><x/></i></rowItems><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="Sum of Sales" fld="1"/></dataFields></pivotTableDefinition>"#;
+        let cache = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields count="3"><cacheField name="Price" numFmtId="0"><sharedItems containsNumber="1"/><fieldGroup base="0"><rangePr autoStart="0" autoEnd="0" startNum="10" endNum="29" groupInterval="10"/><groupItems count="4"><s v="&lt;10"/><s v="10-19"/><s v="20-29"/><s v="&gt;29"/></groupItems></fieldGroup></cacheField><cacheField name="Sales"><sharedItems/></cacheField><cacheField name="Time" numFmtId="21"><sharedItems containsDate="1"/><fieldGroup base="2"><rangePr groupBy="hours" startDate="1899-12-30T08:00:00" endDate="1899-12-30T17:00:00"/><groupItems count="26"><s v="&lt;8:00"/><s v="12 AM"/><s v="1 AM"/><s v="2 AM"/><s v="3 AM"/><s v="4 AM"/><s v="5 AM"/><s v="6 AM"/><s v="7 AM"/><s v="8 AM"/><s v="9 AM"/><s v="10 AM"/><s v="11 AM"/><s v="12 PM"/><s v="1 PM"/><s v="2 PM"/><s v="3 PM"/><s v="4 PM"/><s v="5 PM"/><s v="6 PM"/><s v="7 PM"/><s v="8 PM"/><s v="9 PM"/><s v="10 PM"/><s v="11 PM"/><s v="&gt;17:00"/></groupItems></fieldGroup></cacheField></cacheFields></pivotCacheDefinition>"#;
+        let t = roxmltree::Document::parse(table).unwrap();
+        let c = roxmltree::Document::parse(cache).unwrap();
+        let l = excel_items(&t, &c).unwrap();
+        assert_eq!(l.rows[0], line(1, &[("Price", "10-19")], None));
+        let price = &l.date_groups[0];
+        assert_eq!((price.field.as_str(), price.by), ("Price", PivotGroupBy::Range));
+        assert_eq!(price.range, Some(PivotRange { start: 10.0, end: 29.0, interval: 10.0 }));
+        let time = &l.date_groups[1];
+        assert_eq!((time.field.as_str(), time.by, time.items.len()), ("Time", PivotGroupBy::Hours, 26));
     }
 
     #[test]
