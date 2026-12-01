@@ -47,7 +47,7 @@
 - [ ] HLOOKUP·VLOOKUP의 행·열 번호가 0 이하일 때 Excel 오류(#CALC!·#SPILL!)와 CHAR 배열 인수의 오류 종류 (IronCalc 8개). Excel 동작 근거 확인 필요
 - [ ] 극값 근처 정밀도: TAN·COT·CSC의 극 근처(10개), BESSELJ(4개), T.INV.2T 아주 작은 확률(1개)
 - [ ] CONCATENATE에 범위를 주면(`CONCATENATE(A1:A3,"!")`) 셀마다 이어 붙인 배열로 펼치기 — 지금은 암시적 교집합으로 한 칸만 (vendor 테스트 test_fn_concatenate의 FIXME). Excel 365 동작
-- [ ] CHISQ.INV(CHISQ.DIST(7,TRUE),TRUE)가 7이 아니라 6.999999999 — 역함수 정밀도 (vendor 테스트 test_fn_chisq의 FIXME) (진행 중)
+- [x] CHISQ.INV(CHISQ.DIST(7,TRUE),TRUE)가 7이 아니라 6.999999999 — CHISQ.INV·CHISQ.INV.RT·CHIINV 결과를 뉴턴 단계로 다듬기(오른쪽 꼬리는 SF로) (vendor 테스트 test_fn_chisq의 FIXME) (#101)
 
 ## 사용자 확인 필요
 - 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개).

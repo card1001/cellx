@@ -167,10 +167,10 @@ fn test_booleans() {
     model.evaluate();
 
     assert_eq!(model._get_text("A1"), "0.991849028");
-    // FIXME: This should be 7, earlier versions of statrs returned 7 exactly
-    assert_eq!(model._get_text("A2"), "6.999999999");
+    // The inverse is refined with Newton steps (Excel gives 7).
+    assert_eq!(model._get_text("A2"), "7");
     assert_eq!(model._get_text("A3"), "0.008150972");
-    assert_eq!(model._get_text("A4"), "6.999999999");
+    assert_eq!(model._get_text("A4"), "7");
 }
 
 #[test]
@@ -220,4 +220,20 @@ fn test_arguments() {
     assert_eq!(model._get_text("D2"), "#ERROR!");
     assert_eq!(model._get_text("D3"), "8");
     assert_eq!(model._get_text("D4"), "#ERROR!");
+}
+
+#[test]
+fn test_inverse_round_trip() {
+    let mut model = new_empty_model();
+    model._set("A1", "=CHISQ.INV(CHISQ.DIST(3.5, 4, TRUE), 4)");
+    model._set("A2", "=CHISQ.INV.RT(CHISQ.DIST.RT(40, 3), 3)");
+    model._set("A3", "=CHISQ.INV(0.5, 1)");
+    model._set("A4", "=CHISQ.INV(0, 2)");
+    model._set("A5", "=CHISQ.INV.RT(1, 2)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "3.5");
+    assert_eq!(model._get_text("A2"), "40");
+    assert_eq!(model._get_text("A3"), "0.454936423");
+    assert_eq!(model._get_text("A4"), "0");
+    assert_eq!(model._get_text("A5"), "0");
 }
