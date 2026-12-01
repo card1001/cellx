@@ -310,7 +310,32 @@ impl Workbook {
 
     /// Pivot tables of an xlsx file over sheet ranges become CellX pivots.
     pub(crate) fn import_pivot_tables(&mut self, xlsx: &[u8]) {
-        let names = self.sheet_names();
+        for mut def in pivot_defs_from_xlsx(xlsx, &self.sheet_names()) {
+            def.id = self.next_object_id;
+            self.next_object_id += 1;
+            self.pivots.push(def);
+        }
+    }
+
+    /// Tells the engine where the pivot tables' items and values are, for GETPIVOTDATA.
+    pub(crate) fn sync_pivot_lookups(&mut self) {
+        let lookups: Vec<PivotLookup> = self.pivots.iter().filter_map(pivot_lookup).collect();
+        if self.model().pivot_lookups != lookups {
+            self.model_mut().pivot_lookups = lookups;
+        }
+    }
+}
+
+/// Where the pivot tables of an xlsx file have their items and values, for a
+/// model read on its own (`load_xlsx`).
+pub(crate) fn pivot_lookups_from_xlsx(xlsx: &[u8], sheet_names: &[String]) -> Vec<PivotLookup> {
+    pivot_defs_from_xlsx(xlsx, sheet_names).iter().filter_map(pivot_lookup).collect()
+}
+
+/// The pivot tables of an xlsx file over sheet ranges, as CellX pivots (ids not yet given).
+fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
+    let mut out = Vec::new();
+    {
         for (sheet, table, cache) in crate::ooxml::read_pivot_tables(xlsx) {
             let Ok(t) = roxmltree::Document::parse(&table) else { continue };
             let Ok(c) = roxmltree::Document::parse(&cache) else { continue };
@@ -412,10 +437,8 @@ impl Workbook {
             if values.is_empty() && rows.is_empty() {
                 continue;
             }
-            let id = self.next_object_id;
-            self.next_object_id += 1;
-            self.pivots.push(PivotDef {
-                id,
+            out.push(PivotDef {
+                id: 0,
                 source: PivotSource::Range { range: format!("{}!{reference}", crate::workbook::quote_sheet(&src_sheet)) },
                 rows,
                 columns,
@@ -432,14 +455,7 @@ impl Workbook {
             });
         }
     }
-
-    /// Tells the engine where the pivot tables' items and values are, for GETPIVOTDATA.
-    pub(crate) fn sync_pivot_lookups(&mut self) {
-        let lookups: Vec<PivotLookup> = self.pivots.iter().filter_map(pivot_lookup).collect();
-        if self.model().pivot_lookups != lookups {
-            self.model_mut().pivot_lookups = lookups;
-        }
-    }
+    out
 }
 
 fn excel_layout(t: &roxmltree::Document) -> ExcelPivotLayout {
