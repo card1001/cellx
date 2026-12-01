@@ -27,6 +27,32 @@ fn array_node_to_calc_result(node: &ArrayNode, cell: CellReferenceIndex) -> Calc
     }
 }
 
+/// `range` from its top-left cell with the shape of `like`, cut at the sheet's edge.
+fn resized_like(range: &Range, like: &Range) -> Range {
+    let mut right = range.left;
+    right.row = (range.left.row + like.right.row - like.left.row).min(LAST_ROW);
+    right.column = (range.left.column + like.right.column - like.left.column).min(LAST_COLUMN);
+    Range { left: range.left, right }
+}
+
+/// #VALUE! when one of `ranges` does not have the rows and columns of `first`.
+fn mismatched_shape<'r>(
+    first: &Range,
+    mut ranges: impl Iterator<Item = &'r Range>,
+    cell: CellReferenceIndex,
+) -> Option<CalcResult> {
+    let shape = |r: &Range| (r.right.row - r.left.row, r.right.column - r.left.column);
+    if ranges.any(|r| shape(r) != shape(first)) {
+        Some(CalcResult::new_error(
+            Error::VALUE,
+            cell,
+            "Ranges are of different sizes".to_string(),
+        ))
+    } else {
+        None
+    }
+}
+
 impl<'a> Model<'a> {
     pub(crate) fn fn_countif(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() == 2 {
@@ -42,13 +68,33 @@ impl<'a> Model<'a> {
     pub(crate) fn fn_averageif(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() == 2 {
             let arguments = vec![args[0].clone(), args[0].clone(), args[1].clone()];
-            self.fn_averageifs(&arguments, cell)
+            self.averageif_resized(&arguments, cell)
         } else if args.len() == 3 {
             let arguments = vec![args[2].clone(), args[0].clone(), args[1].clone()];
-            self.fn_averageifs(&arguments, cell)
+            self.averageif_resized(&arguments, cell)
         } else {
             CalcResult::new_args_number_error(cell)
         }
+    }
+
+    /// AVERAGEIFS-ordered arguments, with the average range read in the shape
+    /// of the criteria range (see [`Model::apply_ifs_with`]).
+    fn averageif_resized(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        if let Some(lifted) = self.lift_array_criteria(args, cell, std::iter::once(2), Self::averageif_resized) {
+            return lifted;
+        }
+        let mut total = 0.0;
+        let mut count = 0.0;
+        if let Err(e) = self.apply_ifs_with(args, cell, true, |v| {
+            total += v;
+            count += 1.0;
+        }) {
+            return e;
+        }
+        if count == 0.0 {
+            return CalcResult::new_error(Error::DIV, cell, "division by 0".to_string());
+        }
+        CalcResult::Number(total / count)
     }
 
 
@@ -112,7 +158,7 @@ impl<'a> Model<'a> {
             // NB: We cannot do:
             // fn_criteria.push(build_criteria(&criterion));
             // because criterion doesn't live long enough
-            let result = self.evaluate_node_in_context(&args[case_index * 2], cell);
+            let result = self.evaluate_node_with_reference(&args[case_index * 2], cell);
             if result.is_error() {
                 return result;
             }
@@ -124,7 +170,6 @@ impl<'a> Model<'a> {
                         "Ranges are in different sheets".to_string(),
                     );
                 }
-                // TODO test ranges are of the same size as sum_range
                 ranges.push(Range { left, right });
             } else {
                 return CalcResult::new_error(Error::VALUE, cell, "Expected a range".to_string());
@@ -132,6 +177,12 @@ impl<'a> Model<'a> {
         }
         for criterion in criteria.iter() {
             fn_criteria.push(build_criteria(criterion, self.locale));
+        }
+
+        // CellX: every criteria range must have the shape of the first one;
+        // Excel gives #VALUE! otherwise.
+        if let Some(e) = mismatched_shape(&ranges[0], ranges.iter(), cell) {
+            return e;
         }
 
         let mut total = 0.0;
@@ -242,15 +293,32 @@ impl<'a> Model<'a> {
     where
         F: FnMut(f64),
     {
+        self.apply_ifs_with(args, cell, false, apply)
+    }
+
+    /// `resize_sum_range`: SUMIF and AVERAGEIF read the sum range from its
+    /// top-left cell with the shape of the criteria range
+    /// (`SUMIF(A1:A3,">0",B1)` sums B1:B3), while the -IFS functions require
+    /// every criteria range to have the shape of the sum range (#VALUE!).
+    pub(crate) fn apply_ifs_with<F>(
+        &mut self,
+        args: &[Node],
+        cell: CellReferenceIndex,
+        resize_sum_range: bool,
+        apply: F,
+    ) -> Result<(), CalcResult>
+    where
+        F: FnMut(f64),
+    {
         let args_count = args.len();
         if args_count < 3 || args_count.is_multiple_of(2) {
             return Err(CalcResult::new_args_number_error(cell));
         }
-        let arg_0 = self.evaluate_node_in_context(&args[0], cell);
+        let arg_0 = self.evaluate_node_with_reference(&args[0], cell);
         if arg_0.is_error() {
             return Err(arg_0);
         }
-        let sum_range = if let CalcResult::Range { left, right } = arg_0 {
+        let mut sum_range = if let CalcResult::Range { left, right } = arg_0 {
             if left.sheet != right.sheet {
                 return Err(CalcResult::new_error(
                     Error::VALUE,
@@ -280,7 +348,7 @@ impl<'a> Model<'a> {
             // NB: We cannot do:
             // fn_criteria.push(build_criteria(&criterion));
             // because criterion doesn't live long enough
-            let result = self.evaluate_node_in_context(&args[case_index * 2 - 1], cell);
+            let result = self.evaluate_node_with_reference(&args[case_index * 2 - 1], cell);
             if result.is_error() {
                 return Err(result);
             }
@@ -292,7 +360,6 @@ impl<'a> Model<'a> {
                         "Ranges are in different sheets".to_string(),
                     ));
                 }
-                // TODO test ranges are of the same size as sum_range
                 ranges.push(Range { left, right });
             } else {
                 return Err(CalcResult::new_error(
@@ -304,6 +371,12 @@ impl<'a> Model<'a> {
         }
         for criterion in criteria.iter() {
             fn_criteria.push(build_criteria(criterion, self.locale));
+        }
+
+        if resize_sum_range {
+            sum_range = resized_like(&sum_range, &ranges[0]);
+        } else if let Some(e) = mismatched_shape(&sum_range, ranges.iter(), cell) {
+            return Err(e);
         }
 
         self.run_ifs(&sum_range, ranges.as_slice(), &fn_criteria, cell, apply)
@@ -382,7 +455,7 @@ impl<'a> Model<'a> {
         node: &Node,
         cell: CellReferenceIndex,
     ) -> Result<Range, CalcResult> {
-        let value = self.evaluate_node_in_context(node, cell);
+        let value = self.evaluate_node_with_reference(node, cell);
         if value.is_error() {
             return Err(value);
         }
@@ -452,7 +525,11 @@ impl<'a> Model<'a> {
             _ => {
                 // Single criterion: delegate to SUMIFS, which returns a scalar.
                 let arguments = vec![sum_range.clone(), criteria_range.clone(), criteria.clone()];
-                return self.fn_sumifs(&arguments, cell);
+                let mut total = 0.0;
+                if let Err(e) = self.apply_ifs_with(&arguments, cell, true, |v| total += v) {
+                    return e;
+                }
+                return CalcResult::Number(total);
             }
         };
 
@@ -466,6 +543,7 @@ impl<'a> Model<'a> {
             Ok(r) => r,
             Err(e) => return e,
         };
+        let sum_range = resized_like(&sum_range, &criteria_range);
 
         let mut output: Vec<Vec<ArrayNode>> = Vec::with_capacity(criteria_grid.len());
         for criteria_row in &criteria_grid {
