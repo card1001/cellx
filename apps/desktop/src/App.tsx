@@ -51,7 +51,7 @@ import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./c
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
 import { RecoveryDialog, SaveChangesDialog, type SaveChoice } from "./components/FileDialogs";
 import { useI18n, type Locale } from "./i18n";
-import { HeaderFooterDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
+import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
 import { ColorPicker } from "./components/ColorPicker";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -2662,11 +2662,7 @@ export default function App() {
       void run("통합 문서 보호 해제", () => api.unprotectBook(null)).then(() => refreshInfo());
     },
     customViews: () => setDialog({ kind: "customViews" }),
-    iterate: () => {
-      void run("반복 계산 변경", () => api.setIteration(!info?.iterate)).then((st) => {
-        if (st) void afterChange(st);
-      });
-    },
+    iterate: () => setDialog({ kind: "iteration" }),
     date1904: () => {
       const on = !info?.date1904;
       const msg = on
@@ -3649,6 +3645,23 @@ export default function App() {
             focusGrid();
             if (pw === null) return;
             if ((await run("통합 문서 보호 해제", () => api.unprotectBook(pw))) !== null) await refreshInfo();
+          }}
+        />
+      )}
+      {dialog?.kind === "iteration" && (
+        <IterationDialog
+          on={!!info?.iterate}
+          count={info?.iterate_count ?? 100}
+          delta={info?.iterate_delta ?? 0.001}
+          onOk={async (on, count, delta) => {
+            setDialog(null);
+            focusGrid();
+            const st = await run("반복 계산 변경", () => api.setIteration(on, count, delta));
+            if (st) await afterChange(st);
+          }}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
           }}
         />
       )}

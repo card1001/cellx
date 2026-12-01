@@ -148,6 +148,9 @@ pub struct BookInfo {
     date1904: bool,
     /// 반복 계산.
     iterate: bool,
+    /// 반복 계산의 최대 반복 횟수와 최대 변화(꺼져 있으면 Excel 기본값).
+    iterate_count: i32,
+    iterate_delta: f64,
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
@@ -165,6 +168,8 @@ pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
         book_password: book.wb.book_protection().is_some_and(|p| p.hash.is_some() || p.legacy.is_some()),
         date1904: book.wb.date1904(),
         iterate: book.wb.iteration().is_some(),
+        iterate_count: book.wb.iteration().unwrap_or_default().count,
+        iterate_delta: book.wb.iteration().unwrap_or_default().delta,
     })
 }
 
@@ -1270,10 +1275,17 @@ pub async fn set_date1904(state: State<'_, AppState>, on: bool) -> CmdResult<cel
     edit(&state, |wb| wb.set_date1904(on))
 }
 
-/// 반복 계산 켜기/끄기 (Excel 기본값: 100회, 최대 변화 0.001).
+/// 반복 계산 켜기/끄기와 최대 반복 횟수·최대 변화 (빠지면 Excel 기본값: 100회, 0.001).
 #[tauri::command]
-pub async fn set_iteration(state: State<'_, AppState>, on: bool) -> CmdResult<cellx_core::workbook::RecalcStats> {
-    edit(&state, |wb| wb.set_iteration(on.then(cellx_core::workbook::Iteration::default)))
+pub async fn set_iteration(
+    state: State<'_, AppState>,
+    on: bool,
+    count: Option<i32>,
+    delta: Option<f64>,
+) -> CmdResult<cellx_core::workbook::RecalcStats> {
+    let default = cellx_core::workbook::Iteration::default();
+    let iteration = cellx_core::workbook::Iteration { count: count.unwrap_or(default.count), delta: delta.unwrap_or(default.delta) };
+    edit(&state, |wb| wb.set_iteration(on.then_some(iteration)))
 }
 
 #[tauri::command]
