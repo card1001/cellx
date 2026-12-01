@@ -685,6 +685,10 @@ export interface BookInfo {
   date1904: boolean;
   /** 반복 계산 */
   iterate: boolean;
+  /** 반복 계산의 최대 반복 횟수 */
+  iterate_count: number;
+  /** 반복 계산의 최대 변화 */
+  iterate_delta: number;
   book_password: boolean;
 }
 
@@ -741,7 +745,8 @@ export const api = {
   scenarioSummary: (sheet: number, results: [number, number][]) => invoke<number>("scenario_summary", { sheet, results }),
   protectBook: (password: string | null) => invoke<void>("protect_book", { password }),
   setDate1904: (on: boolean) => invoke<RecalcStats>("set_date1904", { on }),
-  setIteration: (on: boolean) => invoke<RecalcStats>("set_iteration", { on }),
+  setIteration: (on: boolean, count?: number, delta?: number) =>
+    invoke<RecalcStats>("set_iteration", { on, count: count ?? null, delta: delta ?? null }),
   unprotectBook: (password: string | null) => invoke<void>("unprotect_book", { password }),
   customViews: () => invoke<{ name: string; active_sheet: number }[]>("custom_views"),
   addCustomView: (name: string, active: number) => invoke<unknown>("add_custom_view", { name, active }),

@@ -280,7 +280,7 @@ export function Ribbon(props: Props) {
               </Btn>
               <Btn
                 big
-                title={tr("반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다")}
+                title={tr("반복 계산: 순환 참조를 #CIRC! 대신 최대 반복 횟수만큼, 변화가 최대 변화보다 작아질 때까지 다시 계산합니다")}
                 on={props.iterate}
                 onClick={a.iterate}
               >

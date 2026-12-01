@@ -1,4 +1,4 @@
-// 이동/복사, 숨기기 취소 and 머리글/바닥글.
+// 이동/복사, 숨기기 취소, 머리글/바닥글 and 반복 계산.
 import { tr } from "../i18n";
 import { useState } from "react";
 import type { PageSetup, SheetTab } from "../api";
@@ -164,6 +164,62 @@ export function HeaderFooterDialog(props: { setup: PageSetup; onOk(s: PageSetup)
         <div className="hint">{tr("구역을 누른 뒤 단추를 누르면 그 자리에 코드가 들어갑니다. 인쇄할 때 실제 값으로 바뀝니다.")}</div>
         <div className="actions">
           <button className="primary" onClick={() => props.onOk({ ...props.setup, header, footer, page_numbers: false })}>
+            {tr("확인")}
+          </button>
+          <button onClick={props.onClose}>{tr("취소")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** The limits of iterative calculation typed in the dialog, or what is wrong
+ *  with them. Excel takes 1 to 32767 iterations and a maximum change that is
+ *  not negative. */
+export function parseIteration(count: string, delta: string): { count: number; delta: number } | { error: string } {
+  const c = Number(count.trim());
+  if (count.trim() === "" || !Number.isInteger(c) || c < 1 || c > 32767) return { error: "최대 반복 횟수는 1에서 32767 사이여야 합니다" };
+  const d = Number(delta.trim());
+  if (delta.trim() === "" || !Number.isFinite(d) || d < 0) return { error: "최대 변화는 0 이상의 수여야 합니다" };
+  return { count: c, delta: d };
+}
+
+/** Excel's 「반복 계산 사용」 with 「최대 반복 횟수」 and 「최대 변화」
+ *  (saved as `<calcPr iterate iterateCount iterateDelta>`). */
+export function IterationDialog(props: {
+  on: boolean;
+  count: number;
+  delta: number;
+  onOk(on: boolean, count: number, delta: number): void;
+  onClose(): void;
+}) {
+  const [on, setOn] = useState(props.on);
+  const [count, setCount] = useState(String(props.count));
+  const [delta, setDelta] = useState(String(props.delta));
+  const parsed = parseIteration(count, delta);
+  const error = on && "error" in parsed ? parsed.error : null;
+  const ok = () => {
+    if (!on) return props.onOk(false, props.count, props.delta);
+    if (!("error" in parsed)) props.onOk(true, parsed.count, parsed.delta);
+  };
+  return (
+    <Modal title={tr("반복 계산")} onClose={props.onClose}>
+      <div className="modal-body">
+        <label className="check">
+          <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> {tr("반복 계산 사용")}
+        </label>
+        <div className="hint">{tr("순환 참조를 #CIRC! 대신 정한 횟수만큼, 또는 변화가 최대 변화보다 작아질 때까지 다시 계산합니다")}</div>
+        <label>
+          {tr("최대 반복 횟수")}
+          <input type="number" min={1} max={32767} step={1} disabled={!on} value={count} onChange={(e) => setCount(e.target.value)} />
+        </label>
+        <label>
+          {tr("최대 변화")}
+          <input type="number" min={0} step="any" disabled={!on} value={delta} onChange={(e) => setDelta(e.target.value)} />
+        </label>
+        {error && <div className="error">{tr(error)}</div>}
+        <div className="actions">
+          <button className="primary" disabled={!!error} onClick={ok}>
             {tr("확인")}
           </button>
           <button onClick={props.onClose}>{tr("취소")}</button>

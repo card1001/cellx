@@ -1561,8 +1561,17 @@ impl Workbook {
     }
 
     /// Turns iterative calculation on (Excel's defaults: 100 iterations,
-    /// maximum change 0.001) or off; everything is recalculated.
+    /// maximum change 0.001) or off; everything is recalculated. Excel takes
+    /// 1 to 32767 iterations and a maximum change that is not negative.
     pub fn set_iteration(&mut self, iteration: Option<ironcalc_base::types::Iteration>) -> Result<RecalcStats> {
+        if let Some(i) = iteration {
+            if !(1..=32767).contains(&i.count) {
+                return Err(CellxError::Calc("최대 반복 횟수는 1에서 32767 사이여야 합니다".into()));
+            }
+            if !(i.delta.is_finite() && i.delta >= 0.0) {
+                return Err(CellxError::Calc("최대 변화는 0 이상의 수여야 합니다".into()));
+            }
+        }
         self.model_mut().workbook.settings.iteration = iteration;
         self.untracked = true;
         self.recalc()

@@ -413,6 +413,16 @@ mod tests {
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         assert_eq!(back.iteration().map(|i| i.count), Some(5));
+        assert_eq!(back.iteration().map(|i| i.delta), Some(0.001));
+        // Other limits are kept through a save, and out-of-range ones refused.
+        wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 250, delta: 0.25 })).unwrap();
+        wb.save_xlsx(&path).unwrap();
+        let back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.iteration(), Some(ironcalc_base::types::Iteration { count: 250, delta: 0.25 }));
+        assert!(wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 0, delta: 0.001 })).is_err());
+        assert!(wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 40000, delta: 0.001 })).is_err());
+        assert!(wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 10, delta: -1.0 })).is_err());
+        assert_eq!(wb.iteration().map(|i| i.count), Some(250));
         wb.set_iteration(None).unwrap();
         assert!(matches!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Error(_)));
     }

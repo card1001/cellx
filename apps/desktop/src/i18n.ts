@@ -2343,22 +2343,46 @@ Object.assign(traditionalChinese, {
 
 Object.assign(english, {
   "반복 계산": "Iterative Calculation",
-  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "Iterative calculation: instead of #CIRC!, circular references are recalculated up to 100 times, until the change is smaller than 0.001",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 반복 횟수만큼, 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "Iterative calculation: instead of #CIRC!, circular references are recalculated up to the maximum iterations, until the change is smaller than the maximum change",
+  "반복 계산 사용": "Enable iterative calculation",
+  "순환 참조를 #CIRC! 대신 정한 횟수만큼, 또는 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "Instead of #CIRC!, circular references are recalculated the given number of times, or until the change is smaller than the maximum change",
+  "최대 반복 횟수": "Maximum Iterations",
+  "최대 변화": "Maximum Change",
+  "최대 반복 횟수는 1에서 32767 사이여야 합니다": "Maximum iterations must be between 1 and 32767",
+  "최대 변화는 0 이상의 수여야 합니다": "Maximum change must be a number of 0 or more",
   "반복 계산 변경": "Change iterative calculation",
 });
 Object.assign(japanese, {
   "반복 계산": "反復計算",
-  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "反復計算: 循環参照を #CIRC! にせず、変化が 0.001 未満になるまで最大 100 回再計算します",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 반복 횟수만큼, 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "反復計算: 循環参照を #CIRC! にせず、変化が変化の最大値未満になるまで最大反復回数まで再計算します",
+  "반복 계산 사용": "反復計算を行う",
+  "순환 참조를 #CIRC! 대신 정한 횟수만큼, 또는 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "循環参照を #CIRC! にせず、指定した回数まで、または変化が変化の最大値未満になるまで再計算します",
+  "최대 반복 횟수": "最大反復回数",
+  "최대 변화": "変化の最大値",
+  "최대 반복 횟수는 1에서 32767 사이여야 합니다": "最大反復回数は 1 から 32767 の間で指定してください",
+  "최대 변화는 0 이상의 수여야 합니다": "変化の最大値は 0 以上の数値で指定してください",
   "반복 계산 변경": "反復計算の変更",
 });
 Object.assign(simplifiedChinese, {
   "반복 계산": "迭代计算",
-  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "迭代计算：循环引用不显示 #CIRC!，而是最多重新计算 100 次，直到变化小于 0.001",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 반복 횟수만큼, 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "迭代计算：循环引用不显示 #CIRC!，而是最多按最多迭代次数重新计算，直到变化小于最大误差",
+  "반복 계산 사용": "启用迭代计算",
+  "순환 참조를 #CIRC! 대신 정한 횟수만큼, 또는 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "循环引用不显示 #CIRC!，而是按指定次数重新计算，或直到变化小于最大误差",
+  "최대 반복 횟수": "最多迭代次数",
+  "최대 변화": "最大误差",
+  "최대 반복 횟수는 1에서 32767 사이여야 합니다": "最多迭代次数必须介于 1 和 32767 之间",
+  "최대 변화는 0 이상의 수여야 합니다": "最大误差必须是大于或等于 0 的数字",
   "반복 계산 변경": "更改迭代计算",
 });
 Object.assign(traditionalChinese, {
   "반복 계산": "反覆運算",
-  "반복 계산: 순환 참조를 #CIRC! 대신 최대 100회, 변화가 0.001보다 작아질 때까지 다시 계산합니다": "反覆運算：循環參照不顯示 #CIRC!，而是最多重新計算 100 次，直到變化小於 0.001",
+  "반복 계산: 순환 참조를 #CIRC! 대신 최대 반복 횟수만큼, 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "反覆運算：循環參照不顯示 #CIRC!，而是最多按最高次數重新計算，直到變化小於最大誤差",
+  "반복 계산 사용": "啟用反覆運算",
+  "순환 참조를 #CIRC! 대신 정한 횟수만큼, 또는 변화가 최대 변화보다 작아질 때까지 다시 계산합니다": "循環參照不顯示 #CIRC!，而是按指定次數重新計算，或直到變化小於最大誤差",
+  "최대 반복 횟수": "最高次數",
+  "최대 변화": "最大誤差",
+  "최대 반복 횟수는 1에서 32767 사이여야 합니다": "最高次數必須介於 1 到 32767 之間",
+  "최대 변화는 0 이상의 수여야 합니다": "最大誤差必須是大於或等於 0 的數字",
   "반복 계산 변경": "變更反覆運算",
 });
 

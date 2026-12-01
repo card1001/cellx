@@ -35,6 +35,7 @@ export type Dialog =
   | { kind: "bookProtect" }
   | { kind: "bookUnprotect" }
   | { kind: "customViews" }
+  | { kind: "iteration" }
   | { kind: "scenarios"; selection: string }
   | { kind: "slicerSettings"; slicer: Slicer }
   | { kind: "print" }
