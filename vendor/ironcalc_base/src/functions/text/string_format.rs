@@ -292,15 +292,17 @@ fn replace_element(
 }
 
 fn proper_case(s: &str) -> String {
+    use super::common::{lower_char, upper_char};
+    let chars: Vec<char> = s.chars().collect();
     let mut result = String::with_capacity(s.len());
     let mut capitalize_next = true;
-    for c in s.chars() {
+    for (i, &c) in chars.iter().enumerate() {
         if c.is_alphabetic() {
             if capitalize_next {
-                result.extend(c.to_uppercase());
+                result.push(upper_char(c));
                 capitalize_next = false;
             } else {
-                result.extend(c.to_lowercase());
+                result.push(lower_char(c, i.checked_sub(1).map(|j| chars[j]), chars.get(i + 1).copied()));
             }
         } else {
             result.push(c);

@@ -586,7 +586,7 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_lower(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        self.apply_text_unary(args, cell, |s| s.to_lowercase())
+        self.apply_text_unary(args, cell, lower_text)
     }
 
     /// Applies a single-argument string transform element-wise.
@@ -675,7 +675,7 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_upper(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        self.apply_text_unary(args, cell, |s| s.to_uppercase())
+        self.apply_text_unary(args, cell, upper_text)
     }
 
     /// Evaluates an argument of a text function into a scalar value or a 2-D array of
@@ -1280,4 +1280,44 @@ impl<'a> Model<'a> {
         };
         CalcResult::String(text)
     }
+}
+
+/// A character in upper case as Excel does it: one character for one, so a
+/// character whose upper case is longer ("ß" is "SS", "ﬁ" is "FI") stays.
+pub(crate) fn upper_char(c: char) -> char {
+    let mut u = c.to_uppercase();
+    match (u.next(), u.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    }
+}
+
+/// A character in lower case, one character for one: "İ" is "i" (its full
+/// lower case adds a combining dot). A capital sigma at the end of a word is
+/// "ς", as in "ΑΣ" → "ας".
+pub(crate) fn lower_char(c: char, before: Option<char>, after: Option<char>) -> char {
+    if c == 'Σ' {
+        let final_sigma = before.is_some_and(char::is_alphabetic) && !after.is_some_and(char::is_alphabetic);
+        return if final_sigma { 'ς' } else { 'σ' };
+    }
+    let mut l = c.to_lowercase();
+    match (l.next(), l.next()) {
+        (Some(one), None) => one,
+        // "İ": "i" and a combining dot above.
+        (Some(first), Some(_)) if first.is_ascii() => first,
+        _ => c,
+    }
+}
+
+/// UPPER's text.
+pub(crate) fn upper_text(s: &str) -> String {
+    s.chars().map(upper_char).collect()
+}
+
+/// LOWER's text.
+pub(crate) fn lower_text(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    (0..chars.len())
+        .map(|i| lower_char(chars[i], i.checked_sub(1).map(|j| chars[j]), chars.get(i + 1).copied()))
+        .collect()
 }
