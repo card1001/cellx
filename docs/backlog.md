@@ -41,9 +41,8 @@
 - [x] AVERAGEIF·COUNTIF·SUMIFS·COUNTIFS·AVERAGEIFS·MAXIFS·MINIFS의 배열 조건(`AVERAGEIF(A1:A5,{">1","<3"})`)을 셀에 바로 써도 조건마다 결과를 펼침(이전에는 첫 값만, `SUM(...)` 안에서는 이미 맞았음) (#94). 배열 조건이 둘 이상이면 첫 배열만 펼침. 범위 조건(`COUNTIF(A1:A5,C1:C5)`)은 그대로
 
 - [x] UPPER·LOWER·PROPER: Excel처럼 글자 하나를 글자 하나로만 바꾸기(`UPPER("straße")`는 "STRAßE", 합자 "ﬁ"·"ŉ"은 그대로, "İ"의 소문자는 "i", 단어 끝 Σ는 ς, PROPER의 첫 글자는 제목 글자가 아닌 대문자 "Ǆ") (IronCalc UPPER_LOWER_issue_1823) (#93)
-- [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개)
 - [x] 거듭제곱 넘침(`=10^400`, `POWER(10,400)`)은 #DIV/0!가 아니라 #NUM!, 음수 지수로 넘치면(`0.1^-400`, `0^-1`) 그대로 #DIV/0! (IronCalc POWER_issue_1828) (#93)
-- [ ] VALUE의 날짜 텍스트 해석 차이 (IronCalc T_VALUE_VALUETOTEXT 3개: 36504↔36445, #VALUE!)
+- [x] VALUE·셀 입력의 "2-Feb-2026"·"Feb-2-2026"처럼 달 이름이 있는 날짜는 언어 설정과 무관하게 달 이름을 달로 읽기 (IronCalc T_VALUE_VALUETOTEXT, #PR). 나머지 2개(`10-12-1999`→36504, `2/3/2023`→44987)는 일·월 순서 지역에서 만든 파일이라 en-US 기준 CellX 값(월·일 순서)을 유지
 - [ ] HLOOKUP·VLOOKUP의 행·열 번호가 0 이하일 때 Excel 오류(#CALC!·#SPILL!)와 CHAR 배열 인수의 오류 종류 (IronCalc 8개). Excel 동작 근거 확인 필요
 - [ ] 극값 근처 정밀도: TAN·COT·CSC의 극 근처(10개), BESSELJ(4개), T.INV.2T 아주 작은 확률(1개)
 
@@ -51,5 +50,6 @@
 - 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개).
 
 ## 나중
+- [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
 - [ ] 대시보드를 시트 탭으로 열기, PDF·이미지로 내보내기
 - [ ] 3D 참조 의존성: 항상 재계산 대신 시트 범위를 의존성에 기록

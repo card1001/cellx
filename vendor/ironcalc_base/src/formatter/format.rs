@@ -1268,8 +1268,15 @@ pub(crate) fn parse_date(value: &str, locale: &Locale) -> Result<(i32, String), 
             (parts[2], parts[1], parts[0])
         } else {
             //  localized date dd-mm-yyyy or mm-dd-yyyy
-            // TODO: A bit hacky, but works for now
-            if locale.dates.date_formats.short.starts_with('d') {
+            // CellX: a month name fixes the order whatever the locale, so
+            // "2-Feb-2026" is the 2nd of February and "Feb-2-2026" too.
+            let is_name = |s: &str| !s.is_empty() && s.chars().all(char::is_alphabetic);
+            if is_name(parts[1]) {
+                (parts[0], parts[1], parts[2])
+            } else if is_name(parts[0]) {
+                day_first = false;
+                (parts[1], parts[0], parts[2])
+            } else if locale.dates.date_formats.short.starts_with('d') {
                 (parts[0], parts[1], parts[2])
             } else {
                 day_first = false;
