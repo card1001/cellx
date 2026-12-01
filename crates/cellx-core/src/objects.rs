@@ -132,7 +132,7 @@ fn compare_keys(a: &Scalar, b: &Scalar) -> Ordering {
     }
 }
 
-fn key_text(s: &Scalar) -> String {
+pub(crate) fn key_text(s: &Scalar) -> String {
     match s {
         Scalar::Empty => "(비어 있음)".into(),
         Scalar::Text(t) => t.clone(),
@@ -1030,6 +1030,10 @@ impl Workbook {
     pub(crate) fn set_pivots(&mut self, pivots: Vec<PivotDef>) {
         self.next_object_id = self.next_object_id.max(pivots.iter().map(|p| p.id + 1).max().unwrap_or(1));
         self.pivots = pivots;
+        for k in 0..self.pivots.len() {
+            let layout = self.pivot_layout(&self.pivots[k]).map(std::sync::Arc::new);
+            self.pivots[k].lookup = layout;
+        }
     }
 
     /// The pivot table whose output contains a cell.
@@ -1155,7 +1159,9 @@ impl Workbook {
             }
         }
         def.extent = (rows, cols);
-        def.excel_layout = None;
+        def.excel_items = None;
+        let text = |r: i32, c: i32| key_text(grid.cells.get(r as usize).and_then(|row| row.get(c as usize)).unwrap_or(&Scalar::Empty));
+        def.lookup = crate::pivotxml::cellx_layout(def, text).map(std::sync::Arc::new);
         Ok(())
     }
 
@@ -1629,7 +1635,8 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
-            excel_layout: None,
+            excel_items: None,
+            lookup: None,
         };
         let def = wb.save_pivot(def, false).unwrap();
         // F1 caption, F2 headers: 지역 | A | B | 총합계; rows 부산, 서울; 총합계.
@@ -1663,7 +1670,8 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
-            excel_layout: None,
+            excel_items: None,
+            lookup: None,
         };
         wb.save_pivot(def, false).unwrap();
         let formulas = [
@@ -1696,6 +1704,12 @@ mod tests {
 
     #[test]
     fn getpivotdata_reads_pivots_laid_out_by_excel() {
+        use ironcalc_base::{PivotLayout, PivotLine};
+        let line = |offset: i32, items: &[(&str, &str)]| PivotLine {
+            offset,
+            items: items.iter().map(|(f, i)| (f.to_string(), i.to_string())).collect(),
+            data: None,
+        };
         // POI 54436.xlsx: compact form, one row field, cells as Excel left them.
         let mut wb = Workbook::new().unwrap();
         let cells = [
@@ -1719,15 +1733,14 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
-            excel_layout: Some(crate::extras::ExcelPivotLayout {
-                first_header_row: 1,
-                first_data_row: 1,
-                first_data_col: 1,
-                row_grand_totals: true,
-                col_grand_totals: true,
-                data_names: vec!["Sum of Score".into()],
-                data_on_rows: false,
+            excel_items: Some(PivotLayout {
+                data_fields: vec![vec!["Sum of Score".into(), "Score".into()]],
+                row_fields: vec!["Category".into()],
+                column_fields: Vec::new(),
+                rows: vec![line(1, &[("Category", "Category 1")]), line(2, &[("Category", "Category 2")]), line(3, &[])],
+                columns: vec![line(1, &[])],
             }),
+            lookup: None,
         }]);
         wb.set_input(0, 13, 1, r#"=GETPIVOTDATA("Sum of Score",A8, "Category", "Category 1")"#).unwrap();
         wb.set_input(0, 14, 1, r#"=GETPIVOTDATA("Score",B10)"#).unwrap();
@@ -1735,6 +1748,15 @@ mod tests {
         assert_eq!(wb.value(0, 13, 1).unwrap(), Scalar::Number(6.0));
         assert_eq!(wb.value(0, 14, 1).unwrap(), Scalar::Number(9.0));
         assert_eq!(wb.value(0, 15, 1).unwrap(), Scalar::Error("#REF!".into()));
+        // Rows inserted above move the table; its items go with it.
+        wb.insert_rows(0, 1, 1).unwrap();
+        assert_eq!(wb.value(0, 14, 1).unwrap(), Scalar::Number(6.0));
+        // A project keeps Excel's items: the cells are still Excel's.
+        let pivots: Vec<PivotDef> = serde_json::from_str(&serde_json::to_string(&wb.pivots()).unwrap()).unwrap();
+        assert!(pivots[0].lookup.is_none() && pivots[0].excel_items.is_some());
+        wb.set_pivots(pivots);
+        assert!(wb.pivots()[0].lookup.is_some());
+        assert_eq!(wb.value(0, 15, 1).unwrap(), Scalar::Number(9.0));
     }
 
     #[test]
@@ -1762,7 +1784,8 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
-            excel_layout: None,
+            excel_items: None,
+            lookup: None,
         };
         let grid = |wb: &Workbook, col: i32, rows: i32| -> Vec<(String, Scalar)> {
             (1..=rows).map(|r| (wb.value(0, r, col).unwrap().display(), wb.value(0, r, col + 1).unwrap())).collect()

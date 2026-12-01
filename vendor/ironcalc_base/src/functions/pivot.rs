@@ -1,71 +1,108 @@
 //! CellX: GETPIVOTDATA. The engine does not know pivot tables; the application
-//! tells it where each table's items and values are (`Model::pivot_lookups`),
-//! and GETPIVOTDATA reads the table's cells from there, so a refreshed table
-//! is read as it now is.
+//! tells it where each one is and what every row and column of its output
+//! stands for (`Model::pivot_tables`). GETPIVOTDATA finds the row and the
+//! column whose items are exactly the ones asked for and reads that cell, so
+//! it returns the value the table shows (subtotals and grand totals
+//! included), as it now is.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use crate::{
     calc_result::CalcResult,
     expressions::{parser::Node, token::Error, types::CellReferenceIndex},
     model::Model,
+    number_format::excel_number_to_text,
 };
 
-/// Where a pivot table's items and values are on its sheet.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PivotLookup {
-    pub sheet: u32,
-    /// The whole table: a reference anywhere in it names the table.
-    pub r0: i32,
-    pub c0: i32,
-    pub r1: i32,
-    pub c1: i32,
+/// One row (or column) of a pivot table's output.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PivotLine {
+    /// Rows (columns) from the table's first cell.
+    pub offset: i32,
+    /// The field items it stands for: none for a grand total, some of the
+    /// fields for a subtotal, all of them for a line of items.
+    pub items: Vec<(String, String)>,
+    /// The value (index into `PivotLayout::data_fields`) when the line holds
+    /// only one of several.
+    pub data: Option<usize>,
+}
+
+/// What a pivot table's output holds, relative to its first cell.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PivotLayout {
     /// The names a value can be asked by, per value: its caption ("Sum of
     /// Score", "합계 : 점수") and its field ("Score").
     pub data_fields: Vec<Vec<String>>,
-    /// The row fields and the column holding each one's items.
-    pub row_fields: Vec<(String, i32)>,
-    /// The rows of items (first, last).
-    pub item_rows: (i32, i32),
-    /// The grand total row.
-    pub total_row: Option<i32>,
-    /// The column field and the row holding its items.
-    pub column_field: Option<(String, i32)>,
-    pub columns: Vec<PivotColumn>,
+    pub row_fields: Vec<String>,
+    pub column_fields: Vec<String>,
+    pub rows: Vec<PivotLine>,
+    pub columns: Vec<PivotLine>,
 }
 
-/// A column of values.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PivotColumn {
-    pub col: i32,
-    /// The value (index into `data_fields`) the column holds.
-    pub data: usize,
-    /// The column's values are for every item of the column field (a grand
-    /// total column, or every column of a table without a column field).
-    pub total: bool,
-    /// Text after the item in the column's heading (" - 합계 : 금액" when
-    /// a table shows several values for each item).
-    pub suffix: String,
+/// A pivot table on a sheet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PivotTableLookup {
+    pub sheet: u32,
+    pub row: i32,
+    pub column: i32,
+    pub height: i32,
+    pub width: i32,
+    pub layout: Arc<PivotLayout>,
 }
 
-fn text_of(v: &CalcResult) -> Option<String> {
-    match v {
-        CalcResult::String(s) => Some(s.trim().to_lowercase()),
-        CalcResult::Number(n) => Some(format!("{n}")),
-        CalcResult::Boolean(b) => Some(if *b { "true" } else { "false" }.to_string()),
-        CalcResult::EmptyCell | CalcResult::EmptyArg => Some(String::new()),
-        _ => None,
+impl PivotTableLookup {
+    fn contains(&self, sheet: u32, row: i32, column: i32) -> bool {
+        sheet == self.sheet
+            && (self.row..self.row + self.height).contains(&row)
+            && (self.column..self.column + self.width).contains(&column)
+    }
+
+    /// The same table at the same place, without comparing the layouts' contents.
+    pub fn same(&self, other: &PivotTableLookup) -> bool {
+        (self.sheet, self.row, self.column, self.height, self.width)
+            == (other.sheet, other.row, other.column, other.height, other.width)
+            && Arc::ptr_eq(&self.layout, &other.layout)
     }
 }
 
-/// An item asked for against the label in a cell: numbers as numbers (a date
-/// item and a date label), everything else as text, ignoring case.
-fn same_item(item: &CalcResult, label: &CalcResult) -> bool {
-    match (item, label) {
-        (CalcResult::Number(a), CalcResult::Number(b)) => (a - b).abs() < 1e-9,
-        _ => match (text_of(item), text_of(label)) {
-            (Some(a), Some(b)) => a == b,
-            _ => false,
-        },
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// An item asked for: text compares without case, a number (a date) by value.
+enum Wanted {
+    Text(String),
+    Number(f64),
+}
+
+impl Wanted {
+    fn matches(&self, item: &str) -> bool {
+        match self {
+            Wanted::Number(n) => match item.trim().parse::<f64>() {
+                Ok(v) => (v - n).abs() <= 1e-9 * n.abs().max(1.0),
+                Err(_) => same_name(item, &excel_number_to_text(*n)),
+            },
+            Wanted::Text(t) => same_name(item, t),
+        }
     }
+}
+
+/// The line whose items are exactly the ones asked for (the last of several:
+/// a group's label line comes before its subtotal line when subtotals are at
+/// the bottom).
+fn find_line<'a>(lines: &'a [PivotLine], wanted: &[(&String, &Wanted)], data: usize) -> Option<&'a PivotLine> {
+    lines
+        .iter()
+        .filter(|l| l.data.is_none_or(|d| d == data))
+        .filter(|l| {
+            l.items.len() == wanted.len()
+                && wanted
+                    .iter()
+                    .all(|(field, item)| l.items.iter().any(|(f, i)| same_name(f, field) && item.matches(i)))
+        })
+        .last()
 }
 
 impl Model<'_> {
@@ -79,7 +116,7 @@ impl Model<'_> {
             return not_found("Fields and items come in pairs");
         }
         let data_name = match self.get_string(&args[0], cell) {
-            Ok(s) => s.trim().to_lowercase(),
+            Ok(s) => s,
             Err(e) => return e,
         };
         let mut table_arg = &args[1];
@@ -90,109 +127,62 @@ impl Model<'_> {
             Ok(r) => r.left,
             Err(e) => return e,
         };
-        let Some(pivot) = self
-            .pivot_lookups
-            .iter()
-            .find(|p| p.sheet == at.sheet && (p.r0..=p.r1).contains(&at.row) && (p.c0..=p.c1).contains(&at.column))
-            .cloned()
-        else {
+        let tables = self.pivot_tables.clone();
+        let Some(table) = tables.iter().find(|t| t.contains(at.sheet, at.row, at.column)) else {
             return not_found("Not a reference to a pivot table");
         };
-        let Some(data) = pivot
+        let layout = &table.layout;
+        let Some(data) = layout
             .data_fields
             .iter()
-            .position(|names| names.iter().any(|n| n.trim().to_lowercase() == data_name))
+            .position(|names| names.iter().any(|n| same_name(n, &data_name)))
         else {
             return not_found("The pivot table has no such value");
         };
-        // The fields asked for: row fields by their column, the column field.
-        let mut rows: Vec<(i32, CalcResult)> = Vec::new();
-        let mut column_item: Option<CalcResult> = None;
+        let mut pairs: Vec<(String, Wanted)> = Vec::new();
         for pair in args[2..].chunks(2) {
             let field = match self.get_string(&pair[0], cell) {
-                Ok(s) => s.trim().to_lowercase(),
+                Ok(s) => s,
                 Err(e) => return e,
             };
-            let item = self.evaluate_node_in_context(&pair[1], cell);
-            if item.is_error() {
-                return item;
+            let item = match self.evaluate_node_in_context(&pair[1], cell) {
+                CalcResult::Number(n) => Wanted::Number(n),
+                CalcResult::Boolean(b) => Wanted::Text(if b { "TRUE" } else { "FALSE" }.to_string()),
+                e @ CalcResult::Error { .. } => return e,
+                other => match self.cast_to_string(other, cell) {
+                    Ok(s) => Wanted::Text(s),
+                    Err(e) => return e,
+                },
+            };
+            if pairs.iter().any(|(f, _)| same_name(f, &field)) {
+                return not_found("A field is asked for twice");
             }
-            if let Some((_, col)) = pivot.row_fields.iter().find(|(name, _)| name.trim().to_lowercase() == field) {
-                if rows.iter().any(|(c, _)| c == col) {
-                    return not_found("A field is asked for twice");
-                }
-                rows.push((*col, item));
-            } else if pivot.column_field.as_ref().is_some_and(|(name, _)| name.trim().to_lowercase() == field) {
-                if column_item.is_some() {
-                    return not_found("A field is asked for twice");
-                }
-                column_item = Some(item);
+            pairs.push((field, item));
+        }
+        let mut on_rows = Vec::new();
+        let mut on_columns = Vec::new();
+        for (field, item) in &pairs {
+            if layout.row_fields.iter().any(|f| same_name(f, field)) {
+                on_rows.push((field, item));
+            } else if layout.column_fields.iter().any(|f| same_name(f, field)) {
+                on_columns.push((field, item));
             } else {
                 return not_found("The pivot table has no such field");
             }
         }
-        // A row: the grand total row when no row field is asked for, else the
-        // row of items with every row field (the tables show no subtotals).
-        let row = if rows.is_empty() {
-            match pivot.total_row {
-                Some(r) => r,
-                None => return not_found("The pivot table shows no grand total"),
-            }
-        } else {
-            if rows.len() != pivot.row_fields.len() && pivot.row_fields.len() > 1 {
-                return not_found("The pivot table shows no subtotals");
-            }
-            let mut found = None;
-            for r in pivot.item_rows.0..=pivot.item_rows.1 {
-                let mut all = true;
-                for (col, item) in &rows {
-                    let label = self.evaluate_cell(CellReferenceIndex { sheet: pivot.sheet, row: r, column: *col });
-                    if !same_item(item, &label) {
-                        all = false;
-                        break;
-                    }
-                }
-                if all {
-                    found = Some(r);
-                    break;
-                }
-            }
-            match found {
-                Some(r) => r,
-                None => return not_found("The pivot table has no such item"),
-            }
+        let (Some(r), Some(c)) = (
+            find_line(&layout.rows, &on_rows, data),
+            find_line(&layout.columns, &on_columns, data),
+        ) else {
+            return not_found("The pivot table shows no such item");
         };
-        let mut col = None;
-        for c in pivot.columns.iter().filter(|c| c.data == data) {
-            match (&column_item, c.total) {
-                (None, true) => col = Some(c.col),
-                (Some(item), false) => {
-                    let (_, header_row) = pivot.column_field.clone().unwrap_or_default();
-                    let mut label = self.evaluate_cell(CellReferenceIndex { sheet: pivot.sheet, row: header_row, column: c.col });
-                    if !c.suffix.is_empty() {
-                        if let CalcResult::String(s) = &label {
-                            let lower = s.to_lowercase();
-                            let suffix = c.suffix.to_lowercase();
-                            if let Some(stripped) = lower.strip_suffix(&suffix) {
-                                label = CalcResult::String(stripped.to_string());
-                            }
-                        }
-                    }
-                    if same_item(item, &label) {
-                        col = Some(c.col);
-                    }
-                }
-                _ => continue,
-            }
-            if col.is_some() {
-                break;
-            }
-        }
-        let Some(col) = col else {
-            return not_found("The pivot table has no such item");
+        let target = CellReferenceIndex {
+            sheet: table.sheet,
+            row: table.row + r.offset,
+            column: table.column + c.offset,
         };
-        match self.evaluate_cell(CellReferenceIndex { sheet: pivot.sheet, row, column: col }) {
-            CalcResult::EmptyCell => not_found("The pivot table shows no value there"),
+        match self.evaluate_cell(target) {
+            CalcResult::EmptyCell | CalcResult::EmptyArg => not_found("The pivot table shows no value there"),
             v => v,
         }
     }

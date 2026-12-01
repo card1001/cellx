@@ -43,6 +43,7 @@ mod test_fn_minifs;
 mod test_fn_minute_second_rounding;
 mod test_fn_or_xor;
 mod test_cellx_direct_arguments;
+mod test_cellx_getpivotdata;
 mod test_fn_power;
 mod test_fn_product;
 mod test_fn_randarray;

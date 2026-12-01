@@ -1840,7 +1840,7 @@ pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
     let bytes = crate::strict::to_transitional(&bytes);
     let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
     let mut model = Model::from_workbook(workbook, LANGUAGE)?;
-    model.pivot_lookups = crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names());
+    model.pivot_tables = std::sync::Arc::new(crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names()));
     Ok(model)
 }
 
