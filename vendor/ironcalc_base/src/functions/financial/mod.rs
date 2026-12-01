@@ -861,6 +861,11 @@ impl<'a> Model<'a> {
                 }
             };
         }
+        // Excel: a rate of -1 divides by (1 + rate)^i = 0 even when no value is a number;
+        // errors among the values are reported first (IronCalc NPV_issue_1838).
+        if rate == -1.0 {
+            return CalcResult::new_error(Error::DIV, cell, "Rate cannot be -1".to_string());
+        }
         match compute_npv(rate, &values) {
             Ok(f) => CalcResult::Number(f),
             Err(error) => CalcResult::new_error(error.0, cell, error.1),
