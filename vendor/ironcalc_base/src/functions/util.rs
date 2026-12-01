@@ -359,6 +359,38 @@ fn result_is_equal_to_empty(calc_result: &CalcResult) -> bool {
     }
 }
 
+/// CellX: `"<=TRUE"`, `">#N/A"`: a boolean criterion compares only with
+/// booleans (FALSE < TRUE) and an error criterion only with errors, in the
+/// order of their codes (#NULL!, #DIV/0!, #VALUE!, #REF!, #NAME?, #NUM!,
+/// #N/A), as Apache POI's COUNTIF does. `keep` says which orderings of the
+/// cell against the criterion match.
+fn ordered_bool_or_error<'a>(
+    v: &str,
+    keep: fn(std::cmp::Ordering) -> bool,
+) -> Option<Box<dyn Fn(&CalcResult) -> bool + 'a>> {
+    if let Ok(b) = v.to_lowercase().parse::<bool>() {
+        return Some(Box::new(move |x| match x {
+            CalcResult::Boolean(y) => keep(y.cmp(&b)),
+            _ => false,
+        }));
+    }
+    let rank = |name: &str| {
+        [
+            "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#ERROR!",
+            "#N/IMPL!", "#SPILL!", "#CALC!", "#CIRC!",
+        ]
+        .iter()
+        .position(|e| *e == name)
+    };
+    let target = rank(&v.to_uppercase())?;
+    Some(Box::new(move |x| match x {
+        CalcResult::Error { error, .. } => {
+            rank(&error.to_string()).is_some_and(|r| keep(r.cmp(&target)))
+        }
+        _ => false,
+    }))
+}
+
 /// This returns a function (closure) of signature fn(&CalcResult) -> bool
 /// It is Boxed because it returns different closures, so the size cannot be known at compile time
 /// The lifetime (a) of value has to be longer or equal to the lifetime of the returned closure
@@ -376,9 +408,10 @@ pub(crate) fn build_criteria<'a>(
     match value {
         CalcResult::String(s) => {
             if let Some(v) = s.strip_prefix("<=") {
-                // TODO: I am not implementing <= ERROR or <= BOOLEAN
                 if let Some(f) = parse_finite_number(v) {
                     Box::new(move |x| result_is_less_or_equal_than_number(x, f))
+                } else if let Some(c) = ordered_bool_or_error(v, |o| o != std::cmp::Ordering::Greater) {
+                    c
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
                 } else if let Some(f) = parse_date_criterion(v, locale) {
@@ -387,9 +420,10 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_less_or_equal_than_string(x, &v.to_lowercase()))
                 }
             } else if let Some(v) = s.strip_prefix(">=") {
-                // TODO: I am not implementing >= ERROR or >= BOOLEAN
                 if let Some(f) = parse_finite_number(v) {
                     Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
+                } else if let Some(c) = ordered_bool_or_error(v, |o| o != std::cmp::Ordering::Less) {
+                    c
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
                 } else if let Some(f) = parse_date_criterion(v, locale) {
@@ -418,9 +452,10 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_not_equal_to_string(x, &v.to_lowercase()))
                 }
             } else if let Some(v) = s.strip_prefix('<') {
-                // TODO: I am not implementing < ERROR or < BOOLEAN
                 if let Some(f) = parse_finite_number(v) {
                     Box::new(move |x| result_is_less_than_number(x, f))
+                } else if let Some(c) = ordered_bool_or_error(v, |o| o == std::cmp::Ordering::Less) {
+                    c
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
                 } else if let Some(f) = parse_date_criterion(v, locale) {
@@ -429,9 +464,10 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_less_than_string(x, &v.to_lowercase()))
                 }
             } else if let Some(v) = s.strip_prefix('>') {
-                // TODO: I am not implementing > ERROR or > BOOLEAN
                 if let Some(f) = parse_finite_number(v) {
                     Box::new(move |x| result_is_greater_than_number(x, f))
+                } else if let Some(c) = ordered_bool_or_error(v, |o| o == std::cmp::Ordering::Greater) {
+                    c
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
                 } else if let Some(f) = parse_date_criterion(v, locale) {

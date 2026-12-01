@@ -34,8 +34,8 @@
 - [ ] IronCalc 테스트 파일 불일치 405개 분류: 로컬 `cellx compat /tmp/ironcalc/xlsx/tests -v`로 원인별로 묶어 큰 것부터 백로그에 항목으로 올리기
 - [x] 셀에 단독으로 쓴 합집합 참조(`=(A1,B1)`)와 합집합의 산술(`=(A1,B1)+1`)은 Excel처럼 #VALUE! (#86). 함수 인수(`SUM((A1,B1))`)는 그대로 값 목록
 - [x] 반복 계산 옵션 화면: 리본 '반복 계산'이 대화 상자를 열어 사용 여부·최대 반복 횟수(1~32767)·최대 변화를 바꾸고 xlsx `calcPr`(`iterateCount`, `iterateDelta`)로 저장 (#87)
-- [ ] SUMIFS·AVERAGEIFS·COUNTIFS의 조건 범위와 합계 범위 크기가 다르면 Excel처럼 #VALUE!, SUMIF·AVERAGEIF의 합계 범위는 조건 범위 크기로 늘려 읽기 (`if_ifs.rs`의 TODO, 지금 동작부터 확인)
-- [ ] COUNTIF 등 조건의 비교 연산자를 오류·논리값에 쓰기(`"<=TRUE"`, `">#N/A"`) (`functions/util.rs`의 TODO)
+- [x] SUMIFS·AVERAGEIFS·COUNTIFS·MINIFS·MAXIFS의 범위 모양이 다르면 #VALUE!(이전에는 합계 범위만큼만 읽어 조용히 다른 값), SUMIF·AVERAGEIF의 합계 범위는 왼쪽 위 칸부터 조건 범위 모양으로 읽기(`SUMIF(A1:A3,">1",B1)`은 B1:B3), 조건 범위·합계 범위에 셀 하나(`COUNTIF(A2,">1")`) (#PR). AVERAGEIF의 배열 조건은 펼치지 않고 첫 값만 보임(정적 분석의 기존 제한)
+- [x] COUNTIF 등 조건의 비교 연산자를 오류·논리값에 쓰기(`"<=TRUE"`, `">#N/A"`): 논리값끼리(FALSE<TRUE), 오류끼리 오류 코드 순으로 비교 (#PR). 근거는 Apache POI의 COUNTIF 구현(BooleanMatcher·ErrorMatcher)이며 Excel에서 직접 확인하지는 못함
 - [ ] GETPIVOTDATA: 연·분기·월로 묶은 날짜 그룹 항목을 날짜 값으로도 찾기 (#84의 제한)
 
 ## 사용자 확인 필요

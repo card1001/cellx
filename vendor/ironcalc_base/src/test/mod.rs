@@ -53,6 +53,8 @@ mod test_fn_sequence;
 mod test_fn_sum;
 mod test_fn_sumif_array;
 mod test_fn_sumifs;
+mod test_fn_ifs_range_shape;
+mod test_fn_countif_ordered_bool_error;
 mod test_fn_time;
 mod test_fn_type_array;
 mod test_forecast;
