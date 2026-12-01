@@ -940,8 +940,11 @@ impl<'a> Model<'a> {
                 }
             }
         };
-        let k = match self.get_number_no_bools(&args[1], cell) {
-            Ok(f) => f.trunc(),
+        // CellX: k may be TRUE (1) or a number in text, and is not truncated
+        // up front: Excel takes the ceiling of k for LARGE and its floor for
+        // SMALL, after checking 1 <= k <= count (IronCalc SMALL_LARGE_issue_1815).
+        let k = match self.get_number(&args[1], cell) {
+            Ok(f) => f,
             Err(s) => return s,
         };
         if k < 1.0 {
@@ -960,7 +963,14 @@ impl<'a> Model<'a> {
             };
         }
         numeric_values.sort_by(|a, b| b.partial_cmp(a).unwrap_or(Ordering::Equal));
-        let k_usize = k as usize;
+        if k > numeric_values.len() as f64 {
+            return CalcResult::Error {
+                error: Error::NUM,
+                origin: cell,
+                message: "K is larger than the number of data points".to_string(),
+            };
+        }
+        let k_usize = k.ceil() as usize;
         if k_usize > numeric_values.len() {
             return CalcResult::Error {
                 error: Error::NUM,
@@ -1043,8 +1053,11 @@ impl<'a> Model<'a> {
             }
         };
 
-        let k = match self.get_number_no_bools(&args[1], cell) {
-            Ok(f) => f.trunc(),
+        // CellX: k may be TRUE (1) or a number in text, and is not truncated
+        // up front: Excel takes the ceiling of k for LARGE and its floor for
+        // SMALL, after checking 1 <= k <= count (IronCalc SMALL_LARGE_issue_1815).
+        let k = match self.get_number(&args[1], cell) {
+            Ok(f) => f,
             Err(s) => return s,
         };
 
@@ -1068,7 +1081,14 @@ impl<'a> Model<'a> {
         // For SMALL, sort ascending
         numeric_values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
 
-        let k_usize = k as usize;
+        if k > numeric_values.len() as f64 {
+            return CalcResult::Error {
+                error: Error::NUM,
+                origin: cell,
+                message: "K is larger than the number of data points".to_string(),
+            };
+        }
+        let k_usize = k.floor() as usize;
         if k_usize > numeric_values.len() {
             return CalcResult::Error {
                 error: Error::NUM,
