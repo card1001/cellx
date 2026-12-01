@@ -31,7 +31,7 @@
 - [x] WORKDAY·WORKDAY.INTL의 휴일 범위가 수식 행과 교차(암시적 교집합)되던 문제 (#78). `T(범위)`는 예전 Excel 의미(첫 칸)라 남겨 둠
 - [x] GETPIVOTDATA: CellX 피벗과 xlsx에서 읽은 피벗에서 값 찾기 (POI 54436) (#83). 행 필드가 여럿인 Excel 피벗(압축 형식)은 총합계만, 값 필드가 여럿이면서 열 필드가 있는 Excel 피벗은 찾지 못함
 - [x] GETPIVOTDATA 보완: Excel 피벗은 파일의 행·열 항목(rowItems·colItems)으로 찾음 — 행 필드 여럿(압축·개요·테이블 형식), 부분합, 값 필드 여럿 + 열 필드, 날짜 항목을 날짜 값으로 (#84). 연·분기·월로 묶은 날짜 그룹 항목은 그룹 이름("Jan", "Qtr1")으로만 찾음
-- [ ] IronCalc 테스트 파일 불일치 405개 분류: 로컬 `cellx compat /tmp/ironcalc/xlsx/tests -v`로 원인별로 묶어 큰 것부터 백로그에 항목으로 올리기
+- [x] IronCalc 테스트 파일 불일치 405개 분류 (#91): NOW·TODAY·난수 243개, LibreOffice가 계산한 기대값 79개, openpyxl이 0으로 저장한 2개를 빼면 비교할 만한 것은 83개. 가장 큰 CORREL·PEARSON·RSQ·SLOPE·INTERCEPT·STEYX·FORECAST의 큰 값 정밀도(1e9 근처 값이 #DIV/0!) 22개는 평균을 뺀 합으로 계산해 고침(#91). 나머지는 아래 항목으로
 - [x] 셀에 단독으로 쓴 합집합 참조(`=(A1,B1)`)와 합집합의 산술(`=(A1,B1)+1`)은 Excel처럼 #VALUE! (#86). 함수 인수(`SUM((A1,B1))`)는 그대로 값 목록
 - [x] 반복 계산 옵션 화면: 리본 '반복 계산'이 대화 상자를 열어 사용 여부·최대 반복 횟수(1~32767)·최대 변화를 바꾸고 xlsx `calcPr`(`iterateCount`, `iterateDelta`)로 저장 (#87)
 - [x] SUMIFS·AVERAGEIFS·COUNTIFS·MINIFS·MAXIFS의 범위 모양이 다르면 #VALUE!(이전에는 합계 범위만큼만 읽어 조용히 다른 값), SUMIF·AVERAGEIF의 합계 범위는 왼쪽 위 칸부터 조건 범위 모양으로 읽기(`SUMIF(A1:A3,">1",B1)`은 B1:B3), 조건 범위·합계 범위에 셀 하나(`COUNTIF(A2,">1")`) (#89). AVERAGEIF의 배열 조건은 펼치지 않고 첫 값만 보임(정적 분석의 기존 제한)
@@ -39,6 +39,13 @@
 - [x] GETPIVOTDATA: 연·분기·월로 묶은 날짜 그룹 항목을 그룹 번호(월 1~12, 분기 1~4, 연도)와 날짜 값으로 찾기 — Excel 피벗은 파일의 그룹 항목 순서로(언어와 무관), CellX 피벗은 "2026-Q1"·"2026-03" 같은 이름으로 (#90). 12보다 큰 수는 날짜로 봄. Excel이 그룹 번호·날짜를 받는지는 직접 확인하지 못함
 - [ ] GETPIVOTDATA: 일·시간 단위 날짜 그룹과 숫자 구간 그룹(`rangePr` `groupBy="range"`, "1-10") 항목을 값으로 찾기
 - [ ] AVERAGEIF·SUMIF 등의 배열 조건(`AVERAGEIF(A1:A5,{">1","<3"})`)을 조건마다 펼친 배열로 계산 (#89의 제한: 지금은 첫 값만)
+
+- [ ] UPPER·LOWER·PROPER: Excel처럼 글자 하나를 글자 하나로만 바꾸기(`UPPER("straße")`는 "STRAßE", 합자 "ﬁ"·"ŉ"은 그대로) (IronCalc UPPER_LOWER_issue_1823 10개)
+- [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개)
+- [ ] 거듭제곱 넘침(`=10^400`, `POWER(10,400)`)은 #DIV/0!가 아니라 #NUM! (IronCalc POWER_issue_1828 6개)
+- [ ] VALUE의 날짜 텍스트 해석 차이 (IronCalc T_VALUE_VALUETOTEXT 3개: 36504↔36445, #VALUE!)
+- [ ] HLOOKUP·VLOOKUP의 행·열 번호가 0 이하일 때 Excel 오류(#CALC!·#SPILL!)와 CHAR 배열 인수의 오류 종류 (IronCalc 8개). Excel 동작 근거 확인 필요
+- [ ] 극값 근처 정밀도: TAN·COT·CSC의 극 근처(10개), BESSELJ(4개), T.INV.2T 아주 작은 확률(1개)
 
 ## 사용자 확인 필요
 - 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개).
