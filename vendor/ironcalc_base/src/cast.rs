@@ -104,6 +104,14 @@ impl<'a> Model<'a> {
         node: &Node,
         cell: CellReferenceIndex,
     ) -> Result<NumberOrArray, CalcResult> {
+        // CellX: arithmetic on a union, `=(A1,B1)+1`, is #VALUE! in Excel.
+        if crate::expressions::parser::is_union(node) {
+            return Err(CalcResult::new_error(
+                Error::VALUE,
+                cell,
+                "A union of references is not a value".to_string(),
+            ));
+        }
         match self.evaluate_node_in_context(node, cell) {
             CalcResult::Number(f) => Ok(NumberOrArray::Number(f)),
             CalcResult::String(s) => match self.cast_number(&s) {
