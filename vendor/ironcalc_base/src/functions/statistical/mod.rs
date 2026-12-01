@@ -42,6 +42,42 @@ pub(crate) fn guarded_inverse(f: impl FnOnce() -> f64) -> f64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(f64::NAN)
 }
 
+/// CellX: Newton steps on `residual(x) = 0` after a closed-form inverse, kept
+/// only while they bring the residual closer to zero. The inverse from statrs
+/// can be off in the last digits (`CHISQ.INV(CHISQ.DIST(7,1,TRUE),1)` was
+/// 6.999999999 where Excel gives 7).
+pub(crate) fn polish_root(
+    residual: impl Fn(f64) -> f64,
+    derivative: impl Fn(f64) -> f64,
+    mut x: f64,
+) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let mut r = residual(x);
+    for _ in 0..8 {
+        if r == 0.0 || !r.is_finite() {
+            break;
+        }
+        let d = derivative(x);
+        if !(d.is_finite() && d != 0.0) {
+            break;
+        }
+        let next = x - r / d;
+        if !next.is_finite() {
+            break;
+        }
+        let rn = residual(next);
+        if rn.abs() < r.abs() {
+            x = next;
+            r = rn;
+        } else {
+            break;
+        }
+    }
+    x
+}
+
 /// The inverse of an increasing CDF by bracketing and bisection, for when
 /// the closed-form inverse fails.
 pub(crate) fn invert_cdf(cdf: impl Fn(f64) -> f64, p: f64) -> f64 {
