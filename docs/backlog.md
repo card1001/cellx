@@ -34,6 +34,9 @@
 - [ ] IronCalc 테스트 파일 불일치 405개 분류: 로컬 `cellx compat /tmp/ironcalc/xlsx/tests -v`로 원인별로 묶어 큰 것부터 백로그에 항목으로 올리기
 - [x] 셀에 단독으로 쓴 합집합 참조(`=(A1,B1)`)와 합집합의 산술(`=(A1,B1)+1`)은 Excel처럼 #VALUE! (#86). 함수 인수(`SUM((A1,B1))`)는 그대로 값 목록
 - [x] 반복 계산 옵션 화면: 리본 '반복 계산'이 대화 상자를 열어 사용 여부·최대 반복 횟수(1~32767)·최대 변화를 바꾸고 xlsx `calcPr`(`iterateCount`, `iterateDelta`)로 저장 (#87)
+- [ ] SUMIFS·AVERAGEIFS·COUNTIFS의 조건 범위와 합계 범위 크기가 다르면 Excel처럼 #VALUE!, SUMIF·AVERAGEIF의 합계 범위는 조건 범위 크기로 늘려 읽기 (`if_ifs.rs`의 TODO, 지금 동작부터 확인)
+- [ ] COUNTIF 등 조건의 비교 연산자를 오류·논리값에 쓰기(`"<=TRUE"`, `">#N/A"`) (`functions/util.rs`의 TODO)
+- [ ] GETPIVOTDATA: 연·분기·월로 묶은 날짜 그룹 항목을 날짜 값으로도 찾기 (#84의 제한)
 
 ## 사용자 확인 필요
 - 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개).
