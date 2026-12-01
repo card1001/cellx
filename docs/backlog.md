@@ -31,6 +31,9 @@
 - [x] WORKDAY·WORKDAY.INTL의 휴일 범위가 수식 행과 교차(암시적 교집합)되던 문제 (#78). `T(범위)`는 예전 Excel 의미(첫 칸)라 남겨 둠
 - [x] GETPIVOTDATA: CellX 피벗과 xlsx에서 읽은 피벗에서 값 찾기 (POI 54436) (#83). 행 필드가 여럿인 Excel 피벗(압축 형식)은 총합계만, 값 필드가 여럿이면서 열 필드가 있는 Excel 피벗은 찾지 못함
 - [x] GETPIVOTDATA 보완: Excel 피벗은 파일의 행·열 항목(rowItems·colItems)으로 찾음 — 행 필드 여럿(압축·개요·테이블 형식), 부분합, 값 필드 여럿 + 열 필드, 날짜 항목을 날짜 값으로 (#84). 연·분기·월로 묶은 날짜 그룹 항목은 그룹 이름("Jan", "Qtr1")으로만 찾음
+- [ ] IronCalc 테스트 파일 불일치 405개 분류: 로컬 `cellx compat /tmp/ironcalc/xlsx/tests -v`로 원인별로 묶어 큰 것부터 백로그에 항목으로 올리기
+- [ ] 셀에 단독으로 쓴 합집합 참조(`=(A1,B1)`)는 Excel처럼 #VALUE! (지금은 값이 펼쳐짐, #80의 제한)
+- [ ] 반복 계산 옵션 화면: 최대 반복 횟수·최대 변화를 바꾸고 xlsx `calcPr`(`iterateCount`, `iterateDelta`)로 저장 (#81의 제한)
 
 ## 사용자 확인 필요
 - 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개).
