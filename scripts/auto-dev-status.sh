@@ -4,10 +4,23 @@
 #     0  ready              start developing
 #     1  busy <reason>      another run is developing or an open PR's CI is running
 #     2  gap <seconds>      the last run finished less than 30 minutes ago
+#   scripts/auto-dev-status.sh --wait <s>   waits inside the script (busy: checks
+#     every 60 s, gap: sleeps it out) for up to s seconds, then prints as above
 # Another run counts as developing when a branch committed in the last 3 hours
 # is not yet merged into main (runs push their branch right after starting).
 # The last run's end is the latest merge into main.
 set -euo pipefail
+if [ "${1:-}" = --wait ]; then
+  deadline=$(( $(date +%s) + ${2:-540} ))
+  while :; do
+    out=$("$0") && { echo "$out"; exit 0; } || code=$?
+    rest=$(( deadline - $(date +%s) ))
+    [ "$rest" -le 0 ] && { echo "$out"; exit "$code"; }
+    s=60; [ "$code" = 2 ] && s=$(awk '{print $2}' <<<"$out")
+    [ "$s" -gt "$rest" ] && s=$rest
+    sleep "$s"
+  done
+fi
 repo="card1001/cellx"; gap=$((30 * 60)); window=$((3 * 3600))
 cd "$(git rev-parse --show-toplevel)"
 git fetch -q --prune origin
