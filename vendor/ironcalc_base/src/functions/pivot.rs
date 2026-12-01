@@ -60,6 +60,27 @@ pub enum PivotGroupBy {
     YearQuarters,
     /// CellX's "2024-03".
     YearMonths,
+    /// Days of the year ("5-Jan", Excel's items 1 to 366), or with an
+    /// interval of more than one day, runs of days from the start date.
+    Days,
+    /// The 24 hours ("1 AM").
+    Hours,
+    /// The 60 minutes (":05").
+    Minutes,
+    /// The 60 seconds (":05").
+    Seconds,
+    /// Numbers in equal steps from a start ("10-19", `groupBy="range"`).
+    Range,
+}
+
+/// The start, end and step of a grouping (`rangePr` `startNum`/`startDate`,
+/// `endNum`/`endDate`, `groupInterval`), for numbers in steps and runs of
+/// days.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PivotRange {
+    pub start: f64,
+    pub end: f64,
+    pub interval: f64,
 }
 
 /// A field grouped by dates.
@@ -72,11 +93,16 @@ pub struct PivotDateGroup {
     /// language Excel ran in). Empty when the labels say it (CellX's).
     #[serde(default)]
     pub items: Vec<String>,
+    /// Where the steps start and how long they are (numbers grouped in
+    /// steps, days grouped in runs).
+    #[serde(default)]
+    pub range: Option<PivotRange>,
 }
 
 impl PivotDateGroup {
     /// Whether the group shown as `item` holds `n`: a group number (month 1
-    /// to 12, quarter 1 to 4, a year) or a date in it.
+    /// to 12, quarter 1 to 4, a year, hour 0 to 23, minute or second 0 to
+    /// 59) or a date, time or number in it.
     fn holds(&self, item: &str, n: f64) -> bool {
         let item = item.trim();
         let place = || -> Option<u32> {
@@ -89,6 +115,14 @@ impl PivotDateGroup {
         let whole = n.fract() == 0.0;
         let small = |max: f64| whole && (1.0..=max).contains(&n);
         let date = || from_excel_date(n.floor() as i64).ok();
+        // Seconds since midnight, rounded to the second.
+        let clock = || ((n - n.floor()) * 86400.0).round() as u32 % 86400;
+        // A time part: a whole number up to `max` is the part itself.
+        let part = |max: f64, of: fn(u32) -> u32| {
+            let Some(k) = place().filter(|k| (1..=max as u32 + 1).contains(k)) else { return false };
+            let want = if whole && (0.0..=max).contains(&n) { n as u32 } else { of(clock()) };
+            want + 1 == k
+        };
         match self.by {
             PivotGroupBy::Years => {
                 let Ok(year) = item.parse::<i32>() else { return false };
@@ -111,6 +145,32 @@ impl PivotDateGroup {
                 date().is_some_and(|d| item.eq_ignore_ascii_case(&format!("{}-Q{}", d.year(), d.month0() / 3 + 1)))
             }
             PivotGroupBy::YearMonths => date().is_some_and(|d| item == format!("{}-{:02}", d.year(), d.month())),
+            PivotGroupBy::Days if self.range.is_none_or(|r| r.interval <= 1.0) => {
+                // Excel's day items follow a leap year: 1 is Jan 1, 60 is Feb 29.
+                let Some(day) = place().and_then(|k| chrono::NaiveDate::from_yo_opt(2000, k)) else { return false };
+                date().is_some_and(|d| (d.month(), d.day()) == (day.month(), day.day()))
+            }
+            PivotGroupBy::Days | PivotGroupBy::Range => {
+                let Some(r) = self.range.filter(|r| r.interval > 0.0) else { return false };
+                let Some(k) = place() else { return false };
+                let x = if self.by == PivotGroupBy::Days { n.floor() } else { n };
+                // The items are "<start", the steps, ">end".
+                if k == 0 {
+                    return x < r.start;
+                }
+                if !self.items.is_empty() && k as usize == self.items.len() - 1 {
+                    return x > r.end;
+                }
+                if x < r.start || x > r.end {
+                    return false;
+                }
+                // A little room so that 0.3 in steps of 0.1 lands in its step.
+                let step = ((x - r.start) / r.interval + 1e-9).floor();
+                step as u32 + 1 == k
+            }
+            PivotGroupBy::Hours => part(23.0, |s| s / 3600),
+            PivotGroupBy::Minutes => part(59.0, |s| s / 60 % 60),
+            PivotGroupBy::Seconds => part(59.0, |s| s % 60),
         }
     }
 }

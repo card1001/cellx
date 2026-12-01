@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::Arc;
 
-use crate::{PivotDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotTableLookup};
+use crate::{PivotDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotRange, PivotTableLookup};
 use crate::test::util::new_empty_model;
 
 fn line(offset: i32, items: &[(&str, &str)], data: Option<usize>) -> PivotLine {
@@ -181,8 +181,8 @@ fn getpivotdata_finds_date_groups_by_number_and_by_date() {
         ],
         columns: vec![line(1, &[], None)],
         date_groups: vec![
-            PivotDateGroup { field: "Years".into(), by: PivotGroupBy::Years, items: vec!["<1/1/2024".into(), "2024".into(), "2025".into(), ">2/28/2025".into()] },
-            PivotDateGroup { field: "Date".into(), by: PivotGroupBy::Months, items: months },
+            PivotDateGroup { field: "Years".into(), by: PivotGroupBy::Years, items: vec!["<1/1/2024".into(), "2024".into(), "2025".into(), ">2/28/2025".into()], range: None },
+            PivotDateGroup { field: "Date".into(), by: PivotGroupBy::Months, items: months, range: None },
         ],
     };
     model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height: 7, width: 2, layout: Arc::new(layout) }]);
@@ -219,7 +219,7 @@ fn getpivotdata_finds_cellx_date_groups_by_date() {
         column_fields: vec![],
         rows: vec![line(1, &[("날짜", "2024-Q1")], None), line(2, &[("날짜", "2024-Q3")], None), line(3, &[], None)],
         columns: vec![line(1, &[], None)],
-        date_groups: vec![PivotDateGroup { field: "날짜".into(), by: PivotGroupBy::YearQuarters, items: vec![] }],
+        date_groups: vec![PivotDateGroup { field: "날짜".into(), by: PivotGroupBy::YearQuarters, items: vec![], range: None }],
     };
     model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height: 4, width: 2, layout: Arc::new(layout) }]);
     model._set("D1", r#"=GETPIVOTDATA("매출",A1,"날짜",DATE(2024,8,31))"#);
@@ -229,4 +229,117 @@ fn getpivotdata_finds_cellx_date_groups_by_date() {
     assert_eq!(model._get_text("D1"), *"4");
     assert_eq!(model._get_text("D2"), *"10");
     assert_eq!(model._get_text("D3"), *"#REF!");
+}
+
+/// An Excel pivot with one row field `field` grouped as `group`, one line per
+/// `(item, value)` and a grand total.
+fn grouped_model(field: &str, group: PivotDateGroup, shown: &[(&str, &str)]) -> crate::Model<'static> {
+    let mut model = new_empty_model();
+    let mut rows = Vec::new();
+    for (i, (item, v)) in shown.iter().enumerate() {
+        model._set(&format!("B{}", i + 2), v);
+        rows.push(line(i as i32 + 1, &[(field, item)], None));
+    }
+    rows.push(line(shown.len() as i32 + 1, &[], None));
+    let layout = PivotLayout {
+        data_fields: vec![vec!["Sum of Sales".into(), "Sales".into()]],
+        row_fields: vec![field.into()],
+        column_fields: vec![],
+        rows,
+        columns: vec![line(1, &[], None)],
+        date_groups: vec![group],
+    };
+    let height = shown.len() as i32 + 2;
+    model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height, width: 2, layout: Arc::new(layout) }]);
+    model
+}
+
+#[test]
+fn getpivotdata_finds_number_steps_by_a_number_in_them() {
+    // Price grouped from 10 to 59 in steps of 10: "<10", "10-19" … "50-59", ">59".
+    let items: Vec<String> = ["<10", "10-19", "20-29", "30-39", "40-49", "50-59", ">59"].iter().map(|s| s.to_string()).collect();
+    let group = PivotDateGroup {
+        field: "Price".into(),
+        by: PivotGroupBy::Range,
+        items,
+        range: Some(PivotRange { start: 10.0, end: 59.0, interval: 10.0 }),
+    };
+    let mut model = grouped_model("Price", group, &[("<10", "1"), ("10-19", "2"), ("30-39", "3"), (">59", "4")]);
+    model._set("D1", r#"=GETPIVOTDATA("Sales",A1,"Price",15)"#);
+    model._set("D2", r#"=GETPIVOTDATA("Sales",A1,"Price",30)"#);
+    model._set("D3", r#"=GETPIVOTDATA("Sales",A1,"Price",39.5)"#);
+    model._set("D4", r#"=GETPIVOTDATA("Sales",A1,"Price",3)"#);
+    model._set("D5", r#"=GETPIVOTDATA("Sales",A1,"Price",100)"#);
+    model._set("D6", r#"=GETPIVOTDATA("Sales",A1,"Price","10-19")"#);
+    model._set("D7", r#"=GETPIVOTDATA("Sales",A1,"Price",25)"#);
+    model.evaluate();
+    assert_eq!(model._get_text("D1"), *"2");
+    assert_eq!(model._get_text("D2"), *"3");
+    assert_eq!(model._get_text("D3"), *"3");
+    assert_eq!(model._get_text("D4"), *"1");
+    assert_eq!(model._get_text("D5"), *"4");
+    assert_eq!(model._get_text("D6"), *"2");
+    // 20-29 is not shown.
+    assert_eq!(model._get_text("D7"), *"#REF!");
+}
+
+#[test]
+fn getpivotdata_finds_day_and_hour_groups() {
+    // Days of the year: "<1/1/2024", "1-Jan" … "31-Dec" (366 items), ">12/31/2024".
+    let mut days = vec!["<1/1/2024".to_string()];
+    for k in 1..=366 {
+        let d = chrono::NaiveDate::from_yo_opt(2000, k).unwrap();
+        days.push(d.format("%-d-%b").to_string());
+    }
+    days.push(">12/31/2024".into());
+    let group = PivotDateGroup { field: "Date".into(), by: PivotGroupBy::Days, items: days, range: None };
+    let mut model = grouped_model("Date", group, &[("5-Jan", "1"), ("29-Feb", "2"), ("1-Mar", "3")]);
+    model._set("D1", r#"=GETPIVOTDATA("Sales",A1,"Date",DATE(2024,1,5))"#);
+    model._set("D2", r#"=GETPIVOTDATA("Sales",A1,"Date",DATE(2024,2,29))"#);
+    // 1 March of a year without 29 February is still item "1-Mar".
+    model._set("D3", r#"=GETPIVOTDATA("Sales",A1,"Date",DATE(2025,3,1)+0.75)"#);
+    model._set("D4", r#"=GETPIVOTDATA("Sales",A1,"Date",DATE(2024,1,6))"#);
+    model.evaluate();
+    assert_eq!(model._get_text("D1"), *"1");
+    assert_eq!(model._get_text("D2"), *"2");
+    assert_eq!(model._get_text("D3"), *"3");
+    assert_eq!(model._get_text("D4"), *"#REF!");
+
+    // Runs of 7 days from 1 January 2024.
+    let items: Vec<String> =
+        ["<1/1/2024", "1/1/2024 - 1/7/2024", "1/8/2024 - 1/14/2024", ">1/14/2024"].iter().map(|s| s.to_string()).collect();
+    let group = PivotDateGroup {
+        field: "Date".into(),
+        by: PivotGroupBy::Days,
+        items,
+        range: Some(PivotRange { start: 45292.0, end: 45305.0, interval: 7.0 }),
+    };
+    let mut model = grouped_model("Date", group, &[("1/1/2024 - 1/7/2024", "1"), ("1/8/2024 - 1/14/2024", "2")]);
+    model._set("D1", r#"=GETPIVOTDATA("Sales",A1,"Date",DATE(2024,1,7))"#);
+    model._set("D2", r#"=GETPIVOTDATA("Sales",A1,"Date",DATE(2024,1,8))"#);
+    model.evaluate();
+    assert_eq!(model._get_text("D1"), *"1");
+    assert_eq!(model._get_text("D2"), *"2");
+
+    // Hours: "<…", "12 AM" … "11 PM", ">…".
+    let mut hours = vec!["<1/1/2024".to_string()];
+    for h in 0..24 {
+        hours.push(format!("{} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" }));
+    }
+    hours.push(">1/2/2024".into());
+    let group = PivotDateGroup { field: "Time".into(), by: PivotGroupBy::Hours, items: hours, range: None };
+    let mut model = grouped_model("Time", group, &[("12 AM", "1"), ("1 PM", "2")]);
+    model._set("D1", r#"=GETPIVOTDATA("Sales",A1,"Time",13)"#);
+    model._set("D2", r#"=GETPIVOTDATA("Sales",A1,"Time",TIME(13,45,0))"#);
+    model._set("D3", r#"=GETPIVOTDATA("Sales",A1,"Time",DATE(2024,1,1))"#);
+    model._set("D4", r#"=GETPIVOTDATA("Sales",A1,"Time",0)"#);
+    model._set("D5", r#"=GETPIVOTDATA("Sales",A1,"Time","1 PM")"#);
+    model._set("D6", r#"=GETPIVOTDATA("Sales",A1,"Time",14)"#);
+    model.evaluate();
+    assert_eq!(model._get_text("D1"), *"2");
+    assert_eq!(model._get_text("D2"), *"2");
+    assert_eq!(model._get_text("D3"), *"1");
+    assert_eq!(model._get_text("D4"), *"1");
+    assert_eq!(model._get_text("D5"), *"2");
+    assert_eq!(model._get_text("D6"), *"#REF!");
 }
