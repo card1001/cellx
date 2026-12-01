@@ -235,7 +235,7 @@ pub struct Model<'a> {
     pub(crate) shared_formula_lookup: Vec<SharedFormulaLookup>,
     /// CellX: where the pivot tables' values are, for GETPIVOTDATA (set by
     /// the application, which knows the pivot tables).
-    pub pivot_lookups: Vec<crate::functions::pivot::PivotLookup>,
+    pub pivot_tables: std::sync::Arc<Vec<crate::functions::pivot::PivotTableLookup>>,
 }
 
 /// Formula text to index in `Worksheet::shared_formulas`, for one sheet.
@@ -1938,7 +1938,7 @@ impl<'a> Model<'a> {
             workbook,
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
-            pivot_lookups: Vec::new(),
+            pivot_tables: Default::default(),
             shared_strings,
             parsed_defined_names: HashMap::new(),
             parser,

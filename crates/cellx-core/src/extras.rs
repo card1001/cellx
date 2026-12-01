@@ -267,27 +267,15 @@ pub struct PivotDef {
     /// Keep only the first this many rows (after sorting).
     #[serde(default)]
     pub top: Option<u32>,
-    /// How Excel laid out the table's cells, while they are still the cells
-    /// read from an xlsx file (CellX lays them out again when it refreshes).
+    /// What each row and column of an Excel pivot table's cells stands for
+    /// (its `rowItems` and `colItems`), while they are still the cells read
+    /// from an xlsx file (CellX lays them out again when it refreshes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub excel_layout: Option<ExcelPivotLayout>,
-}
-
-/// The layout of an Excel pivot table's cells (`location` and the fields of
-/// its pivotTableDefinition), for GETPIVOTDATA.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct ExcelPivotLayout {
-    /// Offsets from the table's first cell: the row of the column items, the
-    /// first row and column of values.
-    pub first_header_row: i32,
-    pub first_data_row: i32,
-    pub first_data_col: i32,
-    pub row_grand_totals: bool,
-    pub col_grand_totals: bool,
-    /// The values' captions ("Sum of Score").
-    pub data_names: Vec<String>,
-    /// The values are laid out down the rows instead of across the columns.
-    pub data_on_rows: bool,
+    pub excel_items: Option<ironcalc_base::PivotLayout>,
+    /// What GETPIVOTDATA reads: `excel_items`, or the layout of the cells
+    /// CellX wrote. Not saved: worked out again when a project opens.
+    #[serde(skip)]
+    pub lookup: Option<std::sync::Arc<ironcalc_base::PivotLayout>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

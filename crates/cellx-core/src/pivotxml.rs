@@ -2,11 +2,12 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
-use crate::extras::{parse_range, Aggregate, ExcelPivotLayout, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
+use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
-use ironcalc_base::{PivotColumn, PivotLookup};
+use ironcalc_base::{PivotLayout, PivotLine, PivotTableLookup};
+use std::sync::Arc;
 use crate::workbook::Workbook;
 
 /// One pivot table with its cache, ready to write.
@@ -313,23 +314,53 @@ impl Workbook {
         for mut def in pivot_defs_from_xlsx(xlsx, &self.sheet_names()) {
             def.id = self.next_object_id;
             self.next_object_id += 1;
+            def.lookup = self.pivot_layout(&def).map(Arc::new);
             self.pivots.push(def);
         }
     }
 
-    /// Tells the engine where the pivot tables' items and values are, for GETPIVOTDATA.
+    /// What GETPIVOTDATA reads in a pivot table: the items Excel recorded for
+    /// its cells, or else the cells as CellX lays them out (a table CellX
+    /// wrote to the file, which has no items).
+    pub(crate) fn pivot_layout(&self, def: &PivotDef) -> Option<PivotLayout> {
+        if let Some(items) = &def.excel_items {
+            return Some(items.clone());
+        }
+        cellx_layout(def, |r, c| {
+            crate::objects::key_text(&self.value(def.sheet, def.row + r, def.col + c).unwrap_or(Scalar::Empty))
+        })
+    }
+
+    /// Tells the engine where the pivot tables are and what their rows and
+    /// columns stand for, for GETPIVOTDATA.
     pub(crate) fn sync_pivot_lookups(&mut self) {
-        let lookups: Vec<PivotLookup> = self.pivots.iter().filter_map(pivot_lookup).collect();
-        if self.model().pivot_lookups != lookups {
-            self.model_mut().pivot_lookups = lookups;
+        let tables: Vec<PivotTableLookup> = self.pivots.iter().filter_map(table_lookup).collect();
+        let now = &self.model().pivot_tables;
+        if now.len() != tables.len() || now.iter().zip(&tables).any(|(a, b)| !a.same(b)) {
+            self.model_mut().pivot_tables = Arc::new(tables);
         }
     }
 }
 
-/// Where the pivot tables of an xlsx file have their items and values, for a
-/// model read on its own (`load_xlsx`).
-pub(crate) fn pivot_lookups_from_xlsx(xlsx: &[u8], sheet_names: &[String]) -> Vec<PivotLookup> {
-    pivot_defs_from_xlsx(xlsx, sheet_names).iter().filter_map(pivot_lookup).collect()
+fn table_lookup(def: &PivotDef) -> Option<PivotTableLookup> {
+    let (height, width) = def.extent;
+    if height <= 0 || width <= 0 {
+        return None;
+    }
+    Some(PivotTableLookup { sheet: def.sheet, row: def.row, column: def.col, height, width, layout: def.lookup.clone()? })
+}
+
+/// Where the pivot tables of an xlsx file are, for a model read on its own
+/// (`load_xlsx`). Only the tables with Excel's items: the cells of a table
+/// CellX wrote are not read here.
+pub(crate) fn pivot_lookups_from_xlsx(xlsx: &[u8], sheet_names: &[String]) -> Vec<PivotTableLookup> {
+    pivot_defs_from_xlsx(xlsx, sheet_names)
+        .into_iter()
+        .filter_map(|mut def| {
+            def.lookup = def.excel_items.clone().map(Arc::new);
+            table_lookup(&def)
+        })
+        .collect()
 }
 
 /// The pivot tables of an xlsx file over sheet ranges, as CellX pivots (ids not yet given).
@@ -451,27 +482,12 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                 date_groups,
                 sort,
                 top,
-                excel_layout: Some(excel_layout(&t)),
+                excel_items: excel_items(&t, &c),
+                lookup: None,
             });
         }
     }
     out
-}
-
-fn excel_layout(t: &roxmltree::Document) -> ExcelPivotLayout {
-    let root = t.root_element();
-    let flag = |name: &str| root.attribute(name) != Some("0");
-    let loc = t.descendants().find(|n| n.has_tag_name("location"));
-    let offset = |name: &str| loc.and_then(|l| l.attribute(name)).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
-    ExcelPivotLayout {
-        first_header_row: offset("firstHeaderRow"),
-        first_data_row: offset("firstDataRow"),
-        first_data_col: offset("firstDataCol"),
-        row_grand_totals: flag("rowGrandTotals"),
-        col_grand_totals: flag("colGrandTotals"),
-        data_names: t.descendants().filter(|n| n.has_tag_name("dataField")).map(|d| d.attribute("name").unwrap_or("").to_string()).collect(),
-        data_on_rows: root.attribute("dataOnRows") == Some("1"),
-    }
 }
 
 /// Excel's caption of a value: "Sum of Score".
@@ -486,98 +502,201 @@ fn excel_caption(v: &PivotValue) -> String {
     format!("{agg} of {}", v.field)
 }
 
-/// Where a pivot table's items and values are: in the cells Excel laid out
-/// (a table read from xlsx), or in those CellX lays out (`write_pivot`).
-fn pivot_lookup(def: &PivotDef) -> Option<PivotLookup> {
-    let (rows, cols) = def.extent;
-    if rows <= 0 || cols <= 0 {
+/// What each row and column of a pivot table's cells stands for, as CellX
+/// lays them out (`write_pivot`): a caption row when there is a column field,
+/// a heading row, a line per item (row fields side by side, no subtotals) and
+/// a grand total row; value columns per column item, then the totals. `cell`
+/// gives the text of a cell from the table's first one. `None` when the cells
+/// are not laid out that way.
+pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) -> Option<PivotLayout> {
+    let (h, w) = def.extent;
+    let nr = def.rows.len() as i32;
+    let nv = def.values.len().max(1) as i32;
+    let header_rows = if def.columns.is_some() { 2 } else { 1 };
+    if h <= header_rows || w <= 0 {
         return None;
     }
-    let (r0, c0) = (def.row, def.col);
-    let (r1, c1) = (r0 + rows - 1, c0 + cols - 1);
-    let mut lookup = PivotLookup { sheet: def.sheet, r0, c0, r1, c1, item_rows: (r0, r0 - 1), ..Default::default() };
-    let nv = def.values.len();
-    match &def.excel_layout {
-        Some(x) => {
-            lookup.data_fields = def
-                .values
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let mut names = vec![v.field.clone(), excel_caption(v)];
-                    names.extend(x.data_names.get(i).cloned());
-                    names
-                })
-                .collect();
-            if nv == 0 || (x.data_on_rows && nv > 1) {
-                return Some(lookup);
-            }
-            let first = r0 + x.first_data_row;
-            // Several row fields share a column (compact form): only the grand total is found.
-            match def.rows.len() {
-                0 => lookup.total_row = Some(first),
-                1 => {
-                    lookup.row_fields = vec![(def.rows[0].clone(), c0)];
-                    lookup.item_rows = (first, if x.row_grand_totals { r1 - 1 } else { r1 });
-                    lookup.total_row = x.row_grand_totals.then_some(r1);
-                }
-                _ => lookup.total_row = x.row_grand_totals.then_some(r1),
-            }
-            let fc = c0 + x.first_data_col;
-            match &def.columns {
-                None => {
-                    lookup.columns = (0..nv).map(|v| PivotColumn { col: fc + v as i32, data: v, total: true, suffix: String::new() }).collect();
-                }
-                Some(field) if nv == 1 => {
-                    lookup.column_field = Some((field.clone(), r0 + x.first_header_row));
-                    let last = if x.col_grand_totals { c1 - 1 } else { c1 };
-                    lookup.columns = (fc..=last).map(|col| PivotColumn { col, data: 0, total: false, suffix: String::new() }).collect();
-                    if x.col_grand_totals {
-                        lookup.columns.push(PivotColumn { col: c1, data: 0, total: true, suffix: String::new() });
-                    }
-                }
-                Some(_) => {}
-            }
+    let labels: Vec<String> = if def.values.is_empty() {
+        vec!["개수".into()]
+    } else {
+        def.values.iter().map(|v| format!("{} : {}", v.agg.label(), v.field)).collect()
+    };
+    let data_fields: Vec<Vec<String>> = if def.values.is_empty() {
+        vec![vec!["개수".into(), "Count".into()]]
+    } else {
+        def.values.iter().zip(&labels).map(|(v, l)| vec![l.clone(), v.field.clone(), excel_caption(v)]).collect()
+    };
+    // The heading row names the row fields.
+    for (k, f) in def.rows.iter().enumerate() {
+        if cell(header_rows - 1, k as i32) != *f {
+            return None;
         }
+    }
+    let line = |offset: i32, items: Vec<(String, String)>, data: Option<usize>| PivotLine { offset, items, data };
+    let mut rows: Vec<PivotLine> = (header_rows..h - 1)
+        .map(|i| line(i, def.rows.iter().enumerate().map(|(k, f)| (f.clone(), cell(i, k as i32))).collect(), None))
+        .collect();
+    rows.push(line(h - 1, Vec::new(), None));
+    let mut columns = Vec::new();
+    match &def.columns {
         None => {
-            let labels: Vec<String> = def.values.iter().map(|v| format!("{} : {}", v.agg.label(), v.field)).collect();
-            lookup.data_fields = if nv == 0 {
-                vec![vec!["개수".into(), "Count".into()]]
-            } else {
-                def.values.iter().zip(&labels).map(|(v, l)| vec![l.clone(), v.field.clone(), excel_caption(v)]).collect()
-            };
-            let nv = nv.max(1) as i32;
-            let nr = def.rows.len() as i32;
-            lookup.row_fields = def.rows.iter().enumerate().map(|(i, f)| (f.clone(), c0 + i as i32)).collect();
-            lookup.total_row = Some(r1);
-            match &def.columns {
-                Some(field) => {
-                    // Caption row, headings, items, total row.
-                    let label_cols = nr.max(1);
-                    lookup.column_field = Some((field.clone(), r0 + 1));
-                    if nr > 0 {
-                        lookup.item_rows = (r0 + 2, r1 - 1);
-                    }
-                    let groups = (cols - label_cols) / nv;
-                    for k in 0..groups {
-                        let total = k == groups - 1;
-                        for v in 0..nv {
-                            let suffix = if nv == 1 || total { String::new() } else { format!(" - {}", labels[v as usize]) };
-                            lookup.columns.push(PivotColumn { col: c0 + label_cols + k * nv + v, data: v as usize, total, suffix });
+            if w != nr + nv {
+                return None;
+            }
+            columns.extend((0..nv).map(|j| line(nr + j, Vec::new(), Some(j as usize))));
+        }
+        Some(field) => {
+            let label_cols = nr.max(1);
+            if (w - label_cols) % nv != 0 || (w - label_cols) / nv < 1 {
+                return None;
+            }
+            let keys = (w - label_cols) / nv - 1;
+            let suffix = format!(" - {}", labels[0]);
+            for k in 0..keys {
+                let c = label_cols + k * nv;
+                let head = cell(1, c);
+                let item = if nv > 1 { head.strip_suffix(&suffix)?.to_string() } else { head };
+                columns.extend((0..nv).map(|j| line(c + j, vec![(field.clone(), item.clone())], Some(j as usize))));
+            }
+            columns.extend((0..nv).map(|j| line(label_cols + keys * nv + j, Vec::new(), Some(j as usize))));
+        }
+    }
+    Some(PivotLayout { data_fields, row_fields: def.rows.clone(), column_fields: def.columns.iter().cloned().collect(), rows, columns })
+}
+
+/// Excel's text for a cache item: a date as its serial number, so that
+/// GETPIVOTDATA finds it by a date value.
+fn cache_item(n: &roxmltree::Node) -> String {
+    let v = n.attribute("v").unwrap_or("");
+    match n.tag_name().name() {
+        "m" => "(blank)".into(),
+        "d" => date_serial(v).map(|d| format!("{d}")).unwrap_or_else(|| v.to_string()),
+        "b" => if v == "1" || v.eq_ignore_ascii_case("true") { "TRUE" } else { "FALSE" }.into(),
+        _ => v.to_string(),
+    }
+}
+
+/// `2020-01-05T06:00:00` as an Excel serial number (1900 date system).
+fn date_serial(v: &str) -> Option<f64> {
+    let (date, time) = v.split_once('T').unwrap_or((v, "00:00:00"));
+    let mut d = date.split('-').map(|x| x.parse::<i64>());
+    let (y, m, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
+    // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let mut serial = (days + 25569) as f64;
+    if serial < 61.0 {
+        serial -= 1.0; // Excel's 1900-02-29
+    }
+    let mut t = time.split(':').map(|x| x.parse::<f64>().unwrap_or(0.0));
+    let secs = t.next().unwrap_or(0.0) * 3600.0 + t.next().unwrap_or(0.0) * 60.0 + t.next().unwrap_or(0.0);
+    Some(serial + secs / 86400.0)
+}
+
+/// What each row and column of an Excel pivot table's cells stands for, from
+/// its `rowItems` and `colItems` (compact, outline and tabular forms alike:
+/// the items say which lines are subtotals and which value a line holds).
+/// `None` when the table has no items (a table CellX wrote).
+fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<PivotLayout> {
+    if !t.descendants().any(|n| n.has_tag_name("rowItems") || n.has_tag_name("colItems")) {
+        return None;
+    }
+    let cache_fields: Vec<roxmltree::Node> = c.descendants().filter(|n| n.has_tag_name("cacheField")).collect();
+    let names: Vec<String> = cache_fields.iter().map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
+    // Items of each cache field (a grouped field's are its group items).
+    let shared: Vec<Vec<String>> = cache_fields
+        .iter()
+        .map(|f| {
+            let list = f
+                .descendants()
+                .find(|n| n.has_tag_name("groupItems"))
+                .or_else(|| f.children().find(|n| n.has_tag_name("sharedItems")));
+            list.map(|l| l.children().filter(|n| n.is_element()).map(|n| cache_item(&n)).collect()).unwrap_or_default()
+        })
+        .collect();
+    // Items of each pivot field: indexes into the cache field's items.
+    let pivot_items: Vec<Vec<Option<usize>>> = t
+        .descendants()
+        .filter(|n| n.has_tag_name("pivotField"))
+        .map(|pf| {
+            pf.descendants()
+                .filter(|n| n.has_tag_name("item"))
+                .map(|n| n.attribute("x").and_then(|x| x.parse().ok()))
+                .collect()
+        })
+        .collect();
+    let item_text = |field: usize, v: usize| -> Option<String> {
+        let x = (*pivot_items.get(field)?.get(v)?)?;
+        shared.get(field)?.get(x).cloned()
+    };
+    let data_fields: Vec<Vec<String>> = t
+        .descendants()
+        .filter(|n| n.has_tag_name("dataField"))
+        .map(|d| {
+            let mut v = Vec::new();
+            v.extend(d.attribute("name").map(str::to_string));
+            v.extend(d.attribute("fld").and_then(|f| f.parse::<usize>().ok()).and_then(|f| names.get(f)).cloned());
+            v
+        })
+        .collect();
+    let axis_fields = |tag: &str| -> Vec<i64> {
+        t.descendants()
+            .find(|n| n.has_tag_name(tag))
+            .map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(|n| n.attribute("x")?.parse().ok()).collect())
+            .unwrap_or_default()
+    };
+    let location = t.descendants().find(|n| n.has_tag_name("location"))?;
+    let first = |a: &str| location.attribute(a).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let lines = |fields: &[i64], tag: &str, start: i32| -> Option<Vec<PivotLine>> {
+        let has_data = fields.contains(&-2);
+        let Some(node) = t.descendants().find(|n| n.has_tag_name(tag)) else {
+            // No items on this axis: one line for everything, unless it has fields.
+            return fields.is_empty().then(|| vec![PivotLine { offset: start, items: Vec::new(), data: None }]);
+        };
+        let mut out = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        for (k, i) in node.children().filter(|n| n.has_tag_name("i")).enumerate() {
+            let kind = i.attribute("t").unwrap_or("data");
+            // `r`: how many of the previous line's items this one repeats.
+            let repeat: usize = i.attribute("r").and_then(|r| r.parse().ok()).unwrap_or(0);
+            let xs = i.children().filter(|n| n.has_tag_name("x")).map(|x| x.attribute("v").and_then(|v| v.parse().ok()).unwrap_or(0));
+            current.truncate(repeat);
+            current.extend(xs);
+            let mut data = if has_data { Some(i.attribute("i").and_then(|v| v.parse().ok()).unwrap_or(0)) } else { None };
+            let mut items = Vec::new();
+            match kind {
+                "blank" => continue,
+                "grand" => {}
+                _ => {
+                    for (pos, v) in current.iter().enumerate() {
+                        let f = *fields.get(pos)?;
+                        if f == -2 {
+                            data = Some(*v);
+                        } else if f >= 0 {
+                            items.push((names.get(f as usize)?.clone(), item_text(f as usize, *v)?));
                         }
                     }
                 }
-                None => {
-                    // Headings, items, total row.
-                    if nr > 0 {
-                        lookup.item_rows = (r0 + 1, r1 - 1);
-                    }
-                    lookup.columns = (0..nv).map(|v| PivotColumn { col: c0 + nr + v, data: v as usize, total: true, suffix: String::new() }).collect();
-                }
             }
+            out.push(PivotLine { offset: start + k as i32, items, data });
         }
-    }
-    Some(lookup)
+        Some(out)
+    };
+    let row_fields = axis_fields("rowFields");
+    let col_fields = axis_fields("colFields");
+    let field_names = |f: &[i64]| f.iter().filter(|x| **x >= 0).filter_map(|x| names.get(*x as usize).cloned()).collect::<Vec<_>>();
+    Some(PivotLayout {
+        data_fields,
+        row_fields: field_names(&row_fields),
+        column_fields: field_names(&col_fields),
+        rows: lines(&row_fields, "rowItems", first("firstDataRow"))?,
+        columns: lines(&col_fields, "colItems", first("firstDataCol"))?,
+    })
 }
 
 /// Pivot caches are numbered from here (Excel's own start at 0 or 1).
@@ -587,6 +706,48 @@ pub(crate) const CACHE_ID_BASE: u32 = 1;
 mod tests {
     use super::*;
     use crate::extras::PivotDef;
+
+    fn line(offset: i32, items: &[(&str, &str)], data: Option<usize>) -> PivotLine {
+        PivotLine { offset, items: items.iter().map(|(f, i)| (f.to_string(), i.to_string())).collect(), data }
+    }
+
+    #[test]
+    fn excel_row_and_column_items_become_the_getpivotdata_layout() {
+        // Apache POI 54436.xlsx: Category on rows, Sum of Score.
+        let table = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable2" cacheId="30" dataCaption="Values"><location ref="A8:B11" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisRow" showAll="0"><items count="3"><item x="0"/><item x="1"/><item t="default"/></items></pivotField><pivotField showAll="0"/><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><rowItems count="3"><i><x/></i><i><x v="1"/></i><i t="grand"><x/></i></rowItems><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="Sum of Score" fld="2" baseField="0" baseItem="0"/></dataFields></pivotTableDefinition>"#;
+        let cache = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheSource type="worksheet"><worksheetSource ref="A1:C6" sheet="Sheet1"/></cacheSource><cacheFields count="3"><cacheField name="Category" numFmtId="0"><sharedItems count="2"><s v="Category 1"/><s v="Category 2"/></sharedItems></cacheField><cacheField name="Question" numFmtId="0"><sharedItems/></cacheField><cacheField name="Score" numFmtId="0"><sharedItems containsNumber="1" minValue="1" maxValue="5"/></cacheField></cacheFields></pivotCacheDefinition>"#;
+        let t = roxmltree::Document::parse(table).unwrap();
+        let c = roxmltree::Document::parse(cache).unwrap();
+        let l = excel_items(&t, &c).unwrap();
+        assert_eq!(l.data_fields, vec![vec!["Sum of Score".to_string(), "Score".to_string()]]);
+        assert_eq!(l.row_fields, vec!["Category".to_string()]);
+        assert_eq!(l.rows, vec![line(1, &[("Category", "Category 1")], None), line(2, &[("Category", "Category 2")], None), line(3, &[], None)]);
+        assert_eq!(l.columns, vec![line(1, &[], None)]);
+
+        // Two row fields in compact form (group lines hold the subtotals), the
+        // values on columns, a date item.
+        let table = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><location ref="A3:C9" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="4"><pivotField axis="axisRow"><items count="3"><item x="1"/><item x="0"/><item t="default"/></items></pivotField><pivotField axis="axisRow"><items count="3"><item x="0"/><item x="1"/><item t="default"/></items></pivotField><pivotField dataField="1"/><pivotField dataField="1"/></pivotFields><rowFields count="2"><field x="0"/><field x="1"/></rowFields><rowItems count="6"><i><x/></i><i r="1"><x/></i><i r="1"><x v="1"/></i><i><x v="1"/></i><i r="1"><x/></i><i t="grand"><x/></i></rowItems><colFields count="1"><field x="-2"/></colFields><colItems count="2"><i><x/></i><i i="1"><x v="1"/></i></colItems><dataFields count="2"><dataField name="Sum of Sales" fld="2"/><dataField name="Count of Orders" fld="3" subtotal="count"/></dataFields></pivotTableDefinition>"#;
+        let cache = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields count="4"><cacheField name="Region"><sharedItems><s v="West"/><s v="East"/></sharedItems></cacheField><cacheField name="Day"><sharedItems containsDate="1"><d v="2026-01-15T00:00:00"/><d v="1900-01-01T00:00:00"/></sharedItems></cacheField><cacheField name="Sales"><sharedItems/></cacheField><cacheField name="Orders"><sharedItems/></cacheField></cacheFields></pivotCacheDefinition>"#;
+        let t = roxmltree::Document::parse(table).unwrap();
+        let c = roxmltree::Document::parse(cache).unwrap();
+        let l = excel_items(&t, &c).unwrap();
+        assert_eq!(l.column_fields, Vec::<String>::new());
+        assert_eq!(
+            l.rows,
+            vec![
+                line(1, &[("Region", "East")], None),
+                line(2, &[("Region", "East"), ("Day", "46037")], None),
+                line(3, &[("Region", "East"), ("Day", "1")], None),
+                line(4, &[("Region", "West")], None),
+                line(5, &[("Region", "West"), ("Day", "46037")], None),
+                line(6, &[], None),
+            ]
+        );
+        assert_eq!(l.columns, vec![line(1, &[], Some(0)), line(2, &[], Some(1))]);
+        // CellX's own pivot XML has no items: its output is read as CellX's layout.
+        let bare = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><location ref="A1:B4" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><rowFields count="1"><field x="0"/></rowFields></pivotTableDefinition>"#;
+        assert!(excel_items(&roxmltree::Document::parse(bare).unwrap(), &c).is_none());
+    }
 
     #[test]
     fn range_pivots_are_written_as_excel_pivot_tables_and_read_back() {
@@ -613,7 +774,8 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
-            excel_layout: None,
+            excel_items: None,
+            lookup: None,
         };
         wb.save_pivot(def, false).unwrap();
         let dir = crate::project::new_work_dir().unwrap();
@@ -672,7 +834,8 @@ mod tests {
             date_groups: Vec::new(),
             sort: Some(PivotSort { value: 0, descending: true }),
             top: Some(2),
-            excel_layout: None,
+            excel_items: None,
+            lookup: None,
         };
         wb.save_pivot(def, false).unwrap();
         let dir = crate::project::new_work_dir().unwrap();
@@ -740,7 +903,8 @@ mod tests {
                 date_groups: vec![PivotDateGroup { field: "날짜".into(), group }],
                 sort: None,
                 top: None,
-                excel_layout: None,
+                excel_items: None,
+                lookup: None,
             };
             wb.save_pivot(def, false).unwrap();
             let dir = crate::project::new_work_dir().unwrap();
@@ -818,7 +982,8 @@ fn write_feature_sample() {
             date_groups: Vec::new(),
             sort: None,
             top: None,
-            excel_layout: None,
+            excel_items: None,
+            lookup: None,
         },
         true,
     )
