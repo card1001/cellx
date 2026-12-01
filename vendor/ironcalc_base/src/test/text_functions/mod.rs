@@ -151,3 +151,23 @@ fn test_replace_basic() {
     assert_eq!(model._get_text("A2"), "start-hello");
     assert_eq!(model._get_text("A3"), "hello-end");
 }
+
+// ── VALUE with a month name ───────────────────────────────────────────────────
+
+#[test]
+fn test_value_day_month_name_year() {
+    // IronCalc T_VALUE_VALUETOTEXT: VALUE("2-Feb-2026") is 46055 in Excel.
+    let mut model = new_empty_model();
+    model._set("A1", "=VALUE(\"2-Feb-2026\")");
+    model._set("A2", "=VALUE(\"Feb-2-2026\")");
+    model._set("A3", "=VALUE(\"15-March-2024\")");
+    model._set("A4", "=VALUE(\"2-Foo-2026\")");
+    model._set("A5", "=VALUE(\"3/2/2023\")");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "46055");
+    assert_eq!(model._get_text("A2"), "46055");
+    assert_eq!(model._get_text("A3"), "45366");
+    assert_eq!(model._get_text("A4"), "#VALUE!");
+    // Numeric dates keep the locale order (month first in en-US).
+    assert_eq!(model._get_text("A5"), "44987");
+}
