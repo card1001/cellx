@@ -17,6 +17,7 @@ mod logical;
 pub(crate) mod lookup_cache;
 mod lookup_and_reference;
 mod macros;
+pub mod pivot;
 mod math_and_trigonometry;
 mod spill_functions;
 mod statistical;
@@ -154,6 +155,7 @@ pub enum Function {
     Type,
 
     Sheets,
+    Getpivotdata,
     N,
     Cell,
     Info,
@@ -573,6 +575,10 @@ macro_rules! impl_function_lookup {
                         return Some(Function::$variant);
                     }
                 )*
+                // CellX: functions the language files do not name.
+                if key == "GETPIVOTDATA" {
+                    return Some(Function::Getpivotdata);
+                }
                 None
             }
         }
@@ -1238,6 +1244,7 @@ impl Function {
             Function::Sheet => functions.sheet.clone(),
             Function::Type => functions.r#type.clone(),
             Function::Sheets => functions.sheets.clone(),
+            Function::Getpivotdata => "GETPIVOTDATA".to_string(),
             Function::N => functions.n.clone(),
             Function::Cell => functions.cell.clone(),
             Function::Info => functions.info.clone(),
@@ -1618,7 +1625,7 @@ impl Function {
         }
     }
 
-    pub fn into_iter() -> IntoIter<Function, 497> {
+    pub fn into_iter() -> IntoIter<Function, 498> {
         [
             Function::And,
             Function::False,
@@ -1971,6 +1978,7 @@ impl Function {
             Function::Cell,
             Function::Info,
             Function::Sheets,
+            Function::Getpivotdata,
             Function::Daverage,
             Function::Dcount,
             Function::Dget,
@@ -2706,6 +2714,7 @@ impl<'a> Model<'a> {
             Function::Cell => self.fn_cell(args, cell),
             Function::Info => self.fn_info(args, cell),
             Function::Sheets => self.fn_sheets(args, cell),
+            Function::Getpivotdata => self.fn_getpivotdata(args, cell),
             Function::Daverage => self.fn_daverage(args, cell),
             Function::Dcount => self.fn_dcount(args, cell),
             Function::Dget => self.fn_dget(args, cell),

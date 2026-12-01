@@ -221,6 +221,8 @@ pub(crate) fn collect(node: &Node, out: &mut Vec<RelArea>) -> bool {
                     | Function::Hyperlink
                     | Function::Sheet
                     | Function::Sheets
+                    // Reads the pivot table's cells it finds.
+                    | Function::Getpivotdata
                     // Skips hidden rows: hiding a row changes it without touching a cell.
                     | Function::Subtotal
             );

@@ -1277,6 +1277,7 @@ impl Workbook {
     /// Recalculates after the content of `changes` was set: only the formulas
     /// that depend on them, or everything (`None`, or after an untracked change).
     pub(crate) fn recalc_changes(&mut self, changes: Option<Vec<(u32, i32, i32)>>) -> Result<RecalcStats> {
+        self.sync_pivot_lookups();
         let mut stats = RecalcStats::default();
         let mut changes = if self.untracked { None } else { changes };
         self.untracked = false;
