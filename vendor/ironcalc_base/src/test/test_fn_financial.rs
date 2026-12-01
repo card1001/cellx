@@ -490,3 +490,34 @@ fn fn_npv_whole_column_sees_a_spill_beyond_the_used_area() {
     assert_eq!(model._get_text("A1"), "10.652588311");
     assert_eq!(model.evaluation.restarts_in_last_evaluation, 0);
 }
+
+// Excel answers #DIV/0! for a rate of -1, also when no value is a number,
+// but an error among the values comes first (IronCalc NPV_issue_1838).
+#[test]
+fn fn_npv_rate_minus_one_is_div0() {
+    let mut model = new_empty_model();
+    model._set("B1", "1");
+    model._set("B2", "2");
+    model._set("B4", "text");
+    model._set("B6", "=NA()");
+    model._set("B7", "-1");
+    model._set("C1", "=NPV(-1,1)");
+    model._set("C2", "=NPV(-1,0)");
+    model._set("C3", "=NPV(B7,B1:B2)");
+    model._set("C4", "=NPV(-1,B4)");
+    model._set("C5", "=NPV(-1,B5)");
+    model._set("C6", "=ERROR.TYPE(NPV(-1,1))");
+    model._set("C7", "=NPV(-1,B6)");
+    model._set("C8", "=NPV(-1,B1:B2,NA())");
+    model._set("C9", "=NPV(-2,1,2)");
+    model._set("C10", "=NPV(-1.5,1,2)");
+    model.evaluate();
+    for cell in ["C1", "C2", "C3", "C4", "C5"] {
+        assert_eq!(model._get_text(cell), "#DIV/0!", "{cell}");
+    }
+    assert_eq!(model._get_text("C6"), "2");
+    assert_eq!(model._get_text("C7"), "#N/A");
+    assert_eq!(model._get_text("C8"), "#N/A");
+    assert_eq!(model._get_text("C9"), "$1.00");
+    assert_eq!(model._get_text("C10"), "$6.00");
+}
