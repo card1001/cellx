@@ -38,7 +38,7 @@
 - [x] COUNTIF 등 조건의 비교 연산자를 오류·논리값에 쓰기(`"<=TRUE"`, `">#N/A"`): 논리값끼리(FALSE<TRUE), 오류끼리 오류 코드 순으로 비교 (#89). 근거는 Apache POI의 COUNTIF 구현(BooleanMatcher·ErrorMatcher)이며 Excel에서 직접 확인하지는 못함
 - [x] GETPIVOTDATA: 연·분기·월로 묶은 날짜 그룹 항목을 그룹 번호(월 1~12, 분기 1~4, 연도)와 날짜 값으로 찾기 — Excel 피벗은 파일의 그룹 항목 순서로(언어와 무관), CellX 피벗은 "2026-Q1"·"2026-03" 같은 이름으로 (#90). 12보다 큰 수는 날짜로 봄. Excel이 그룹 번호·날짜를 받는지는 직접 확인하지 못함
 - [x] GETPIVOTDATA: 일·시간·분·초 단위 날짜 그룹, 며칠씩 묶은 그룹, 숫자 구간 그룹(`rangePr` `groupBy="range"`, "10-19") 항목을 날짜·시각·숫자 값으로 찾기 (#92). Excel 피벗만(CellX 피벗에는 이 그룹이 없음). Excel이 값으로 받는지는 직접 확인하지 못함
-- [ ] AVERAGEIF·SUMIF 등의 배열 조건(`AVERAGEIF(A1:A5,{">1","<3"})`)을 조건마다 펼친 배열로 계산 (#89의 제한: 지금은 첫 값만)
+- [x] AVERAGEIF·COUNTIF·SUMIFS·COUNTIFS·AVERAGEIFS·MAXIFS·MINIFS의 배열 조건(`AVERAGEIF(A1:A5,{">1","<3"})`)을 셀에 바로 써도 조건마다 결과를 펼침(이전에는 첫 값만, `SUM(...)` 안에서는 이미 맞았음) (#PR). 배열 조건이 둘 이상이면 첫 배열만 펼침. 범위 조건(`COUNTIF(A1:A5,C1:C5)`)은 그대로
 
 - [x] UPPER·LOWER·PROPER: Excel처럼 글자 하나를 글자 하나로만 바꾸기(`UPPER("straße")`는 "STRAßE", 합자 "ﬁ"·"ŉ"은 그대로, "İ"의 소문자는 "i", 단어 끝 Σ는 ς, PROPER의 첫 글자는 제목 글자가 아닌 대문자 "Ǆ") (IronCalc UPPER_LOWER_issue_1823) (#93)
 - [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개)

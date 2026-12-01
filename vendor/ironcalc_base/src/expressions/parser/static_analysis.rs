@@ -490,6 +490,28 @@ fn sumif_static_result(args: &[Node]) -> StaticResult {
     }
 }
 
+/// CellX: COUNTIF, AVERAGEIF and the *IFS functions give one result per value
+/// of a criterion written as an array (`AVERAGEIF(A1:A5,{">1","<3"})`), so the
+/// formula spills in the shape of that array, as in Excel 365. Only the first
+/// array criterion counts (the evaluator lifts one array at a time). A range
+/// criterion is left as before (a single result).
+fn array_criteria_static_result(
+    args: &[Node],
+    criteria: impl Iterator<Item = usize>,
+) -> StaticResult {
+    for i in criteria {
+        if let Some(Node::ArrayKind(array)) = args.get(i) {
+            let n = array.len() as i32;
+            let m = array.first().map(|row| row.len() as i32).unwrap_or(0);
+            if n * m > 1 {
+                return StaticResult::Array(n, m);
+            }
+            return StaticResult::Scalar;
+        }
+    }
+    StaticResult::Scalar
+}
+
 fn static_analysis_offset(args: &[Node]) -> StaticResult {
     // If first argument is a single cell reference and there are no4th and 5th argument,
     // or they are 1, then it is a scalar
@@ -1756,7 +1778,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Sqrtpi => scalar_arguments(args),
         Function::Sum => StaticResult::Scalar,
         Function::Sumif => sumif_static_result(args),
-        Function::Sumifs => not_implemented(args),
+        Function::Sumifs => array_criteria_static_result(args, (2..args.len()).step_by(2)),
         Function::Tan => scalar_arguments(args),
         Function::Tanh => scalar_arguments(args),
         Function::ErrorType => scalar_arguments(args),
@@ -1873,15 +1895,15 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Average => not_implemented(args),
         Function::Averagea => not_implemented(args),
         Function::Avedev => not_implemented(args),
-        Function::Averageif => not_implemented(args),
-        Function::Averageifs => not_implemented(args),
+        Function::Averageif => array_criteria_static_result(args, std::iter::once(1)),
+        Function::Averageifs => array_criteria_static_result(args, (2..args.len()).step_by(2)),
         Function::Count => not_implemented(args),
         Function::Counta => not_implemented(args),
         Function::Countblank => not_implemented(args),
-        Function::Countif => not_implemented(args),
-        Function::Countifs => not_implemented(args),
-        Function::Maxifs => not_implemented(args),
-        Function::Minifs => not_implemented(args),
+        Function::Countif => array_criteria_static_result(args, std::iter::once(1)),
+        Function::Countifs => array_criteria_static_result(args, (1..args.len()).step_by(2)),
+        Function::Maxifs => array_criteria_static_result(args, (2..args.len()).step_by(2)),
+        Function::Minifs => array_criteria_static_result(args, (2..args.len()).step_by(2)),
         // DATE broadcasts element-wise: an array/range argument yields an array.
         Function::Date => scalar_arguments(args),
         Function::Datedif => scalar_arguments(args),
