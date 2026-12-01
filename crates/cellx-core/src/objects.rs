@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 pub use ironcalc_base::cf_types::{CfRuleInput, ConditionalFormattingView};
+use ironcalc_base::pivot::{PivotLayout, PivotLine, PivotTableLookup};
 use ironcalc_base::types::{Comment, Style};
 use serde::{Deserialize, Serialize};
 
@@ -1030,6 +1031,10 @@ impl Workbook {
     pub(crate) fn set_pivots(&mut self, pivots: Vec<PivotDef>) {
         self.next_object_id = self.next_object_id.max(pivots.iter().map(|p| p.id + 1).max().unwrap_or(1));
         self.pivots = pivots;
+        for k in 0..self.pivots.len() {
+            let layout = self.cellx_pivot_layout(&self.pivots[k]).map(std::sync::Arc::new);
+            self.pivots[k].lookup = layout;
+        }
     }
 
     /// The pivot table whose output contains a cell.
@@ -1155,7 +1160,92 @@ impl Workbook {
             }
         }
         def.extent = (rows, cols);
+        def.lookup = self.cellx_pivot_layout(def).map(std::sync::Arc::new);
         Ok(())
+    }
+
+    /// What each row and column of a pivot CellX wrote stands for, read back
+    /// from its output (GETPIVOTDATA). `None` when the output is not laid out
+    /// the way CellX writes it (an Excel pivot read from a file, say).
+    pub(crate) fn cellx_pivot_layout(&self, def: &PivotDef) -> Option<PivotLayout> {
+        let (h, w) = def.extent;
+        let nr = def.rows.len() as i32;
+        let has_c = def.columns.is_some();
+        let nv = def.values.len().max(1) as i32;
+        let header_rows = if has_c { 2 } else { 1 };
+        if h <= header_rows || w <= 0 {
+            return None;
+        }
+        let cell = |r: i32, c: i32| key_text(&self.value(def.sheet, def.row + r, def.col + c).unwrap_or(Scalar::Empty));
+        let labels: Vec<String> = if def.values.is_empty() {
+            vec!["개수".into()]
+        } else {
+            def.values.iter().map(|v| format!("{} : {}", v.agg.label(), v.field)).collect()
+        };
+        let data_fields: Vec<Vec<String>> = if def.values.is_empty() {
+            vec![vec!["개수".into(), "Count".into()]]
+        } else {
+            def.values
+                .iter()
+                .zip(&labels)
+                .map(|(v, l)| vec![l.clone(), v.field.clone(), format!("{} of {}", v.agg.english(), v.field)])
+                .collect()
+        };
+        // The header row names the row fields.
+        for (k, f) in def.rows.iter().enumerate() {
+            if cell(header_rows - 1, k as i32) != *f {
+                return None;
+            }
+        }
+        let line = |offset: i32, items: Vec<(String, String)>, data: Option<usize>| PivotLine { offset, items, data };
+        let mut rows: Vec<PivotLine> = (header_rows..h - 1)
+            .map(|i| line(i, def.rows.iter().enumerate().map(|(k, f)| (f.clone(), cell(i, k as i32))).collect(), None))
+            .collect();
+        rows.push(line(h - 1, Vec::new(), None));
+        let mut columns = Vec::new();
+        match &def.columns {
+            None => {
+                if w != nr + nv {
+                    return None;
+                }
+                columns.extend((0..nv).map(|j| line(nr + j, Vec::new(), Some(j as usize))));
+            }
+            Some(field) => {
+                let label_cols = nr.max(1);
+                if (w - label_cols) % nv != 0 || (w - label_cols) / nv < 1 {
+                    return None;
+                }
+                let keys = (w - label_cols) / nv - 1;
+                let suffix = format!(" - {}", labels[0]);
+                for k in 0..keys {
+                    let c = label_cols + k * nv;
+                    let head = cell(1, c);
+                    let item = if nv > 1 { head.strip_suffix(&suffix)?.to_string() } else { head };
+                    columns.extend((0..nv).map(|j| line(c + j, vec![(field.clone(), item.clone())], Some(j as usize))));
+                }
+                columns.extend((0..nv).map(|j| line(label_cols + keys * nv + j, Vec::new(), Some(j as usize))));
+            }
+        }
+        Some(PivotLayout { data_fields, row_fields: def.rows.clone(), column_fields: def.columns.iter().cloned().collect(), rows, columns })
+    }
+
+    /// Tells the engine where the pivot tables are, for GETPIVOTDATA.
+    pub(crate) fn sync_pivot_lookups(&mut self) {
+        let tables: Vec<PivotTableLookup> = self
+            .pivots
+            .iter()
+            .filter_map(|p| {
+                Some(PivotTableLookup {
+                    sheet: p.sheet,
+                    row: p.row,
+                    column: p.col,
+                    height: p.extent.0,
+                    width: p.extent.1,
+                    layout: p.lookup.clone()?,
+                })
+            })
+            .collect();
+        self.um.get_model_mut().set_pivot_tables(tables);
     }
 
     /// Runs the pivot in the data engine: GROUPING SETS give the cells, row and column
@@ -1628,6 +1718,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            lookup: None,
         };
         let def = wb.save_pivot(def, false).unwrap();
         // F1 caption, F2 headers: 지역 | A | B | 총합계; rows 부산, 서울; 총합계.
@@ -1642,6 +1733,64 @@ mod tests {
         wb.refresh_pivots().unwrap();
         assert_eq!(wb.value(0, 5, 9).unwrap(), Scalar::Number(220.0));
         assert!(wb.data().table_names().unwrap().is_empty());
+    }
+
+    #[test]
+    fn getpivotdata_reads_cellx_pivots() {
+        let mut wb = sample();
+        let mut def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "A1:C5".into() },
+            rows: vec!["지역".into()],
+            columns: Some("상품".into()),
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            sheet: 0,
+            row: 1,
+            col: 6,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+            lookup: None,
+        };
+        let saved = wb.save_pivot(def.clone(), false).unwrap();
+        let inputs = [
+            r#"=GETPIVOTDATA("금액",$F$1,"지역","서울","상품","A")"#,
+            r#"=GETPIVOTDATA("합계 : 금액",H4,"지역","부산")"#,
+            r#"=GETPIVOTDATA("Sum of 금액",F1,"상품","B")"#,
+            r#"=GETPIVOTDATA("금액",F1)"#,
+            r#"=GETPIVOTDATA("금액",F1,"지역","대구")"#,
+            r#"=GETPIVOTDATA("금액",A1,"지역","서울")"#,
+        ];
+        for (k, f) in inputs.iter().enumerate() {
+            wb.set_input(0, 10 + k as i32, 1, f).unwrap();
+        }
+        let col = |wb: &Workbook| (10..16).map(|r| wb.value(0, r, 1).unwrap()).collect::<Vec<_>>();
+        let n = Scalar::Number;
+        let r = || Scalar::Error("#REF!".into());
+        assert_eq!(col(&wb), vec![n(120.0), n(50.0), n(30.0), n(200.0), r(), r()]);
+        // The source changes and the pivot is refreshed: the formulas follow.
+        wb.set_input(0, 3, 3, "70").unwrap();
+        wb.refresh_pivots().unwrap();
+        assert_eq!(col(&wb)[1], n(70.0));
+        // Without the column field, and with two values.
+        def.id = saved.id;
+        def.columns = None;
+        def.values.push(PivotValue { field: "금액".into(), agg: Aggregate::Count });
+        wb.save_pivot(def.clone(), false).unwrap();
+        wb.set_input(0, 20, 1, r#"=GETPIVOTDATA("개수 : 금액",F1,"지역","서울")"#).unwrap();
+        wb.set_input(0, 21, 1, r#"=GETPIVOTDATA("합계 : 금액",F1)"#).unwrap();
+        assert_eq!(wb.value(0, 20, 1).unwrap(), n(3.0));
+        assert_eq!(wb.value(0, 21, 1).unwrap(), n(220.0));
+        // Rows inserted above move the pivot; its layout goes with it.
+        wb.insert_rows(0, 1, 1).unwrap();
+        assert_eq!(wb.value(0, 22, 1).unwrap(), n(220.0));
+        // A project opens with the layout worked out again from the output.
+        let pivots: Vec<PivotDef> = serde_json::from_str(&serde_json::to_string(&wb.pivots()).unwrap()).unwrap();
+        assert!(pivots[0].lookup.is_none());
+        wb.set_pivots(pivots);
+        assert!(wb.pivots()[0].lookup.is_some());
     }
 
     #[test]
@@ -1669,6 +1818,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            lookup: None,
         };
         let grid = |wb: &Workbook, col: i32, rows: i32| -> Vec<(String, Scalar)> {
             (1..=rows).map(|r| (wb.value(0, r, col).unwrap().display(), wb.value(0, r, col + 1).unwrap())).collect()

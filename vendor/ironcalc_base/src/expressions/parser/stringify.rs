@@ -985,7 +985,12 @@ fn stringify(
             format!("{x}^{y}")
         }
         NamedFunctionKind { name, args, id: _ } => format_function(
-            &name.to_lowercase(),
+            // CellX: GETPIVOTDATA is a function here too (`pivot.rs`), written like the others.
+            &if name.eq_ignore_ascii_case("GETPIVOTDATA") {
+                name.to_uppercase()
+            } else {
+                name.to_lowercase()
+            },
             args,
             context,
             displace_data,

@@ -75,6 +75,7 @@ mod test;
 
 #[cfg(any(test, feature = "mock_time"))]
 pub mod mock_time;
+pub mod pivot;
 
 pub use locale::get_supported_locales;
 pub use merged_cells::MergeStructure;
@@ -95,6 +96,8 @@ pub fn supported_function_names() -> Vec<String> {
             s.trim_start_matches("_xlfn.").trim_start_matches("_xlws.").to_string()
         })
         .collect();
+    // CellX: evaluated outside IronCalc's function list (`pivot.rs`).
+    names.push("GETPIVOTDATA".to_string());
     names.sort();
     names.dedup();
     names

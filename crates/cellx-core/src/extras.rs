@@ -215,6 +215,17 @@ pub enum Aggregate {
 }
 
 impl Aggregate {
+    /// Excel's name, as in "Sum of Sales".
+    pub fn english(self) -> &'static str {
+        match self {
+            Aggregate::Sum => "Sum",
+            Aggregate::Count => "Count",
+            Aggregate::Average => "Average",
+            Aggregate::Max => "Max",
+            Aggregate::Min => "Min",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Aggregate::Sum => "합계",
@@ -267,6 +278,10 @@ pub struct PivotDef {
     /// Keep only the first this many rows (after sorting).
     #[serde(default)]
     pub top: Option<u32>,
+    /// What each row and column of the output stands for (GETPIVOTDATA).
+    /// Not saved: worked out again from the output when a project opens.
+    #[serde(skip)]
+    pub lookup: Option<std::sync::Arc<ironcalc_base::pivot::PivotLayout>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

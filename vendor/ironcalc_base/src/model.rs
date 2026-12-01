@@ -233,6 +233,8 @@ pub struct Model<'a> {
     /// (`parse_formulas`), extended when a formula is added. See
     /// `shared_formula_index`.
     pub(crate) shared_formula_lookup: Vec<SharedFormulaLookup>,
+    /// CellX: where the pivot tables are, for GETPIVOTDATA (`pivot.rs`).
+    pub(crate) pivot_tables: std::sync::Arc<Vec<crate::pivot::PivotTableLookup>>,
 }
 
 /// Formula text to index in `Worksheet::shared_formulas`, for one sheet.
@@ -868,6 +870,9 @@ impl<'a> Model<'a> {
                             )
                         }
                     }
+                } else if name.eq_ignore_ascii_case("GETPIVOTDATA") {
+                    // CellX: not in IronCalc's function list (see `pivot.rs`).
+                    return self.fn_getpivotdata(args, cell);
                 } else {
                     // Not bound by LET — look up as a defined-name Lambda.
                     // Prefer sheet-local (current sheet) over global (scope = None),
@@ -1935,6 +1940,7 @@ impl<'a> Model<'a> {
             workbook,
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
+            pivot_tables: Default::default(),
             shared_strings,
             parsed_defined_names: HashMap::new(),
             parser,

@@ -1280,6 +1280,7 @@ impl Workbook {
         let mut stats = RecalcStats::default();
         let mut changes = if self.untracked { None } else { changes };
         self.untracked = false;
+        self.sync_pivot_lookups();
         let mut converged = false;
         for _ in 0..MAX_BRIDGE_PASSES {
             stats.passes += 1;
