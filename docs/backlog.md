@@ -40,9 +40,9 @@
 - [ ] GETPIVOTDATA: 일·시간 단위 날짜 그룹과 숫자 구간 그룹(`rangePr` `groupBy="range"`, "1-10") 항목을 값으로 찾기
 - [ ] AVERAGEIF·SUMIF 등의 배열 조건(`AVERAGEIF(A1:A5,{">1","<3"})`)을 조건마다 펼친 배열로 계산 (#89의 제한: 지금은 첫 값만)
 
-- [x] UPPER·LOWER·PROPER: Excel처럼 글자 하나를 글자 하나로만 바꾸기(`UPPER("straße")`는 "STRAßE", 합자 "ﬁ"·"ŉ"은 그대로, "İ"의 소문자는 "i", 단어 끝 Σ는 ς, PROPER의 첫 글자는 제목 글자가 아닌 대문자 "Ǆ") (IronCalc UPPER_LOWER_issue_1823) (#PR)
+- [x] UPPER·LOWER·PROPER: Excel처럼 글자 하나를 글자 하나로만 바꾸기(`UPPER("straße")`는 "STRAßE", 합자 "ﬁ"·"ŉ"은 그대로, "İ"의 소문자는 "i", 단어 끝 Σ는 ς, PROPER의 첫 글자는 제목 글자가 아닌 대문자 "Ǆ") (IronCalc UPPER_LOWER_issue_1823) (#93)
 - [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개)
-- [x] 거듭제곱 넘침(`=10^400`, `POWER(10,400)`)은 #DIV/0!가 아니라 #NUM!, 음수 지수로 넘치면(`0.1^-400`, `0^-1`) 그대로 #DIV/0! (IronCalc POWER_issue_1828) (#PR)
+- [x] 거듭제곱 넘침(`=10^400`, `POWER(10,400)`)은 #DIV/0!가 아니라 #NUM!, 음수 지수로 넘치면(`0.1^-400`, `0^-1`) 그대로 #DIV/0! (IronCalc POWER_issue_1828) (#93)
 - [ ] VALUE의 날짜 텍스트 해석 차이 (IronCalc T_VALUE_VALUETOTEXT 3개: 36504↔36445, #VALUE!)
 - [ ] HLOOKUP·VLOOKUP의 행·열 번호가 0 이하일 때 Excel 오류(#CALC!·#SPILL!)와 CHAR 배열 인수의 오류 종류 (IronCalc 8개). Excel 동작 근거 확인 필요
 - [ ] 극값 근처 정밀도: TAN·COT·CSC의 극 근처(10개), BESSELJ(4개), T.INV.2T 아주 작은 확률(1개)
