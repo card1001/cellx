@@ -80,3 +80,22 @@ fn union_follows_inserted_rows() {
     assert_eq!(model._get_formula("C6"), "=SUM((B1,B3))");
     assert_eq!(model._get_text("C6"), "3");
 }
+
+#[test]
+fn union_alone_is_value_error() {
+    let mut model = new_empty_model();
+    model._set("B1", "1");
+    model._set("B2", "2");
+    model._set("C1", "=(B1,B2)");
+    model._set("C2", "=((B1,B2))");
+    model._set("C3", "=(B1,B2)+1");
+    model._set("C4", "=SUM((B1,B2))");
+    model.evaluate();
+    assert_eq!(model._get_text("C1"), "#VALUE!");
+    assert_eq!(model._get_text("C2"), "#VALUE!");
+    assert_eq!(model._get_text("C3"), "#VALUE!");
+    assert_eq!(model._get_text("C4"), "3");
+    // Nothing spilled next to the cell.
+    assert_eq!(model._get_text("D1"), "");
+    assert_eq!(model._get_formula("C1"), "=(B1,B2)");
+}

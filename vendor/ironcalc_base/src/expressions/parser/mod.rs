@@ -58,6 +58,16 @@ pub mod stringify;
 #[cfg(test)]
 mod tests;
 
+/// CellX: whether `node` is a union of references, `(A1,B1)`, possibly behind
+/// the implicit intersection the parser puts on a cell's formula.
+pub(crate) fn is_union(node: &Node) -> bool {
+    match node {
+        Node::OpUnionKind { .. } => true,
+        Node::ImplicitIntersection { child, .. } => is_union(child),
+        _ => false,
+    }
+}
+
 /// CellX: the references of a union, `(A1,B2:B3,C4)`, in order.
 pub(crate) fn union_parts(node: &Node) -> Vec<&Node> {
     match node {

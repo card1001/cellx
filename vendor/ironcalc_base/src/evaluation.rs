@@ -1290,6 +1290,15 @@ impl<'a> Model<'a> {
         // Shares the formula, it does not copy it.
         let node =
             Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][formula as usize].0);
+        // CellX: a union, `=(A1,B1)`, is a list of references, not one value or
+        // one range: written alone in a cell Excel gives #VALUE!.
+        if crate::expressions::parser::is_union(&node) {
+            return CalcResult::new_error(
+                Error::VALUE,
+                cell_reference,
+                "A union of references is not a value".to_string(),
+            );
+        }
         match self.evaluate_node_in_context(&node, cell_reference) {
             CalcResult::Range { left, right } => {
                 if left == right {
