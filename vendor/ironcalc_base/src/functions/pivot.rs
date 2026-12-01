@@ -13,8 +13,10 @@ use crate::{
     calc_result::CalcResult,
     expressions::{parser::Node, token::Error, types::CellReferenceIndex},
     model::Model,
+    formatter::dates::from_excel_date,
     number_format::excel_number_to_text,
 };
+use chrono::Datelike;
 
 /// One row (or column) of a pivot table's output.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -39,6 +41,78 @@ pub struct PivotLayout {
     pub column_fields: Vec<String>,
     pub rows: Vec<PivotLine>,
     pub columns: Vec<PivotLine>,
+    /// Fields whose items are date groups (years, quarters, months), so a
+    /// date or a group number finds its group.
+    #[serde(default)]
+    pub date_groups: Vec<PivotDateGroup>,
+}
+
+/// How a field's dates are grouped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PivotGroupBy {
+    /// "2024"
+    Years,
+    /// The four quarters ("Qtr1", or Excel's item 1 to 4).
+    Quarters,
+    /// The twelve months ("Jan", "1월", CellX's "01").
+    Months,
+    /// CellX's "2024-Q1".
+    YearQuarters,
+    /// CellX's "2024-03".
+    YearMonths,
+}
+
+/// A field grouped by dates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PivotDateGroup {
+    pub field: String,
+    pub by: PivotGroupBy,
+    /// Excel's group items in order: "<start", the groups, ">end". A quarter
+    /// or month is found by its place there (the labels depend on the
+    /// language Excel ran in). Empty when the labels say it (CellX's).
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
+impl PivotDateGroup {
+    /// Whether the group shown as `item` holds `n`: a group number (month 1
+    /// to 12, quarter 1 to 4, a year) or a date in it.
+    fn holds(&self, item: &str, n: f64) -> bool {
+        let item = item.trim();
+        let place = || -> Option<u32> {
+            if self.items.is_empty() {
+                item.parse().ok()
+            } else {
+                self.items.iter().position(|i| i.trim() == item).map(|p| p as u32)
+            }
+        };
+        let whole = n.fract() == 0.0;
+        let small = |max: f64| whole && (1.0..=max).contains(&n);
+        let date = || from_excel_date(n.floor() as i64).ok();
+        match self.by {
+            PivotGroupBy::Years => {
+                let Ok(year) = item.parse::<i32>() else { return false };
+                if whole && (1900.0..=9999.0).contains(&n) && n as i32 == year {
+                    return true;
+                }
+                date().is_some_and(|d| d.year() == year)
+            }
+            PivotGroupBy::Months | PivotGroupBy::Quarters => {
+                let months = self.by == PivotGroupBy::Months;
+                let max = if months { 12.0 } else { 4.0 };
+                let of = |d: chrono::NaiveDate| if months { d.month() } else { d.month0() / 3 + 1 };
+                let Some(k) = place().filter(|k| (1..=max as u32).contains(k)) else { return false };
+                if small(max) {
+                    return n as u32 == k;
+                }
+                date().is_some_and(|d| of(d) == k)
+            }
+            PivotGroupBy::YearQuarters => {
+                date().is_some_and(|d| item.eq_ignore_ascii_case(&format!("{}-Q{}", d.year(), d.month0() / 3 + 1)))
+            }
+            PivotGroupBy::YearMonths => date().is_some_and(|d| item == format!("{}-{:02}", d.year(), d.month())),
+        }
+    }
 }
 
 /// A pivot table on a sheet.
@@ -78,11 +152,14 @@ enum Wanted {
 }
 
 impl Wanted {
-    fn matches(&self, item: &str) -> bool {
+    fn matches(&self, item: &str, group: Option<&PivotDateGroup>) -> bool {
         match self {
-            Wanted::Number(n) => match item.trim().parse::<f64>() {
-                Ok(v) => (v - n).abs() <= 1e-9 * n.abs().max(1.0),
-                Err(_) => same_name(item, &excel_number_to_text(*n)),
+            Wanted::Number(n) => match group {
+                Some(g) => g.holds(item, *n),
+                None => match item.trim().parse::<f64>() {
+                    Ok(v) => (v - n).abs() <= 1e-9 * n.abs().max(1.0),
+                    Err(_) => same_name(item, &excel_number_to_text(*n)),
+                },
             },
             Wanted::Text(t) => same_name(item, t),
         }
@@ -92,7 +169,13 @@ impl Wanted {
 /// The line whose items are exactly the ones asked for (the last of several:
 /// a group's label line comes before its subtotal line when subtotals are at
 /// the bottom).
-fn find_line<'a>(lines: &'a [PivotLine], wanted: &[(&String, &Wanted)], data: usize) -> Option<&'a PivotLine> {
+fn find_line<'a>(
+    lines: &'a [PivotLine],
+    wanted: &[(&String, &Wanted)],
+    data: usize,
+    groups: &[PivotDateGroup],
+) -> Option<&'a PivotLine> {
+    let group_of = |field: &str| groups.iter().find(|g| same_name(&g.field, field));
     lines
         .iter()
         .filter(|l| l.data.is_none_or(|d| d == data))
@@ -100,7 +183,7 @@ fn find_line<'a>(lines: &'a [PivotLine], wanted: &[(&String, &Wanted)], data: us
             l.items.len() == wanted.len()
                 && wanted
                     .iter()
-                    .all(|(field, item)| l.items.iter().any(|(f, i)| same_name(f, field) && item.matches(i)))
+                    .all(|(field, item)| l.items.iter().any(|(f, i)| same_name(f, field) && item.matches(i, group_of(field))))
         })
         .last()
 }
@@ -171,8 +254,8 @@ impl Model<'_> {
             }
         }
         let (Some(r), Some(c)) = (
-            find_line(&layout.rows, &on_rows, data),
-            find_line(&layout.columns, &on_columns, data),
+            find_line(&layout.rows, &on_rows, data, &layout.date_groups),
+            find_line(&layout.columns, &on_columns, data, &layout.date_groups),
         ) else {
             return not_found("The pivot table shows no such item");
         };

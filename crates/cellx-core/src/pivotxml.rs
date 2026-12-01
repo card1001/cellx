@@ -6,7 +6,7 @@ use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef,
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
-use ironcalc_base::{PivotLayout, PivotLine, PivotTableLookup};
+use ironcalc_base::{PivotDateGroup as LookupDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotTableLookup};
 use std::sync::Arc;
 use crate::workbook::Workbook;
 
@@ -561,7 +561,29 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
             columns.extend((0..nv).map(|j| line(label_cols + keys * nv + j, Vec::new(), Some(j as usize))));
         }
     }
-    Some(PivotLayout { data_fields, row_fields: def.rows.clone(), column_fields: def.columns.iter().cloned().collect(), rows, columns })
+    // CellX's group labels: "2024", "2024-Q1", "03", "2024-03".
+    let date_groups = def
+        .date_groups
+        .iter()
+        .map(|g| LookupDateGroup {
+            field: g.field.clone(),
+            by: match g.group {
+                DateGroup::Year => PivotGroupBy::Years,
+                DateGroup::Quarter => PivotGroupBy::YearQuarters,
+                DateGroup::Month => PivotGroupBy::Months,
+                DateGroup::YearMonth => PivotGroupBy::YearMonths,
+            },
+            items: Vec::new(),
+        })
+        .collect();
+    Some(PivotLayout {
+        data_fields,
+        row_fields: def.rows.clone(),
+        column_fields: def.columns.iter().cloned().collect(),
+        rows,
+        columns,
+        date_groups,
+    })
 }
 
 /// Excel's text for a cache item: a date as its serial number, so that
@@ -630,6 +652,27 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
                 .collect()
         })
         .collect();
+    // Fields grouped by years, quarters or months (`rangePr groupBy`), with
+    // their group items in order.
+    let date_groups: Vec<LookupDateGroup> = cache_fields
+        .iter()
+        .zip(&shared)
+        .filter_map(|(f, items)| {
+            let by = f
+                .children()
+                .find(|n| n.has_tag_name("fieldGroup"))?
+                .children()
+                .find(|n| n.has_tag_name("rangePr"))?
+                .attribute("groupBy")?;
+            let by = match by {
+                "years" => PivotGroupBy::Years,
+                "quarters" => PivotGroupBy::Quarters,
+                "months" => PivotGroupBy::Months,
+                _ => return None,
+            };
+            Some(LookupDateGroup { field: f.attribute("name")?.to_string(), by, items: items.clone() })
+        })
+        .collect();
     let item_text = |field: usize, v: usize| -> Option<String> {
         let x = (*pivot_items.get(field)?.get(v)?)?;
         shared.get(field)?.get(x).cloned()
@@ -696,6 +739,7 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
         column_fields: field_names(&col_fields),
         rows: lines(&row_fields, "rowItems", first("firstDataRow"))?,
         columns: lines(&col_fields, "colItems", first("firstDataCol"))?,
+        date_groups,
     })
 }
 
@@ -747,6 +791,19 @@ mod tests {
         // CellX's own pivot XML has no items: its output is read as CellX's layout.
         let bare = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><location ref="A1:B4" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><rowFields count="1"><field x="0"/></rowFields></pivotTableDefinition>"#;
         assert!(excel_items(&roxmltree::Document::parse(bare).unwrap(), &c).is_none());
+    }
+
+    #[test]
+    fn excel_date_groups_are_part_of_the_getpivotdata_layout() {
+        // Date grouped by years (a field Excel adds) and months, both on rows.
+        let table = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><location ref="A3:B7" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisRow"><items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items></pivotField><pivotField dataField="1"/><pivotField axis="axisRow"><items count="3"><item x="0"/><item x="1"/><item t="default"/></items></pivotField></pivotFields><rowFields count="2"><field x="2"/><field x="0"/></rowFields><rowItems count="4"><i><x v="1"/></i><i r="1"><x v="1"/></i><i r="1"><x v="2"/></i><i t="grand"><x/></i></rowItems><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="Sum of Sales" fld="1"/></dataFields></pivotTableDefinition>"#;
+        let cache = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields count="3"><cacheField name="Date" numFmtId="14"><sharedItems containsDate="1"/><fieldGroup par="2" base="0"><rangePr groupBy="months" startDate="2024-01-05T00:00:00" endDate="2024-02-09T00:00:00"/><groupItems count="14"><s v="&lt;1/5/2024"/><s v="Jan"/><s v="Feb"/><s v="Mar"/><s v="Apr"/><s v="May"/><s v="Jun"/><s v="Jul"/><s v="Aug"/><s v="Sep"/><s v="Oct"/><s v="Nov"/><s v="Dec"/><s v="&gt;2/9/2024"/></groupItems></fieldGroup></cacheField><cacheField name="Sales"><sharedItems/></cacheField><cacheField name="Years" numFmtId="0" databaseField="0"><fieldGroup base="0"><rangePr groupBy="years" startDate="2024-01-05T00:00:00" endDate="2024-02-09T00:00:00"/><groupItems count="3"><s v="&lt;1/5/2024"/><s v="2024"/><s v="&gt;2/9/2024"/></groupItems></fieldGroup></cacheField></cacheFields></pivotCacheDefinition>"#;
+        let t = roxmltree::Document::parse(table).unwrap();
+        let c = roxmltree::Document::parse(cache).unwrap();
+        let l = excel_items(&t, &c).unwrap();
+        assert_eq!(l.rows[1], line(2, &[("Years", "2024"), ("Date", "Jan")], None));
+        let by: Vec<(&str, PivotGroupBy, usize)> = l.date_groups.iter().map(|g| (g.field.as_str(), g.by, g.items.len())).collect();
+        assert_eq!(by, vec![("Date", PivotGroupBy::Months, 14), ("Years", PivotGroupBy::Years, 3)]);
     }
 
     #[test]

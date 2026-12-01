@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::Arc;
 
-use crate::{PivotLayout, PivotLine, PivotTableLookup};
+use crate::{PivotDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotTableLookup};
 use crate::test::util::new_empty_model;
 
 fn line(offset: i32, items: &[(&str, &str)], data: Option<usize>) -> PivotLine {
@@ -34,6 +34,7 @@ fn poi_54436() -> PivotTableLookup {
                 line(3, &[], None),
             ],
             columns: vec![line(1, &[], None)],
+            date_groups: vec![],
         }),
     }
 }
@@ -88,6 +89,7 @@ fn getpivotdata_with_a_column_field_and_two_value_fields() {
             line(3, &[], Some(0)),
             line(4, &[], Some(1)),
         ],
+        date_groups: vec![],
     };
     model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height: 5, width: 5, layout: Arc::new(layout) }]);
     model._set("G1", r#"=GETPIVOTDATA("Sales",A1,"Region","West","Year",2024)"#);
@@ -130,6 +132,7 @@ fn getpivotdata_finds_subtotals_and_date_items() {
             line(6, &[], None),
         ],
         columns: vec![line(1, &[], None)],
+        date_groups: vec![],
     };
     model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height: 7, width: 2, layout: Arc::new(layout) }]);
     model._set("D1", r#"=GETPIVOTDATA("Sales",A1,"Region","East")"#);
@@ -144,4 +147,86 @@ fn getpivotdata_finds_subtotals_and_date_items() {
     // Excel shows no total of a day across regions here.
     assert_eq!(model._get_text("D4"), *"#REF!");
     assert_eq!(model._get_text("D5"), *"#REF!");
+}
+
+#[test]
+fn getpivotdata_finds_date_groups_by_number_and_by_date() {
+    // An Excel pivot with Date grouped by years and months (two fields):
+    //   A1 Row Labels | B1 Sum of Sales
+    //   A2 2024       | 30   (subtotal)
+    //   A3 Jan        | 10
+    //   A4 Feb        | 20
+    //   A5 2025       | 7
+    //   A6 Feb        | 7
+    //   A7 Grand Total| 37
+    let mut model = new_empty_model();
+    for (cell, v) in [("B2", "30"), ("B3", "10"), ("B4", "20"), ("B5", "7"), ("B6", "7"), ("B7", "37")] {
+        model._set(cell, v);
+    }
+    let months: Vec<String> = ["<1/1/2024", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", ">2/28/2025"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let layout = PivotLayout {
+        data_fields: vec![vec!["Sum of Sales".into(), "Sales".into()]],
+        row_fields: vec!["Years".into(), "Date".into()],
+        column_fields: vec![],
+        rows: vec![
+            line(1, &[("Years", "2024")], None),
+            line(2, &[("Years", "2024"), ("Date", "Jan")], None),
+            line(3, &[("Years", "2024"), ("Date", "Feb")], None),
+            line(4, &[("Years", "2025")], None),
+            line(5, &[("Years", "2025"), ("Date", "Feb")], None),
+            line(6, &[], None),
+        ],
+        columns: vec![line(1, &[], None)],
+        date_groups: vec![
+            PivotDateGroup { field: "Years".into(), by: PivotGroupBy::Years, items: vec!["<1/1/2024".into(), "2024".into(), "2025".into(), ">2/28/2025".into()] },
+            PivotDateGroup { field: "Date".into(), by: PivotGroupBy::Months, items: months },
+        ],
+    };
+    model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height: 7, width: 2, layout: Arc::new(layout) }]);
+    model._set("D1", r#"=GETPIVOTDATA("Sales",A1,"Years",2024,"Date",2)"#);
+    model._set("D2", r#"=GETPIVOTDATA("Sales",A1,"Years",2024,"Date","Jan")"#);
+    model._set("D3", r#"=GETPIVOTDATA("Sales",A1,"Years",DATE(2025,2,9),"Date",DATE(2025,2,9))"#);
+    model._set("D4", r#"=GETPIVOTDATA("Sales",A1,"Years",DATE(2024,7,1))"#);
+    model._set("D5", r#"=GETPIVOTDATA("Sales",A1,"Years",2024,"Date",3)"#);
+    model._set("D6", r#"=GETPIVOTDATA("Sales",A1,"Years",2024,"Date",13)"#);
+    model.evaluate();
+    assert_eq!(model._get_text("D1"), *"20");
+    assert_eq!(model._get_text("D2"), *"10");
+    assert_eq!(model._get_text("D3"), *"7");
+    assert_eq!(model._get_text("D4"), *"30");
+    // March is not shown.
+    assert_eq!(model._get_text("D5"), *"#REF!");
+    // Past 12 a number is a date: 13 is 13 January 1900, so January.
+    assert_eq!(model._get_text("D6"), *"10");
+}
+
+#[test]
+fn getpivotdata_finds_cellx_date_groups_by_date() {
+    //   A1 날짜     | B1 합계 : 매출
+    //   A2 2024-Q1 | 10
+    //   A3 2024-Q3 | 4
+    //   A4 총합계   | 14
+    let mut model = new_empty_model();
+    for (cell, v) in [("B2", "10"), ("B3", "4"), ("B4", "14")] {
+        model._set(cell, v);
+    }
+    let layout = PivotLayout {
+        data_fields: vec![vec!["합계 : 매출".into(), "매출".into()]],
+        row_fields: vec!["날짜".into()],
+        column_fields: vec![],
+        rows: vec![line(1, &[("날짜", "2024-Q1")], None), line(2, &[("날짜", "2024-Q3")], None), line(3, &[], None)],
+        columns: vec![line(1, &[], None)],
+        date_groups: vec![PivotDateGroup { field: "날짜".into(), by: PivotGroupBy::YearQuarters, items: vec![] }],
+    };
+    model.pivot_tables = Arc::new(vec![PivotTableLookup { sheet: 0, row: 1, column: 1, height: 4, width: 2, layout: Arc::new(layout) }]);
+    model._set("D1", r#"=GETPIVOTDATA("매출",A1,"날짜",DATE(2024,8,31))"#);
+    model._set("D2", r#"=GETPIVOTDATA("매출",A1,"날짜","2024-Q1")"#);
+    model._set("D3", r#"=GETPIVOTDATA("매출",A1,"날짜",DATE(2024,5,1))"#);
+    model.evaluate();
+    assert_eq!(model._get_text("D1"), *"4");
+    assert_eq!(model._get_text("D2"), *"10");
+    assert_eq!(model._get_text("D3"), *"#REF!");
 }

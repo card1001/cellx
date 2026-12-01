@@ -1739,6 +1739,7 @@ mod tests {
                 column_fields: Vec::new(),
                 rows: vec![line(1, &[("Category", "Category 1")]), line(2, &[("Category", "Category 2")]), line(3, &[])],
                 columns: vec![line(1, &[])],
+                date_groups: Vec::new(),
             }),
             lookup: None,
         }]);
@@ -1797,6 +1798,11 @@ mod tests {
         let q = grid(&wb, 6, by_quarter.extent.0);
         assert!(q.contains(&("2026-Q1".into(), Scalar::Number(220.0))), "{q:?}");
         assert!(q.contains(&("2026-Q2".into(), Scalar::Number(530.0))), "{q:?}");
+        // GETPIVOTDATA finds a quarter by a date in it.
+        wb.set_input(0, 20, 1, r#"=GETPIVOTDATA("금액",F1,"날짜",DATE(2026,5,10))"#).unwrap();
+        wb.set_input(0, 21, 1, r#"=GETPIVOTDATA("금액",F1,"날짜","2026-Q1")"#).unwrap();
+        assert_eq!(wb.value(0, 20, 1).unwrap(), Scalar::Number(530.0));
+        assert_eq!(wb.value(0, 21, 1).unwrap(), Scalar::Number(220.0));
 
         let mut top = base(vec!["지역".into()], 10);
         top.filters = vec![crate::extras::PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into(), "제주".into()] }];
