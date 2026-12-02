@@ -575,7 +575,8 @@ fn format_part(part: &ParsePart, value: f64, locale: &Locale) -> Formatted {
                     exponent_part = vec!['0'];
                     exponent_is_negative = false;
                 } else {
-                    // TODO: Implement engineering formatting.
+                    // CellX: scientific formats, engineering ones included, are
+                    // shown by `format_scientific`; this path is not reached for them.
                     let exponent = value_abs.log10().floor();
                     exponent_part = format!("{}", exponent.abs()).chars().collect();
                     value /= 10.0_f64.powf(exponent);
