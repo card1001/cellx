@@ -93,8 +93,9 @@ fn test_fn_tan_pi2() {
     model._set("A1", "=TAN(PI()/2)");
     model.evaluate();
 
-    // This is consistent with IEEE 754 but inconsistent with Excel
-    assert_eq!(model._get_text("A1"), *"1.63312E+16");
+    // Excel reduces the argument with its 64-bit-mantissa π: 16324552277619072
+    // (IronCalc docs/TAN.xlsx), not the IEEE 754 tan 16331239353195370.
+    assert_eq!(model._get_text("A1"), *"1.63246E+16");
 }
 
 #[test]
@@ -106,4 +107,54 @@ fn test_trigonometric_identity() {
     model.evaluate();
 
     assert_eq!(model._get_text("A3"), *"TRUE");
+}
+
+fn number(model: &crate::Model, cell: &str) -> f64 {
+    match model.get_cell_value_by_ref(&format!("Sheet1!{cell}")) {
+        Ok(crate::cell::CellValue::Number(v)) => v,
+        other => panic!("{cell}: {other:?}"),
+    }
+}
+
+// Excel reduces arguments with a 64-bit-mantissa π (5.0e-20 above π), so
+// results near the poles and zeros follow that π (IronCalc TRIGONOMETRIC.xlsx
+// and docs/TAN.xlsx hold the Excel values).
+#[test]
+fn test_fn_trigonometric_excel_pi() {
+    let mut model = new_empty_model();
+    model._set("A1", "=TAN(PI()/2)");
+    model._set("A2", "=TAN(PI()/2-0.000000000001)");
+    model._set("A3", "=TAN(PI()/2+0.000000000001)");
+    model._set("A4", "=COT(PI()-0.000000000001)");
+    model._set("A5", "=CSC(PI()-0.000000000001)");
+    model._set("A6", "=SEC(PI()/2-0.000000000001)");
+    model._set("A7", "=SIN(PI())");
+    model._set("A8", "=TAN(PI())");
+    model._set("A9", "=TAN(2^20)");
+    model._set("A10", "=COT(2^20)");
+    model._set("A11", "=TAN(1)");
+    model._set("A12", "=COS(PI()/2)");
+    model.evaluate();
+
+    let expected = [
+        ("A1", 16324552277619072.0),
+        ("A2", 999849864538.9548),
+        ("A3", -999972357604.5276),
+        ("A4", -999788629259.2037),
+        ("A5", 999788629259.2037),
+        ("A6", 999849864538.9548),
+        ("A7", 1.22514845490862e-16),
+        ("A8", -1.22514845490862e-16),
+        ("A9", 0.35016974012659025),
+        ("A10", 2.855757895123916),
+        ("A11", 1.5574077246549023),
+        ("A12", 6.1257422745431e-17),
+    ];
+    for (cell, want) in expected {
+        let got = number(&model, cell);
+        assert!(
+            (got - want).abs() <= 1e-12 * want.abs(),
+            "{cell}: {got} != {want}"
+        );
+    }
 }

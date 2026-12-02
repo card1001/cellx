@@ -187,3 +187,26 @@ fn test_fn_t_dist_arguments() {
     assert_eq!(model._get_text("B3"), *"8");
     assert_eq!(model._get_text("B4"), *"#ERROR!");
 }
+
+// Near p = 1 the result is close to 0 (IronCalc T_DIST.xlsx holds the Excel values).
+#[test]
+fn test_fn_t_inv_2t_near_one() {
+    let mut model = new_empty_model();
+    model._set("A1", "=T.INV.2T(0.9999999,10)");
+    model._set("A2", "=T.INV.2T(0.9999,10)");
+    model._set("A3", "=T.INV.2T(0.5,1000)");
+    model._set("A4", "=T.INV.2T(0.975,1)");
+    model.evaluate();
+    for (cell, want) in [
+        ("A1", 1.2849890167888884e-07),
+        ("A2", 0.00012849890213550156),
+        ("A3", 0.674735164607012),
+        ("A4", 0.0392901070076697),
+    ] {
+        let got = match model.get_cell_value_by_ref(&format!("Sheet1!{cell}")) {
+            Ok(crate::cell::CellValue::Number(v)) => v,
+            other => panic!("{cell}: {other:?}"),
+        };
+        assert!((got - want).abs() <= 1e-12 * want, "{cell}: {got} != {want}");
+    }
+}
