@@ -1,4 +1,5 @@
 use statrs::distribution::{Continuous, ContinuousCDF, StudentsT};
+use statrs::function::beta::beta_reg;
 
 use crate::expressions::types::CellReferenceIndex;
 use crate::{
@@ -297,7 +298,26 @@ impl<'a> Model<'a> {
 
         // Two-sided: F(x) = 1 - p/2. By symmetry x = -F⁻¹(p/2), which keeps
         // its precision when p is tiny (1 - p/2 would round to 1).
-        let x = -super::t_inverse(&dist, df, p / 2.0);
+        let mut x = -super::t_inverse(&dist, df, p / 2.0);
+        // Near p = 1 the result is close to 0 and F⁻¹(p/2) loses its relative
+        // precision (T.INV.2T(0.9999999,10) came out 3% low). Refine with
+        // Newton steps on the central probability P(|T| < x) = I_{x²/(df+x²)}(½, df/2),
+        // which is accurate for small x; 1 - p is exact for p ≥ ½.
+        if (0.5..1.0).contains(&p) && x.is_finite() {
+            let q = 1.0 - p;
+            for _ in 0..8 {
+                let x2 = x * x;
+                let g = beta_reg(0.5, df / 2.0, x2 / (df + x2)) - q;
+                let step = g / (2.0 * dist.pdf(x));
+                if !step.is_finite() {
+                    break;
+                }
+                x -= step;
+                if step.abs() <= 1e-16 * x.abs() {
+                    break;
+                }
+            }
+        }
 
         if !x.is_finite() {
             return CalcResult::Error {

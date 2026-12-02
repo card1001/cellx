@@ -10,6 +10,52 @@ use crate::{
 };
 use std::f64::consts::PI;
 
+/// Excel's π/2 (π with a 64-bit mantissa, the x87 extended-precision value,
+/// 5.0e-20 above π) as a sum of two doubles. Excel reduces trigonometric
+/// arguments with it, so near the poles and zeros its results differ from the
+/// exact ones: `SIN(PI())` is 1.22514845490862E-16 (exact 1.2246…E-16) and
+/// `TAN(PI()/2)` is 16324552277619072 (exact 16331239353195370). The shift
+/// fits every such value in the IronCalc TRIGONOMETRIC and TAN test files.
+const EXCEL_HALF_PI_HI: f64 = std::f64::consts::FRAC_PI_2;
+const EXCEL_HALF_PI_LO: f64 = 6.1257422745431e-17;
+
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let bb = s - a;
+    (s, (a - (s - bb)) + (b - bb))
+}
+
+/// Sine and cosine as Excel computes them (argument reduced by Excel's π/2).
+pub(crate) fn excel_sin_cos(x: f64) -> (f64, f64) {
+    // Within ±π/4 nothing is reduced; beyond 2^27 Excel's range ends anyway.
+    if !(x.abs() > std::f64::consts::FRAC_PI_4 && x.abs() < 134_217_728.0) {
+        return (x.sin(), x.cos());
+    }
+    let k = (x / EXCEL_HALF_PI_HI).round();
+    // r = x - k·(HI + LO) as a double-double; k·HI is split exactly with an FMA.
+    let p = k * EXCEL_HALF_PI_HI;
+    let p_err = k.mul_add(EXCEL_HALF_PI_HI, -p);
+    let (rh, rl) = two_sum(x - p, -p_err);
+    let (rh, rl) = two_sum(rh, rl - k * EXCEL_HALF_PI_LO);
+    let (rs, rc) = (rh.sin(), rh.cos());
+    let s = rs + rl * rc;
+    let c = rc - rl * rs;
+    match (k as i64).rem_euclid(4) {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
+pub(crate) fn excel_tan(x: f64) -> f64 {
+    if x.abs() <= std::f64::consts::FRAC_PI_4 {
+        return x.tan();
+    }
+    let (s, c) = excel_sin_cos(x);
+    s / c
+}
+
 impl<'a> Model<'a> {
     pub(crate) fn fn_min(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         self.min_or_max(args, cell, f64::min)
@@ -1002,9 +1048,9 @@ impl<'a> Model<'a> {
     } else {
         Ok(f64::ln(f))
     });
-    single_number_fn!(fn_sin, |f| Ok(f64::sin(f)));
-    single_number_fn!(fn_cos, |f| Ok(f64::cos(f)));
-    single_number_fn!(fn_tan, |f| Ok(f64::tan(f)));
+    single_number_fn!(fn_sin, |f| Ok(excel_sin_cos(f).0));
+    single_number_fn!(fn_cos, |f| Ok(excel_sin_cos(f).1));
+    single_number_fn!(fn_tan, |f| Ok(excel_tan(f)));
     single_number_fn!(fn_sinh, |f| Ok(f64::sinh(f)));
     single_number_fn!(fn_cosh, |f| Ok(f64::cosh(f)));
     single_number_fn!(fn_tanh, |f| Ok(f64::tanh(f)));
@@ -1044,7 +1090,8 @@ impl<'a> Model<'a> {
     single_number_fn!(fn_cot, |f| if f == 0.0 {
         Err(Error::DIV)
     } else {
-        Ok(f64::cos(f) / f64::sin(f))
+        let (s, c) = excel_sin_cos(f);
+        Ok(c / s)
     });
     single_number_fn!(fn_coth, |f: f64| if f == 0.0 {
         Err(Error::DIV)
@@ -1057,14 +1104,14 @@ impl<'a> Model<'a> {
     single_number_fn!(fn_csc, |f| if f == 0.0 {
         Err(Error::DIV)
     } else {
-        Ok(1.0 / f64::sin(f))
+        Ok(1.0 / excel_sin_cos(f).0)
     });
     single_number_fn!(fn_csch, |f| if f == 0.0 {
         Err(Error::DIV)
     } else {
         Ok(1.0 / f64::sinh(f))
     });
-    single_number_fn!(fn_sec, |f| Ok(1.0 / f64::cos(f)));
+    single_number_fn!(fn_sec, |f| Ok(1.0 / excel_sin_cos(f).1));
     single_number_fn!(fn_sech, |f| Ok(1.0 / f64::cosh(f)));
     single_number_fn!(fn_exp, |f: f64| Ok(f64::exp(f)));
     single_number_fn!(fn_fact, |x: f64| {
