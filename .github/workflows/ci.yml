@@ -118,6 +118,8 @@ jobs:
           cp -r vendor/ironcalc_base /tmp/ironcalc_base
           printf '\n[workspace]\n' >> /tmp/ironcalc_base/Cargo.toml
           cd /tmp/ironcalc_base && cargo test --release --lib
+      - name: IronCalc xlsx 읽기·쓰기(내장 사본) 단위 테스트
+        run: cargo test -p ironcalc --lib
 
   compat:
     name: 호환성 측정
