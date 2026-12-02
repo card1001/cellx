@@ -708,7 +708,9 @@ impl<'a> Lexer<'a> {
         }
         while position < self.len {
             let next_char = self.chars[position];
-            if next_char.is_alphanumeric() || next_char == '_' || next_char == '.' {
+            // CellX: Excel allows a backslash after the first character of a
+            // name (`HSI\\10_1\\1460_1___val`, Apache POI's 46535.xlsx).
+            if next_char.is_alphanumeric() || next_char == '_' || next_char == '.' || next_char == '\\' {
                 position += 1;
             } else {
                 break;
