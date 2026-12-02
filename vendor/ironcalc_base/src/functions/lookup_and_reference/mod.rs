@@ -549,8 +549,17 @@ impl<'a> Model<'a> {
                 }
             }
         };
-        // `row_index` is 1-based and must point inside the table
-        if row_index < 1 || row_index > table.rows() {
+        // `row_index` is 1-based and must point inside the table. CellX: below 1
+        // it is #VALUE! as in Excel, past the table #REF! (IronCalc
+        // HLOOKUP_VLOOKUP_issue_1762.xlsx: 0, -1 and 0.5 are #VALUE!).
+        if row_index < 1 {
+            return CalcResult::Error {
+                error: Error::VALUE,
+                origin: cell,
+                message: "Index must be at least 1".to_string(),
+            };
+        }
+        if row_index > table.rows() {
             return CalcResult::Error {
                 error: Error::REF,
                 origin: cell,
@@ -623,8 +632,17 @@ impl<'a> Model<'a> {
                 }
             }
         };
-        // `column_index` is 1-based and must point inside the table
-        if column_index < 1 || column_index > table.columns() {
+        // `column_index` is 1-based and must point inside the table. CellX: below 1
+        // it is #VALUE! as in Excel, past the table #REF! (IronCalc
+        // HLOOKUP_VLOOKUP_issue_1762.xlsx: 0, -1 and 0.5 are #VALUE!).
+        if column_index < 1 {
+            return CalcResult::Error {
+                error: Error::VALUE,
+                origin: cell,
+                message: "Index must be at least 1".to_string(),
+            };
+        }
+        if column_index > table.columns() {
             return CalcResult::Error {
                 error: Error::REF,
                 origin: cell,
