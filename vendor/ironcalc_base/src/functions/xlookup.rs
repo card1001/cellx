@@ -143,6 +143,57 @@ impl<'a> Model<'a> {
     ///      in ascending order. If not sorted, invalid results will be returned.
     ///   * -2 - Perform a binary search that relies on lookup_array being sorted
     ///     in descending order. If not sorted, invalid results will be returned.
+    /// CellX: the match's cell of the return array, or its whole row (column)
+    /// as an array that spills when the return array is wider (taller) than
+    /// one cell.
+    fn xlookup_result(
+        &mut self,
+        result_left: CellReferenceIndex,
+        result_right: CellReferenceIndex,
+        is_row_vector: bool,
+        index: i32,
+    ) -> CalcResult {
+        let (left, right) = if is_row_vector {
+            let row = result_left.row + index;
+            (
+                CellReferenceIndex { row, ..result_left },
+                CellReferenceIndex {
+                    row,
+                    ..result_right
+                },
+            )
+        } else {
+            let column = result_left.column + index;
+            (
+                CellReferenceIndex {
+                    column,
+                    ..result_left
+                },
+                CellReferenceIndex {
+                    column,
+                    ..result_right
+                },
+            )
+        };
+        if left == right {
+            return self.evaluate_cell(left);
+        }
+        let mut rows = Vec::new();
+        for row in left.row..=right.row {
+            let mut values = Vec::new();
+            for column in left.column..=right.column {
+                let value = self.evaluate_cell(CellReferenceIndex {
+                    sheet: left.sheet,
+                    row,
+                    column,
+                });
+                values.push(crate::cast::calc_result_to_array_node(value));
+            }
+            rows.push(values);
+        }
+        CalcResult::Array(rows)
+    }
+
     pub(crate) fn fn_xlookup(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() < 3 || args.len() > 6 {
             return CalcResult::new_args_number_error(cell);
@@ -233,10 +284,15 @@ impl<'a> Model<'a> {
                         left: result_left,
                         right: result_right,
                     } => {
-                        if result_right.row - result_left.row != right.row - left.row
-                            || result_right.column - result_left.column
-                                != right.column - left.column
-                        {
+                        // CellX: only the length along the lookup direction must match;
+                        // a wider (taller) return array gives the whole row (column)
+                        // of the match, which spills (POI xlookup.xlsx).
+                        let same_length = if is_row_vector {
+                            result_right.row - result_left.row == right.row - left.row
+                        } else {
+                            result_right.column - result_left.column == right.column - left.column
+                        };
+                        if !same_length {
                             return CalcResult::Error {
                                 error: Error::VALUE,
                                 origin: cell,
@@ -271,17 +327,12 @@ impl<'a> Model<'a> {
                             SearchMode::StartAtFirstItem | SearchMode::StartAtLastItem => {
                                 let array = &self.prepare_array(&left, &right, is_row_vector);
                                 match linear_search(&lookup_value, array, search_mode, match_mode) {
-                                    Some(index) => {
-                                        let row_index =
-                                            if is_row_vector { index as i32 } else { 0 };
-                                        let column_index =
-                                            if is_row_vector { 0 } else { index as i32 };
-                                        self.evaluate_cell(CellReferenceIndex {
-                                            sheet: result_left.sheet,
-                                            row: result_left.row + row_index,
-                                            column: result_left.column + column_index,
-                                        })
-                                    }
+                                    Some(index) => self.xlookup_result(
+                                        result_left,
+                                        result_right,
+                                        is_row_vector,
+                                        index as i32,
+                                    ),
                                     None => if_not_found,
                                 }
                             }
@@ -313,10 +364,6 @@ impl<'a> Model<'a> {
                                 match index {
                                     None => if_not_found,
                                     Some(l) => {
-                                        let row =
-                                            result_left.row + if is_row_vector { l } else { 0 };
-                                        let column =
-                                            result_left.column + if is_row_vector { 0 } else { l };
                                         if match_mode == MatchMode::ExactMatch {
                                             let value = self.evaluate_cell(CellReferenceIndex {
                                                 sheet: left.sheet,
@@ -325,22 +372,24 @@ impl<'a> Model<'a> {
                                                     + if is_row_vector { 0 } else { l },
                                             });
                                             if compare_values(&value, &lookup_value) == 0 {
-                                                self.evaluate_cell(CellReferenceIndex {
-                                                    sheet: result_left.sheet,
-                                                    row,
-                                                    column,
-                                                })
+                                                self.xlookup_result(
+                                                    result_left,
+                                                    result_right,
+                                                    is_row_vector,
+                                                    l,
+                                                )
                                             } else {
                                                 if_not_found
                                             }
                                         } else if match_mode == MatchMode::ExactMatchSmaller
                                             || match_mode == MatchMode::ExactMatchLarger
                                         {
-                                            self.evaluate_cell(CellReferenceIndex {
-                                                sheet: result_left.sheet,
-                                                row,
-                                                column,
-                                            })
+                                            self.xlookup_result(
+                                                result_left,
+                                                result_right,
+                                                is_row_vector,
+                                                l,
+                                            )
                                         } else {
                                             CalcResult::Error {
                                                 error: Error::VALUE,
