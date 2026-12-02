@@ -46,7 +46,7 @@
 - [x] NPV의 할인율이 -1이면 Excel처럼 #DIV/0!(값이 텍스트·빈 칸뿐이어도), 값 안의 오류는 먼저 그대로 (IronCalc NPV_issue_1838 11개) (#96)
 - [x] HLOOKUP·VLOOKUP의 행·열 번호가 1보다 작으면 #VALUE!(표 밖은 그대로 #REF!), xlsx의 rich value 오류(`vm`)를 파일의 metadata·richData로 읽기(이전에는 vm 1=#CALC!, 2=#SPILL!로 고정해 Excel 저장값을 잘못 읽음) (IronCalc HLOOKUP_VLOOKUP_issue_1762 6개, CHAR_issue_1663 2개) (#104)
 - [x] 극 근처 삼각함수: Excel은 인수를 64비트 가수 π(x87 확장 정밀도, π보다 5.0e-20 큼)로 줄이므로 SIN·COS·TAN·COT·CSC·SEC를 그 π로 줄여 계산(`TAN(PI()/2)`=16324552277619072, `SIN(PI())`=1.22514845490862E-16), T.INV.2T의 p가 1에 가까울 때 중심 확률로 뉴턴 보정 (IronCalc TRIGONOMETRIC·TAN·T_DIST 11개) (#103)
-- [x] XLOOKUP의 돌려줄 배열이 찾는 열보다 넓으면(`XLOOKUP(B2,B5:B14,C5:D14)`) 찾은 행 전체를 펼침(세로로 찾을 때는 행 수만, 가로로 찾을 때는 열 수만 같으면 됨, 이전에는 #VALUE!) (POI xlookup.xlsx) (#PR)
+- [x] XLOOKUP의 돌려줄 배열이 찾는 열보다 넓으면(`XLOOKUP(B2,B5:B14,C5:D14)`) 찾은 행 전체를 펼침(세로로 찾을 때는 행 수만, 가로로 찾을 때는 열 수만 같으면 됨, 이전에는 #VALUE!) (POI xlookup.xlsx) (#106)
 - [ ] 이름에 역슬래시(`HSI\10_1\1460_1___val`)가 있는 정의되지 않은 이름은 #NAME?(지금은 수식을 못 읽어 #ERROR!) (POI 46535.xlsx 3개)
 - [ ] 인수 개수가 틀린 함수(`FLOOR(1.2,1,2)`)는 Excel 저장값처럼 #VALUE!, 인수에 정의되지 않은 이름이 있으면 #NAME?(지금은 #ERROR!) (POI bug67784.xlsx 2개)
 - [ ] BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
