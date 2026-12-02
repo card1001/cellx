@@ -44,3 +44,4 @@ CellX에서 바꾼 부분:
 36. 역분포 함수(T·F·χ²·감마·베타·정규·로그정규 INV) 14곳을 `guarded_inverse`로 감쌈: statrs가 극단값(T.INV(1E-300,1) 등)에서 내부 unwrap으로 panic하면 프로그램 전체가 멈추던 문제를 #NUM!으로 바꿈. t분포 역함수는 자유도 1·2를 정확한 식으로 계산하고 실패하면 CDF 이분법(`t_inverse`, `invert_cdf`). 엑셀처럼 자유도 1에서 p=0은 #DIV/0!, T.INV.2T는 1<p<2도 계산(음수), T.INV.2T(p)는 -T.INV(p/2)로 계산해 작은 p에서도 정밀도 유지.
 37. 분산·표준편차(VAR·VAR.P·VAR.S·VARA·VARPA·STDEV 계열 12개, DEVSQ, DVAR·DVARP·DSTDEV·DSTDEVP): x와 x²를 더해 빼던 계산을 Welford 방식으로 바꿈. 1000000001~1000000004처럼 큰 값이 서로 가까우면 결과가 0이 되던 문제(IronCalc issue 1790).
 38. 구조적 참조의 지정자 두 개: `표[[#Headers],[#Data],[열]]`, `표[[#Data],[#Totals]]` (`TableSpecifier::HeadersData`, `DataTotals`). `표[[#Totals]]`처럼 지정자만 있는 이중 괄호의 바깥 `]`를 읽지 않아 #ERROR!가 되던 문제도 고침(issue 1735).
+39. VALUE·VALUETOTEXT: 범위·배열 인수는 칸마다 결과를 펼침(`functions/text/common.rs`의 `broadcast_text`). VALUETOTEXT의 두 번째 인수 format(0 간단, 1 엄격: 문자열을 따옴표로 감싸고 안의 따옴표는 두 번, 그 밖의 값은 #VALUE!)을 받음.
