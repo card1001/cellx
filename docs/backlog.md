@@ -53,15 +53,14 @@
 - [x] `vendor/ironcalc`(xlsx 읽기·쓰기) 단위 테스트를 CI에서 돌리기: `src/export/mod.rs`의 `mod test;` 파일이 빠져 `cargo test -p ironcalc`가 컴파일되지 않음(#104의 rich value 테스트는 로컬에서 빈 파일을 만들어 확인) → GitHub v0.9.1의 `src/export/test/` 3개 파일(59개 테스트)을 가져와 CI에서 실행 (#108)
 - [ ] ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 지금은 #VALUE!·FALSE 하나 — Excel 365가 칸마다 펼치는지 근거 확인 후 맞추기 (vendor `information/mod.rs`의 FIXME)
 - [x] VALUE·VALUETOTEXT에 범위·배열을 주면(`VALUE(A1:A3)`) 칸마다 펼치기(이전 VALUE는 #VALUE!·#N/IMPL!, VALUETOTEXT는 #N/IMPL!), VALUETOTEXT의 두 번째 인수(1이면 문자열을 따옴표로 감쌈)를 받기(이전에는 인수 2개면 #ERROR!) (#109). Excel 365에서 직접 확인하지 못함(다른 텍스트 함수와 같은 스칼라 인수 펼치기 규칙)
-- [ ] 외부 통합 문서 참조(`[1]Uses!$A$1`, `'[a.xlsx]Sheet0'!A1:B1`, `[1]Defines!이름`, `[1]!이름`)를 xlsx의 `xl/externalLinks/externalLinkN.xml` 캐시(`sheetDataSet`·`definedNames`)로 계산 — 지금은 #REF!·#ERROR! (POI ref-56737·ref2-56737 9개, link-external-workbook-b 1개, bug67784 1개, 52575_main 3개). 외부 링크 부분은 이미 그대로 다시 저장함(`ooxml::read_external_links`). `[1]!LUCANET(...)`처럼 추가 기능 함수는 대상 아님
 - [ ] 전체 열·행·시트 선택에서 내용 지우기(Delete)·모두 지우기: `range_clear_contents`·`range_clear_all`이 1,048,576행을 모두 돌며 되돌리기용 값을 칸마다 저장(서식 지우기는 이미 열·행 단위로 처리) — 사용한 범위로 줄이기 (vendor `user_model/common.rs`의 TODO)
 - [x] CONCATENATE에 범위·배열을 주면(`CONCATENATE(A1:A3,"!")`) 셀마다 이어 붙인 배열로 펼치기(`&`와 같음), 예전 xlsx 수식(동적 배열 아님)은 그대로 암시적 교집합 (vendor 테스트 test_fn_concatenate의 FIXME) (#100)
 - [x] CHISQ.INV(CHISQ.DIST(7,TRUE),TRUE)가 7이 아니라 6.999999999 — CHISQ.INV·CHISQ.INV.RT·CHIINV 결과를 뉴턴 단계로 다듬기(오른쪽 꼬리는 SF로) (vendor 테스트 test_fn_chisq의 FIXME) (#101)
 - [x] SMALL·LARGE의 소수 k(`LARGE(r,1.2)`는 2번째, `SMALL(r,1.9)`는 1번째)와 논리값·텍스트 셀 k (IronCalc SMALL_LARGE_issue_1815 19개): 1 ≤ k ≤ 개수를 먼저 확인하고 LARGE는 k를 올림, SMALL은 내림 (#102)
+- [ ] 인수 개수가 틀린 수식은 Excel처럼 입력을 받지 않기: 셀·수식 입력줄에서 `=FLOOR(1.2,1,2)`처럼 인수가 많거나 적으면 값을 넣지 않고 '이 함수에 대해 너무 많은(적은) 인수를 입력했습니다.' 메시지를 띄운 채 편집 상태 유지 (2026-12-02 사용자 결정: Excel과 동일하게). 파일에서 읽은 그런 수식(LibreOffice 등이 저장)은 지금처럼 #ERROR! — Excel이 그런 파일을 열 때의 동작은 확인하지 못함. 엔진의 #ERROR! 결과와 IronCalc 인수 개수 테스트는 그대로
 
 ## 사용자 확인 필요
-- [ ] 인수 개수가 틀린 함수(`FLOOR(1.2,1,2)`)를 #ERROR! 대신 #VALUE!(인수에 정의되지 않은 이름이 있으면 #NAME?)로 할지: POI bug67784.xlsx 2개는 LibreOffice 7.3이 저장한 값이라 Excel 근거가 아님(Excel은 이런 수식을 입력받지 않음). 바꾸면 IronCalc의 인수 개수 테스트 약 100개가 기대하는 #ERROR!(입력할 수 없는 수식 표시)도 바뀜
-- 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개).
+- 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개). 해당 파일: POI ref-56737·ref2-56737, link-external-workbook-b, bug67784, 52575_main. 외부 링크 부분은 이미 그대로 다시 저장함(`ooxml::read_external_links`).
 
 ## 나중
 - [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
