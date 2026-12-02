@@ -46,6 +46,7 @@
 - [x] NPV의 할인율이 -1이면 Excel처럼 #DIV/0!(값이 텍스트·빈 칸뿐이어도), 값 안의 오류는 먼저 그대로 (IronCalc NPV_issue_1838 11개) (#96)
 - [x] HLOOKUP·VLOOKUP의 행·열 번호가 1보다 작으면 #VALUE!(표 밖은 그대로 #REF!), xlsx의 rich value 오류(`vm`)를 파일의 metadata·richData로 읽기(이전에는 vm 1=#CALC!, 2=#SPILL!로 고정해 Excel 저장값을 잘못 읽음) (IronCalc HLOOKUP_VLOOKUP_issue_1762 6개, CHAR_issue_1663 2개) (#104)
 - [x] 극 근처 삼각함수: Excel은 인수를 64비트 가수 π(x87 확장 정밀도, π보다 5.0e-20 큼)로 줄이므로 SIN·COS·TAN·COT·CSC·SEC를 그 π로 줄여 계산(`TAN(PI()/2)`=16324552277619072, `SIN(PI())`=1.22514845490862E-16), T.INV.2T의 p가 1에 가까울 때 중심 확률로 뉴턴 보정 (IronCalc TRIGONOMETRIC·TAN·T_DIST 11개) (#103)
+- [ ] 공학 지수 서식(`##0.0E+0`, `###.0E+0`): 지수를 정수 자리 수(3)의 배수로 맞추기(`12345`→"12.3E+3"), 지수 서식의 반올림 뒤 자리 올림(`9.99`, "0.0E+0"→"1.0E+1") (formatter/format.rs의 TODO) (진행 중)
 - [ ] BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
 - [x] CONCATENATE에 범위·배열을 주면(`CONCATENATE(A1:A3,"!")`) 셀마다 이어 붙인 배열로 펼치기(`&`와 같음), 예전 xlsx 수식(동적 배열 아님)은 그대로 암시적 교집합 (vendor 테스트 test_fn_concatenate의 FIXME) (#100)
 - [x] CHISQ.INV(CHISQ.DIST(7,TRUE),TRUE)가 7이 아니라 6.999999999 — CHISQ.INV·CHISQ.INV.RT·CHIINV 결과를 뉴턴 단계로 다듬기(오른쪽 꼬리는 SF로) (vendor 테스트 test_fn_chisq의 FIXME) (#101)
