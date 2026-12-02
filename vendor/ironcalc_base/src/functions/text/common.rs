@@ -12,6 +12,7 @@ use crate::{
         text::util::{substitute, text_after, text_before, Case},
         util::from_wildcard_to_regex,
     },
+    locale::Locale,
     model::Model,
     number_format::to_precision,
 };
@@ -211,6 +212,32 @@ fn substitute_element(
         Some(n) => substitute(&text, &old_text, &new_text, n),
         None => text.replace(&old_text, &new_text),
     }))
+}
+
+/// Computes a single VALUE result.
+fn value_element(text: &ArrayNode, locale: &Locale) -> Result<ArrayNode, Error> {
+    match text {
+        ArrayNode::String(text) => {
+            let currencies = vec!["$", "€"];
+            match parse_formatted_number(text, &currencies, locale) {
+                Ok((value, _)) => Ok(ArrayNode::Number(value)),
+                Err(_) => Err(Error::VALUE),
+            }
+        }
+        ArrayNode::Number(f) => Ok(ArrayNode::Number(*f)),
+        ArrayNode::Boolean(_) => Err(Error::VALUE),
+        ArrayNode::Empty => Ok(ArrayNode::Number(0.0)),
+        ArrayNode::Error(e) => Err(e.clone()),
+    }
+}
+
+/// The text VALUETOTEXT gives for one value.
+fn value_to_text(value: &ArrayNode, strict: bool) -> String {
+    match value {
+        ArrayNode::String(s) if strict => format!("\"{}\"", s.replace('"', "\"\"")),
+        ArrayNode::Error(e) => e.to_string(),
+        other => array_node_to_string(other).unwrap_or_default(),
+    }
 }
 
 /// Computes a single EXACT result from one element of each argument.
@@ -1221,44 +1248,18 @@ impl<'a> Model<'a> {
         })
     }
     // VALUE(text)
+    // CellX: a range or array argument gives one value per element and spills
+    // (Excel 365 lifts VALUE over arrays like other scalar functions).
     pub(crate) fn fn_value(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() != 1 {
             return CalcResult::new_args_number_error(cell);
         }
-        match self.evaluate_node_in_context(&args[0], cell) {
-            CalcResult::String(text) => {
-                let currencies = vec!["$", "€"];
-                if let Ok((value, _)) = parse_formatted_number(&text, &currencies, self.locale) {
-                    return CalcResult::Number(value);
-                };
-                CalcResult::Error {
-                    error: Error::VALUE,
-                    origin: cell,
-                    message: "Invalid number".to_string(),
-                }
-            }
-            CalcResult::Number(f) => CalcResult::Number(f),
-            CalcResult::Boolean(_) => CalcResult::Error {
-                error: Error::VALUE,
-                origin: cell,
-                message: "Invalid number".to_string(),
-            },
-            error @ CalcResult::Error { .. } => error,
-            CalcResult::Range { .. } => {
-                // TODO Implicit Intersection
-                CalcResult::Error {
-                    error: Error::VALUE,
-                    origin: cell,
-                    message: "Invalid number".to_string(),
-                }
-            }
-            CalcResult::EmptyCell | CalcResult::EmptyArg => CalcResult::Number(0.0),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => CalcResult::Error {
-                error: Error::NIMPL,
-                origin: cell,
-                message: "Arrays not supported yet".to_string(),
-            },
-        }
+        let text = match self.text_arg(&args[0], cell) {
+            Ok(o) => o,
+            Err(e) => return e,
+        };
+        let locale = self.locale;
+        broadcast_text(cell, &[&text], |i, j| value_element(text.elem(i, j), locale))
     }
 
     pub(crate) fn fn_t(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
@@ -1274,19 +1275,51 @@ impl<'a> Model<'a> {
         }
     }
 
-    // VALUETOTEXT(value)
+    // VALUETOTEXT(value, [format])
+    // CellX: a range or array spills one text per element, errors become their
+    // text, and format 1 (strict) puts strings in quotes (inner quotes doubled)
+    // so the result can be typed back into the formula bar. Other formats are
+    // #VALUE!.
     pub(crate) fn fn_valuetotext(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() != 1 {
+        if args.is_empty() || args.len() > 2 {
             return CalcResult::new_args_number_error(cell);
         }
-        let text = match self.get_string(&args[0], cell) {
-            Ok(s) => s,
-            Err(error) => match error {
-                CalcResult::Error { error, .. } => error.to_string(),
-                _ => "".to_string(),
-            },
+        let strict = if args.len() == 2 {
+            match self.get_number(&args[1], cell) {
+                Ok(f) => match f.trunc() {
+                    0.0 => false,
+                    1.0 => true,
+                    _ => {
+                        return CalcResult::new_error(
+                            Error::VALUE,
+                            cell,
+                            "Format must be 0 or 1".to_string(),
+                        )
+                    }
+                },
+                Err(e) => return e,
+            }
+        } else {
+            false
         };
-        CalcResult::String(text)
+        let value = match self.text_arg(&args[0], cell) {
+            Ok(o) => o,
+            Err(e) => return e,
+        };
+        match value {
+            TextArg::Array(a) => CalcResult::Array(
+                a.iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|n| ArrayNode::String(value_to_text(n, strict)))
+                            .collect()
+                    })
+                    .collect(),
+            ),
+            TextArg::Scalar(n) | TextArg::Error(n, _) => {
+                CalcResult::String(value_to_text(&n, strict))
+            }
+        }
     }
 }
 
