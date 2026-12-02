@@ -44,7 +44,7 @@
 - [x] 거듭제곱 넘침(`=10^400`, `POWER(10,400)`)은 #DIV/0!가 아니라 #NUM!, 음수 지수로 넘치면(`0.1^-400`, `0^-1`) 그대로 #DIV/0! (IronCalc POWER_issue_1828) (#93)
 - [x] VALUE·셀 입력의 "2-Feb-2026"·"Feb-2-2026"처럼 달 이름이 있는 날짜는 언어 설정과 무관하게 달 이름을 달로 읽기 (IronCalc T_VALUE_VALUETOTEXT, #95). 나머지 2개(`10-12-1999`→36504, `2/3/2023`→44987)는 일·월 순서 지역에서 만든 파일이라 en-US 기준 CellX 값(월·일 순서)을 유지
 - [x] NPV의 할인율이 -1이면 Excel처럼 #DIV/0!(값이 텍스트·빈 칸뿐이어도), 값 안의 오류는 먼저 그대로 (IronCalc NPV_issue_1838 11개) (#96)
-- [ ] HLOOKUP·VLOOKUP의 행·열 번호가 0 이하일 때 Excel 오류(#CALC!·#SPILL!)와 CHAR 배열 인수의 오류 종류 (IronCalc 8개). Excel 동작 근거 확인 필요 (진행 중)
+- [x] HLOOKUP·VLOOKUP의 행·열 번호가 1보다 작으면 #VALUE!(표 밖은 그대로 #REF!), xlsx의 rich value 오류(`vm`)를 파일의 metadata·richData로 읽기(이전에는 vm 1=#CALC!, 2=#SPILL!로 고정해 Excel 저장값을 잘못 읽음) (IronCalc HLOOKUP_VLOOKUP_issue_1762 6개, CHAR_issue_1663 2개) (#PR)
 - [x] 극 근처 삼각함수: Excel은 인수를 64비트 가수 π(x87 확장 정밀도, π보다 5.0e-20 큼)로 줄이므로 SIN·COS·TAN·COT·CSC·SEC를 그 π로 줄여 계산(`TAN(PI()/2)`=16324552277619072, `SIN(PI())`=1.22514845490862E-16), T.INV.2T의 p가 1에 가까울 때 중심 확률로 뉴턴 보정 (IronCalc TRIGONOMETRIC·TAN·T_DIST 11개) (#103)
 - [ ] BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
 - [x] CONCATENATE에 범위·배열을 주면(`CONCATENATE(A1:A3,"!")`) 셀마다 이어 붙인 배열로 펼치기(`&`와 같음), 예전 xlsx 수식(동적 배열 아님)은 그대로 암시적 교집합 (vendor 테스트 test_fn_concatenate의 FIXME) (#100)

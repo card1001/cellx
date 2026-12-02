@@ -132,6 +132,8 @@ struct SheetDataReader<'a, 'p> {
     sheet_name: &'a str,
     parser: &'a mut Parser<'p>,
     shared_strings: &'a mut SharedStringTable,
+    /// CellX: the error each `vm` attribute stands for (see `rich_errors`).
+    value_errors: &'a HashMap<String, &'static str>,
 
     sheet_data: SheetData,
     rows: Vec<Row>,
@@ -614,7 +616,9 @@ impl SheetDataReader<'_, '_> {
         let anchor_cell = self.array_cell.get(&(r_index, column_index)).cloned();
         let cell_read = get_cell_from_excel(
             cell.value.as_deref(),
-            cell.value_metadata.as_deref(),
+            cell.value_metadata
+                .as_deref()
+                .and_then(|vm| self.value_errors.get(vm).copied()),
             cell_type,
             cell.style,
             formula_index,
@@ -641,6 +645,7 @@ pub(super) fn read_sheet_data<R: BufRead>(
     sheet_name: &str,
     parser: &mut Parser,
     shared_strings: &mut SharedStringTable,
+    value_errors: &HashMap<String, &'static str>,
 ) -> Result<SheetDataXml, XlsxError> {
     let mut reader = quick_xml::Reader::from_reader(reader);
     let mut tree = XmlTreeBuilder::new();
@@ -650,6 +655,7 @@ pub(super) fn read_sheet_data<R: BufRead>(
         sheet_name,
         parser,
         shared_strings,
+        value_errors,
         sheet_data: SheetData::new(),
         rows: Vec::new(),
         shared_formulas: Vec::new(),

@@ -1,5 +1,6 @@
 mod conditional_formatting;
 mod metadata;
+mod rich_errors;
 pub(crate) mod shared_strings;
 mod sheet_data;
 mod styles;
@@ -147,8 +148,10 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
     // stored in x14 `extLst` extensions carry inline `<x14:dxf>` formats that we
     // append to `styles.dxfs`, referencing them back by index from the rule.
     let mut styles = load_styles(&mut archive, &theme)?;
+    let value_errors = rich_errors::load_value_errors(&mut archive);
     let worksheets = load_sheets(
         &mut archive,
+        &value_errors,
         &rels,
         &workbook,
         &mut tables,

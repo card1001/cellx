@@ -566,7 +566,7 @@ pub(super) enum CellArrayKind {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn get_cell_from_excel(
     cell_value: Option<&str>,
-    value_metadata: Option<&str>,
+    rich_error: Option<&str>,
     cell_type: &str,
     cell_style: i32,
     formula_index: i32,
@@ -620,12 +620,11 @@ pub(super) fn get_cell_from_excel(
             "e" => {
                 // For compatibility reasons Excel does not put the value #SPILL! but adds it as a metadata
                 // Older engines would just import #VALUE!
-                let mut error_name = cell_value.unwrap_or("#ERROR!");
-                if error_name == "#VALUE!" && value_metadata.is_some() {
-                    error_name = match value_metadata {
-                        Some("1") => "#CALC!",
-                        Some("2") => "#SPILL!",
-                        _ => error_name,
+                let mut error_name: &str = cell_value.unwrap_or("#ERROR!");
+                // CellX: `rich_error` is the error the `vm` attribute leads to (see `rich_errors`).
+                if error_name == "#VALUE!" {
+                    if let Some(name) = rich_error {
+                        error_name = name;
                     }
                 }
                 if let Some(anchor) = anchor_cell {
@@ -714,12 +713,11 @@ pub(super) fn get_cell_from_excel(
             "e" => {
                 // For compatibility reasons Excel does not put the value #SPILL! but adds it as a metadata
                 // Older engines would just import #VALUE!
-                let mut error_name = cell_value.unwrap_or("#ERROR!");
-                if error_name == "#VALUE!" && value_metadata.is_some() {
-                    error_name = match value_metadata {
-                        Some("1") => "#CALC!",
-                        Some("2") => "#SPILL!",
-                        _ => error_name,
+                let mut error_name: &str = cell_value.unwrap_or("#ERROR!");
+                // CellX: `rich_error` is the error the `vm` attribute leads to (see `rich_errors`).
+                if error_name == "#VALUE!" {
+                    if let Some(name) = rich_error {
+                        error_name = name;
                     }
                 }
                 make_cell(FormulaValue::new_error(
@@ -1001,6 +999,7 @@ pub(super) struct SheetSettings {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn load_sheet<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
+    value_errors: &HashMap<String, &'static str>,
     path: &str,
     settings: SheetSettings,
     worksheets: &[String],
@@ -1030,6 +1029,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         sheet_name,
         &mut parser,
         shared_strings,
+        value_errors,
     )?;
     let ws = &worksheet;
 
@@ -1106,6 +1106,7 @@ fn get_default_column_chars(ws: &XmlNode) -> f64 {
 
 pub(super) fn load_sheets<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
+    value_errors: &HashMap<String, &'static str>,
     rels: &HashMap<String, Relationship>,
     workbook: &WorkbookXML,
     tables: &mut HashMap<String, Table>,
@@ -1163,6 +1164,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
             };
             let s = load_sheet(
                 archive,
+                value_errors,
                 &path,
                 settings,
                 worksheets,
