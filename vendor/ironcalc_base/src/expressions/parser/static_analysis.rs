@@ -1739,7 +1739,11 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Let => StaticResult::Unknown,
         Function::Not => scalar_arguments(args),
         Function::Or => StaticResult::Scalar,
-        Function::Switch => not_implemented(args),
+        // CellX: one result for each value of the expression (see `fn_switch`).
+        Function::Switch => match args.first() {
+            Some(expression) => scalar_arguments(std::slice::from_ref(expression)),
+            None => StaticResult::Scalar,
+        },
         Function::True => StaticResult::Scalar,
         Function::Xor => StaticResult::Scalar,
         Function::Abs => scalar_arguments(args),
