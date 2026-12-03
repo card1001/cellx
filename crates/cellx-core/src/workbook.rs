@@ -19,6 +19,15 @@ use ironcalc_base::worksheet::NavigationDirection;
 use ironcalc_base::{Model, UserModel};
 use serde::{Deserialize, Serialize};
 
+/// See [`Workbook::argument_count_problem`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ArgCountProblem {
+    /// English function name (`FLOOR`).
+    pub function: String,
+    /// `true`: too many arguments, `false`: too few.
+    pub too_many: bool,
+}
+
 use crate::bridge::{self, BridgeValue, CellRef, CellResolver};
 use crate::data::{ColumnFilter, DataStore, KeysetPage, Page, Sort, SortCursor, TableInfo};
 use crate::error::{CellxError, Result};
@@ -748,6 +757,18 @@ impl Workbook {
 
     fn is_bridge_input(&self, input: &str) -> bool {
         input.starts_with('=') && !bridge::find_calls(input, &|n| self.data.has_table(n)).is_empty()
+    }
+
+    /// A function call in a typed formula with too many or too few
+    /// arguments (`=FLOOR(1.2,1,2)`): Excel refuses such an entry and keeps
+    /// the cell in edit mode. `None` for anything else, including formulas
+    /// that call CellX data tables.
+    pub fn argument_count_problem(&self, sheet: u32, row: i32, col: i32, input: &str) -> Option<ArgCountProblem> {
+        if !input.starts_with('=') || self.is_bridge_input(input) {
+            return None;
+        }
+        let p = self.model().argument_count_problem(sheet, row, col, input)?;
+        Some(ArgCountProblem { function: p.function, too_many: p.too_many })
     }
 
     /// Writes one cell. `record` = through IronCalc's history (user edits) or not.
@@ -1869,6 +1890,18 @@ pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_formula_with_the_wrong_number_of_arguments_is_reported_before_entry() {
+        let wb = Workbook::new().unwrap();
+        let p = wb.argument_count_problem(0, 1, 1, "=FLOOR(1.2,1,2)").unwrap();
+        assert_eq!((p.function.as_str(), p.too_many), ("FLOOR", true));
+        let p = wb.argument_count_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))").unwrap();
+        assert_eq!((p.function.as_str(), p.too_many), ("ROUND", false));
+        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(", "3"] {
+            assert_eq!(wb.argument_count_problem(0, 1, 1, ok), None, "{ok}");
+        }
+    }
 
     /// Conditional formatting applied at load reads the values the file was
     /// saved with: Apache POI's StructuredRefs-lots-with-lookups.xlsx (rules

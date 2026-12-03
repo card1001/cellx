@@ -833,6 +833,8 @@ export const api = {
   validationAt: (sheet: number, row: number, col: number) => invoke<Validation | null>("validation_at", { sheet, row, col }),
   setValidation: (sheet: number, range: Range, validation: Validation) => invoke<RecalcStats>("set_validation", { sheet, range, validation }),
   clearValidation: (sheet: number, range: Range) => invoke<RecalcStats>("clear_validation", { sheet, range }),
+  argumentCountProblem: (sheet: number, row: number, col: number, input: string) =>
+    invoke<{ function: string; too_many: boolean } | null>("argument_count_problem", { sheet, row, col, input }),
   validateInput: (sheet: number, row: number, col: number, input: string) =>
     invoke<ValidationFailure | null>("validate_input", { sheet, row, col, input }),
   listItems: (sheet: number, row: number, col: number) => invoke<string[] | null>("list_items", { sheet, row, col }),
