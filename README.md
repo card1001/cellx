@@ -120,7 +120,7 @@ git commit -am "v0.2.0" && git tag v0.2.0
 git push && git push origin v0.2.0
 ```
 
-태그를 푸시하면 `.github/workflows/release.yml`이 태그와 앱 버전이 같은지 확인하고, 엔진 테스트 후 설치 파일을 빌드해 **GitHub Release 초안**에 올립니다. 초안을 확인하고 「Publish」를 누르면 공개됩니다(0.x 버전은 사전 릴리스로 표시).
+릴리스 노트는 `docs/releases/<태그>.md`(예: `docs/releases/v0.1.0.md`)에 미리 써 둡니다. 없으면 `docs/releases/default.md`의 설치 안내만 들어갑니다. 태그를 푸시하면 `.github/workflows/release.yml`이 태그와 앱 버전이 같은지 확인하고, 엔진 테스트 후 설치 파일을 빌드해 **GitHub Release 초안**에 올립니다. 초안을 확인하고 「Publish」를 누르면 공개됩니다(0.x 버전은 사전 릴리스로 표시).
 
 | 파일 | 용도 |
 | --- | --- |
