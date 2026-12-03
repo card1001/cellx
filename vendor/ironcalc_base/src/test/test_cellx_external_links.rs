@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::expressions::token::Error;
 use crate::test::util::new_empty_model;
-use crate::{ExternalBook, ExternalSheet, ExternalValue};
+use crate::{ExternalBook, ExternalName, ExternalSheet, ExternalValue};
 
 // The links of Apache POI's ref2-56737.xlsx: two links to 56737.xls with
 // Uses!A1 "Hello!", Defines!A1 "Test A1", Defines!B2 142, and a sheet whose
@@ -26,8 +26,15 @@ fn books() -> Arc<Vec<ExternalBook>> {
                 ExternalSheet { name: "My Defines".into(), cells: Some(defines) },
                 ExternalSheet { name: "56737".into(), cells: None },
             ],
+            names: vec![
+                ExternalName { name: "NR_Global_B2".into(), sheet: None, refers_to: "='My Defines'!$B$2".into() },
+                ExternalName { name: "NR_To_A1".into(), sheet: Some(1), refers_to: "='My Defines'!$A$1".into() },
+                ExternalName { name: "Block".into(), sheet: None, refers_to: "=Uses!$A$1:$C$1".into() },
+                ExternalName { name: "Gone".into(), sheet: None, refers_to: "=#REF!".into() },
+                ExternalName { name: "Stale".into(), sheet: None, refers_to: "='56737'!$A$1".into() },
+            ],
         },
-        ExternalBook { target: "file:///C:\\data\\Other Book.xlsx".into(), sheets: vec![ExternalSheet { name: "Sheet0".into(), cells: Some([((1, 1), ExternalValue::Number(7.0)), ((1, 2), ExternalValue::Number(8.0))].into()) }] },
+        ExternalBook { target: "file:///C:\\data\\Other Book.xlsx".into(), sheets: vec![ExternalSheet { name: "Sheet0".into(), cells: Some([((1, 1), ExternalValue::Number(7.0)), ((1, 2), ExternalValue::Number(8.0))].into()) }], names: vec![] },
     ])
 }
 
@@ -74,4 +81,50 @@ fn without_links_other_workbooks_are_ref_errors() {
     model._set("A1", "=[1]Uses!$A$1");
     model.evaluate();
     assert_eq!(model._get_text("A1"), "#REF!");
+}
+
+#[test]
+fn names_of_other_workbooks_read_the_saved_values() {
+    // Apache POI's ref-56737.xlsx: `[1]!NR_Global_B2` is 142 and
+    // `[1]Defines!NR_To_A1` is "Test A1" in the values Excel saved.
+    let mut model = new_empty_model();
+    model.external_books = books();
+    model._set("A1", "=[1]!NR_Global_B2");
+    model._set("A3", "=[1]!nr_global_b2*2");
+    model._set("A4", "=SUM([1]!Block)");
+    model._set("A5", "=COUNTA([1]!Block)");
+    // A sheet name that does not have it falls back to the workbook name.
+    model._set("A6", "=[1]Uses!NR_Global_B2");
+    // Only the sheet the name is scoped to has it.
+    model._set("B1", "=[1]!NR_To_A1");
+    model._set("B2", "=[1]Uses!NR_To_A1");
+    model._set("B3", "=[1]!Nope");
+    model._set("B4", "=[1]!Gone");
+    model._set("B5", "=[1]!Stale");
+    model._set("B6", "=[3]!NR_Global_B2");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "142");
+    assert_eq!(model._get_text("A3"), "284");
+    assert_eq!(model._get_text("A4"), "5");
+    assert_eq!(model._get_text("A5"), "2");
+    assert_eq!(model._get_text("A6"), "142");
+    for cell in ["B1", "B2", "B3", "B4", "B5", "B6"] {
+        assert_eq!(model._get_text(cell), "#REF!", "{cell}");
+    }
+    assert_eq!(model._get_formula("A1"), "=[1]!NR_Global_B2");
+}
+
+#[test]
+fn names_of_a_sheet_of_another_workbook() {
+    let mut model = new_empty_model();
+    let mut books = (*books()).clone();
+    books[0].sheets[1].name = "Defines".into();
+    books[0].names[1].refers_to = "='Defines'!$A$1".into();
+    model.external_books = Arc::new(books);
+    model._set("A1", "=[1]Defines!NR_To_A1");
+    model._set("A2", "=IF([1]Defines!NR_To_A1=\"Test A1\",1,0)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "Test A1");
+    assert_eq!(model._get_text("A2"), "1");
+    assert_eq!(model._get_formula("A1"), "=[1]Defines!NR_To_A1");
 }

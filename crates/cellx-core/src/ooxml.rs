@@ -617,6 +617,19 @@ fn external_book(link: &ExternalLinkPart) -> ironcalc_base::ExternalBook {
             .map(|n| ExternalSheet { name: n.attribute("val").unwrap_or("").to_string(), cells: None })
             .collect();
     }
+    if let Some(names) = child(book, "definedNames") {
+        out.names = names
+            .children()
+            .filter(|n| n.has_tag_name("definedName"))
+            .filter_map(|n| {
+                Some(ironcalc_base::ExternalName {
+                    name: n.attribute("name")?.to_string(),
+                    sheet: n.attribute("sheetId").and_then(|v| v.parse().ok()),
+                    refers_to: n.attribute("refersTo").unwrap_or("").to_string(),
+                })
+            })
+            .collect();
+    }
     let Some(data) = child(book, "sheetDataSet") else { return out };
     for sheet in data.children().filter(|n| n.has_tag_name("sheetData")) {
         let Some(index) = sheet.attribute("sheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };

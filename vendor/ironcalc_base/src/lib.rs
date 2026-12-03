@@ -83,7 +83,7 @@ pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;
 pub use model::FmtSettings;
 pub use model::Model;
-pub use external::{error_from_text as external_error_from_text, ExternalBook, ExternalSheet, ExternalValue};
+pub use external::{error_from_text as external_error_from_text, ExternalBook, ExternalName, ExternalSheet, ExternalValue};
 pub use functions::pivot::{PivotDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotRange, PivotTableLookup};
 pub use user_model::BorderArea;
 pub use user_model::{Clipboard, ClipboardCell, ClipboardData};

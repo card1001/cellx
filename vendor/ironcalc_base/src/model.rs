@@ -451,6 +451,10 @@ impl<'a> Model<'a> {
                     ),
                 }
             }
+            // CellX: a name of another workbook, `[1]!Name`.
+            Node::NamedVariableKind { name, id: None } if name.starts_with('[') => {
+                self.external_name_value(name, cell)
+            }
             Node::NamedVariableKind { name, id: None } => CalcResult::new_error(
                 Error::NAME,
                 cell,
@@ -458,6 +462,38 @@ impl<'a> Model<'a> {
             ),
             _ => CalcResult::new_error(Error::ERROR, cell, "Not a variable".to_string()),
         }
+    }
+
+    /// CellX: the cached value of a name of another workbook (`[1]!Name`,
+    /// `[1]Sheet1!Name`): the cell or the area the link's `definedName`
+    /// stands for. A name the link does not have is #REF!, as for a sheet.
+    fn external_name_value(&self, name: &str, cell: CellReferenceIndex) -> CalcResult {
+        let Some(area) = crate::external::external_name_area(&self.external_books, name) else {
+            return CalcResult::new_error(Error::REF, cell, format!("Name not found: {name}"));
+        };
+        let Some(cells) = crate::external::external_cells(&self.external_books, &area.sheet) else {
+            return CalcResult::new_error(Error::REF, cell, format!("No values for {name}"));
+        };
+        let value = |r: i32, c: i32| cells.get(&(r, c)).map(|v| v.to_array_node()).unwrap_or(ArrayNode::Empty);
+        if area.row1 == area.row2 && area.column1 == area.column2 {
+            return match cells.get(&(area.row1, area.column1)) {
+                Some(crate::external::ExternalValue::Number(n)) => CalcResult::Number(*n),
+                Some(crate::external::ExternalValue::String(s)) => CalcResult::String(s.clone()),
+                Some(crate::external::ExternalValue::Boolean(b)) => CalcResult::Boolean(*b),
+                Some(crate::external::ExternalValue::Error(e)) => {
+                    CalcResult::new_error(e.clone(), cell, "From another workbook".to_string())
+                }
+                None => CalcResult::EmptyCell,
+            };
+        }
+        if (area.row2 - area.row1 + 1) as i64 * (area.column2 - area.column1 + 1) as i64 > 4_000_000 {
+            return CalcResult::new_error(Error::REF, cell, "Wrong range".to_string());
+        }
+        CalcResult::Array(
+            (area.row1..=area.row2)
+                .map(|r| (area.column1..=area.column2).map(|c| value(r, c)).collect())
+                .collect(),
+        )
     }
 
     fn get_range(&mut self, left: &Node, right: &Node, cell: CellReferenceIndex) -> CalcResult {

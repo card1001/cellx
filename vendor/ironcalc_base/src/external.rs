@@ -40,6 +40,72 @@ pub struct ExternalBook {
     /// The link's target as saved (`Book2.xlsx`, `file:///C:\x\Book2.xlsx`).
     pub target: String,
     pub sheets: Vec<ExternalSheet>,
+    /// The book's defined names, for `[1]!Name` and `[1]Sheet1!Name`.
+    pub names: Vec<ExternalName>,
+}
+
+/// A defined name of another workbook (`externalBook`'s `definedName`).
+#[derive(Clone, Debug, Default)]
+pub struct ExternalName {
+    pub name: String,
+    /// The sheet the name is scoped to, an index into `ExternalBook::sheets`
+    /// (`sheetId`); `None` for a workbook name.
+    pub sheet: Option<usize>,
+    /// What the name stands for, as saved (`='Defines'!$B$2`).
+    pub refers_to: String,
+}
+
+/// The area of a cache a name of another workbook stands for: the sheet as a
+/// formula names it (`[1]Defines`) and its rows and columns.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ExternalArea {
+    pub sheet: String,
+    pub row1: i32,
+    pub column1: i32,
+    pub row2: i32,
+    pub column2: i32,
+}
+
+/// Where `[1]!Name` or `[1]Sheet1!Name` points. `None` when the book, the
+/// name, or a reference it stands for is not there (Excel: #REF!).
+pub(crate) fn external_name_area(books: &[ExternalBook], name: &str) -> Option<ExternalArea> {
+    let rest = name.strip_prefix('[')?;
+    let (book_name, rest) = rest.split_once(']')?;
+    let (sheet, local) = rest.rsplit_once('!')?;
+    let book = find_book(books, book_name)?;
+    let local = local.to_lowercase();
+    let same = |n: &&ExternalName| n.name.to_lowercase() == local;
+    let found = if sheet.is_empty() {
+        book.names.iter().filter(same).find(|n| n.sheet.is_none())
+    } else {
+        let sheet = sheet.to_lowercase();
+        let index = book.sheets.iter().position(|s| s.name.to_lowercase() == sheet)?;
+        book.names
+            .iter()
+            .filter(same)
+            .find(|n| n.sheet == Some(index))
+            .or_else(|| book.names.iter().filter(same).find(|n| n.sheet.is_none()))
+    }?;
+    // `='Defines'!$B$2` or `=Defines!$A$1:$B$3`.
+    let text = found.refers_to.trim().trim_start_matches('=');
+    let (sheet, area) = text.rsplit_once('!')?;
+    let sheet = match sheet.strip_prefix('\'').and_then(|q| q.strip_suffix('\'')) {
+        Some(q) => q.replace("''", "'"),
+        None => sheet.to_string(),
+    };
+    let cell = |r: &str| -> Option<(i32, i32)> {
+        let p = crate::expressions::utils::parse_reference_a1(&r.replace('$', "").to_uppercase())?;
+        Some((p.row, p.column))
+    };
+    let (first, last) = area.split_once(':').unwrap_or((area, area));
+    let ((r1, c1), (r2, c2)) = (cell(first)?, cell(last)?);
+    Some(ExternalArea {
+        sheet: format!("[{book_name}]{sheet}"),
+        row1: r1.min(r2),
+        column1: c1.min(c2),
+        row2: r1.max(r2),
+        column2: c1.max(c2),
+    })
 }
 
 /// Splits `[1]Sheet1` or `[Book2.xlsx]Sheet1` into the book and the sheet.
