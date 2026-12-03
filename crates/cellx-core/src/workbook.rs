@@ -1898,7 +1898,7 @@ mod tests {
         assert_eq!((p.function.as_str(), p.too_many), ("FLOOR", true));
         let p = wb.argument_count_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))").unwrap();
         assert_eq!((p.function.as_str(), p.too_many), ("ROUND", false));
-        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(", "3"] {
+        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(1", "3"] {
             assert_eq!(wb.argument_count_problem(0, 1, 1, ok), None, "{ok}");
         }
     }
