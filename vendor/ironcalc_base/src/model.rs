@@ -1471,12 +1471,19 @@ impl<'a> Model<'a> {
         let mut occupied_by_other_spills = Vec::new();
         {
             let worksheet = self.workbook.worksheet(sheet)?;
+            // Only the merges overlapping the spill area matter: filter once
+            // rather than scanning every merge of the sheet for each cell.
+            let merges: Vec<_> = worksheet
+                .merged_cells
+                .iter()
+                .filter(|m| m.intersects(row, column, width, height))
+                .collect();
             for r in row..row + height {
                 for c in column..column + width {
                     if (r, c) == (row, column) {
                         continue;
                     }
-                    if worksheet.merged_cell_containing(r, c).is_some() {
+                    if merges.iter().any(|m| m.contains(r, c)) {
                         blocked = true;
                         continue;
                     }

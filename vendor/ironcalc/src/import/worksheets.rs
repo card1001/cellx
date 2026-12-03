@@ -270,6 +270,77 @@ fn get_default_column_width(ws: &XmlNode) -> f64 {
         .unwrap_or(EXCEL_DEFAULT_COLUMN_WIDTH)
 }
 
+/// Buckets of accepted merged ranges on a coarse grid, so the overlap check
+/// of each new range looks only at its neighbours instead of every range
+/// read so far (sheets with tens of thousands of merges were quadratic).
+/// Ranges that span many buckets (whole rows or columns) are kept apart and
+/// always checked.
+#[derive(Default)]
+struct MergeIndex {
+    buckets: HashMap<(i32, i32), Vec<usize>>,
+    large: Vec<usize>,
+}
+
+impl MergeIndex {
+    const ROWS: i32 = 64;
+    const COLUMNS: i32 = 16;
+    const MAX_BUCKETS: i64 = 64;
+
+    fn bucket_span(row: i32, column: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+        (
+            (row - 1) / Self::ROWS,
+            (row + height - 2) / Self::ROWS,
+            (column - 1) / Self::COLUMNS,
+            (column + width - 2) / Self::COLUMNS,
+        )
+    }
+
+    fn is_large(span: (i32, i32, i32, i32)) -> bool {
+        let (r0, r1, c0, c1) = span;
+        (r1 - r0 + 1) as i64 * (c1 - c0 + 1) as i64 > Self::MAX_BUCKETS
+    }
+
+    fn insert(&mut self, id: usize, row: i32, column: i32, width: i32, height: i32) {
+        let span = Self::bucket_span(row, column, width, height);
+        if Self::is_large(span) {
+            self.large.push(id);
+            return;
+        }
+        let (r0, r1, c0, c1) = span;
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                self.buckets.entry((r, c)).or_default().push(id);
+            }
+        }
+    }
+
+    fn intersects(
+        &self,
+        cells: &[MergedCell],
+        row: i32,
+        column: i32,
+        width: i32,
+        height: i32,
+    ) -> bool {
+        let hit = |id: &usize| cells[*id].intersects(row, column, width, height);
+        if self.large.iter().any(hit) {
+            return true;
+        }
+        let span = Self::bucket_span(row, column, width, height);
+        if Self::is_large(span) {
+            return cells.iter().any(|m| m.intersects(row, column, width, height));
+        }
+        let (r0, r1, c0, c1) = span;
+        (r0..=r1).any(|r| {
+            (c0..=c1).any(|c| {
+                self.buckets
+                    .get(&(r, c))
+                    .is_some_and(|ids| ids.iter().any(hit))
+            })
+        })
+    }
+}
+
 fn load_merge_cells(ws: &XmlNode) -> Result<Vec<MergedCell>, XlsxError> {
     // 18.3.1.55 Merge Cells
     // <mergeCells count="1">
@@ -279,6 +350,7 @@ fn load_merge_cells(ws: &XmlNode) -> Result<Vec<MergedCell>, XlsxError> {
     // invariants are that merged ranges span more than one cell and never
     // intersect each other.
     let mut merged_cells: Vec<MergedCell> = Vec::new();
+    let mut index = MergeIndex::default();
     let merge_cells_nodes = ws
         .children()
         .filter(|n| n.has_tag_name("mergeCells"))
@@ -297,12 +369,10 @@ fn load_merge_cells(ws: &XmlNode) -> Result<Vec<MergedCell>, XlsxError> {
             if width < 1 || height < 1 || (width == 1 && height == 1) {
                 continue;
             }
-            if merged_cells
-                .iter()
-                .any(|m| m.intersects(row, column, width, height))
-            {
+            if index.intersects(&merged_cells, row, column, width, height) {
                 continue;
             }
+            index.insert(merged_cells.len(), row, column, width, height);
             merged_cells.push(MergedCell {
                 row,
                 column,
@@ -1189,8 +1259,74 @@ mod tests {
     use crate::import::xml::XmlNode;
 
     use crate::import::worksheets::{
-        get_default_column_width, load_columns, load_hyperlinks, parse_cell_number, parse_reference,
+        get_default_column_width, load_columns, load_hyperlinks, load_merge_cells,
+        parse_cell_number, parse_reference,
     };
+
+    fn merges_of(refs: &[String]) -> Vec<(i32, i32, i32, i32)> {
+        let body: String = refs.iter().map(|r| format!(r#"<mergeCell ref="{r}"/>"#)).collect();
+        let xml = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><mergeCells>{body}</mergeCells></worksheet>"#
+        );
+        let doc = XmlNode::parse_str(&xml).unwrap();
+        load_merge_cells(&doc)
+            .unwrap()
+            .iter()
+            .map(|m| (m.row, m.column, m.width, m.height))
+            .collect()
+    }
+
+    #[test]
+    fn merge_cells_skip_single_and_overlapping_ranges() {
+        let refs: Vec<String> = [
+            "A1:B2",   // kept
+            "B2:C3",   // overlaps A1:B2
+            "C3",      // a single cell
+            "D1:D1048576", // a whole column, kept
+            "E5:F6",   // kept
+            "A100:XFD100", // crosses column D
+            "AA200:AB300", // kept, spans several buckets
+            "AB250:AC250", // overlaps the one above
+            "AC301:AD301", // just below it, kept
+        ]
+        .iter()
+        .map(|r| r.to_string())
+        .collect();
+        assert_eq!(
+            merges_of(&refs),
+            vec![
+                (1, 1, 2, 2),
+                (1, 4, 1, 1048576),
+                (5, 5, 2, 2),
+                (200, 27, 2, 101),
+                (301, 29, 2, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn many_merge_cells_load_quickly() {
+        // POI 57893-many-merges.xlsx has 50,000 merges; the overlap check used
+        // to compare every new merge with all the earlier ones.
+        let refs: Vec<String> = (0..50_000)
+            .map(|i| {
+                let row = 2 * (i / 10) + 1;
+                let column = 3 * (i % 10);
+                format!(
+                    "{}{row}:{}{}",
+                    ironcalc_base::expressions::utils::number_to_column(column + 1).unwrap(),
+                    ironcalc_base::expressions::utils::number_to_column(column + 2).unwrap(),
+                    row + 1
+                )
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let merges = merges_of(&refs);
+        assert_eq!(merges.len(), 50_000);
+        // Overlapping copies are still found among them
+        assert_eq!(merges_of(&[refs[0].clone(), refs[0].clone()]).len(), 1);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    }
 
     #[test]
     fn cell_numbers_are_finite() {
