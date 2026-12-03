@@ -178,7 +178,8 @@ fn lookups_through_the_index_match_excel() {
         ("=VLOOKUP(\"banana\",A1:B10,2,FALSE)", "2"),
         ("=VLOOKUP(5,A1:B10,2,FALSE)", "4"),
         ("=VLOOKUP(\"5\",A1:B10,2,FALSE)", "10"),
-        ("=VLOOKUP(0,A1:B10,2,FALSE)", "5"),
+        // An empty cell is never found, like MATCH (Enron e189's saved values).
+        ("=VLOOKUP(0,A1:B10,2,FALSE)", "#N/A"),
         ("=VLOOKUP(TRUE,A1:B10,2,FALSE)", "6"),
         ("=VLOOKUP(0.1+0.2,A1:B10,2,FALSE)", "7"),
         ("=VLOOKUP(\"cher*\",A1:B10,2,FALSE)", "8"),
