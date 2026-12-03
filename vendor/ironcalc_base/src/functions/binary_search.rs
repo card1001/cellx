@@ -181,18 +181,35 @@ pub(crate) fn binary_search_on_array(target: &CalcResult, array: &[CalcResult]) 
     // VLOOKUP do not check) it decides which value is found:
     // LOOKUP("DOUBLE",{"DOUBLE","BLANK","STRING","REF","AREA"}) finds the
     // first one in Excel (Apache POI FormulaEvalTestData).
+    //
+    // CellX: empty cells are skipped, as in Excel: a midpoint on an empty cell
+    // is moved to the nearest value below it (or above it, if there is none),
+    // and the answer is never an empty cell. `LOOKUP(x,D8:D1000,F8:F1000)`
+    // with 60 dates and then empty rows found an empty row (Enron e280, e112).
+    let empty = |i: i64| matches!(array[i as usize], CalcResult::EmptyCell);
     let mut low: i64 = 0;
     let mut high: i64 = array.len() as i64 - 1;
     while low <= high {
-        let middle = (low + high) / 2;
+        let mut middle = (low + high) / 2;
+        let block_end = middle;
+        if empty(middle) && !matches!(target, CalcResult::EmptyCell) {
+            while middle >= low && empty(middle) {
+                middle -= 1;
+            }
+            if middle < low {
+                // Nothing but empty cells from `low` to the midpoint.
+                low = block_end + 1;
+                continue;
+            }
+        }
         match compare_values(&array[middle as usize], target) {
-            -1 => low = middle + 1,
+            -1 => low = block_end + 1,
             1 => high = middle - 1,
             _ => {
                 // Excel answers with the last of equal neighbours
                 // (MATCH("delta",{"Alpha","Beta","Delta","Delta","Gamma"}) is 4).
                 let mut index = middle as usize;
-                while index + 1 < array.len() && compare_values(&array[index + 1], target) == 0 {
+                while index + 1 < array.len() && !empty(index as i64 + 1) && compare_values(&array[index + 1], target) == 0 {
                     index += 1;
                 }
                 return index as i32;
@@ -200,6 +217,9 @@ pub(crate) fn binary_search_on_array(target: &CalcResult, array: &[CalcResult]) 
         }
     }
     // high is the largest element smaller than target; -1 if there is none.
+    while high >= 0 && empty(high) && !matches!(target, CalcResult::EmptyCell) {
+        high -= 1;
+    }
     if high < 0 {
         return -2;
     }

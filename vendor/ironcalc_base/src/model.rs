@@ -496,6 +496,9 @@ impl<'a> Model<'a> {
         )
     }
 
+    /// The range operator, `A1:B2`. CellX: as in Excel, its sides can be any
+    /// references on one sheet (`Sheet1!$C$2:EndName`, `EndName:C2`, `A1:B2:C5`)
+    /// and the result is the smallest range holding both, whatever their order.
     fn get_range(&mut self, left: &Node, right: &Node, cell: CellReferenceIndex) -> CalcResult {
         let left_result = self.evaluate_node_with_reference(left, cell);
         let right_result = self.evaluate_node_with_reference(right, cell);
@@ -510,22 +513,29 @@ impl<'a> Model<'a> {
                     right: right2,
                 },
             ) => {
-                if left1.row == right1.row
-                    && left1.column == right1.column
-                    && left2.row == right2.row
-                    && left2.column == right2.column
-                {
-                    return CalcResult::Range {
-                        left: left1,
-                        right: right2,
-                    };
+                if left1.sheet != left2.sheet {
+                    return CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Range of references on different sheets".to_string(),
+                    );
                 }
-                CalcResult::Error {
-                    error: Error::VALUE,
-                    origin: cell,
-                    message: "Invalid range".to_string(),
+                let rows = [left1.row, right1.row, left2.row, right2.row];
+                let columns = [left1.column, right1.column, left2.column, right2.column];
+                CalcResult::Range {
+                    left: CellReferenceIndex {
+                        sheet: left1.sheet,
+                        row: *rows.iter().min().unwrap_or(&left1.row),
+                        column: *columns.iter().min().unwrap_or(&left1.column),
+                    },
+                    right: CellReferenceIndex {
+                        sheet: left1.sheet,
+                        row: *rows.iter().max().unwrap_or(&right1.row),
+                        column: *columns.iter().max().unwrap_or(&right1.column),
+                    },
                 }
             }
+            (error @ CalcResult::Error { .. }, _) | (_, error @ CalcResult::Error { .. }) => error,
             _ => CalcResult::Error {
                 error: Error::VALUE,
                 origin: cell,

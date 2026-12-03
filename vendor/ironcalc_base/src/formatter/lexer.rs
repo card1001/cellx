@@ -375,22 +375,32 @@ impl Lexer {
                             //  * hex LCID (old format)
                             //      Like [$$-409] (=1033 for en-US) or
                             //           [$$-40C] (=1036 for fr-FR)
+                            // CellX: the symbol can be empty (`[$-409]`, a locale
+                            // alone, common in files from Excel 97) or longer than
+                            // one character (`[$USD-409]`, written where it stands).
                             self.read_next_char();
-                            if let Some(currency) = self.read_next_char() {
-                                // ignore the locale part for now, just check if it ends with ']'
-                                if Some('-') == self.peek_char() {
-                                    self.read_next_char();
-
-                                    while let Some(c) = self.peek_char() {
-                                        if c == ']' {
-                                            break;
-                                        }
-                                        self.read_next_char();
+                            let mut symbol = String::new();
+                            while let Some(c) = self.peek_char() {
+                                if c == '-' || c == ']' {
+                                    break;
+                                }
+                                symbol.push(c);
+                                self.read_next_char();
+                            }
+                            if Some('-') == self.peek_char() {
+                                while let Some(c) = self.peek_char() {
+                                    if c == ']' {
+                                        break;
                                     }
+                                    self.read_next_char();
                                 }
-                                if self.read_next_char() == Some(']') {
-                                    return Token::Currency(currency);
-                                }
+                            }
+                            if self.read_next_char() == Some(']') {
+                                let mut chars = symbol.chars();
+                                return match (chars.next(), chars.next()) {
+                                    (Some(c), None) => Token::Currency(c),
+                                    _ => Token::Text(symbol),
+                                };
                             }
                             self.set_error("Failed to parse currency");
                             Token::ILLEGAL
