@@ -101,3 +101,33 @@ fn simple_test() {
         assert_eq!(excel_formula, formula);
     }
 }
+
+#[test]
+fn names_of_absolute_ranges_are_intersected() {
+    // CellX: Enron e336, `IF(REF_DT<=LastDay,…)` with
+    // REF_DT = 'GRMS Detail'!$A$1:$A$9671 in row 328 reads A328 in Excel.
+    let worksheets = vec!["Sheet1".to_string(), "GRMS Detail".to_string()];
+    let names = vec![
+        ("REF_DT".to_string(), None, "'GRMS Detail'!$A$1:$A$9671".to_string()),
+        ("LastDay".to_string(), None, "Sheet1!$C$8".to_string()),
+        ("Rel".to_string(), None, "Sheet1!A1:A5".to_string()),
+    ];
+    let mut parser = new_parser(worksheets, names, HashMap::new());
+    let cell_reference = CellReferenceRC {
+        sheet: "GRMS Detail".to_string(),
+        row: 328,
+        column: 6,
+    };
+    let cases = vec![
+        // The `@` on IF itself is harmless: its value is already one value.
+        ("IF(REF_DT<=LastDay,1,2)", "@IF(@REF_DT<=LastDay,1,2)"),
+        ("SIN(Rel)", "SIN(@Rel)"),
+        ("SUM(REF_DT)", "SUM(REF_DT)"),
+        ("LastDay+1", "LastDay+1"),
+    ];
+    for (formula, expected) in cases {
+        let mut t = parser.parse(formula, &cell_reference);
+        add_implicit_intersection(&mut t, true);
+        assert_eq!(to_english_localized_string(&t, &cell_reference), expected, "{formula}");
+    }
+}

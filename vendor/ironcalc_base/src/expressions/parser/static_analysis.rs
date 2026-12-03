@@ -13,9 +13,12 @@ static RANGE_REFERENCE_REGEX: OnceLock<Regex> = OnceLock::new();
 #[allow(clippy::expect_used)]
 fn get_re() -> &'static Regex {
     RANGE_REFERENCE_REGEX
-        .get_or_init(|| Regex::new(r":[A-Z]*[0-9]*$").expect("Regex is known to be valid"))
+        .get_or_init(|| Regex::new(r":\$?[A-Z]*\$?[0-9]*$").expect("Regex is known to be valid"))
 }
 
+/// CellX: absolute ends count too (`'GRMS Detail'!$A$1:$A$9671`, Enron e336):
+/// such a name in a scalar place of a formula from before dynamic arrays is
+/// intersected with the formula's row or column.
 fn is_range_reference(s: &str) -> bool {
     get_re().is_match(s)
 }

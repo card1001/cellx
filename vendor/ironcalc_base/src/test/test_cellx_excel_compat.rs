@@ -456,3 +456,20 @@ fn approximate_lookups_skip_empty_cells() {
     assert_eq!(m._get_text("A6"), *"9");
     assert_eq!(m._get_text("A7"), *"#N/A");
 }
+
+#[test]
+fn intersected_name_of_a_column_reads_the_formula_row() {
+    // Enron e336: `IF(@REF_DT<=LastDay,…)` as Excel shows a formula from
+    // before dynamic arrays; REF_DT is a whole column.
+    let mut m = new_empty_model();
+    m.new_defined_name("REF_DT", None, "Sheet1!$A$1:$A$10").unwrap();
+    m.new_defined_name("LastDay", None, "Sheet1!$C$1").unwrap();
+    m._set("A1", "Date");
+    m._set("A5", "3");
+    m._set("C1", "4");
+    m._set("F5", "=IF(@REF_DT<=LastDay,\"in\",\"out\")");
+    m._set("F12", "=IF(@REF_DT<=LastDay,\"in\",\"out\")");
+    m.evaluate();
+    assert_eq!(m._get_text("F5"), *"in");
+    assert_eq!(m._get_text("F12"), *"#VALUE!");
+}

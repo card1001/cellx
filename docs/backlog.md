@@ -35,7 +35,7 @@
 - [x] 3차원 참조 `SUM(PGG:EGAS_Ele!C7:C7)`(시트 범위)가 #VALUE! — 원인은 LibreOffice가 쓴 `ETSx:'Corp&Other'!C7`(끝 시트만 따옴표) 읽기. e014 71.7% → 100% (#126)
 - [x] 범위 끝이 이름인 이름 정의 `DelPoint = Deals!$C$2:EndofDPoint`(참조:이름)가 #NAME? — 범위 연산자가 이름·시트 붙은 참조·여러 칸 범위를 양쪽에 받고 순서와 상관없이 둘을 감싸는 범위가 됨. e374 51.8% → 71.9%, e237 51.2% → 70.7% (#126)
 - [x] 이름(`breakpoint`, `cycle`)을 쓰는 OFFSET·MOD 수식이 #NAME? — 조사: 이름은 맞게 읽음. OFFSET이 가리키는 칸이 VBA 함수 `xffvol(...)`이라 #NAME?이 번진 것(계산 불가, '사용자 확인 필요' 참고) (#126)
-- [ ] 예전 수식의 암시적 교차: `IF(REF_DT<=LastDay,…)`(REF_DT는 열 전체 이름 `A1:A9671`)가 Excel에서는 수식의 행(A328)과 교차해 값 하나인데, CellX는 `@IF(…)`로 배열 왼쪽 위(A1, 머리글 글자)를 씀 → INDEX/MATCH가 #N/A → 그 열을 조건 범위로 쓰는 SUMIF가 0. e336 약 1,900셀. 비교·산술·IF 조건 안의 범위를 교차하도록 고치기 (진행 중)
+- [x] 예전 수식의 암시적 교차: `IF(REF_DT<=LastDay,…)`(REF_DT는 열 전체 이름 `'GRMS Detail'!$A$1:$A$9671`)가 수식의 행과 교차하지 않아 SUMIF가 0 — 원인은 절대 참조(`$A$9671`)로 끝나는 이름을 범위로 알아보지 못한 것. e336 93.3% → 99.97%, 전체 재계산 14.5초 → 0.65초 (#PR)
 - [x] `VLOOKUP(G11,DDENA_USERS,2,FALSE())`가 Excel #N/A인데 CellX 0 — 정확히 찾기(VLOOKUP·HLOOKUP)가 빈 칸을 0·FALSE로 찾았음. e189 83.5% → 100% (#126)
 - [x] `LOOKUP($K$15,CurveFetch!$D$8:$D$1000,CurveFetch!$F$8:$F$1000)`가 0 — 이진 탐색(LOOKUP·근사 VLOOKUP·MATCH)이 빈 칸을 건너뜀. e280 87.3% → 89.8%, e112 87.6% → 90.2% (#126)
 - [x] 표시 형식 `[$-409]#,##0.00_)`(기호 없는 로캘)와 `[$USD-409]`(여러 글자 기호)가 #VALUE!로 보임 (#126)
