@@ -7,8 +7,9 @@
 //! sheet, defined names) must drop it with `Model::invalidate_dependencies`;
 //! it is then rebuilt on the next incremental evaluation.
 //!
-//! A formula whose inputs cannot be read off its text (INDIRECT, OFFSET, a
-//! defined name, a volatile function such as NOW) is volatile: it is evaluated
+//! A 3-D reference (`Sheet1:Sheet3!A1`) reads the same cells on each sheet of
+//! its span. A formula whose inputs cannot be read off its text (INDIRECT,
+//! OFFSET, a defined name, a volatile function such as NOW) is volatile: it is evaluated
 //! on every incremental pass. Array formulas that spill over more than one
 //! cell are not handled: while a workbook has one, every evaluation is a full one.
 
@@ -106,8 +107,32 @@ fn coord(absolute: bool, value: i32) -> Coord {
 }
 
 thread_local! {
+    /// CellX: the sheet names in tab order, upper-cased, while the index reads
+    /// a formula (for 3-D references).
+    static SHEETS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     static NAMES_SEEN: std::cell::RefCell<Option<Vec<(String, Option<u32>)>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// CellX: the sheets `First:Last` of a 3-D reference spans, from `SHEETS`.
+fn three_d_sheets(name: &str) -> Option<std::ops::RangeInclusive<u32>> {
+    let (first, last) = name.split_once(':')?;
+    SHEETS.with(|s| {
+        let s = s.borrow();
+        let names = s.as_ref()?;
+        let find = |n: &str| names.iter().position(|x| *x == n.to_uppercase());
+        let (a, b) = (find(first)? as u32, find(last)? as u32);
+        Some(a.min(b)..=a.max(b))
+    })
+}
+
+/// CellX: runs `f` with the model's sheet names in `SHEETS`.
+fn with_sheets<T>(model: &Model, f: impl FnOnce() -> T) -> T {
+    let names = model.workbook.worksheets.iter().map(|w| w.get_name().to_uppercase()).collect();
+    let previous = SHEETS.with(|s| s.borrow_mut().replace(names));
+    let out = f();
+    SHEETS.with(|s| *s.borrow_mut() = previous);
+    out
 }
 
 /// CellX: like `collect`, and the references behind the defined names the
@@ -157,12 +182,50 @@ pub(crate) fn collect(node: &Node, out: &mut Vec<RelArea>) -> bool {
     use Node::*;
     match node {
         BooleanKind(_) | NumberKind(_) | StringKind(_) | ErrorKind(_) | EmptyArgKind => true,
-        // CellX: a 3-D reference (`Sheet1:Sheet3!A1`) reads every sheet between
-        // two others, which the text alone cannot say: recalculate it always.
+        // CellX: a 3-D reference (`Sheet1:Sheet3!A1`) reads the same cells on
+        // every sheet from the first to the last in tab order. With the sheet
+        // names at hand (`SHEETS`, set while the index is built) those are its
+        // reads; otherwise, or when a sheet is missing, recalculate it always.
+        // Adding, deleting or moving a sheet re-parses the formulas, which
+        // rebuilds the index (`DepIndex::still_valid`).
         WrongReferenceKind { sheet_name: Some(name), .. } | WrongRangeKind { sheet_name: Some(name), .. }
             if name.contains(':') =>
         {
-            false
+            let Some(sheets) = three_d_sheets(name) else { return false };
+            let (r1, c1, r2, c2) = match node {
+                WrongReferenceKind { absolute_row, absolute_column, row, column, .. } => {
+                    let r = coord(*absolute_row, *row);
+                    let c = coord(*absolute_column, *column);
+                    (r, c, r, c)
+                }
+                WrongRangeKind {
+                    absolute_row1,
+                    absolute_column1,
+                    row1,
+                    column1,
+                    absolute_row2,
+                    absolute_column2,
+                    row2,
+                    column2,
+                    ..
+                } => (
+                    coord(*absolute_row1, *row1),
+                    coord(*absolute_column1, *column1),
+                    coord(*absolute_row2, *row2),
+                    coord(*absolute_column2, *column2),
+                ),
+                _ => return false,
+            };
+            for sheet in sheets {
+                out.push(RelArea {
+                    sheet,
+                    row1: r1,
+                    column1: c1,
+                    row2: r2,
+                    column2: c2,
+                });
+            }
+            true
         }
         WrongReferenceKind { .. } | WrongRangeKind { .. } | ParseErrorKind { .. } => true,
         ArrayKind(_) | NamedVariableKind { .. } => true,
@@ -342,7 +405,7 @@ impl DepIndex {
         };
         if fresh {
             let mut refs = Vec::new();
-            let known = collect_with_names(model, &node, &mut refs, 0);
+            let known = with_sheets(model, || collect_with_names(model, &node, &mut refs, 0));
             self.shapes.insert(
                 (sheet, f),
                 Shape {
