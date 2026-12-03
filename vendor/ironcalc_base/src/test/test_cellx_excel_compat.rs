@@ -251,3 +251,48 @@ fn variance_of_large_close_values_keeps_its_digits() {
     assert_eq!(model._get_text("B5"), *"5");
     assert_eq!(model._get_text("B6"), *"1.25");
 }
+
+#[test]
+fn three_d_references_are_dependencies_not_volatile() {
+    let mut m = new_empty_model();
+    for _ in 0..3 {
+        m.new_sheet();
+    }
+    // Sheet1..Sheet4; Sheet4 sums A1 over the first three.
+    m._set("Sheet1!A1", "1");
+    m._set("Sheet2!A1", "2");
+    m._set("Sheet3!A1", "3");
+    m._set("Sheet2!B2", "5");
+    m._set("Sheet4!B1", "=SUM(Sheet1:Sheet3!A1)");
+    m._set("Sheet4!B2", "=MAX(Sheet3:Sheet1!A1:B2)");
+    m.evaluate();
+    assert_eq!(m._get_text("Sheet4!B1"), *"6");
+    assert_eq!(m._get_text("Sheet4!B2"), *"5");
+
+    // A cell inside the span: both formulas run again, nothing else.
+    m._set("Sheet2!A1", "10");
+    m.evaluate_changed(&[(1, 1, 1)]);
+    assert_eq!(m.last_partial_evaluation(), Some(2));
+    assert_eq!(m._get_text("Sheet4!B1"), *"14");
+    assert_eq!(m._get_text("Sheet4!B2"), *"10");
+
+    // A cell outside the span (or outside the range) runs nothing.
+    m._set("Sheet4!A1", "100");
+    m.evaluate_changed(&[(3, 1, 1)]);
+    assert_eq!(m.last_partial_evaluation(), Some(0));
+    m._set("Sheet1!C3", "100");
+    m.evaluate_changed(&[(0, 3, 3)]);
+    assert_eq!(m.last_partial_evaluation(), Some(0));
+    assert_eq!(m._get_text("Sheet4!B2"), *"10");
+
+    // Moving a sheet out of the span re-reads the spans.
+    m.move_sheet(1, 3).unwrap(); // Sheet1, Sheet3, Sheet4, Sheet2
+    m.evaluate();
+    assert_eq!(m._get_text("Sheet4!B1"), *"4");
+    m._set("Sheet2!A1", "20");
+    m.evaluate_changed(&[(3, 1, 1)]);
+    assert_eq!(m._get_text("Sheet4!B1"), *"4");
+    m._set("Sheet3!A1", "30");
+    m.evaluate_changed(&[(1, 1, 1)]);
+    assert_eq!(m._get_text("Sheet4!B1"), *"31");
+}
