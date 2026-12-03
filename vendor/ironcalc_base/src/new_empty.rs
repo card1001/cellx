@@ -675,6 +675,7 @@ impl<'a> Model<'a> {
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
             pivot_tables: Default::default(),
+            external_books: Default::default(),
             parsed_defined_names: HashMap::new(),
             parser,
             locale,

@@ -99,6 +99,7 @@ impl Model<'_> {
             links: HashMap::new(),
             shared_formula_lookup: Vec::new(),
             pivot_tables: self.pivot_tables.clone(),
+            external_books: self.external_books.clone(),
         }
     }
 

@@ -586,6 +586,82 @@ pub fn read_external_links(xlsx: &[u8]) -> Vec<ExternalLinkPart> {
     out
 }
 
+/// The values the links kept (`sheetDataSet`), for formulas that read other
+/// workbooks (`[1]Sheet1!A1`). The book list stays in link order, so `[n]` is
+/// the n-th whatever a part holds.
+pub fn external_books(links: &[ExternalLinkPart]) -> Vec<ironcalc_base::ExternalBook> {
+    links.iter().map(external_book).collect()
+}
+
+fn external_book(link: &ExternalLinkPart) -> ironcalc_base::ExternalBook {
+    use ironcalc_base::{ExternalBook, ExternalSheet, ExternalValue};
+    let mut out = ExternalBook::default();
+    let Ok(text) = std::str::from_utf8(&link.xml) else { return out };
+    let Ok(doc) = roxmltree::Document::parse(text) else { return out };
+    let Some(book) = doc.descendants().find(|n| n.has_tag_name("externalBook")) else { return out };
+    if let (Some(id), Some(rels)) = (book.attribute((R_NS, "id")), link.rels.as_deref()) {
+        if let Some(rels) = std::str::from_utf8(rels).ok().and_then(|t| roxmltree::Document::parse(t).ok()) {
+            if let Some(target) = rels
+                .descendants()
+                .find(|n| n.has_tag_name("Relationship") && n.attribute("Id") == Some(id))
+                .and_then(|n| n.attribute("Target"))
+            {
+                out.target = target.to_string();
+            }
+        }
+    }
+    if let Some(names) = child(book, "sheetNames") {
+        out.sheets = names
+            .children()
+            .filter(|n| n.has_tag_name("sheetName"))
+            .map(|n| ExternalSheet { name: n.attribute("val").unwrap_or("").to_string(), cells: None })
+            .collect();
+    }
+    let Some(data) = child(book, "sheetDataSet") else { return out };
+    for sheet in data.children().filter(|n| n.has_tag_name("sheetData")) {
+        let Some(index) = sheet.attribute("sheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
+        if index >= out.sheets.len() || sheet.attribute("refreshError").is_some_and(|v| v == "1" || v == "true") {
+            continue;
+        }
+        let mut cells = HashMap::new();
+        for cell in sheet.descendants().filter(|n| n.has_tag_name("cell")) {
+            let Some((row, column)) = cell.attribute("r").and_then(parse_a1) else { continue };
+            let Some(v) = child(cell, "v").map(|v| v.text().unwrap_or("")) else { continue };
+            let value = match cell.attribute("t").unwrap_or("n") {
+                "b" => ExternalValue::Boolean(v == "1" || v.eq_ignore_ascii_case("true")),
+                "e" => match ironcalc_base::external_error_from_text(v) {
+                    Some(e) => ExternalValue::Error(e),
+                    None => ExternalValue::String(v.to_string()),
+                },
+                "s" | "str" | "inlineStr" => ExternalValue::String(v.to_string()),
+                _ => match v.trim().parse::<f64>() {
+                    Ok(n) => ExternalValue::Number(n),
+                    Err(_) => ExternalValue::String(v.to_string()),
+                },
+            };
+            cells.insert((row, column), value);
+        }
+        out.sheets[index].cells = Some(cells);
+    }
+    out
+}
+
+fn child<'a, 'i>(n: roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Node<'a, 'i>> {
+    n.children().find(|c| c.has_tag_name(tag))
+}
+
+/// `B12` → (12, 2).
+fn parse_a1(r: &str) -> Option<(i32, i32)> {
+    let split = r.find(|c: char| c.is_ascii_digit())?;
+    let (letters, digits) = r.split_at(split);
+    if letters.is_empty() || !letters.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let column = letters.bytes().fold(0i32, |acc, b| acc * 26 + (b.to_ascii_uppercase() - b'A' + 1) as i32);
+    let row = digits.parse().ok()?;
+    Some((row, column))
+}
+
 pub(crate) fn workbook_xml(xlsx: &[u8]) -> Option<String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(xlsx)).ok()?;
     read_part(&mut zip, "xl/workbook.xml")

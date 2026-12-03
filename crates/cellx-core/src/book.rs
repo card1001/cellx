@@ -402,6 +402,35 @@ mod tests {
     }
 
     #[test]
+    fn external_link_values_are_read_from_the_saved_cache() {
+        use crate::value::Scalar;
+        let mut wb = Workbook::new().unwrap();
+        let formulas = ["=[1]Sheet1!A1", "=[1]'My Sheet'!B2*2", "=SUM([1]Sheet1!A1:C1)", "=[1]Sheet1!Z9", "=[1]Gone!A1", "=[1]Sheet1!C1"];
+        let inputs: Vec<_> = formulas.iter().enumerate().map(|(i, f)| (i as i32 + 1, 1, f.to_string())).collect();
+        wb.set_inputs(0, &inputs).unwrap();
+        // As Excel saves them (Apache POI ref2-56737.xlsx): `str`, numbers, `b`, `e`, and a sheet it could not read.
+        let link = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><externalBook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"><sheetNames><sheetName val="Sheet1"/><sheetName val="My Sheet"/><sheetName val="Gone"/></sheetNames><sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1" t="str"><v>Hello!</v></cell><cell r="B1"><v>40</v></cell><cell r="C1" t="b"><v>1</v></cell></row></sheetData><sheetData sheetId="1"><row r="2"><cell r="B2"><v>21</v></cell></row></sheetData><sheetData sheetId="2" refreshError="1"/></sheetDataSet></externalBook></externalLink>"#;
+        let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="other.xlsx" TargetMode="External"/></Relationships>"#;
+        wb.external_links = vec![crate::ooxml::ExternalLinkPart { xml: link.to_vec(), rels: Some(rels.to_vec()) }];
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("cached-links.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let mut back = Workbook::open_xlsx(&path).unwrap();
+        back.recalc().unwrap();
+        assert_eq!(back.value(0, 1, 1).unwrap(), Scalar::Text("Hello!".into()));
+        assert_eq!(back.value(0, 2, 1).unwrap(), Scalar::Number(42.0));
+        assert_eq!(back.value(0, 3, 1).unwrap(), Scalar::Number(40.0));
+        assert_eq!(back.value(0, 4, 1).unwrap(), Scalar::Number(0.0));
+        assert!(matches!(back.value(0, 5, 1).unwrap(), Scalar::Error(_)));
+        assert_eq!(back.value(0, 6, 1).unwrap(), Scalar::Bool(true));
+        // The cache is written back as it was read.
+        let bytes = std::fs::read(&path).unwrap();
+        back.save_xlsx(&path).unwrap();
+        assert_eq!(crate::ooxml::read_external_links(&std::fs::read(&path).unwrap())[0].xml, crate::ooxml::read_external_links(&bytes)[0].xml);
+        assert_eq!(back.external_links[0].xml, link.to_vec());
+    }
+
+    #[test]
     fn iterative_calculation_switch_and_round_trip() {
         let mut wb = Workbook::new().unwrap();
         wb.set_inputs(0, &[(1, 1, "=A1+1".to_string())]).unwrap();
