@@ -773,6 +773,10 @@ export const api = {
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
+  calculatedColumnOffer: (sheet: number, row: number, col: number) =>
+    invoke<Range | null>("calculated_column_offer", { sheet, row, col }),
+  overwriteCalculatedColumn: (sheet: number, row: number, col: number) =>
+    invoke<RecalcStats>("overwrite_calculated_column", { sheet, row, col }),
   setCells: (sheet: number, cells: [number, number, string][]) => invoke<RecalcStats>("set_cells", { sheet, cells }),
   fillRange: (sheet: number, range: Range, input: string) => invoke<RecalcStats>("fill_range", { sheet, range, input }),
   clear: (sheet: number, range: Range, what: "contents" | "formats" | "all") =>

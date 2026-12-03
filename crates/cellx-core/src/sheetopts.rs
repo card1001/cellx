@@ -693,6 +693,41 @@ impl Workbook {
         }
     }
 
+    /// The data rows of the table column at (`row`, `col`) when that cell
+    /// holds a formula but the column is not (yet) a 계산된 열: other rows hold
+    /// values or other formulas. Excel offers 'Overwrite all cells in this
+    /// column with this formula' (AutoCorrect Options) then.
+    pub fn calculated_column_offer(&self, sheet: u32, row: i32, col: i32) -> Option<CellRange> {
+        if !self.input(sheet, row, col).ok()?.starts_with('=') {
+            return None;
+        }
+        let t = self.table_at(sheet, row, col)?;
+        let (first, last) = (t.range.r0 + t.header as i32, t.range.r1 - t.totals as i32);
+        if row < first || row > last || first == last || self.calculated_column(sheet, first, last, col) {
+            return None;
+        }
+        Some(CellRange { r0: first, c0: col, r1: last, c1: col })
+    }
+
+    /// Fills the table column at (`row`, `col`) with that cell's formula,
+    /// replacing the values and other formulas there (one undo step): Excel's
+    /// 'Overwrite all cells in this column with this formula'.
+    pub fn overwrite_calculated_column(&mut self, sheet: u32, row: i32, col: i32) -> Result<RecalcStats> {
+        let Some(range) = self.calculated_column_offer(sheet, row, col) else {
+            return Ok(RecalcStats::default());
+        };
+        self.guard(sheet, range, Guard::Content)?;
+        let input = self.input(sheet, row, col)?;
+        let start = self.begin();
+        for r in (range.r0..=range.r1).filter(|r| *r != row) {
+            let formula = refs::offset_refs(&input, r - row, 0);
+            if self.input(sheet, r, col)? != formula {
+                self.write_input(sheet, r, col, &formula, true)?;
+            }
+        }
+        self.commit(start)
+    }
+
     // ------------------------------------------------------------ protection
 
     pub fn protection(&self, sheet: u32) -> ProtectionView {
@@ -1073,6 +1108,38 @@ mod tests {
         // One undo takes the whole step back.
         wb.undo().unwrap();
         assert_eq!(wb.table_at(0, 1, 1).unwrap().range.c1, 3);
+    }
+
+    #[test]
+    fn a_formula_can_overwrite_a_table_column_with_values() {
+        let mut wb = book();
+        wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }, true, "TableStyleMedium2").unwrap();
+        wb.set_input(0, 1, 3, "비고").unwrap();
+        wb.set_input(0, 3, 3, "메모").unwrap();
+        // A column with values does not become a calculated column by itself…
+        wb.set_input(0, 2, 3, "=[@금액]*2").unwrap();
+        assert_eq!(wb.input(0, 3, 3).unwrap(), "메모");
+        assert_eq!(wb.input(0, 4, 3).unwrap(), "");
+        // …Excel offers to overwrite it (AutoCorrect Options).
+        assert_eq!(wb.calculated_column_offer(0, 2, 3), Some(CellRange { r0: 2, c0: 3, r1: 4, c1: 3 }));
+        assert_eq!(wb.calculated_column_offer(0, 3, 3), None, "a value, not a formula");
+        assert_eq!(wb.calculated_column_offer(0, 1, 3), None, "the header");
+        wb.overwrite_calculated_column(0, 2, 3).unwrap();
+        assert_eq!(wb.value(0, 3, 3).unwrap(), Scalar::Number(100.0));
+        assert_eq!(wb.value(0, 4, 3).unwrap(), Scalar::Number(140.0));
+        // Now it is one: nothing more to offer, and new rows follow.
+        assert_eq!(wb.calculated_column_offer(0, 2, 3), None);
+        wb.set_input(0, 5, 2, "30").unwrap();
+        assert_eq!(wb.value(0, 5, 3).unwrap(), Scalar::Number(60.0));
+        wb.undo().unwrap();
+        // One undo brings the values back.
+        wb.undo().unwrap();
+        assert_eq!(wb.input(0, 3, 3).unwrap(), "메모");
+        assert_eq!(wb.input(0, 4, 3).unwrap(), "");
+        assert_eq!(wb.input(0, 2, 3).unwrap(), "=[@금액]*2");
+        // Outside a table there is nothing to offer.
+        wb.set_input(0, 10, 10, "=1+1").unwrap();
+        assert_eq!(wb.calculated_column_offer(0, 10, 10), None);
     }
 
     #[test]
