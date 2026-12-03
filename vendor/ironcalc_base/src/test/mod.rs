@@ -171,3 +171,4 @@ mod test_fn_xlookup;
 mod test_cellx_parse_errors;
 mod test_fn_value_spill;
 mod test_cellx_arg_count;
+mod test_cellx_syntax_problem;

@@ -490,6 +490,22 @@ impl<'a> Parser<'a> {
         self.parse_expr()
     }
 
+    /// CellX: like [`Parser::parse`], but text left over after a complete
+    /// expression (`SUM(1))`, `1+2)`) is a parse error instead of being
+    /// dropped. For formulas as the user types them.
+    pub fn parse_whole(&mut self, formula: &str, context: &CellReferenceRC) -> Node {
+        let node = self.parse(formula, context);
+        if matches!(node, Node::ParseErrorKind { .. }) || self.lexer.peek_token() == TokenType::EOF {
+            return node;
+        }
+        Node::ParseErrorKind {
+            formula: formula.to_string(),
+            message: "Unexpected text after the formula.".to_string(),
+            position: self.lexer.get_position() as usize,
+            expecting: vec![],
+        }
+    }
+
     /// Parses `formula` up to `cursor` (a char offset) and reports what the
     /// grammar would accept at that position, so callers can offer completions.
     pub fn parse_at_cursor(

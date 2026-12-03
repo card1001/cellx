@@ -263,6 +263,7 @@ button.primary:hover { background: #4338ca !important; }
 .input-tip { position: absolute; z-index: 7; pointer-events: none; max-width: 240px; background: #ffffe1; border: 1px solid #a1a1aa; box-shadow: 2px 2px 4px rgba(0,0,0,.18); padding: 4px 6px; white-space: pre-wrap; }
 .input-tip b { display: block; margin-bottom: 2px; }
 .alert-row { display: flex; gap: 12px; align-items: flex-start; max-width: 420px; white-space: pre-wrap; }
+.alert-hint { margin: 8px 0 0; color: var(--muted, #666); font-size: 12px; white-space: normal; }
 .alert-icon { font-size: 26px; line-height: 1; }
 .alert-icon.stop { color: #dc2626; }
 .alert-icon.warning { color: #d97706; }

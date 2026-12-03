@@ -2901,16 +2901,9 @@ impl<'a> Model<'a> {
             row,
             column,
         };
-        let mut parsed_formula = self.parser.parse(formula, &cell_reference);
-        // If the formula fails to parse try adding a parenthesis
+        // If the formula fails to parse try adding the missing parentheses
         // SUM(A1:A3  => SUM(A1:A3)
-        if let Node::ParseErrorKind { .. } = parsed_formula {
-            let new_parsed_formula = self.parser.parse(&format!("{formula})"), &cell_reference);
-            match new_parsed_formula {
-                Node::ParseErrorKind { .. } => {}
-                _ => parsed_formula = new_parsed_formula,
-            }
-        }
+        let parsed_formula = crate::arg_count::parse_typed_formula(&mut self.parser, formula, &cell_reference);
         let static_result = run_static_analysis_on_node(&parsed_formula);
         let is_dynamic = !matches!(static_result, StaticResult::Scalar);
 
@@ -2942,16 +2935,9 @@ impl<'a> Model<'a> {
             row,
             column,
         };
-        let mut parsed_formula = self.parser.parse(formula, &cell_reference);
-        // If the formula fails to parse try adding a parenthesis
+        // If the formula fails to parse try adding the missing parentheses
         // SUM(A1:A3  => SUM(A1:A3)
-        if let Node::ParseErrorKind { .. } = parsed_formula {
-            let new_parsed_formula = self.parser.parse(&format!("{formula})"), &cell_reference);
-            match new_parsed_formula {
-                Node::ParseErrorKind { .. } => {}
-                _ => parsed_formula = new_parsed_formula,
-            }
-        }
+        let parsed_formula = crate::arg_count::parse_typed_formula(&mut self.parser, formula, &cell_reference);
         let static_result = run_static_analysis_on_node(&parsed_formula);
 
         let formula_index = self.shared_formula_index(sheet, parsed_formula, static_result)?;

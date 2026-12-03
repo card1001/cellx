@@ -19,13 +19,16 @@ use ironcalc_base::worksheet::NavigationDirection;
 use ironcalc_base::{Model, UserModel};
 use serde::{Deserialize, Serialize};
 
-/// See [`Workbook::argument_count_problem`].
+/// See [`Workbook::formula_problem`].
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct ArgCountProblem {
-    /// English function name (`FLOOR`).
-    pub function: String,
-    /// `true`: too many arguments, `false`: too few.
-    pub too_many: bool,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FormulaProblem {
+    /// Does not parse (`=1+`): "There's a problem with this formula."
+    Syntax,
+    /// A call with too many arguments; English function name (`FLOOR`).
+    TooMany { function: String },
+    /// A call with too few arguments.
+    TooFew { function: String },
 }
 
 use crate::bridge::{self, BridgeValue, CellRef, CellResolver};
@@ -759,16 +762,21 @@ impl Workbook {
         input.starts_with('=') && !bridge::find_calls(input, &|n| self.data.has_table(n)).is_empty()
     }
 
-    /// A function call in a typed formula with too many or too few
-    /// arguments (`=FLOOR(1.2,1,2)`): Excel refuses such an entry and keeps
-    /// the cell in edit mode. `None` for anything else, including formulas
-    /// that call CellX data tables.
-    pub fn argument_count_problem(&self, sheet: u32, row: i32, col: i32, input: &str) -> Option<ArgCountProblem> {
+    /// Why Excel would refuse a typed formula and keep the cell in edit
+    /// mode: it does not parse even with its missing closing parentheses
+    /// added (`=1+`, `=SUM(1))`), or a function call has too many or too few
+    /// arguments (`=FLOOR(1.2,1,2)`). `None` for anything else, including
+    /// formulas that call CellX data tables.
+    pub fn formula_problem(&self, sheet: u32, row: i32, col: i32, input: &str) -> Option<FormulaProblem> {
         if !input.starts_with('=') || self.is_bridge_input(input) {
             return None;
         }
-        let p = self.model().argument_count_problem(sheet, row, col, input)?;
-        Some(ArgCountProblem { function: p.function, too_many: p.too_many })
+        use ironcalc_base::arg_count::FormulaProblem as P;
+        Some(match self.model().formula_entry_problem(sheet, row, col, input)? {
+            P::Syntax => FormulaProblem::Syntax,
+            P::ArgCount(p) if p.too_many => FormulaProblem::TooMany { function: p.function },
+            P::ArgCount(p) => FormulaProblem::TooFew { function: p.function },
+        })
     }
 
     /// Writes one cell. `record` = through IronCalc's history (user edits) or not.
@@ -1892,14 +1900,17 @@ pub fn save_xlsx(model: &Model, path: &Path) -> Result<()> {
 mod tests {
 
     #[test]
-    fn a_formula_with_the_wrong_number_of_arguments_is_reported_before_entry() {
+    fn a_formula_excel_would_refuse_is_reported_before_entry() {
         let wb = Workbook::new().unwrap();
-        let p = wb.argument_count_problem(0, 1, 1, "=FLOOR(1.2,1,2)").unwrap();
-        assert_eq!((p.function.as_str(), p.too_many), ("FLOOR", true));
-        let p = wb.argument_count_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))").unwrap();
-        assert_eq!((p.function.as_str(), p.too_many), ("ROUND", false));
-        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(1", "3"] {
-            assert_eq!(wb.argument_count_problem(0, 1, 1, ok), None, "{ok}");
+        let many = |f: &str| Some(FormulaProblem::TooMany { function: f.into() });
+        let few = |f: &str| Some(FormulaProblem::TooFew { function: f.into() });
+        assert_eq!(wb.formula_problem(0, 1, 1, "=FLOOR(1.2,1,2)"), many("FLOOR"));
+        assert_eq!(wb.formula_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))"), few("ROUND"));
+        for bad in ["=1+", "=1**2", "=SUM(1))"] {
+            assert_eq!(wb.formula_problem(0, 1, 1, bad), Some(FormulaProblem::Syntax), "{bad}");
+        }
+        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(", "=SUM(1,ABS(2", "3", "1+"] {
+            assert_eq!(wb.formula_problem(0, 1, 1, ok), None, "{ok}");
         }
     }
 

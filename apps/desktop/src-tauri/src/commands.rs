@@ -889,8 +889,8 @@ pub async fn clear_validation(state: State<'_, AppState>, sheet: u32, range: Cel
 }
 
 #[tauri::command]
-pub async fn argument_count_problem(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<Option<cellx_core::workbook::ArgCountProblem>> {
-    read(&state, |wb| Ok(wb.argument_count_problem(sheet, row, col, &input)))
+pub async fn formula_problem(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<Option<cellx_core::workbook::FormulaProblem>> {
+    read(&state, |wb| Ok(wb.formula_problem(sheet, row, col, &input)))
 }
 
 #[tauri::command]

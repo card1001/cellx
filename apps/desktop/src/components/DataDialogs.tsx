@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { TEXT_ENCODINGS } from "../api";
 import type {
   FilePreview,
+  FormulaProblem,
   ProtectOptions,
   ErrorStyle,
   FilterOp,
@@ -688,15 +689,23 @@ export function ValidationAlert(props: { failure: ValidationFailure; onDone(choi
   );
 }
 
-/** Excel's message after Enter on a formula that calls a function with too many or too few arguments. */
-export function ArgCountAlert(props: { tooMany: boolean; onDone(): void }) {
+/** Excel's message after Enter on a formula that does not parse or calls a function with too many or too few arguments. */
+export function FormulaProblemAlert(props: { problem: FormulaProblem; onDone(): void }) {
+  const kind = props.problem.kind;
   return (
     <Modal title="CellX" onClose={props.onDone}>
       <div className="modal-body">
         <div className="alert-row">
           <span className="alert-icon stop">⛔</span>
           <div>
-            {props.tooMany ? tr("이 함수에 대해 너무 많은 인수를 입력했습니다.") : tr("이 함수에 대해 너무 적은 인수를 입력했습니다.")}
+            {kind === "too_many"
+              ? tr("이 함수에 대해 너무 많은 인수를 입력했습니다.")
+              : kind === "too_few"
+                ? tr("이 함수에 대해 너무 적은 인수를 입력했습니다.")
+                : tr("이 수식에 문제가 있습니다.")}
+            {kind === "syntax" && (
+              <p className="alert-hint">{tr("수식을 입력하려는 것이 아니면 첫 글자 앞에 작은따옴표(')를 입력하세요.")}</p>
+            )}
           </div>
         </div>
         <div className="actions">

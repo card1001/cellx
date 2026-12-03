@@ -204,7 +204,7 @@ fn main() {
             commands::set_validation,
             commands::clear_validation,
             commands::validate_input,
-            commands::argument_count_problem,
+            commands::formula_problem,
             commands::list_items,
             commands::flash_fill,
             commands::replace_all,
