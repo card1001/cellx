@@ -3273,13 +3273,15 @@ impl<'a> Model<'a> {
     /// # }
     /// ```
     pub fn range_clear_contents(&mut self, range: &Area) -> Result<(), String> {
-        if !self.can_clear_range(range)? {
+        // Only the part with cells: the range can be whole columns or rows.
+        let cells = self.stored_part_of_range(range)?;
+        if !self.can_clear_range(&cells)? {
             return Err("Cannot clear the range because it contains array formulas".to_string());
         }
         let sheet = range.sheet;
         let ws = self.workbook.worksheet_mut(sheet)?;
-        for row in range.row..range.row + range.height {
-            for column in range.column..range.column + range.width {
+        for row in cells.row..cells.row + cells.height {
+            for column in cells.column..cells.column + cells.width {
                 let structure = ws.get_cell_structure(row, column)?;
                 match structure {
                     CellStructure::DynamicFormula { range }
@@ -3305,6 +3307,55 @@ impl<'a> Model<'a> {
                 || column >= range.column + range.width
         });
         Ok(())
+    }
+
+    /// The part of `range` that holds cells: `range` narrowed to the rows and
+    /// columns of the cells stored in it, so that clearing a whole column, row or
+    /// sheet does not visit a million empty cells. Every cell outside it is
+    /// empty. Small ranges come back unchanged; a range without cells comes back
+    /// with zero width and height.
+    pub(crate) fn stored_part_of_range(&self, range: &Area) -> Result<Area, String> {
+        let same = Area {
+            sheet: range.sheet,
+            row: range.row,
+            column: range.column,
+            width: range.width,
+            height: range.height,
+        };
+        if (range.width as i64) * (range.height as i64) <= 4096 {
+            return Ok(same);
+        }
+        let sheet_data = &self.workbook.worksheet(range.sheet)?.sheet_data;
+        let (last_row, last_column) = (range.row + range.height, range.column + range.width);
+        let mut bounds: Option<(i32, i32, i32, i32)> = None;
+        for row in sheet_data.rows() {
+            if row < range.row || row >= last_row {
+                continue;
+            }
+            for column in sheet_data.columns_in_row(row) {
+                if column < range.column || column >= last_column {
+                    continue;
+                }
+                bounds = Some(match bounds {
+                    None => (row, row, column, column),
+                    Some((r0, r1, c0, c1)) => (r0.min(row), r1.max(row), c0.min(column), c1.max(column)),
+                });
+            }
+        }
+        Ok(match bounds {
+            Some((r0, r1, c0, c1)) => Area {
+                sheet: range.sheet,
+                row: r0,
+                column: c0,
+                width: c1 - c0 + 1,
+                height: r1 - r0 + 1,
+            },
+            None => Area {
+                width: 0,
+                height: 0,
+                ..same
+            },
+        })
     }
 
     // Returns true if for every array formula in the range, the whole spill is included in the range,
@@ -3375,14 +3426,16 @@ impl<'a> Model<'a> {
     /// # Ok(())
     /// # }
     pub fn range_clear_all(&mut self, area: &Area) -> Result<(), String> {
-        if !self.can_clear_range(area)? {
+        // Only the part with cells: the area can be whole columns or rows.
+        let cells = self.stored_part_of_range(area)?;
+        if !self.can_clear_range(&cells)? {
             return Err("Cannot clear the range because it contains array formulas".to_string());
         }
         let worksheet = self.workbook.worksheet_mut(area.sheet)?;
 
         let sheet_data = &mut worksheet.sheet_data;
         let mut cells_to_clear = Vec::new();
-        for row in area.row..area.row + area.height {
+        for row in cells.row..cells.row + cells.height {
             // Only the cells that exist: the area can be a whole row.
             for column in sheet_data.columns_in_row(row) {
                 if column < area.column || column >= area.column + area.width {
