@@ -40,10 +40,34 @@ function fmt(n: number): string {
 
 const FONT = '"맑은 고딕", "Malgun Gothic", sans-serif';
 
+/** Drops the series and points in hidden rows or columns, as Excel draws only
+ *  visible cells, and maps per-series settings to the series that remain. */
+export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | null)[], secondaryAxisSeries?: number[]) {
+  const hiddenSeries = new Set(data.hidden_series ?? []);
+  const hiddenPoints = new Set(data.hidden_points ?? []);
+  if (!hiddenSeries.size && !hiddenPoints.size) return { data, seriesKinds, secondaryAxisSeries };
+  const keepPoint = (_: unknown, i: number) => !hiddenPoints.has(i);
+  const kept = data.series.map((_, i) => i).filter((i) => !hiddenSeries.has(i));
+  return {
+    data: {
+      ...data,
+      categories: data.categories.filter(keepPoint),
+      x_values: data.x_values ? data.x_values.filter(keepPoint) : null,
+      series: kept.map((i) => ({ ...data.series[i], values: data.series[i].values.filter(keepPoint) })),
+      hidden_series: [],
+      hidden_points: [],
+    },
+    seriesKinds: seriesKinds && kept.map((i) => seriesKinds[i] ?? null),
+    secondaryAxisSeries: secondaryAxisSeries && kept.flatMap((i, j) => (secondaryAxisSeries.includes(i) ? [j] : [])),
+  };
+}
+
 export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: number; height: number; legend: boolean; trendline?: boolean; zoom?: number; seriesKinds?: (ChartKind | null)[]; secondaryAxisSeries?: number[]; secondaryAxisMin?: number | null; secondaryAxisMax?: number | null }) {
-  const { kind, data, width: W, height: H } = props;
-  const kindFor = (index: number): ChartKind => props.seriesKinds?.[index] ?? kind;
-  const secondary = new Set(props.secondaryAxisSeries ?? []);
+  const { kind, width: W, height: H } = props;
+  const visible = visibleChartData(props.data, props.seriesKinds, props.secondaryAxisSeries);
+  const data = visible.data;
+  const kindFor = (index: number): ChartKind => visible.seriesKinds?.[index] ?? kind;
+  const secondary = new Set(visible.secondaryAxisSeries ?? []);
   const z = props.zoom ?? 1;
   const fs = 11 * z;
   const titleH = data.title ? 30 * z : 10 * z;

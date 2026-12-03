@@ -43,6 +43,8 @@ pub struct ChartXml {
     pub secondary_axis_series: Vec<usize>,
     pub secondary_axis_min: Option<f64>,
     pub secondary_axis_max: Option<f64>,
+    /// Draw hidden rows and columns (`plotVisOnly` 0).
+    pub show_hidden: bool,
     pub legend: bool,
     pub data: ChartData,
     /// Name of the sheet the data comes from (for references).
@@ -1447,8 +1449,9 @@ fn chart_xml(ch: &ChartXml) -> String {
         format!(r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1400" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#, esc(&d.title))
     };
     let legend = if ch.legend { r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"# } else { "" };
+    let plot_vis_only = if ch.show_hidden { 0 } else { 1 };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr></c:chartSpace>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="{plot_vis_only}"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr></c:chartSpace>"#
     )
 }
 
@@ -1477,6 +1480,8 @@ pub struct ImportedChart {
     pub secondary_axis_series: Vec<usize>,
     pub secondary_axis_min: Option<f64>,
     pub secondary_axis_max: Option<f64>,
+    /// `plotVisOnly` 0: hidden rows and columns are drawn.
+    pub show_hidden: bool,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
@@ -1941,6 +1946,8 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         secondary_axis_series,
         secondary_axis_min: axis_bound("min"),
         secondary_axis_max: axis_bound("max"),
+        show_hidden: chart_el.children().find(|n| n.has_tag_name("plotVisOnly"))
+            .and_then(|n| n.attribute("val")).is_some_and(|v| v == "0" || v == "false"),
         raw: None, parts: Vec::new(),
     })
 }

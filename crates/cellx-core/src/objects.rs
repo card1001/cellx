@@ -446,6 +446,7 @@ impl Workbook {
             secondary_axis_series: Vec::new(),
             secondary_axis_min: None,
             secondary_axis_max: None,
+            show_hidden: false,
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         };
@@ -506,7 +507,16 @@ impl Workbook {
             .iter()
             .find(|c| c.id == id)
             .ok_or_else(|| CellxError::Calc("차트가 없습니다".into()))?;
-        self.resolve_chart(c)
+        let mut data = self.resolve_chart(c)?;
+        if !c.show_hidden {
+            let (m, sheet) = (self.model(), data.sheet);
+            data.mark_hidden(
+                c.series_in_rows,
+                |r| m.is_row_hidden(sheet, r).unwrap_or(false),
+                |col| m.is_column_hidden(sheet, col).unwrap_or(false),
+            );
+        }
+        Ok(data)
     }
 
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
@@ -657,6 +667,7 @@ impl Workbook {
                 secondary_axis_series: c.secondary_axis_series.clone(),
                 secondary_axis_min: c.secondary_axis_min,
                 secondary_axis_max: c.secondary_axis_max,
+                show_hidden: c.show_hidden,
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
                 data,
@@ -793,6 +804,7 @@ impl Workbook {
                 secondary_axis_series: ic.secondary_axis_series,
                 secondary_axis_min: ic.secondary_axis_min,
                 secondary_axis_max: ic.secondary_axis_max,
+                show_hidden: ic.show_hidden,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
@@ -1896,6 +1908,48 @@ mod tests {
         let charts = reopened.charts(0);
         assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
         assert_eq!(charts[0].secondary_axis_series, vec![1]);
+    }
+
+    #[test]
+    fn charts_leave_out_hidden_rows_and_columns() {
+        let mut wb = Workbook::new().unwrap();
+        let rows = [["", "x", "y"], ["a", "1", "2"], ["b", "3", "4"], ["c", "5", "6"]];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
+            .collect();
+        wb.set_inputs(0, &cells).unwrap();
+        let chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }).unwrap();
+        assert!(!chart.show_hidden);
+        let data = wb.chart_data(chart.id).unwrap();
+        assert_eq!((data.hidden_series.len(), data.hidden_points.len()), (0, 0));
+
+        // Row 3 ("b") and column C ("y") hidden: Excel draws neither.
+        wb.set_hidden(0, crate::refs::Axis::Row, 3, 3, true).unwrap();
+        wb.set_hidden(0, crate::refs::Axis::Column, 3, 3, true).unwrap();
+        let data = wb.chart_data(chart.id).unwrap();
+        assert_eq!(data.categories, vec!["a", "b", "c"]);
+        assert_eq!(data.hidden_points, vec![1]);
+        assert_eq!(data.hidden_series, vec![1]);
+
+        // Saved as plotVisOnly 1 with every point in the cache, as Excel does.
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("hidden.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0].raw.clone().unwrap();
+        assert!(xml.contains(r#"<c:plotVisOnly val="1"/>"#));
+        assert!(xml.contains(r#"<c:ptCount val="3"/>"#));
+
+        // 숨겨진 셀 데이터 표시: everything drawn, kept through xlsx.
+        wb.update_chart(Chart { show_hidden: true, ..chart.clone() }).unwrap();
+        let data = wb.chart_data(chart.id).unwrap();
+        assert_eq!((data.hidden_series.len(), data.hidden_points.len()), (0, 0));
+        wb.save_xlsx(&path).unwrap();
+        let back = Workbook::open_xlsx(&path).unwrap();
+        assert!(back.charts(0)[0].show_hidden);
+        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0].raw.clone().unwrap();
+        assert!(xml.contains(r#"<c:plotVisOnly val="0"/>"#));
+        let data = back.chart_data(back.charts(0)[0].id).unwrap();
+        assert!(data.hidden_series.is_empty() && data.hidden_points.is_empty());
     }
 
     #[test]
