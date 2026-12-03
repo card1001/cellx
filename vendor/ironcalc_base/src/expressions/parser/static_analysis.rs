@@ -13,7 +13,23 @@ static RANGE_REFERENCE_REGEX: OnceLock<Regex> = OnceLock::new();
 #[allow(clippy::expect_used)]
 fn get_re() -> &'static Regex {
     RANGE_REFERENCE_REGEX
-        .get_or_init(|| Regex::new(r":[A-Z]*[0-9]*$").expect("Regex is known to be valid"))
+        // CellX: absolute ends (`Sheet!$A$1:$A$9671`) and lower case are ranges too
+        .get_or_init(|| {
+            Regex::new(r"(?i):\$?[A-Z]*\$?[0-9]*$").expect("Regex is known to be valid")
+        })
+}
+
+static CELL_REFERENCE_REGEX: OnceLock<Regex> = OnceLock::new();
+
+/// CellX: `Sheet1!$C$8`, `'My Sheet'!B2` (a name for a single cell).
+#[allow(clippy::expect_used)]
+fn is_cell_reference(s: &str) -> bool {
+    CELL_REFERENCE_REGEX
+        .get_or_init(|| {
+            Regex::new(r"(?i)^('[^']+'|[A-Z0-9_.]+)!\$?[A-Z]{1,3}\$?[0-9]+$")
+                .expect("Regex is known to be valid")
+        })
+        .is_match(s)
 }
 
 fn is_range_reference(s: &str) -> bool {
@@ -402,6 +418,8 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
         | Node::CompareKind { left, right, .. } => static_analysis_op_nodes(left, right),
 
         // defined names
+        // CellX: a name for one cell (`Sheet1!$C$8`) is a scalar
+        Node::DefinedNameKind(v) if is_cell_reference(&v.2) => StaticResult::Scalar,
         Node::DefinedNameKind(_) => {
             // TODO: We could do better if we tracked the defined names
             StaticResult::Unknown

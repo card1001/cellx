@@ -101,3 +101,36 @@ fn simple_test() {
         assert_eq!(excel_formula, formula);
     }
 }
+
+// CellX: a name for an absolute range (Enron e336 `REF_DT = 'GRMS Detail'!$A$1:$A$9671`)
+// meets the formula's row inside an operator, as in Excel before dynamic arrays;
+// it was left whole, so the IF around it took the array's top left value.
+#[test]
+fn names_of_absolute_ranges() {
+    let worksheets = vec!["Sheet1".to_string(), "GRMS Detail".to_string()];
+    let names = vec![
+        ("REF_DT".to_string(), None, "'GRMS Detail'!$A$1:$A$9671".to_string()),
+        ("LastDay".to_string(), None, "Sheet1!$C$8".to_string()),
+        ("Col".to_string(), None, "Sheet1!$b:$b".to_string()),
+        ("Tbl".to_string(), None, "Sheet1!$D$3:$F$306".to_string()),
+    ];
+    let mut parser = new_parser(worksheets, names, HashMap::new());
+    let cell_reference = CellReferenceRC {
+        sheet: "Sheet1".to_string(),
+        row: 2,
+        column: 6,
+    };
+    let cases = vec![
+        ("IF(REF_DT<=LastDay,1,2)", "IF(@REF_DT<=LastDay,1,2)"),
+        ("Col*2", "@Col*2"),
+        ("SUM(REF_DT)", "SUM(REF_DT)"),
+        ("INDEX(Tbl,MATCH(A2,REF_DT,0),1)", "@INDEX(Tbl,MATCH(A2,REF_DT,0),1)"),
+    ];
+    for (formula, expected) in cases {
+        let mut t = parser.parse(formula, &cell_reference);
+        add_implicit_intersection(&mut t, true);
+        let r = to_english_localized_string(&t, &cell_reference);
+        assert_eq!(r, expected, "{formula}");
+        assert_eq!(to_excel_string(&t, &cell_reference), formula);
+    }
+}
