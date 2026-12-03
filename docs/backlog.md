@@ -32,7 +32,7 @@
 
 ## 새로 찾은 항목 (Enron 실무 파일, 게이트 A 측정)
 `scripts/enron-compat.sh`로 다시 잴 수 있습니다. 파일 이름은 그 스크립트의 표본 번호입니다.
-- [ ] 3차원 참조 `SUM(PGG:EGAS_Ele!C7:C7)`(시트 범위)가 #VALUE! — e014 약 2,200셀. 집계 함수(SUM·AVERAGE·COUNT·MAX·MIN 등)에서 시트 범위 읽기
+- [ ] 3차원 참조 `SUM(PGG:EGAS_Ele!C7:C7)`(시트 범위)가 #VALUE! — e014 약 2,200셀. 집계 함수(SUM·AVERAGE·COUNT·MAX·MIN 등)에서 시트 범위 읽기 (진행 중)
 - [ ] 범위 끝이 이름인 이름 정의 `DelPoint = Deals!$C$2:EndofDPoint`(참조:이름)가 #NAME? — e374·e237 약 3,300셀
 - [ ] 이름(`breakpoint`, `cycle`)을 쓰는 OFFSET·MOD 수식이 #NAME? — e378 약 1,600셀, 원인 미확인(이름은 `Main!$H$5` 같은 단순 참조)
 - [ ] 이름 범위(`Reference`)를 조건 범위로 쓰는 SUMIF가 0 — e336 약 1,900셀 (`SUMIF(Reference,CONCATENATE(Q$13,$H$17),'GRMS Detail'!$D$2:$D$14679)`)
