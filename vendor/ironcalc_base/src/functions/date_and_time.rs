@@ -1541,10 +1541,12 @@ impl<'a> Model<'a> {
     // Auto-generated TIME part helpers (HOUR / MINUTE / SECOND)
     // -----------------------------------------------------------------------
 
-    time_part_fn!(fn_hour, |v: f64| (v.rem_euclid(1.0) * 24.0).floor());
-    // MINUTE and SECOND round the time of day to the nearest millisecond
+    // HOUR, MINUTE and SECOND round the time of day to the nearest millisecond
     // before taking it apart, as Excel does: MINUTE(0.520833333) is 30
-    // (12:29:59.99997 is 12:30:00.000), SECOND(TIME(14,30,45.999)) stays 45.
+    // (12:29:59.99997 is 12:30:00.000), SECOND(TIME(14,30,45.999)) stays 45,
+    // and HOUR(37043.041666666664) is 1 (Excel's cached value in an Enron
+    // corpus workbook; 01:00 stored a few ulps short of the hour).
+    time_part_fn!(fn_hour, |v: f64| (seconds_of_day(v) / 3600) as f64);
     time_part_fn!(fn_minute, |v: f64| ((seconds_of_day(v) / 60) % 60) as f64);
     time_part_fn!(fn_second, |v: f64| (seconds_of_day(v) % 60) as f64);
 

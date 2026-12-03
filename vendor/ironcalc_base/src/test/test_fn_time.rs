@@ -192,7 +192,7 @@ fn test_time_function_precision_edge_cases() {
         ("B3", "=MINUTE(999.75)"),    // Multiple days, extract minute
         // Boundary conditions at rollover points
         ("C1", "=TIME(24,60,60)"), // Should normalize to next day (00:01:00)
-        ("C2", "=HOUR(0.999999999)"), // Almost 24 hours should be 23
+        ("C2", "=HOUR(0.999999999)"), // Rounds to midnight at the millisecond
         ("C3", "=MINUTE(0.999999999)"), // Almost 24 hours, extract minutes
         ("C4", "=SECOND(0.999999999)"), // Almost 24 hours, extract seconds
         // Precision at boundaries
@@ -208,7 +208,7 @@ fn test_time_function_precision_edge_cases() {
 
     // Boundary normalization
     assert_eq!(model._get_text("C1"), *"0.042361111"); // 24:60:60 = 01:01:00 (normalized)
-    assert_eq!(model._get_text("C2"), *"23"); // Almost 24 hours = 23:xx:xx
+    assert_eq!(model._get_text("C2"), *"0"); // 23:59:59.99991 rounds to 00:00:00.000 (as MINUTE/SECOND)
 
     // High precision should be handled correctly
     let result_d1 = model._get_text("D1").parse::<f64>().unwrap();
@@ -374,7 +374,10 @@ fn test_time_component_extraction_comprehensive() {
     );
 
     // Test precision at boundaries
-    let (hour, _, _) = test_component_extraction("0.041666666"); // Just under 1:00 AM
+    // 00:59:59.99994 rounds to 01:00:00.000 at the millisecond, like MINUTE/SECOND
+    let (hour, minute, _) = test_component_extraction("0.041666666");
+    assert_eq!((hour.as_str(), minute.as_str()), ("1", "0"));
+    let (hour, _, _) = test_component_extraction("0.0416666"); // 00:59:59.994
     assert_eq!(hour, "0");
 
     let (hour, _, _) = test_component_extraction("0.041666667"); // Exactly 1:00 AM
