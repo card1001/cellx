@@ -1894,6 +1894,7 @@ pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
     let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
     let mut model = Model::from_workbook(workbook, LANGUAGE)?;
     model.pivot_tables = std::sync::Arc::new(crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names()));
+    model.external_books = std::sync::Arc::new(crate::ooxml::external_books(&crate::ooxml::read_external_links(&bytes)));
     Ok(model)
 }
 

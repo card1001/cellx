@@ -687,6 +687,7 @@ impl Workbook {
         self.import_whatif(xlsx);
         self.import_book(xlsx);
         self.external_links = ooxml::read_external_links(xlsx);
+        self.model_mut().external_books = std::sync::Arc::new(ooxml::external_books(&self.external_links));
         self.import_pivot_tables(xlsx);
         self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
         // CellX writes these names itself on save.

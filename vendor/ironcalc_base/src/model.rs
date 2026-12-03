@@ -236,6 +236,9 @@ pub struct Model<'a> {
     /// CellX: where the pivot tables' values are, for GETPIVOTDATA (set by
     /// the application, which knows the pivot tables).
     pub pivot_tables: std::sync::Arc<Vec<crate::functions::pivot::PivotTableLookup>>,
+    /// CellX: the values other workbooks had when the file was saved, for
+    /// `[1]Sheet1!A1` (set by the application, which reads the links).
+    pub external_books: std::sync::Arc<Vec<crate::external::ExternalBook>>,
 }
 
 /// Formula text to index in `Worksheet::shared_formulas`, for one sheet.
@@ -782,6 +785,26 @@ impl<'a> Model<'a> {
                     column: column1,
                 })
             }
+            WrongReferenceKind { sheet_name: Some(name), absolute_row, absolute_column, row, column }
+                if !self.external_books.is_empty() =>
+            {
+                let r = if *absolute_row { *row } else { *row + cell.row };
+                let c = if *absolute_column { *column } else { *column + cell.column };
+                let Some(cells) = crate::external::external_cells(&self.external_books, name) else {
+                    return CalcResult::new_error(Error::REF, cell, "Wrong reference".to_string());
+                };
+                match cells.get(&(r, c)) {
+                    Some(value) => match value {
+                        crate::external::ExternalValue::Number(n) => CalcResult::Number(*n),
+                        crate::external::ExternalValue::String(s) => CalcResult::String(s.clone()),
+                        crate::external::ExternalValue::Boolean(b) => CalcResult::Boolean(*b),
+                        crate::external::ExternalValue::Error(e) => {
+                            CalcResult::new_error(e.clone(), cell, "From another workbook".to_string())
+                        }
+                    },
+                    None => CalcResult::EmptyCell,
+                }
+            }
             WrongReferenceKind { .. } => {
                 CalcResult::new_error(Error::REF, cell, "Wrong reference".to_string())
             }
@@ -791,6 +814,43 @@ impl<'a> Model<'a> {
                 other => other,
             },
             OpUnionKind { .. } => self.get_union(node, cell),
+            WrongRangeKind {
+                sheet_name: Some(name),
+                absolute_row1,
+                absolute_column1,
+                row1,
+                column1,
+                absolute_row2,
+                absolute_column2,
+                row2,
+                column2,
+            } if !self.external_books.is_empty() => {
+                let Some(cells) = crate::external::external_cells(&self.external_books, name) else {
+                    return CalcResult::new_error(Error::REF, cell, "Wrong range".to_string());
+                };
+                let r1 = if *absolute_row1 { *row1 } else { *row1 + cell.row };
+                let r2 = if *absolute_row2 { *row2 } else { *row2 + cell.row };
+                let c1 = if *absolute_column1 { *column1 } else { *column1 + cell.column };
+                let c2 = if *absolute_column2 { *column2 } else { *column2 + cell.column };
+                let (r1, r2, c1, c2) = (r1.min(r2), r1.max(r2), c1.min(c2), c1.max(c2));
+                // Whole columns or rows: only as far as the cache goes.
+                let (r2, c2) = (
+                    r2.min(cells.keys().map(|k| k.0).max().unwrap_or(r1)),
+                    c2.min(cells.keys().map(|k| k.1).max().unwrap_or(c1)),
+                );
+                if r2 < r1 || c2 < c1 || (r2 - r1 + 1) as i64 * (c2 - c1 + 1) as i64 > 4_000_000 {
+                    return CalcResult::new_error(Error::REF, cell, "Wrong range".to_string());
+                }
+                CalcResult::Array(
+                    (r1..=r2)
+                        .map(|r| {
+                            (c1..=c2)
+                                .map(|c| cells.get(&(r, c)).map(|v| v.to_array_node()).unwrap_or(ArrayNode::Empty))
+                                .collect()
+                        })
+                        .collect(),
+                )
+            }
             WrongRangeKind { .. } => {
                 CalcResult::new_error(Error::REF, cell, "Wrong range".to_string())
             }
@@ -1939,6 +1999,7 @@ impl<'a> Model<'a> {
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
             pivot_tables: Default::default(),
+            external_books: Default::default(),
             shared_strings,
             parsed_defined_names: HashMap::new(),
             parser,
