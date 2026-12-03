@@ -63,6 +63,8 @@ fn main() {
             commands::find,
             commands::set_cell,
             commands::set_cells,
+            commands::calculated_column_offer,
+            commands::overwrite_calculated_column,
             commands::fill_range,
             commands::clear,
             commands::copy,

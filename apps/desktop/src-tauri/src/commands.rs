@@ -326,6 +326,16 @@ pub async fn set_cell(state: State<'_, AppState>, sheet: u32, row: i32, col: i32
 }
 
 #[tauri::command]
+pub async fn calculated_column_offer(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<CellRange>> {
+    read(&state, |wb| Ok(wb.calculated_column_offer(sheet, row, col)))
+}
+
+#[tauri::command]
+pub async fn overwrite_calculated_column(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.overwrite_calculated_column(sheet, row, col))
+}
+
+#[tauri::command]
 pub async fn set_cells(state: State<'_, AppState>, sheet: u32, cells: Vec<(i32, i32, String)>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_inputs(sheet, &cells))
 }

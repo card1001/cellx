@@ -119,6 +119,8 @@ export default function App() {
   const [session, setSessionState] = useState<Session | null>(null);
   const [detail, setDetail] = useState<CellDetail | null>(null);
   const [stats, setStats] = useState<RecalcStats | null>(null);
+  /** A table cell whose formula can overwrite its column (Excel's AutoCorrect Options). */
+  const [columnOffer, setColumnOffer] = useState<{ sheet: number; r: number; c: number } | null>(null);
   const [selStats, setSelStats] = useState<SelectionStats | null>(null);
   // Command feedback and data-job lifecycle are owned by useAppCommands.
   const [zoom, setZoom] = useState(1);
@@ -579,6 +581,7 @@ export default function App() {
 
   const afterChange = async (s?: RecalcStats) => {
     if (s) setStats(s);
+    setColumnOffer(null);
     setChartVersion((v) => v + 1);
     await invalidateSheets();
     void loadDetail();
@@ -693,6 +696,12 @@ export default function App() {
       const sheet = s.tab.index;
       const st = await run("계산 중", () => (fill ? api.fillRange(sheet, range(), s.text) : api.setCell(sheet, s.pos.r, s.pos.c, s.text)));
       if (st) await afterChange(st);
+      // A formula typed into a table column that already holds values: offer
+      // to make it a 계산된 열 (Excel's AutoCorrect Options).
+      if (st && !fill && s.text.startsWith("=")) {
+        const offer = await api.calculatedColumnOffer(sheet, s.pos.r, s.pos.c).catch(() => null);
+        if (offer) setColumnOffer({ sheet, r: s.pos.r, c: s.pos.c });
+      }
     } else {
       const src = sources.current.get(tabKey(s.tab));
       if (!(src instanceof DataSource)) return;
@@ -3360,6 +3369,20 @@ export default function App() {
           </span>
         )}
         {onSheetTab && detail?.bridge_error && <span className="msg err">{detail.bridge_error}</span>}
+        {columnOffer && tab.kind === "sheet" && tab.index === columnOffer.sheet && (
+          <span className="offer">
+            <button
+              onClick={async () => {
+                const o = columnOffer;
+                const st = await run("계산 중", () => api.overwriteCalculatedColumn(o.sheet, o.r, o.c));
+                if (st) await afterChange(st);
+              }}
+            >
+              {tr("이 열의 모든 셀을 이 수식으로 덮어쓰기")}
+            </button>
+            <button className="close" title={tr("닫기")} onClick={() => setColumnOffer(null)}>×</button>
+          </span>
+        )}
         <span className="spacer" />
         {source instanceof DataSource && (
           <span>{formatCount(source.total)}{tr("행")} · {tr("조회")} {source.lastQueryMs.toFixed(0)} ms</span>

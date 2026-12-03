@@ -188,6 +188,8 @@ button.primary:hover { background: #4338ca !important; }
 .statusbar .msg { max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .statusbar .warn { color: #b45309; font-weight: 600; cursor: help; }
 .statusbar .msg.err { color: var(--danger); }
+.statusbar .offer { display: inline-flex; gap: 2px; }
+.statusbar .offer button { font-size: 12px; padding: 0 6px; height: 20px; }
 .zoom { display: flex; align-items: center; gap: 4px; }
 .zoom button { border: 0; background: transparent; width: 18px; height: 18px; padding: 0; }
 .zoom button:hover { background: #e4e4e7; }
