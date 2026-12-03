@@ -525,7 +525,7 @@ impl Workbook {
         self.model_mut().workbook.tables.remove(name);
         // Its structured references become the ranges they stand for, as in Excel;
         // its slicers go.
-        self.model_mut().restructure(None, Some(name));
+        self.pending_formulas = self.model_mut().restructure_logged(None, Some(name));
         self.slicers.retain(|s| !s.table.eq_ignore_ascii_case(name));
         self.filters.retain(|f| !(f.sheet == sheet && f.range.r0 == r.r0 && f.range.c0 == r.c0));
         self.um.set_rows_hidden(sheet, r.r0, r.r1, false)?;
@@ -1035,6 +1035,20 @@ mod tests {
         back.convert_table_to_range("표1").unwrap();
         assert_eq!(back.input(other, 1, 1).unwrap(), "=SUM(Sheet1!$B$2:$B$7)");
         assert_eq!(back.value(other, 1, 1).unwrap(), Scalar::Number(300.0));
+        // Undo brings the table back and its formulas with it; redo converts again.
+        back.undo().unwrap();
+        assert!(back.table_at(0, 1, 1).is_some());
+        assert_eq!(back.input(other, 1, 1).unwrap(), "=SUM(표1[금액])");
+        assert_eq!(back.input(0, 2, 3).unwrap(), "=표1[@금액]*2");
+        assert_eq!(back.value(other, 1, 1).unwrap(), Scalar::Number(300.0));
+        back.redo().unwrap();
+        assert!(back.table_at(0, 1, 1).is_none());
+        assert_eq!(back.input(other, 1, 1).unwrap(), "=SUM(Sheet1!$B$2:$B$7)");
+        assert_eq!(back.value(other, 1, 1).unwrap(), Scalar::Number(300.0));
+        // Undone again, the formulas follow the table as it grows.
+        back.undo().unwrap();
+        back.set_input(0, 8, 2, "5").unwrap();
+        assert_eq!(back.value(other, 1, 1).unwrap(), Scalar::Number(305.0));
     }
 
     #[test]

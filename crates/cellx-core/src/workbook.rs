@@ -313,6 +313,9 @@ struct Action {
     steps: usize,
     before: Side,
     after: Side,
+    /// Formula texts the action rewrote outside the undo manager (범위로
+    /// 변환): (sheet, shared formula index, before, after).
+    formulas: Vec<(usize, usize, String, String)>,
 }
 
 pub(crate) struct StoredClipboard {
@@ -358,6 +361,8 @@ pub struct Workbook {
     cache: HashMap<String, BridgeValue>,
     undo: Vec<Action>,
     redo: Vec<Action>,
+    /// Formula rewrites of the action under way, for its undo entry.
+    pub(crate) pending_formulas: Vec<(usize, usize, String, String)>,
     pub(crate) clipboard: Option<StoredClipboard>,
     pub(crate) charts: Vec<Chart>,
     pub(crate) pictures: Vec<crate::pictures::Picture>,
@@ -431,6 +436,7 @@ impl Workbook {
             cache: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            pending_formulas: Vec::new(),
             clipboard: None,
             charts: Vec::new(),
             pictures: Vec::new(),
@@ -604,8 +610,9 @@ impl Workbook {
         let steps = self.um.undo_depth().saturating_sub(start.0);
         let after = self.side();
         let changes = if start.1.affects_values(&after) { None } else { self.um.content_changes_since(start.0) };
-        if steps > 0 || start.1 != after {
-            self.undo.push(Action { steps, before: start.1, after });
+        let formulas = std::mem::take(&mut self.pending_formulas);
+        if steps > 0 || start.1 != after || !formulas.is_empty() {
+            self.undo.push(Action { steps, before: start.1, after, formulas });
             self.redo.clear();
         }
         self.recalc_changes(changes)
@@ -626,6 +633,10 @@ impl Workbook {
             self.um.undo()?;
         }
         self.restore_side(&a.before);
+        if !a.formulas.is_empty() {
+            let back: Vec<(usize, usize, &str)> = a.formulas.iter().rev().map(|(s, i, b, _)| (*s, *i, b.as_str())).collect();
+            self.model_mut().set_shared_formulas(&back);
+        }
         self.redo.push(a);
         self.mark_bridges_dirty();
         self.recalc_changes(changes)
@@ -638,6 +649,10 @@ impl Workbook {
             self.um.redo()?;
         }
         self.restore_side(&a.after);
+        if !a.formulas.is_empty() {
+            let again: Vec<(usize, usize, &str)> = a.formulas.iter().map(|(s, i, _, t)| (*s, *i, t.as_str())).collect();
+            self.model_mut().set_shared_formulas(&again);
+        }
         self.undo.push(a);
         self.mark_bridges_dirty();
         self.recalc_changes(changes)
