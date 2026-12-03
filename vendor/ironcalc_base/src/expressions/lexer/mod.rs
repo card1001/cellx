@@ -877,7 +877,18 @@ impl<'a> Lexer<'a> {
             return Some(self.next_token());
         }
         self.position = i + 1;
-        let sheet = if self.peek_char() == Some('\'') {
+        // CellX: `[1]!Name`, a workbook name of another workbook.
+        if self.peek_char() == Some('!') {
+            self.position += 1;
+            let ident = self.consume_identifier();
+            if !ident.is_empty() && self.peek_char() != Some('(') {
+                return Some(TokenType::Ident(format!("[{book}]!{ident}")));
+            }
+            self.position = start;
+            return None;
+        }
+        let quoted = self.peek_char() == Some('\'');
+        let sheet = if quoted {
             self.position += 1;
             match self.consume_single_quote_string() {
                 Ok(v) => v,
@@ -899,7 +910,23 @@ impl<'a> Lexer<'a> {
             return None;
         }
         self.position += 1;
-        Some(self.consume_range(Some(format!("[{book}]{sheet}"))))
+        let after_bang = self.position;
+        let token = self.consume_range(Some(format!("[{book}]{sheet}")));
+        if matches!(token, TokenType::Illegal(_)) && !quoted {
+            // CellX: `[1]Sheet1!Name`, a name of another workbook's sheet.
+            let failed_at = self.position;
+            self.position = after_bang;
+            let ident = self.consume_identifier();
+            if !ident.is_empty()
+                && self.peek_char() != Some('(')
+                && utils::parse_reference_a1(&ident.to_uppercase()).is_none()
+                && utils::is_valid_a1_identifier(&ident)
+            {
+                return Some(TokenType::Ident(format!("[{book}]{sheet}!{ident}")));
+            }
+            self.position = failed_at;
+        }
+        Some(token)
     }
 
     fn consume_quoted_sheet_reference(&mut self) -> TokenType {
