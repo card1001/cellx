@@ -57,7 +57,8 @@ impl LookupVector {
                     CalcResult::Number(n) => [Some(number_key(*n)), None],
                     CalcResult::String(s) => [Some(Key::Text(s.to_lowercase())), None],
                     CalcResult::Boolean(b) => [Some(Key::Bool(*b)), None],
-                    CalcResult::EmptyCell if compare => [Some(number_key(0.0)), Some(Key::Bool(false))],
+                    // CellX: an empty cell is never found, as in Excel (Enron
+                    // e189: VLOOKUP of an empty cell in a table with empty rows is #N/A).
                     _ => [None, None],
                 };
                 for k in keys.into_iter().flatten() {

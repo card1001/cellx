@@ -377,15 +377,8 @@ impl<'a> Lexer<'a> {
                             // CellX: a 3-D reference, `Sheet1:Sheet3!A1`, reads as a
                             // reference on the sheet named `Sheet1:Sheet3`; the model
                             // spreads it over those sheets (see `expand_3d_references`).
-                            if self.peek_char() == Some(':') {
-                                let before = self.position;
-                                self.position += 1;
-                                let last = self.consume_identifier();
-                                if !last.is_empty() && self.peek_char() == Some('!') {
-                                    name = format!("{name}:{last}");
-                                } else {
-                                    self.position = before;
-                                }
+                            if let Some(last) = self.consume_3d_last_sheet() {
+                                name = format!("{name}:{last}");
                             }
                             let position_indent = self.position;
 
@@ -929,15 +922,44 @@ impl<'a> Lexer<'a> {
         Some(token)
     }
 
+    /// CellX: at `:` after the first sheet of a 3-D reference, reads the last
+    /// sheet, plain (`Sheet3`) or quoted on its own (`'Corp&Other'`), when a
+    /// `!` follows it. Otherwise nothing is consumed.
+    fn consume_3d_last_sheet(&mut self) -> Option<String> {
+        if self.peek_char() != Some(':') {
+            return None;
+        }
+        let before = self.position;
+        self.position += 1;
+        let last = if self.peek_char() == Some('\'') {
+            self.position += 1;
+            self.consume_single_quote_string().ok()
+        } else {
+            Some(self.consume_identifier())
+        };
+        match last {
+            Some(last) if !last.is_empty() && self.peek_char() == Some('!') => Some(last),
+            _ => {
+                self.position = before;
+                None
+            }
+        }
+    }
+
     fn consume_quoted_sheet_reference(&mut self) -> TokenType {
         // This is a reference:
         // 'First Sheet'!A34
-        let sheet_name = match self.consume_single_quote_string() {
+        let mut sheet_name = match self.consume_single_quote_string() {
             Ok(v) => v,
             Err(error) => {
                 return TokenType::Illegal(error);
             }
         };
+        // CellX: a 3-D reference whose first sheet is quoted on its own,
+        // `'Corp&Other':Sheet3!A1` (LibreOffice writes them so).
+        if let Some(last) = self.consume_3d_last_sheet() {
+            sheet_name = format!("{sheet_name}:{last}");
+        }
         if self.next_token() != TokenType::Bang {
             return TokenType::Illegal(self.set_error("Expected '!'", self.position));
         }

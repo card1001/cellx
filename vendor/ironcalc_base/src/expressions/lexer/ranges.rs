@@ -80,6 +80,7 @@ impl<'a> Lexer<'a> {
             Ok(cell) => {
                 if self.peek_char() == Some(':') {
                     // It's a range
+                    let colon = self.position;
                     self.position += 1;
                     if let Ok(cell2) = self.consume_reference_a1() {
                         Ok(ParsedRange {
@@ -87,7 +88,14 @@ impl<'a> Lexer<'a> {
                             right: Some(cell2),
                         })
                     } else {
-                        Err(self.set_error("Expecting reference in range", self.position))
+                        // CellX: `Sheet1!$C$2:EndName`, a reference and then the
+                        // range operator with a name (Enron e374). The `:` is left
+                        // for the parser.
+                        self.position = colon;
+                        Ok(ParsedRange {
+                            left: cell,
+                            right: None,
+                        })
                     }
                 } else {
                     // just a reference
@@ -215,6 +223,7 @@ impl<'a> Lexer<'a> {
             Ok(cell) => {
                 if self.peek_char() == Some(':') {
                     // It's a range
+                    let colon = self.position;
                     self.position += 1;
                     if let Ok(cell2) = self.consume_reference_r1c1() {
                         Ok(ParsedRange {
@@ -222,7 +231,13 @@ impl<'a> Lexer<'a> {
                             right: Some(cell2),
                         })
                     } else {
-                        Err(self.set_error("Expecting reference in range", self.position))
+                        // CellX: as in A1 mode, the `:` before a name or a
+                        // sheet-qualified reference is left for the parser.
+                        self.position = colon;
+                        Ok(ParsedRange {
+                            left: cell,
+                            right: None,
+                        })
                     }
                 } else {
                     // just a reference

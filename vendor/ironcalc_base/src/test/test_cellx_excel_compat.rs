@@ -298,6 +298,33 @@ fn three_d_references_are_dependencies_not_volatile() {
 }
 
 #[test]
+fn three_d_references_with_a_quoted_sheet() {
+    // Enron e014 (converted by LibreOffice): `SUM(ETSx:'Corp&Other'!C7:C7)`,
+    // the last sheet quoted on its own. Excel writes `'ETSx:Corp&Other'!C7`.
+    let mut m = new_empty_model();
+    m.new_sheet();
+    m.new_sheet();
+    m.rename_sheet("Sheet2", "Corp&Other").unwrap();
+    m.rename_sheet("Sheet3", "Total").unwrap();
+    m._set("Sheet1!C7", "1");
+    m._set("Corp&Other!C7", "2");
+    m._set("Total!A1", "=SUM(Sheet1:'Corp&Other'!C7:C7)");
+    m._set("Total!A2", "=SUM('Corp&Other':Sheet1!C7)");
+    m._set("Total!A3", "=SUM('Sheet1:Corp&Other'!C7)");
+    m._set("Total!A4", "=SUM(Sheet1:'Corp&Other'!C7)+1");
+    m.evaluate();
+    for cell in ["Total!A1", "Total!A2", "Total!A3"] {
+        assert_eq!(m._get_text(cell), *"3", "{cell}");
+    }
+    assert_eq!(m._get_text("Total!A4"), *"4");
+    // Written back the way Excel writes it.
+    assert_eq!(m._get_formula("Total!A1"), *"=SUM('Sheet1:Corp&Other'!C7:C7)");
+    m._set("Corp&Other!C7", "5");
+    m.evaluate_changed(&[(1, 7, 3)]);
+    assert_eq!(m._get_text("Total!A1"), *"6");
+}
+
+#[test]
 fn t_takes_the_top_left_cell_of_a_range() {
     // Apache POI FormulaEvalTestData: `T(H12:J12)` in a row the range misses is
     // "" (T reads a reference, it is not intersected with the formula's row).
@@ -342,4 +369,90 @@ fn sumif_criterion_that_misses_the_row_matches_value_errors() {
     assert_eq!(m._get_text("E20"), *"1.1");
     // In column D the criterion is D10 (2): nothing matches.
     assert_eq!(m._get_text("D15"), *"0");
+}
+
+#[test]
+fn range_operator_with_a_name_or_any_references() {
+    // Enron e374: `DelPoint = Deals!$C$2:EndofDPoint`, a name whose range
+    // ends at another name. The range operator spans both sides, in any order.
+    let mut m = new_empty_model();
+    m.new_defined_name("EndP", None, "Sheet1!$C$4").unwrap();
+    m.new_defined_name("DelP", None, "Sheet1!$C$2:EndP").unwrap();
+    m._set("C2", "1");
+    m._set("C3", "2");
+    m._set("C4", "3");
+    m._set("D5", "4");
+    m._set("A1", "=SUM(DelP)");
+    m._set("A2", "=SUM(C2:EndP)");
+    m._set("A3", "=SUM(EndP:C2)");
+    m._set("A4", "=ROWS(DelP)");
+    m._set("A5", "=SUM(C3:C2:D5)");
+    m._set("A6", "=SUM(Sheet1!C4:Sheet1!C2)");
+    m._set("A7", "=SUM(EndP:Sheet2!C2)");
+    m.evaluate();
+    assert_eq!(m._get_text("A1"), *"6");
+    assert_eq!(m._get_text("A2"), *"6");
+    assert_eq!(m._get_text("A3"), *"6");
+    assert_eq!(m._get_text("A4"), *"3");
+    assert_eq!(m._get_text("A5"), *"10");
+    assert_eq!(m._get_text("A6"), *"6");
+    assert_eq!(m._get_text("A7"), *"#REF!");
+    assert_eq!(m._get_formula("A1"), *"=SUM(DelP)");
+    // Copied down (formulas are kept in R1C1 form), `Deals!F9:Deals!F18`.
+    m._set("B1", "=SUM(Sheet1!C2:Sheet1!C3)");
+    m._set("B2", "=SUM(Sheet1!C3:Sheet1!C4)");
+    m.evaluate();
+    assert_eq!(m._get_text("B1"), *"3");
+    assert_eq!(m._get_text("B2"), *"5");
+    assert_eq!(m._get_formula("B2"), *"=SUM(Sheet1!C3:Sheet1!C4)");
+}
+
+#[test]
+fn vlookup_exact_never_finds_an_empty_cell() {
+    // Enron e189 (Excel's saved values): `VLOOKUP(G11,DDENA_USERS,2,FALSE())`
+    // with G11 and the last rows of the table empty is #N/A.
+    let mut m = new_empty_model();
+    m._set("A1", "x");
+    m._set("B1", "1");
+    m._set("B2", "2");
+    m._set("D1", "=VLOOKUP(G1,A1:B3,2,FALSE)");
+    m._set("D2", "=VLOOKUP(0,A1:B3,2,FALSE)");
+    m._set("D3", "=VLOOKUP(FALSE,A1:B3,2,FALSE)");
+    m._set("D4", "=HLOOKUP(G1,A1:C2,2,FALSE)");
+    m._set("D5", "=VLOOKUP(\"x\",A1:B3,2,FALSE)");
+    m.evaluate();
+    for cell in ["D1", "D2", "D3", "D4"] {
+        assert_eq!(m._get_text(cell), *"#N/A", "{cell}");
+    }
+    assert_eq!(m._get_text("D5"), *"1");
+}
+
+#[test]
+fn approximate_lookups_skip_empty_cells() {
+    // Enron e280 (Excel's saved values): `LOOKUP($K$15,D8:D1000,F8:F1000)`
+    // over 61 sorted dates and then empty rows is the value of the date.
+    let mut m = new_empty_model();
+    for r in 1..=60 {
+        m._set(&format!("D{r}"), &format!("{}", 100 + r));
+        m._set(&format!("F{r}"), &format!("{}", r * 2));
+    }
+    m._set("A1", "=LOOKUP(130,D1:D1000,F1:F1000)");
+    m._set("A2", "=LOOKUP(1000,D1:D1000,F1:F1000)");
+    m._set("A3", "=MATCH(130,D1:D1000,1)");
+    m._set("A4", "=VLOOKUP(130.5,D1:F1000,3,TRUE)");
+    m._set("A5", "=LOOKUP(50,D1:D1000,F1:F1000)");
+    // Empty cells in the middle of the data, and before it.
+    m._set("H3", "1");
+    m._set("H9", "5");
+    m._set("H10", "9");
+    m._set("A6", "=MATCH(6,H1:H20,1)");
+    m._set("A7", "=MATCH(0,H1:H20,1)");
+    m.evaluate();
+    assert_eq!(m._get_text("A1"), *"60");
+    assert_eq!(m._get_text("A2"), *"120");
+    assert_eq!(m._get_text("A3"), *"30");
+    assert_eq!(m._get_text("A4"), *"60");
+    assert_eq!(m._get_text("A5"), *"#N/A");
+    assert_eq!(m._get_text("A6"), *"9");
+    assert_eq!(m._get_text("A7"), *"#N/A");
 }

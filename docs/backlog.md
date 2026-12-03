@@ -32,12 +32,13 @@
 
 ## 새로 찾은 항목 (Enron 실무 파일, 게이트 A 측정)
 `scripts/enron-compat.sh`로 다시 잴 수 있습니다. 파일 이름은 그 스크립트의 표본 번호입니다.
-- [ ] 3차원 참조 `SUM(PGG:EGAS_Ele!C7:C7)`(시트 범위)가 #VALUE! — e014 약 2,200셀. 집계 함수(SUM·AVERAGE·COUNT·MAX·MIN 등)에서 시트 범위 읽기
-- [ ] 범위 끝이 이름인 이름 정의 `DelPoint = Deals!$C$2:EndofDPoint`(참조:이름)가 #NAME? — e374·e237 약 3,300셀
-- [ ] 이름(`breakpoint`, `cycle`)을 쓰는 OFFSET·MOD 수식이 #NAME? — e378 약 1,600셀, 원인 미확인(이름은 `Main!$H$5` 같은 단순 참조)
-- [ ] 이름 범위(`Reference`)를 조건 범위로 쓰는 SUMIF가 0 — e336 약 1,900셀 (`SUMIF(Reference,CONCATENATE(Q$13,$H$17),'GRMS Detail'!$D$2:$D$14679)`)
-- [ ] `VLOOKUP(G11,DDENA_USERS,2,FALSE())`가 Excel #N/A인데 CellX 0 — e189 약 1,000셀
-- [ ] `LOOKUP($K$15,CurveFetch!$D$8:$D$1000,CurveFetch!$F$8:$F$1000)`가 0 — e280·e112 약 800셀
+- [x] 3차원 참조 `SUM(PGG:EGAS_Ele!C7:C7)`(시트 범위)가 #VALUE! — 원인은 LibreOffice가 쓴 `ETSx:'Corp&Other'!C7`(끝 시트만 따옴표) 읽기. e014 71.7% → 100% (#126)
+- [x] 범위 끝이 이름인 이름 정의 `DelPoint = Deals!$C$2:EndofDPoint`(참조:이름)가 #NAME? — 범위 연산자가 이름·시트 붙은 참조·여러 칸 범위를 양쪽에 받고 순서와 상관없이 둘을 감싸는 범위가 됨. e374 51.8% → 71.9%, e237 51.2% → 70.7% (#126)
+- [x] 이름(`breakpoint`, `cycle`)을 쓰는 OFFSET·MOD 수식이 #NAME? — 조사: 이름은 맞게 읽음. OFFSET이 가리키는 칸이 VBA 함수 `xffvol(...)`이라 #NAME?이 번진 것(계산 불가, '사용자 확인 필요' 참고) (#126)
+- [ ] 예전 수식의 암시적 교차: `IF(REF_DT<=LastDay,…)`(REF_DT는 열 전체 이름 `A1:A9671`)가 Excel에서는 수식의 행(A328)과 교차해 값 하나인데, CellX는 `@IF(…)`로 배열 왼쪽 위(A1, 머리글 글자)를 씀 → INDEX/MATCH가 #N/A → 그 열을 조건 범위로 쓰는 SUMIF가 0. e336 약 1,900셀. 비교·산술·IF 조건 안의 범위를 교차하도록 고치기
+- [x] `VLOOKUP(G11,DDENA_USERS,2,FALSE())`가 Excel #N/A인데 CellX 0 — 정확히 찾기(VLOOKUP·HLOOKUP)가 빈 칸을 0·FALSE로 찾았음. e189 83.5% → 100% (#126)
+- [x] `LOOKUP($K$15,CurveFetch!$D$8:$D$1000,CurveFetch!$F$8:$F$1000)`가 0 — 이진 탐색(LOOKUP·근사 VLOOKUP·MATCH)이 빈 칸을 건너뜀. e280 87.3% → 89.8%, e112 87.6% → 90.2% (#126)
+- [x] 표시 형식 `[$-409]#,##0.00_)`(기호 없는 로캘)와 `[$USD-409]`(여러 글자 기호)가 #VALUE!로 보임 (#126)
 
 ## 새로 찾은 항목 (호환성 측정 기준)
 - [x] 지수 서식: 소문자 `e+`/`e-`, 공학 표기(`##0.0E+0`), 지수 앞뒤의 리터럴, `%`·쉼표가 섞인 지수 서식 (POI NumberFormatApproxTests 248개 불일치) (#71)
@@ -87,7 +88,7 @@
 - [x] T에 범위를 주면(`T(H12:J12)`) 수식 행·열과 교차하지 않고 왼쪽 위 칸의 값으로 판단(T는 값이 아니라 참조를 받음, 이전에는 행이 안 맞으면 #VALUE!, 동적 수식에서는 늘 ""), 파일에서 읽은 SUMIF의 조건이 범위면(`SUMIF(AA7:AA13,C10:D10,C7)`) COUNTIF처럼 암시적 교집합(행이 안 맞으면 조건이 #VALUE!이고 #VALUE! 칸과 맞음, 이전에는 조건마다 펼친 첫 값). 다른 함수의 배열 인수 안(`SUMPRODUCT(SUMIF(...))`)과 직접 입력한 수식은 그대로 펼침 (POI FormulaEvalTestData_Copy 4개, T는 POI `T.java`의 왼쪽 위 칸 규칙 — 파일의 세 경우는 왼쪽 위 칸이 모두 텍스트가 아니라 이 규칙과 '늘 ""'을 구분하지 못함, Excel 365 동적 수식에서 직접 확인하지 못함) (#115)
 
 ## 사용자 확인 필요
-- (없음)
+- VBA 사용자 함수(`xffvol`, `gencost`, `INDGENCOST` 등, Enron 표본 약 1,400셀과 그것을 읽는 셀): 지금은 Excel처럼 #NAME?. 열 때 저장된 값을 그대로 두고 그 칸만 다시 계산하지 않는 선택지(LibreOffice와 비슷)가 있으나, 입력을 바꿔도 값이 안 바뀌어 틀린 값을 믿게 될 수 있어 판단이 필요합니다.
 
 ## 나중
 - [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
