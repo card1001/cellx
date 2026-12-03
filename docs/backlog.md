@@ -53,7 +53,7 @@
 - [x] `vendor/ironcalc`(xlsx 읽기·쓰기) 단위 테스트를 CI에서 돌리기: `src/export/mod.rs`의 `mod test;` 파일이 빠져 `cargo test -p ironcalc`가 컴파일되지 않음(#104의 rich value 테스트는 로컬에서 빈 파일을 만들어 확인) → GitHub v0.9.1의 `src/export/test/` 3개 파일(59개 테스트)을 가져와 CI에서 실행 (#108)
 - [ ] ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 지금은 #VALUE!·FALSE 하나 — Excel 365가 칸마다 펼치는지 근거 확인 후 맞추기 (vendor `information/mod.rs`의 FIXME)
 - [x] VALUE·VALUETOTEXT에 범위·배열을 주면(`VALUE(A1:A3)`) 칸마다 펼치기(이전 VALUE는 #VALUE!·#N/IMPL!, VALUETOTEXT는 #N/IMPL!), VALUETOTEXT의 두 번째 인수(1이면 문자열을 따옴표로 감쌈)를 받기(이전에는 인수 2개면 #ERROR!) (#109). Excel 365에서 직접 확인하지 못함(다른 텍스트 함수와 같은 스칼라 인수 펼치기 규칙)
-- [ ] 전체 열·행·시트 선택에서 내용 지우기(Delete)·모두 지우기: `range_clear_contents`·`range_clear_all`이 1,048,576행을 모두 돌며 되돌리기용 값을 칸마다 저장(서식 지우기는 이미 열·행 단위로 처리) — 사용한 범위로 줄이기 (vendor `user_model/common.rs`의 TODO)
+- [x] 전체 열·행·시트 선택에서 내용 지우기(Delete)·모두 지우기: 칸이 있는 부분(저장된 셀의 행·열 범위)만 돌고 되돌리기용 값도 그 부분만 저장(이전에는 1,048,576행을 모두 돌아 시트 전체는 사실상 멈춤), 모두 지우기는 열·행 서식도 지움(서식 지우기와 같음) (#111)
 - [x] CONCATENATE에 범위·배열을 주면(`CONCATENATE(A1:A3,"!")`) 셀마다 이어 붙인 배열로 펼치기(`&`와 같음), 예전 xlsx 수식(동적 배열 아님)은 그대로 암시적 교집합 (vendor 테스트 test_fn_concatenate의 FIXME) (#100)
 - [x] CHISQ.INV(CHISQ.DIST(7,TRUE),TRUE)가 7이 아니라 6.999999999 — CHISQ.INV·CHISQ.INV.RT·CHIINV 결과를 뉴턴 단계로 다듬기(오른쪽 꼬리는 SF로) (vendor 테스트 test_fn_chisq의 FIXME) (#101)
 - [x] SMALL·LARGE의 소수 k(`LARGE(r,1.2)`는 2번째, `SMALL(r,1.9)`는 1번째)와 논리값·텍스트 셀 k (IronCalc SMALL_LARGE_issue_1815 19개): 1 ≤ k ≤ 개수를 먼저 확인하고 LARGE는 k를 올림, SMALL은 내림 (#102)

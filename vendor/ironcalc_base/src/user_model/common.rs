@@ -845,14 +845,15 @@ impl<'a> UserModel<'a> {
     /// * [Model::range_clear_all]
     pub fn range_clear_all(&mut self, range: &Area) -> Result<(), String> {
         let sheet = range.sheet;
-        // TODO: full rows/columns
+        // Undo needs the cells that exist only: the range can be whole columns or rows.
+        let cells = self.model.stored_part_of_range(range)?;
         let mut old_value = Vec::new();
         let mut old_style = Vec::new();
 
-        for row in range.row..range.row + range.height {
+        for row in cells.row..cells.row + cells.height {
             let mut data_row = Vec::new();
             let mut style_row = Vec::new();
-            for column in range.column..range.column + range.width {
+            for column in cells.column..cells.column + cells.width {
                 let old_value = self
                     .model
                     .workbook
@@ -871,14 +872,40 @@ impl<'a> UserModel<'a> {
         self.model.range_clear_all(range)?;
         let mut diff_list = vec![Diff::RangeClearAll {
             sheet,
-            row: range.row,
-            column: range.column,
-            width: range.width,
-            height: range.height,
+            row: cells.row,
+            column: cells.column,
+            width: cells.width,
+            height: cells.height,
             old_value,
             old_style,
         }];
         diff_list.extend(link_diffs);
+        // Whole columns or rows also lose their own formatting, like Excel's Clear All.
+        // Only the rows and columns that have a style are visited.
+        let styled = |r: &crate::types::Row| r.custom_format || r.s != 0;
+        if range.column == 1 && range.width == LAST_COLUMN {
+            let styled_rows: Vec<i32> = self
+                .model
+                .workbook
+                .worksheet(sheet)?
+                .rows
+                .iter()
+                .filter(|r| styled(r) && r.r >= range.row && r.r < range.row + range.height)
+                .map(|r| r.r)
+                .collect();
+            for row in styled_rows {
+                self.clear_row_formatting(sheet, row, &mut diff_list)?;
+            }
+        }
+        if range.row == 1 && range.height == LAST_ROW {
+            // A styled row gives its style to every column, so then each column is cleared.
+            let any_styled_row = self.model.workbook.worksheet(sheet)?.rows.iter().any(styled);
+            for column in range.column..range.column + range.width {
+                if any_styled_row || self.model.get_column_style(sheet, column)?.is_some() {
+                    self.clear_column_formatting(sheet, column, &mut diff_list)?;
+                }
+            }
+        }
 
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
@@ -891,11 +918,12 @@ impl<'a> UserModel<'a> {
     /// * [Model::range_clear_contents]
     pub fn range_clear_contents(&mut self, range: &Area) -> Result<(), String> {
         let sheet = range.sheet;
-        // TODO: full rows/columns
+        // Undo needs the cells that exist only: the range can be whole columns or rows.
+        let cells = self.model.stored_part_of_range(range)?;
         let mut old_value = Vec::new();
-        for row in range.row..range.row + range.height {
+        for row in cells.row..cells.row + cells.height {
             let mut data_row = Vec::new();
-            for column in range.column..range.column + range.width {
+            for column in cells.column..cells.column + cells.width {
                 let old_value = self
                     .model
                     .workbook
@@ -911,10 +939,10 @@ impl<'a> UserModel<'a> {
         self.model.range_clear_contents(range)?;
         let mut diff_list = vec![Diff::RangeClearContents {
             sheet,
-            row: range.row,
-            column: range.column,
-            width: range.width,
-            height: range.height,
+            row: cells.row,
+            column: cells.column,
+            width: cells.width,
+            height: cells.height,
             old_value,
         }];
         diff_list.extend(link_diffs);

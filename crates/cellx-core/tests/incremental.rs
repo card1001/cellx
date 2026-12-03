@@ -522,3 +522,27 @@ fn random_edits_next_to_arrays_match_full_recalculation() {
         check(&mut wb, &format!("edit {i}: {}{row} = {input}", ["", "A", "B", "C", "D", "E", "F", "G"][col as usize]));
     }
 }
+
+/// Delete and Clear All on whole columns and the whole sheet: only the cells
+/// that exist are visited, and the incremental result matches a full one.
+#[test]
+fn clear_whole_columns_and_sheet() {
+    use cellx_core::workbook::CellRange;
+    let mut wb = book();
+    let start = std::time::Instant::now();
+    wb.clear_contents(0, CellRange { r0: 1, c0: 1, r1: 1_048_576, c1: 1 }).unwrap();
+    check(&mut wb, "clear column A");
+    wb.undo().unwrap();
+    check(&mut wb, "undo clear column A");
+    wb.clear_all(0, CellRange { r0: 1, c0: 2, r1: 1_048_576, c1: 3 }).unwrap();
+    check(&mut wb, "clear all B:C");
+    wb.undo().unwrap();
+    check(&mut wb, "undo clear all B:C");
+    wb.clear_contents(0, CellRange { r0: 1, c0: 1, r1: 1_048_576, c1: 16_384 }).unwrap();
+    check(&mut wb, "clear sheet");
+    wb.undo().unwrap();
+    check(&mut wb, "undo clear sheet");
+    wb.redo().unwrap();
+    check(&mut wb, "redo clear sheet");
+    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+}
