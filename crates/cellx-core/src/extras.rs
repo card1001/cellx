@@ -54,6 +54,10 @@ pub struct Chart {
     pub secondary_axis_min: Option<f64>,
     #[serde(default)]
     pub secondary_axis_max: Option<f64>,
+    /// 숨겨진 셀 데이터 표시: also draw hidden rows and columns (xlsx
+    /// `plotVisOnly` 0). Off by default, as in Excel.
+    #[serde(default)]
+    pub show_hidden: bool,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
@@ -83,7 +87,7 @@ impl PartialEq for ChartOriginal {
 impl Chart {
     /// What decides how the chart looks in CellX, with the name of its sheet.
     pub(crate) fn signature(&self, sheet_name: &str) -> String {
-        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, sheet_name)
+        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, sheet_name)
     }
 }
 
@@ -108,6 +112,34 @@ pub struct ChartData {
     pub series: Vec<Series>,
     /// Sheet the data comes from.
     pub sheet: u32,
+    /// Series (indexes into `series`) and points (indexes into `categories`
+    /// and each series' values) in hidden rows or columns, which the chart
+    /// does not draw unless it shows hidden data.
+    #[serde(default)]
+    pub hidden_series: Vec<usize>,
+    #[serde(default)]
+    pub hidden_points: Vec<usize>,
+}
+
+impl ChartData {
+    /// Marks the series and points that sit in hidden rows or columns
+    /// (`hidden_row`, `hidden_col`), as Excel leaves them out of the chart.
+    pub fn mark_hidden(&mut self, series_in_rows: bool, hidden_row: impl Fn(i32) -> bool, hidden_col: impl Fn(i32) -> bool) {
+        let (line_hidden, pos_hidden): (&dyn Fn(i32) -> bool, &dyn Fn(i32) -> bool) =
+            if series_in_rows { (&hidden_row, &hidden_col) } else { (&hidden_col, &hidden_row) };
+        let line_of = |cell: (i32, i32)| if series_in_rows { cell.0 } else { cell.1 };
+        let pos_of = |cell: (i32, i32)| if series_in_rows { cell.1 } else { cell.0 };
+        self.hidden_series = self.series.iter().enumerate()
+            .filter(|(_, s)| line_hidden(line_of(s.values_ref.0)))
+            .map(|(i, _)| i)
+            .collect();
+        let first = self.series.first().map(|s| s.values_ref.0)
+            .or(self.categories_ref.map(|r| r.0));
+        self.hidden_points = match first {
+            Some(cell) => (0..self.categories.len()).filter(|i| pos_hidden(pos_of(cell) + *i as i32)).collect(),
+            None => Vec::new(),
+        };
+    }
 }
 
 /// A range on a sheet: (sheet name if given, r0, c0, r1, c1).
@@ -200,7 +232,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new() }
 }
 
 // ---------------------------------------------------------------- pivot tables

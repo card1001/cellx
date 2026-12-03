@@ -513,6 +513,9 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
           <label className="check">
             <input type="checkbox" checked={!!c.trendline} disabled={c.kind === "Pie" || c.kind === "Doughnut"} onChange={(e) => setC({ ...c, trendline: e.target.checked })} /> {tr("추세선(선형)")}
           </label>
+          <label className="check">
+            <input type="checkbox" checked={!!c.show_hidden} onChange={(e) => setC({ ...c, show_hidden: e.target.checked })} /> {tr("숨겨진 셀 데이터 표시")}
+          </label>
         </div>
         {isCombo && (
           <section className="chart-series-editor">

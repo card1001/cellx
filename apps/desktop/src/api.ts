@@ -203,6 +203,8 @@ export interface Chart {
   secondary_axis_series?: number[];
   secondary_axis_min?: number | null;
   secondary_axis_max?: number | null;
+  /** 숨겨진 셀 데이터 표시 (xlsx plotVisOnly 0). */
+  show_hidden?: boolean;
   anchor: ChartAnchor;
 }
 
@@ -212,6 +214,9 @@ export interface ChartData {
   x_values: (number | null)[] | null;
   series: { name: string; values: (number | null)[] }[];
   sheet: number;
+  /** Series and points in hidden rows or columns, left out of the chart. */
+  hidden_series?: number[];
+  hidden_points?: number[];
 }
 
 export type Aggregate = "Sum" | "Count" | "Average" | "Max" | "Min";
