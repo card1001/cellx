@@ -66,6 +66,7 @@ import {
   NameManagerDialog,
   SortDialog,
   TextToColumnsDialog,
+  ArgCountAlert,
   ValidationAlert,
   ValidationDialog,
   CreateTableDialog,
@@ -136,6 +137,7 @@ export default function App() {
   const [listOpen, setListOpen] = useState<{ x: number; y: number } | null>(null);
   const [inputTip, setInputTip] = useState<{ title: string; message: string } | null>(null);
   const [vAlert, setVAlert] = useState<{ failure: ValidationFailure; session: Session } | null>(null);
+  const [argAlert, setArgAlert] = useState<{ tooMany: boolean; session: Session } | null>(null);
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
   const [printState, setPrintState] = useState<{ job: PrintJob; setup: PageSetup; selection: boolean } | null>(null);
   const [outline, setOutline] = useState<{ rows: Map<number, number>; cols: Map<number, number>; maxRow: number; maxCol: number } | null>(null);
@@ -659,6 +661,15 @@ export default function App() {
   const commit = async (move: "down" | "up" | "right" | "left" | "none", fill = false) => {
     const s = sessionRef.current;
     if (!s) return;
+    // Excel refuses a formula with a wrong number of arguments and stays in edit mode.
+    if (s.tab.kind === "sheet" && s.text.startsWith("=") && s.text !== s.original) {
+      const problem = await api.argumentCountProblem(s.tab.index, s.pos.r, s.pos.c, s.text).catch(() => null);
+      if (sessionRef.current !== s) return; // still being typed into
+      if (problem) {
+        setArgAlert({ tooMany: problem.too_many, session: s });
+        return;
+      }
+    }
     setSession(null);
     // Back to the sheet being edited if the user pointed into another one.
     if (tabKey(tabRef.current) !== tabKey(s.tab)) switchTab(s.tab, true);
@@ -3472,6 +3483,25 @@ export default function App() {
             const st = await onSheetOnly("입력", (s) => api.setCell(s, f.r, f.c, v));
             if (st) await afterChange(st);
             focusGrid();
+          }}
+        />
+      )}
+      {argAlert && (
+        <ArgCountAlert
+          tooMany={argAlert.tooMany}
+          onDone={() => {
+            const s = argAlert.session;
+            setArgAlert(null);
+            // Back to editing the same text, caret at the end.
+            if (tabKey(tabRef.current) !== tabKey(s.tab)) switchTab(s.tab, true);
+            setSession({ ...s, point: null });
+            requestAnimationFrame(() => {
+              const el = s.origin === "bar" ? barInput.current : cellInput.current;
+              if (el) {
+                el.focus({ preventScroll: true });
+                el.setSelectionRange(s.text.length, s.text.length);
+              }
+            });
           }}
         />
       )}

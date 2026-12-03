@@ -47,6 +47,7 @@ pub use crate::constants::{column_width_to_px, px_to_column_width, COLUMN_WIDTH_
 pub use crate::constants::ROW_HEIGHT_FACTOR;
 
 mod actions;
+pub mod arg_count;
 pub mod audit;
 mod structured;
 mod parallel;

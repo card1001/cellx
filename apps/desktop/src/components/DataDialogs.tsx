@@ -688,6 +688,27 @@ export function ValidationAlert(props: { failure: ValidationFailure; onDone(choi
   );
 }
 
+/** Excel's message after Enter on a formula that calls a function with too many or too few arguments. */
+export function ArgCountAlert(props: { tooMany: boolean; onDone(): void }) {
+  return (
+    <Modal title="CellX" onClose={props.onDone}>
+      <div className="modal-body">
+        <div className="alert-row">
+          <span className="alert-icon stop">⛔</span>
+          <div>
+            {props.tooMany ? tr("이 함수에 대해 너무 많은 인수를 입력했습니다.") : tr("이 함수에 대해 너무 적은 인수를 입력했습니다.")}
+          </div>
+        </div>
+        <div className="actions">
+          <button className="primary" autoFocus onClick={props.onDone}>
+            {tr("확인")}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /** The in-cell dropdown of a list rule. */
 export function ListDropdown(props: { x: number; y: number; items: string[]; current: string; onPick(v: string): void; onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);

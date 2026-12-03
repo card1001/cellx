@@ -2386,6 +2386,23 @@ Object.assign(traditionalChinese, {
   "반복 계산 변경": "變更反覆運算",
 });
 
+Object.assign(english, {
+  "이 함수에 대해 너무 많은 인수를 입력했습니다.": "You've entered too many arguments for this function.",
+  "이 함수에 대해 너무 적은 인수를 입력했습니다.": "You've entered too few arguments for this function.",
+});
+Object.assign(japanese, {
+  "이 함수에 대해 너무 많은 인수를 입력했습니다.": "この関数に対して、多すぎる引数が入力されています。",
+  "이 함수에 대해 너무 적은 인수를 입력했습니다.": "この関数に対して、少なすぎる引数が入力されています。",
+});
+Object.assign(simplifiedChinese, {
+  "이 함수에 대해 너무 많은 인수를 입력했습니다.": "此函数输入参数过多。",
+  "이 함수에 대해 너무 적은 인수를 입력했습니다.": "此函数输入参数过少。",
+});
+Object.assign(traditionalChinese, {
+  "이 함수에 대해 너무 많은 인수를 입력했습니다.": "您為此函數輸入太多引數。",
+  "이 함수에 대해 너무 적은 인수를 입력했습니다.": "您為此函數輸入太少引數。",
+});
+
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,
