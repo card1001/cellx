@@ -1906,10 +1906,12 @@ mod tests {
         let few = |f: &str| Some(FormulaProblem::TooFew { function: f.into() });
         assert_eq!(wb.formula_problem(0, 1, 1, "=FLOOR(1.2,1,2)"), many("FLOOR"));
         assert_eq!(wb.formula_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))"), few("ROUND"));
+        // Closed to =SUM(), which Excel refuses too.
+        assert_eq!(wb.formula_problem(0, 1, 1, "=SUM("), few("SUM"));
         for bad in ["=1+", "=1**2", "=SUM(1))"] {
             assert_eq!(wb.formula_problem(0, 1, 1, bad), Some(FormulaProblem::Syntax), "{bad}");
         }
-        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(", "=SUM(1,ABS(2", "3", "1+"] {
+        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(1,ABS(2", "3", "1+"] {
             assert_eq!(wb.formula_problem(0, 1, 1, ok), None, "{ok}");
         }
     }
