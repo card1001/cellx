@@ -1842,6 +1842,7 @@ impl Workbook {
         let book = crate::ooxml::BookParts {
             protection: self.book_protection_xml(),
             views: self.custom_workbook_views_xml(),
+            names: self.custom_view_names_xml(),
             pivot_caches: self.pivot_parts().into_iter().map(|p| p.cache).collect(),
             external_links: self.external_links.clone(),
         };

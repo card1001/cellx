@@ -306,43 +306,114 @@ fn protection_xml(p: &SheetProtection, unlocked: &[CellRange]) -> String {
     xml
 }
 
-fn page_xml(p: &PageSetup) -> String {
-    let mut xml = String::new();
-    if p.gridlines || p.headings {
-        xml.push_str(&format!(
+/// A page setup's elements, each possibly empty: `printOptions`, `pageMargins`,
+/// `pageSetup`, `headerFooter`, `rowBreaks` and `colBreaks`.
+pub(crate) fn page_xml_parts(p: &PageSetup) -> [String; 6] {
+    let options = if p.gridlines || p.headings {
+        format!(
             "<printOptions{}{}/>",
             if p.gridlines { r#" gridLines="1""# } else { "" },
             if p.headings { r#" headings="1""# } else { "" }
-        ));
-    }
-    xml.push_str(r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#);
+        )
+    } else {
+        String::new()
+    };
+    let margins = r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#.to_string();
     let fit = match p.fit {
         FitMode::None => String::new(),
         FitMode::Width => r#" fitToWidth="1" fitToHeight="0""#.into(),
         FitMode::Page => r#" fitToWidth="1" fitToHeight="1""#.into(),
     };
-    xml.push_str(&format!(r#"<pageSetup paperSize="9" orientation="{}"{fit}/>"#, if p.landscape { "landscape" } else { "portrait" }));
+    let setup = format!(r#"<pageSetup paperSize="9" orientation="{}"{fit}/>"#, if p.landscape { "landscape" } else { "portrait" });
     let header = crate::sheetopts::header_footer_code(&p.header);
     let footer = crate::sheetopts::header_footer_code(&p.effective_footer());
+    let mut hf = String::new();
     if !header.is_empty() || !footer.is_empty() {
-        xml.push_str("<headerFooter>");
+        hf.push_str("<headerFooter>");
         if !header.is_empty() {
-            xml.push_str(&format!("<oddHeader>{}</oddHeader>", esc(&header)));
+            hf.push_str(&format!("<oddHeader>{}</oddHeader>", esc(&header)));
         }
         if !footer.is_empty() {
-            xml.push_str(&format!("<oddFooter>{}</oddFooter>", esc(&footer)));
+            hf.push_str(&format!("<oddFooter>{}</oddFooter>", esc(&footer)));
         }
-        xml.push_str("</headerFooter>");
+        hf.push_str("</headerFooter>");
     }
+    let mut rows = String::new();
     if !p.row_breaks.is_empty() {
         let b: String = p.row_breaks.iter().map(|r| format!(r#"<brk id="{}" max="16383" man="1"/>"#, r - 1)).collect();
-        xml.push_str(&format!(r#"<rowBreaks count="{0}" manualBreakCount="{0}">{b}</rowBreaks>"#, p.row_breaks.len()));
+        rows = format!(r#"<rowBreaks count="{0}" manualBreakCount="{0}">{b}</rowBreaks>"#, p.row_breaks.len());
     }
+    let mut cols = String::new();
     if !p.col_breaks.is_empty() {
         let b: String = p.col_breaks.iter().map(|c| format!(r#"<brk id="{}" max="1048575" man="1"/>"#, c - 1)).collect();
-        xml.push_str(&format!(r#"<colBreaks count="{0}" manualBreakCount="{0}">{b}</colBreaks>"#, p.col_breaks.len()));
+        cols = format!(r#"<colBreaks count="{0}" manualBreakCount="{0}">{b}</colBreaks>"#, p.col_breaks.len());
     }
-    xml
+    [options, margins, setup, hf, rows, cols]
+}
+
+/// In a worksheet's order.
+fn page_xml(p: &PageSetup) -> String {
+    page_xml_parts(p).concat()
+}
+
+/// A page setup from the children of a `worksheet` or `customSheetView`
+/// (print area and titles are names, set by the caller).
+pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -> PageSetup {
+    let mut page = PageSetup::new(sheet);
+    if let Some(po) = root.children().find(|n| n.has_tag_name("printOptions")) {
+        page.gridlines = matches!(po.attribute("gridLines"), Some("1") | Some("true"));
+        page.headings = matches!(po.attribute("headings"), Some("1") | Some("true"));
+    }
+    if let Some(ps) = root.children().find(|n| n.has_tag_name("pageSetup")) {
+        page.landscape = ps.attribute("orientation") == Some("landscape");
+        if fit_to_page {
+            page.fit = if ps.attribute("fitToHeight") == Some("0") { FitMode::Width } else { FitMode::Page };
+        }
+    }
+    if let Some(hf) = root.children().find(|n| n.has_tag_name("headerFooter")) {
+        let part = |tag: &str| hf.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(crate::sheetopts::parse_header_footer);
+        if let Some(h) = part("oddHeader") {
+            page.header = h;
+        }
+        if let Some(f) = part("oddFooter") {
+            // CellX's own 「페이지 번호」 comes back as that switch.
+            if f[0].is_empty() && f[1] == "&P / &N" && f[2].is_empty() {
+                page.page_numbers = true;
+            } else {
+                page.footer = f;
+            }
+        }
+    }
+    let brks = |tag: &str| -> Vec<i32> {
+        root.children()
+            .find(|n| n.has_tag_name(tag))
+            .map(|b| b.children().filter(|n| n.has_tag_name("brk")).filter_map(|n| n.attribute("id")?.parse::<i32>().ok()).map(|i| i + 1).collect())
+            .unwrap_or_default()
+    };
+    page.row_breaks = brks("rowBreaks");
+    page.col_breaks = brks("colBreaks");
+    page
+}
+
+/// `Sheet1!$A$1:$D$20` (the first area when there are several: Excel prints
+/// each on its own pages, CellX keeps the first).
+pub(crate) fn parse_print_area(text: &str) -> Option<CellRange> {
+    let first = text.split(',').next().unwrap_or("").replace('$', "");
+    crate::extras::parse_range(first.trim()).map(|(_, r0, c0, r1, c1)| CellRange { r0, c0, r1, c1 })
+}
+
+/// `Sheet1!$1:$2` (rows repeated at the top; a column part is ignored).
+pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
+    let mut out = None;
+    for part in text.split(',') {
+        let rows = part.rsplit('!').next().unwrap_or("").replace('$', "");
+        if let Some((a, b)) = rows.split_once(':') {
+            if let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) {
+                out = Some((a, b));
+            }
+        }
+    }
+    out
 }
 
 fn table_xml(id: usize, t: &TableXml) -> String {
@@ -530,7 +601,7 @@ pub fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn sheet_ref(sheet: &str) -> String {
+pub(crate) fn sheet_ref(sheet: &str) -> String {
     if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') && !sheet.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         sheet.to_string()
     } else {
@@ -554,6 +625,9 @@ pub struct BookParts {
     pub protection: String,
     /// `<customWorkbookViews>`.
     pub views: String,
+    /// More `<definedName>`s: the custom views' print areas, print titles and
+    /// hidden rows and columns (`Z_<guid>_.wvu.PrintArea` and the like).
+    pub names: String,
     /// Pivot cache definitions, in the order the tables refer to them.
     pub pivot_caches: Vec<String>,
     /// Links to other workbooks (`[1]Sheet1!A1`), as read: the part and its relationships.
@@ -1203,7 +1277,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     }
     let area_names = format!("{area_names}{slicer_names}");
     let title_names = format!("{title_names}{area_names}");
-    let filter_names = format!("{filter_names}{title_names}");
+    let filter_names = format!("{filter_names}{title_names}{}", book.names);
     if !filter_names.is_empty() {
         if let Some(wb) = map.get("xl/workbook.xml") {
             let mut wb = String::from_utf8_lossy(wb).to_string();
@@ -2149,26 +2223,16 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
     let mut titles: std::collections::HashMap<usize, (i32, i32)> = std::collections::HashMap::new();
     let mut areas: std::collections::HashMap<usize, CellRange> = std::collections::HashMap::new();
     for dn in wb_doc.descendants().filter(|n| n.has_tag_name("definedName")) {
-        if dn.attribute("name") == Some("_xlnm.Print_Area") {
-            let Some(i) = dn.attribute("localSheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
-            // Several areas print on separate pages in Excel; CellX keeps the first.
-            let first = dn.text().unwrap_or("").split(',').next().unwrap_or("").replace('$', "");
-            if let Some((_, r0, c0, r1, c1)) = crate::extras::parse_range(first.trim()) {
-                areas.insert(i, CellRange { r0, c0, r1, c1 });
-            }
-            continue;
-        }
-        if dn.attribute("name") != Some("_xlnm.Print_Titles") {
-            continue;
-        }
+        let name = dn.attribute("name");
         let Some(i) = dn.attribute("localSheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
         let text = dn.text().unwrap_or("");
-        for part in text.split(',') {
-            let rows = part.rsplit('!').next().unwrap_or("").replace('$', "");
-            if let Some((a, b)) = rows.split_once(':') {
-                if let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) {
-                    titles.insert(i, (a, b));
-                }
+        if name == Some("_xlnm.Print_Area") {
+            if let Some(r) = parse_print_area(text) {
+                areas.insert(i, r);
+            }
+        } else if name == Some("_xlnm.Print_Titles") {
+            if let Some(t) = parse_title_rows(text) {
+                titles.insert(i, t);
             }
         }
     }
@@ -2252,43 +2316,11 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
             o.unlocked.push(CellRange { r0, c0: c, r1, c1: c });
             i += 1;
         }
-        let mut page = PageSetup::new(si as u32);
-        if let Some(po) = root.children().find(|n| n.has_tag_name("printOptions")) {
-            page.gridlines = matches!(po.attribute("gridLines"), Some("1") | Some("true"));
-            page.headings = matches!(po.attribute("headings"), Some("1") | Some("true"));
-        }
         let fit_to_page = root
             .descendants()
             .find(|n| n.has_tag_name("pageSetUpPr"))
             .is_some_and(|n| matches!(n.attribute("fitToPage"), Some("1") | Some("true")));
-        if let Some(ps) = root.children().find(|n| n.has_tag_name("pageSetup")) {
-            page.landscape = ps.attribute("orientation") == Some("landscape");
-            if fit_to_page {
-                page.fit = if ps.attribute("fitToHeight") == Some("0") { FitMode::Width } else { FitMode::Page };
-            }
-        }
-        if let Some(hf) = root.children().find(|n| n.has_tag_name("headerFooter")) {
-            let part = |tag: &str| hf.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(crate::sheetopts::parse_header_footer);
-            if let Some(h) = part("oddHeader") {
-                page.header = h;
-            }
-            if let Some(f) = part("oddFooter") {
-                // CellX's own 「페이지 번호」 comes back as that switch.
-                if f[0].is_empty() && f[1] == "&P / &N" && f[2].is_empty() {
-                    page.page_numbers = true;
-                } else {
-                    page.footer = f;
-                }
-            }
-        }
-        let brks = |tag: &str| -> Vec<i32> {
-            root.children()
-                .find(|n| n.has_tag_name(tag))
-                .map(|b| b.children().filter(|n| n.has_tag_name("brk")).filter_map(|n| n.attribute("id")?.parse::<i32>().ok()).map(|i| i + 1).collect())
-                .unwrap_or_default()
-        };
-        page.row_breaks = brks("rowBreaks");
-        page.col_breaks = brks("colBreaks");
+        let mut page = parse_page(root, si as u32, fit_to_page);
         page.title_rows = titles.get(&si).copied();
         page.print_area = areas.get(&si).copied();
         if !page.is_default() {
