@@ -2403,6 +2403,23 @@ Object.assign(traditionalChinese, {
   "이 함수에 대해 너무 적은 인수를 입력했습니다.": "您為此函數輸入太少引數。",
 });
 
+Object.assign(english, {
+  "이 수식에 문제가 있습니다.": "There's a problem with this formula.",
+  "수식을 입력하려는 것이 아니면 첫 글자 앞에 작은따옴표(')를 입력하세요.": "Not trying to type a formula? Type an apostrophe (') before the first character.",
+});
+Object.assign(japanese, {
+  "이 수식에 문제가 있습니다.": "この数式には問題があります。",
+  "수식을 입력하려는 것이 아니면 첫 글자 앞에 작은따옴표(')를 입력하세요.": "数式を入力するつもりがない場合は、最初の文字の前にアポストロフィ (') を入力してください。",
+});
+Object.assign(simplifiedChinese, {
+  "이 수식에 문제가 있습니다.": "此公式有问题。",
+  "수식을 입력하려는 것이 아니면 첫 글자 앞에 작은따옴표(')를 입력하세요.": "不想键入公式? 请在第一个字符前键入撇号 (')。",
+});
+Object.assign(traditionalChinese, {
+  "이 수식에 문제가 있습니다.": "這個公式有問題。",
+  "수식을 입력하려는 것이 아니면 첫 글자 앞에 작은따옴표(')를 입력하세요.": "不想輸入公式嗎? 請在第一個字元前輸入單引號 (')。",
+});
+
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,

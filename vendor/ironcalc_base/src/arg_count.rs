@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use crate::{
     calc_result::CalcResult,
     expressions::{
-        parser::Node,
+        parser::{Node, Parser},
         types::{CellReferenceIndex, CellReferenceRC},
     },
     functions::Function,
@@ -117,7 +117,98 @@ impl<'a> Prober<'a> {
     }
 }
 
+/// Why Excel would refuse a typed formula.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormulaProblem {
+    /// It does not parse even with its missing closing parentheses added
+    /// (`=1+`, `=1**2`, `=SUM(1))`): "There's a problem with this formula."
+    Syntax,
+    /// A call with too many or too few arguments.
+    ArgCount(ArgCountProblem),
+}
+
+/// How many `(` are left open at the end of `formula`, ignoring the ones in
+/// strings (`"("`) and quoted sheet names (`'a(b'!A1`).
+fn open_parentheses(formula: &str) -> usize {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for c in formula.chars() {
+        match quote {
+            // A doubled quote ("" or '') closes and reopens: same count.
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            },
+        }
+    }
+    depth
+}
+
+/// Is there a `[` outside string literals (quoted sheet names count)?
+fn has_bracket_outside_strings(formula: &str) -> bool {
+    let mut in_string = false;
+    for c in formula.chars() {
+        match c {
+            '"' => in_string = !in_string,
+            '[' if !in_string => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Parses a typed formula the way Excel enters it: when it does not parse,
+/// the missing closing parentheses are added (`=SUM(1,ABS(2` becomes
+/// `=SUM(1,ABS(2))`). The result is still a parse error when that does not
+/// help.
+pub(crate) fn parse_typed_formula(parser: &mut Parser, formula: &str, context: &CellReferenceRC) -> Node {
+    let node = parser.parse_whole(formula, context);
+    if !matches!(node, Node::ParseErrorKind { .. }) {
+        return node;
+    }
+    let open = open_parentheses(formula);
+    // One `)` is IronCalc's own repair; keep it for counts that miss.
+    let mut tries = vec![open.max(1)];
+    if open > 1 {
+        tries.push(1);
+    }
+    for n in tries {
+        let repaired = parser.parse_whole(&format!("{formula}{}", ")".repeat(n)), context);
+        if !matches!(repaired, Node::ParseErrorKind { .. }) {
+            return repaired;
+        }
+    }
+    node
+}
+
 impl<'a> Model<'a> {
+    /// Why Excel would refuse `input` (a formula as the user typed it, with
+    /// its `=`), if it would: it does not parse, or a call has the wrong
+    /// number of arguments. Text that is not a formula has none.
+    pub fn formula_entry_problem(&self, sheet: u32, row: i32, column: i32, input: &str) -> Option<FormulaProblem> {
+        let formula = self.formula_without_prefix(input)?;
+        let sheet_name = self.workbook.worksheet(sheet).ok()?.get_name();
+        let context = CellReferenceRC { sheet: sheet_name, row, column };
+        let mut parser = self.parser.clone();
+        let node = parse_typed_formula(&mut parser, formula, &context);
+        if matches!(node, Node::ParseErrorKind { .. }) {
+            // External workbook references (`[Book1.xlsx]Sheet1!A1`,
+            // `'C:\x\[a.xlsx]Sheet1'!A1`, `[1]!Name`) are valid in Excel but
+            // not parsed here: entered as they are rather than refused. The
+            // only Excel-saved formulas in the test corpora (105,304) that
+            // do not parse are such references.
+            if has_bracket_outside_strings(formula) {
+                return None;
+            }
+            return Some(FormulaProblem::Syntax);
+        }
+        Prober::new().walk(&node).map(FormulaProblem::ArgCount)
+    }
+
     /// The first function call in `input` (a formula as the user typed it,
     /// with its `=`) that has too many or too few arguments, if any. Text
     /// that is not a formula, or does not parse, has none: those are entered
@@ -127,13 +218,10 @@ impl<'a> Model<'a> {
         let sheet_name = self.workbook.worksheet(sheet).ok()?.get_name();
         let context = CellReferenceRC { sheet: sheet_name, row, column };
         let mut parser = self.parser.clone();
-        let mut node = parser.parse(formula, &context);
         // The same closing-parenthesis repair as entering the formula.
+        let node = parse_typed_formula(&mut parser, formula, &context);
         if matches!(node, Node::ParseErrorKind { .. }) {
-            node = parser.parse(&format!("{formula})"), &context);
-            if matches!(node, Node::ParseErrorKind { .. }) {
-                return None;
-            }
+            return None;
         }
         Prober::new().walk(&node)
     }

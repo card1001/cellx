@@ -40,6 +40,7 @@ import {
   type TableProfile,
   type TransformJobSnapshot,
   type CombineSource,
+  type FormulaProblem,
 } from "./api";
 import { colorScaleRule, dataBarRule, highlightRule, ICON_SETS, iconSetRule, ratingRule } from "./cf";
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
@@ -66,7 +67,7 @@ import {
   NameManagerDialog,
   SortDialog,
   TextToColumnsDialog,
-  ArgCountAlert,
+  FormulaProblemAlert,
   ValidationAlert,
   ValidationDialog,
   CreateTableDialog,
@@ -137,7 +138,7 @@ export default function App() {
   const [listOpen, setListOpen] = useState<{ x: number; y: number } | null>(null);
   const [inputTip, setInputTip] = useState<{ title: string; message: string } | null>(null);
   const [vAlert, setVAlert] = useState<{ failure: ValidationFailure; session: Session } | null>(null);
-  const [argAlert, setArgAlert] = useState<{ tooMany: boolean; session: Session } | null>(null);
+  const [argAlert, setArgAlert] = useState<{ problem: FormulaProblem; session: Session } | null>(null);
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
   const [printState, setPrintState] = useState<{ job: PrintJob; setup: PageSetup; selection: boolean } | null>(null);
   const [outline, setOutline] = useState<{ rows: Map<number, number>; cols: Map<number, number>; maxRow: number; maxCol: number } | null>(null);
@@ -661,12 +662,13 @@ export default function App() {
   const commit = async (move: "down" | "up" | "right" | "left" | "none", fill = false) => {
     const s = sessionRef.current;
     if (!s) return;
-    // Excel refuses a formula with a wrong number of arguments and stays in edit mode.
+    // Excel refuses a formula that does not parse or has a wrong number of
+    // arguments and stays in edit mode.
     if (s.tab.kind === "sheet" && s.text.startsWith("=") && s.text !== s.original) {
-      const problem = await api.argumentCountProblem(s.tab.index, s.pos.r, s.pos.c, s.text).catch(() => null);
+      const problem = await api.formulaProblem(s.tab.index, s.pos.r, s.pos.c, s.text).catch(() => null);
       if (sessionRef.current !== s) return; // still being typed into
       if (problem) {
-        setArgAlert({ tooMany: problem.too_many, session: s });
+        setArgAlert({ problem, session: s });
         return;
       }
     }
@@ -3487,8 +3489,8 @@ export default function App() {
         />
       )}
       {argAlert && (
-        <ArgCountAlert
-          tooMany={argAlert.tooMany}
+        <FormulaProblemAlert
+          problem={argAlert.problem}
           onDone={() => {
             const s = argAlert.session;
             setArgAlert(null);

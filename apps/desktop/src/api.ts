@@ -8,6 +8,9 @@ export type Scalar =
   | { t: "Bool"; v: boolean }
   | { t: "Error"; v: string };
 
+/** Why Excel would refuse a typed formula (see `Workbook::formula_problem`). */
+export type FormulaProblem = { kind: "syntax" } | { kind: "too_many"; function: string } | { kind: "too_few"; function: string };
+
 export interface BorderView {
   style: string;
   color: string;
@@ -833,8 +836,8 @@ export const api = {
   validationAt: (sheet: number, row: number, col: number) => invoke<Validation | null>("validation_at", { sheet, row, col }),
   setValidation: (sheet: number, range: Range, validation: Validation) => invoke<RecalcStats>("set_validation", { sheet, range, validation }),
   clearValidation: (sheet: number, range: Range) => invoke<RecalcStats>("clear_validation", { sheet, range }),
-  argumentCountProblem: (sheet: number, row: number, col: number, input: string) =>
-    invoke<{ function: string; too_many: boolean } | null>("argument_count_problem", { sheet, row, col, input }),
+  formulaProblem: (sheet: number, row: number, col: number, input: string) =>
+    invoke<FormulaProblem | null>("formula_problem", { sheet, row, col, input }),
   validateInput: (sheet: number, row: number, col: number, input: string) =>
     invoke<ValidationFailure | null>("validate_input", { sheet, row, col, input }),
   listItems: (sheet: number, row: number, col: number) => invoke<string[] | null>("list_items", { sheet, row, col }),
