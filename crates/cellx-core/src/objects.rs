@@ -698,6 +698,7 @@ impl Workbook {
                 !d.name.eq_ignore_ascii_case("_xlnm._FilterDatabase")
                     && !d.name.eq_ignore_ascii_case("_xlnm.Print_Titles")
                     && !d.name.eq_ignore_ascii_case("_xlnm.Print_Area")
+                    && crate::book::wvu_name(&d.name).is_none()
             });
         for o in ooxml::read_sheet_options(xlsx) {
             let sheet = o.sheet as u32;
