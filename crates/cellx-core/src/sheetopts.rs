@@ -1136,7 +1136,7 @@ mod tests {
         wb.undo().unwrap();
         assert_eq!(wb.input(0, 3, 3).unwrap(), "메모");
         assert_eq!(wb.input(0, 4, 3).unwrap(), "");
-        assert_eq!(wb.input(0, 2, 3).unwrap(), "=[@금액]*2");
+        assert_eq!(wb.input(0, 2, 3).unwrap(), "=표1[@금액]*2");
         // Outside a table there is nothing to offer.
         wb.set_input(0, 10, 10, "=1+1").unwrap();
         assert_eq!(wb.calculated_column_offer(0, 10, 10), None);
