@@ -57,7 +57,7 @@
 - [x] CONCATENATE에 범위·배열을 주면(`CONCATENATE(A1:A3,"!")`) 셀마다 이어 붙인 배열로 펼치기(`&`와 같음), 예전 xlsx 수식(동적 배열 아님)은 그대로 암시적 교집합 (vendor 테스트 test_fn_concatenate의 FIXME) (#100)
 - [x] CHISQ.INV(CHISQ.DIST(7,TRUE),TRUE)가 7이 아니라 6.999999999 — CHISQ.INV·CHISQ.INV.RT·CHIINV 결과를 뉴턴 단계로 다듬기(오른쪽 꼬리는 SF로) (vendor 테스트 test_fn_chisq의 FIXME) (#101)
 - [x] SMALL·LARGE의 소수 k(`LARGE(r,1.2)`는 2번째, `SMALL(r,1.9)`는 1번째)와 논리값·텍스트 셀 k (IronCalc SMALL_LARGE_issue_1815 19개): 1 ≤ k ≤ 개수를 먼저 확인하고 LARGE는 k를 올림, SMALL은 내림 (#102)
-- [ ] 인수 개수가 틀린 수식은 Excel처럼 입력을 받지 않기: 셀·수식 입력줄에서 `=FLOOR(1.2,1,2)`처럼 인수가 많거나 적으면 값을 넣지 않고 '이 함수에 대해 너무 많은(적은) 인수를 입력했습니다.' 메시지를 띄운 채 편집 상태 유지 (2026-12-02 사용자 결정: Excel과 동일하게). 파일에서 읽은 그런 수식(LibreOffice 등이 저장)은 지금처럼 #ERROR! — Excel이 그런 파일을 열 때의 동작은 확인하지 못함. 엔진의 #ERROR! 결과와 IronCalc 인수 개수 테스트는 그대로
+- [ ] 인수 개수가 틀린 수식은 Excel처럼 입력을 받지 않기: 셀·수식 입력줄에서 `=FLOOR(1.2,1,2)`처럼 인수가 많거나 적으면 값을 넣지 않고 '이 함수에 대해 너무 많은(적은) 인수를 입력했습니다.' 메시지를 띄운 채 편집 상태 유지 (2026-12-02 사용자 결정: Excel과 동일하게). 파일에서 읽은 그런 수식(LibreOffice 등이 저장)은 지금처럼 #ERROR! — Excel이 그런 파일을 열 때의 동작은 확인하지 못함. 엔진의 #ERROR! 결과와 IronCalc 인수 개수 테스트는 그대로 (진행 중)
 
 ## 사용자 확인 필요
 - 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개). 해당 파일: POI ref-56737·ref2-56737, link-external-workbook-b, bug67784, 52575_main. 외부 링크 부분은 이미 그대로 다시 저장함(`ooxml::read_external_links`).
