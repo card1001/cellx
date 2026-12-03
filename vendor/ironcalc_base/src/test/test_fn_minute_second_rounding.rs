@@ -22,3 +22,21 @@ fn minute_and_second_round_to_the_millisecond() {
     assert_eq!(model._get_text("A4"), "1");
     assert_eq!(model._get_text("A5"), "0");
 }
+
+// HOUR rounds the same way: 01:00 stored a few ulps short of the hour is still
+// hour 1 (Excel's cached value for =HOUR(C4) in an Enron corpus workbook).
+#[test]
+fn hour_rounds_to_the_millisecond() {
+    let mut model = new_empty_model();
+    model._set("A1", "=HOUR(37043.041666666664)");
+    model._set("A2", "=HOUR(37043.166666666664)");
+    model._set("A3", "=HOUR(0.99999999999)");
+    model._set("A4", "=HOUR(TIME(13,59,59.999))");
+    model._set("A5", "=HOUR(999.5)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "1");
+    assert_eq!(model._get_text("A2"), "4");
+    assert_eq!(model._get_text("A3"), "0");
+    assert_eq!(model._get_text("A4"), "13");
+    assert_eq!(model._get_text("A5"), "12");
+}

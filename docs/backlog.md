@@ -16,7 +16,7 @@
 - [x] 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[1]My Sheet'!A1:B2`, `'[a.xlsx]Sheet0'!A1`)를 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 계산 (2026-12-03 사용자 결정: Excel처럼 저장된 마지막 값 사용, 원본 파일은 직접 읽지 않음). 캐시가 있는 시트에서 캐시에 없는 칸은 빈 칸(POI bug67784: `=[1]Sheet1!A1`이 Excel 0 — 처음 적은 '#REF!' 대신 Excel 근거를 따름), 값이 없는 시트(`refreshError`)·없는 시트·없는 통합 문서는 #REF!. 범위는 배열로 읽음. 저장할 때 캐시는 그대로 유지 (#122)
 - [x] 외부 통합 문서의 이름(`[1]!NR_Global_B2`, `[1]Defines!NR_To_A1`)을 링크의 `definedNames`(`refersTo`)와 캐시로 계산하기. 지금은 #ERROR!(구문 오류). POI ref-56737·ref2-56737 셀 6개. 캐시가 없는 파일(link-external-workbook-b: 빈 `externalBook`, 52575_main: LibreOffice가 링크 부분 없이 `['file:///…']Tabelle1!A1`로 저장)은 Excel 값을 얻을 방법이 없어 대상 아님 (#123)
 - [x] A. README 정리: 첫 문단을 'Excel 호환 + 대용량 데이터' 중심 소개(차별점, 데이터 시트·DB 연결·데이터 정리)로 바꾸고 한 화면 분량(소개·차별점·설치·현재 단계·문서 링크)으로 줄이기. 기능 목록은 `docs/features.md`, 측정 결과는 `docs/benchmarks.md`로 옮기고, README에 거의 없는 DB 연결(PostgreSQL·MySQL·SQL Server)·데이터 정리·대시보드 기능도 기능 문서에 적기. '현재 단계' 문장과 호환성 수치를 지금 값으로 갱신 (#124). 실무형 파일 측정 후 '현재 단계'는 B에서 다시 갱신
-- [ ] B. 게이트 A 판정: 실무형 xlsx(공개된 실제 업무 스프레드시트 모음, 예: Enron 스프레드시트 코퍼스에서 xlsx로 저장값이 있는 것, 그리고 직접 만든 실무형 파일)로 `cellx compat`를 측정해 기준(수식 일치율 90% 이상) 판정. 결과와 불일치 분류를 `docs/benchmarks.md`·README '현재 단계'에 적고, 불일치는 백로그 항목으로. 코퍼스를 받을 수 없으면(네트워크 허용 목록) GitHub에 있는 공개 실무 파일로 대신하고 그 사실을 적기. 성능 측정도 현재 main으로 다시 재기
+- [x] B. 게이트 A 판정: **통과** — Enron 스프레드시트 코퍼스(SheetJS/enron_xls) 무작위 400개 중 xls 395개를 LibreOffice로 xlsx로 바꾸고 Excel 저장값을 원본 xls에서 되돌려 측정, 수식 310,360개 중 94.56% 일치(`scripts/enron-compat.sh`, `docs/benchmarks.md`). 성능 재측정도 같은 문서에. HOUR 밀리초 반올림도 함께 고침 (#125)
 - [ ] C. 첫 릴리스: `scripts/bump-version.mjs 0.1.0`, 태그로 GitHub Release 초안(서명 없음, 사전 릴리스)까지 만들고 '공개'는 사용자에게 맡김. 릴리스 노트(주요 기능, 알려진 한계, 서명 없는 설치 파일 경고 안내)와 사용자용 실사용 점검표(`docs/field-test.md`: 실제 업무 xlsx 열기·저장, 대용량 CSV·DB 가져오기, 성능 체감, 발견한 문제 적는 법) 작성. 실제 PC 점검은 사용자 몫 — 피드백이 오면 백로그로. 릴리스 노트(`docs/releases/v0.1.0.md`)와 노트를 초안에 넣는 워크플로는 완료(2026-12-03 사용자 요청), 태그 푸시는 자동 개발 세션에서 막혀 있어(403) 사용자가 함
 
 ## 보통
@@ -28,6 +28,16 @@
 - [x] 표 열에 이미 값이 있을 때 수식을 넣으면 Excel의 자동 고침 옵션처럼 '이 열의 모든 셀을 이 수식으로 덮어쓰기'를 제안 (README '알려진 한계', Microsoft 지원 문서 'Excel 표에서 계산된 열 사용') (#118)
 - [ ] 병합이 많은 파일 열기: POI `57893-many-merges.xlsx`(병합 5만 개) 열기가 디버그 빌드 2초 — 병합 읽기·검사 비용 확인
 - [ ] 사용자 지정 보기에 인쇄 설정(인쇄 영역·반복 행/열·용지 방향) 저장하기 (README '알려진 한계')
+
+
+## 새로 찾은 항목 (Enron 실무 파일, 게이트 A 측정)
+`scripts/enron-compat.sh`로 다시 잴 수 있습니다. 파일 이름은 그 스크립트의 표본 번호입니다.
+- [ ] 3차원 참조 `SUM(PGG:EGAS_Ele!C7:C7)`(시트 범위)가 #VALUE! — e014 약 2,200셀. 집계 함수(SUM·AVERAGE·COUNT·MAX·MIN 등)에서 시트 범위 읽기
+- [ ] 범위 끝이 이름인 이름 정의 `DelPoint = Deals!$C$2:EndofDPoint`(참조:이름)가 #NAME? — e374·e237 약 3,300셀
+- [ ] 이름(`breakpoint`, `cycle`)을 쓰는 OFFSET·MOD 수식이 #NAME? — e378 약 1,600셀, 원인 미확인(이름은 `Main!$H$5` 같은 단순 참조)
+- [ ] 이름 범위(`Reference`)를 조건 범위로 쓰는 SUMIF가 0 — e336 약 1,900셀 (`SUMIF(Reference,CONCATENATE(Q$13,$H$17),'GRMS Detail'!$D$2:$D$14679)`)
+- [ ] `VLOOKUP(G11,DDENA_USERS,2,FALSE())`가 Excel #N/A인데 CellX 0 — e189 약 1,000셀
+- [ ] `LOOKUP($K$15,CurveFetch!$D$8:$D$1000,CurveFetch!$F$8:$F$1000)`가 0 — e280·e112 약 800셀
 
 ## 새로 찾은 항목 (호환성 측정 기준)
 - [x] 지수 서식: 소문자 `e+`/`e-`, 공학 표기(`##0.0E+0`), 지수 앞뒤의 리터럴, `%`·쉼표가 섞인 지수 서식 (POI NumberFormatApproxTests 248개 불일치) (#71)
