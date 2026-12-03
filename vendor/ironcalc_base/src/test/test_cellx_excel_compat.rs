@@ -296,3 +296,50 @@ fn three_d_references_are_dependencies_not_volatile() {
     m.evaluate_changed(&[(1, 1, 1)]);
     assert_eq!(m._get_text("Sheet4!B1"), *"31");
 }
+
+#[test]
+fn t_takes_the_top_left_cell_of_a_range() {
+    // Apache POI FormulaEvalTestData: `T(H12:J12)` in a row the range misses is
+    // "" (T reads a reference, it is not intersected with the formula's row).
+    let mut m = new_empty_model();
+    m._set("A1", "text");
+    m._set("B1", "5");
+    m._set("A2", "7");
+    m._set("B2", "other");
+    m._set("D5", "=T(A1:B2)");
+    m._set("D6", "=T(B1:B2)");
+    m._set("D7", "=T(A2:B2)");
+    m._set("D8", "=T(B2)");
+    m._set("D9", "=LEN(T(A1:A2))");
+    m.evaluate();
+    assert_eq!(m._get_text("D5"), *"text");
+    assert_eq!(m._get_text("D6"), *"");
+    assert_eq!(m._get_text("D7"), *"");
+    assert_eq!(m._get_text("D8"), *"other");
+    assert_eq!(m._get_text("D9"), *"4");
+    assert_eq!(m._get_formula("D5"), *"=T(A1:B2)");
+}
+
+#[test]
+fn sumif_criterion_that_misses_the_row_matches_value_errors() {
+    // Apache POI FormulaEvalTestData E1324: `SUMIF(AA7:AA13,C10:D10,C7)` in a
+    // row C10:D10 misses: the criterion is #VALUE!, which matches the #VALUE!
+    // cell, so the sum is the value next to it. (Read from a file, the criteria
+    // range gets the `@` written here; typed in, it spills one sum per cell.)
+    let mut m = new_empty_model();
+    m._set("A1", "=1/0");
+    m._set("A2", "=SQRT(\"x\")");
+    m._set("A3", "=NA()");
+    m._set("B1", "1");
+    m._set("B2", "1.1");
+    m._set("B3", "3");
+    m._set("C10", "1");
+    m._set("D10", "2");
+    m._set("E20", "=SUMIF(A1:A3,@C10:D10,B1)");
+    m._set("D15", "=SUMIF(A1:A3,@C10:D10,B1)");
+    m.evaluate();
+    assert_eq!(m._get_text("A2"), *"#VALUE!");
+    assert_eq!(m._get_text("E20"), *"1.1");
+    // In column D the criterion is D10 (2): nothing matches.
+    assert_eq!(m._get_text("D15"), *"0");
+}
