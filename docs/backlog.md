@@ -9,6 +9,7 @@
 - [x] TEXT 함수 서식 코드 보완: 통화 `[$£-809]`, 리터럴 안의 `[h]`, 조건 섹션 `[>10]`, `;;;` 텍스트 섹션 (Apache POI NumberFormat*Tests 기준) (#59)
 - [x] 분수 서식 `# ?/?`, `#,,`(백만 단위)의 음수 부호, `[h]` 뒤의 `h`·`ss`가 경과 시간을 이어받는 규칙 (POI NumberFormatTests·ElapsedFormatTests 잔여) (#61)
 - [x] 함수 오차: POI FormulaEvalTestData 불일치 52개 → 5개 (#56, #57, #62, #63, #64, #65). 남은 5개(SUMIF 범위 조건, SUMPRODUCT 한 칸 텍스트, `T(@범위)` 3개)는 예전 Excel이 저장한 값으로 보여 현재 Excel 동작 확인 전에는 맞추지 않습니다.
+- [ ] 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`)를 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 계산하기 (2026-12-03 사용자 결정: Excel처럼 저장된 마지막 값 사용, 원본 파일은 직접 읽지 않음). 캐시에 없는 칸은 #REF!, 저장할 때 캐시는 그대로 유지(`ooxml::read_external_links`). 지금은 #REF!(POI 불일치 약 30개). 해당 파일: POI ref-56737·ref2-56737, link-external-workbook-b, bug67784, 52575_main
 
 ## 보통
 - [x] 피벗 필터·정렬·상위 N을 xlsx 피벗 정의(pivotTable XML)에 기록하고 다시 읽기 (#66)
@@ -68,7 +69,7 @@
 - [x] T에 범위를 주면(`T(H12:J12)`) 수식 행·열과 교차하지 않고 왼쪽 위 칸의 값으로 판단(T는 값이 아니라 참조를 받음, 이전에는 행이 안 맞으면 #VALUE!, 동적 수식에서는 늘 ""), 파일에서 읽은 SUMIF의 조건이 범위면(`SUMIF(AA7:AA13,C10:D10,C7)`) COUNTIF처럼 암시적 교집합(행이 안 맞으면 조건이 #VALUE!이고 #VALUE! 칸과 맞음, 이전에는 조건마다 펼친 첫 값). 다른 함수의 배열 인수 안(`SUMPRODUCT(SUMIF(...))`)과 직접 입력한 수식은 그대로 펼침 (POI FormulaEvalTestData_Copy 4개, T는 POI `T.java`의 왼쪽 위 칸 규칙 — 파일의 세 경우는 왼쪽 위 칸이 모두 텍스트가 아니라 이 규칙과 '늘 ""'을 구분하지 못함, Excel 365 동적 수식에서 직접 확인하지 못함) (#115)
 
 ## 사용자 확인 필요
-- 외부 통합 문서 참조(`[1]Sheet1!A1`, `'[a.xlsx]Sheet0'!A1`): 파일에 저장된 외부 링크 캐시(`externalLink`의 `sheetDataSet`)로 값을 계산할지, 저장할 때 캐시를 어떻게 유지할지 설계 판단이 필요합니다. 지금은 #REF!입니다(POI 불일치 약 30개). 해당 파일: POI ref-56737·ref2-56737, link-external-workbook-b, bug67784, 52575_main. 외부 링크 부분은 이미 그대로 다시 저장함(`ooxml::read_external_links`).
+- (없음)
 
 ## 나중
 - [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
