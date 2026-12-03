@@ -183,7 +183,16 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
             let arg_count = args.len();
             let signature = get_function_args_signature(kind, arg_count);
             for index in 0..arg_count {
-                if matches!(signature[index], Signature::Scalar)
+                // CellX: SUMIF's criteria is a vector so that it can spill, but
+                // a range written there in a cell formula (not inside another
+                // function's array argument) is intersected, as in COUNTIF
+                // (POI FormulaEvalTestData `SUMIF(AA7:AA13,C10:D10,C7)`).
+                let sumif_criteria = add
+                    && index == 1
+                    && matches!(kind, Function::Sumif)
+                    && matches!(run_static_analysis_on_node(&args[index]), StaticResult::Range(_, _));
+                if sumif_criteria
+                    || matches!(signature[index], Signature::Scalar)
                     && matches!(
                         run_static_analysis_on_node(&args[index]),
                         StaticResult::Range(_, _) | StaticResult::Unknown
@@ -290,7 +299,9 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
             for index in 0..arg_count {
                 // Scalar arguments are an intersecting context; vector arguments
                 // (ranges/arrays) are not.
-                let child_add = matches!(signature[index], Signature::Scalar);
+                // CellX: SUMIF's criteria range, as in `add_implicit_intersection`.
+                let child_add = matches!(signature[index], Signature::Scalar)
+                    || (add && index == 1 && matches!(kind, Function::Sumif));
                 remove_redundant_implicit_intersection(&mut args[index], child_add);
             }
         }
@@ -1198,7 +1209,7 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Regexextract => args_signature_scalars(arg_count, 2, 1),
         Function::Regexreplace => args_signature_scalars(arg_count, 3, 0),
         Function::Regextest => args_signature_scalars(arg_count, 2, 0),
-        Function::T => args_signature_scalars(arg_count, 1, 0),
+        Function::T => args_signature_one_vector(arg_count),
         Function::Text => args_signature_scalars(arg_count, 2, 0),
         Function::Textafter => args_signature_textafter(arg_count),
         Function::Textbefore => args_signature_textafter(arg_count),
@@ -1866,7 +1877,8 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         }
         Function::Regexreplace => scalar_arguments(args),
         Function::Regextest => scalar_arguments(args),
-        Function::T => scalar_arguments(args),
+        // CellX: a range gives its top-left cell (see `fn_t`).
+        Function::T => StaticResult::Scalar,
         Function::Text => scalar_arguments(args),
         Function::Textafter => not_implemented(args),
         Function::Textbefore => not_implemented(args),

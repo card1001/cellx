@@ -127,6 +127,17 @@ fn same_range_depends_on_context() {
     ]);
 }
 
+// CellX: a SUMIF criteria range in a cell formula is intersected on import
+// (as Excel does) and written back as it was.
+#[test]
+fn sumif_criteria_range() {
+    check(&[
+        ("SUMIF(A1:A3,C10:D10,B1)", "SUMIF(A1:A3,@C10:D10,B1)", "SUMIF(A1:A3,C10:D10,B1)"),
+        ("SUMPRODUCT(SUMIF(A1:A3,C10:D10,B1))", "SUMPRODUCT(SUMIF(A1:A3,C10:D10,B1))", "SUMPRODUCT(SUMIF(A1:A3,C10:D10,B1))"),
+        ("T(A1:B2)", "T(A1:B2)", "T(A1:B2)"),
+    ]);
+}
+
 #[test]
 fn sumif_unique() {
     let test_str = r#"LARGE(SUMIF(E2:E7,UNIQUE(FILTER(E2:E7,E2:E7<>""))),B27)"#;

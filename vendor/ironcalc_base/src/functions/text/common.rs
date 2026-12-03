@@ -1266,8 +1266,14 @@ impl<'a> Model<'a> {
         if args.len() != 1 {
             return CalcResult::new_args_number_error(cell);
         }
-        // FIXME: Implicit intersection
-        let result = self.evaluate_node_in_context(&args[0], cell);
+        // CellX: T takes a reference, not a value (class R in Excel's function
+        // table): a range is not intersected with the formula's row or column,
+        // its top-left cell is the value (Apache POI `T.java`; POI
+        // FormulaEvalTestData `T(H12:J12)` is "" in a row the range misses).
+        let mut result = self.evaluate_node_in_context(&args[0], cell);
+        if let CalcResult::Range { left, .. } = result {
+            result = self.evaluate_cell(left);
+        }
         match result {
             CalcResult::String(_) => result,
             error @ CalcResult::Error { .. } => error,
