@@ -1029,7 +1029,7 @@ impl DataStore {
             TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. } | TransformStep::PivotColumn { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗·피벗 해제, 아래로·위로 채우기는 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗, 열 피벗 해제, 아래로·위로 채우기는 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
