@@ -54,6 +54,9 @@ pub enum TransformStep {
     FillNulls { column: String, value: TransformValue },
     /// Remove leading and trailing whitespace from text values in one column.
     TrimColumn { column: String },
+    /// Change the letter case of text values in one column, like Excel's
+    /// UPPER, LOWER and PROPER (Power Query "Format").
+    ChangeCase { column: String, case: LetterCase },
     /// Replace literal text occurrences in one column using bound parameters.
     ReplaceText { column: String, find: String, replace: String },
     /// Replace one text column with multiple delimiter-separated output columns.
@@ -161,6 +164,33 @@ impl CompareOperator {
             Self::GreaterThanOrEqual => ">=",
             Self::LessThan => "<",
             Self::LessThanOrEqual => "<=",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LetterCase {
+    Upper,
+    Lower,
+    /// First letter of each word upper case, the rest lower case. As in
+    /// Excel's PROPER, a word is a run of letters: any other character
+    /// (space, digit, `-`, `'`) starts a new word, so `o'neil 2nd-floor`
+    /// becomes `O'Neil 2Nd-Floor`.
+    Proper,
+}
+
+impl LetterCase {
+    fn sql(self, value: &str) -> String {
+        match self {
+            LetterCase::Upper => format!("upper({value})"),
+            LetterCase::Lower => format!("lower({value})"),
+            // Split into runs of letters and runs of other characters, then
+            // upper-case each run's first character (a no-op for non-letters).
+            // One regex pass per value keeps it fast on millions of rows.
+            LetterCase::Proper => format!(
+                "array_to_string(list_transform(regexp_extract_all(lower({value}), '\\p{{L}}+|\\P{{L}}+'), w -> upper(w[1]) || w[2:]), '')"
+            ),
         }
     }
 }
@@ -605,6 +635,20 @@ impl TransformPipeline {
                         .chain(columns.iter().enumerate().map(|(i, name)| {
                             if i == index {
                                 format!("TRIM(CAST({} AS VARCHAR)) AS {}", quote_ident(name), quote_ident(name))
+                            } else {
+                                quote_ident(name)
+                            }
+                        }))
+                        .collect::<Vec<_>>();
+                    sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::ChangeCase { column, case } => {
+                    let index = find_column(&columns, column)?;
+                    let projection = std::iter::once(quote_ident("_rid"))
+                        .chain(columns.iter().enumerate().map(|(i, name)| {
+                            if i == index {
+                                let value = format!("CAST({} AS VARCHAR)", quote_ident(name));
+                                format!("{} AS {}", case.sql(&value), quote_ident(name))
                             } else {
                                 quote_ident(name)
                             }

@@ -2654,6 +2654,42 @@ Object.assign(traditionalChinese, {
   "정수":"整數",
   "날짜":"日期",
 });
+Object.assign(english, {
+  "대/소문자":"Letter case",
+  "대/소문자 바꿀 열":"Column to change case",
+  "대/소문자 바꾸지 않음":"Do not change case",
+  "바꿀 형태":"Change to",
+  "대문자":"UPPERCASE",
+  "소문자":"lowercase",
+  "단어 첫 글자만 대문자":"Capitalize Each Word",
+});
+Object.assign(japanese, {
+  "대/소문자":"大文字/小文字",
+  "대/소문자 바꿀 열":"大文字/小文字を変える列",
+  "대/소문자 바꾸지 않음":"大文字/小文字を変えない",
+  "바꿀 형태":"変換後",
+  "대문자":"大文字",
+  "소문자":"小文字",
+  "단어 첫 글자만 대문자":"各単語の先頭を大文字",
+});
+Object.assign(simplifiedChinese, {
+  "대/소문자":"大小写",
+  "대/소문자 바꿀 열":"要更改大小写的列",
+  "대/소문자 바꾸지 않음":"不更改大小写",
+  "바꿀 형태":"更改为",
+  "대문자":"大写",
+  "소문자":"小写",
+  "단어 첫 글자만 대문자":"每个单词首字母大写",
+});
+Object.assign(traditionalChinese, {
+  "대/소문자":"大小寫",
+  "대/소문자 바꿀 열":"要變更大小寫的欄",
+  "대/소문자 바꾸지 않음":"不變更大小寫",
+  "바꿀 형태":"變更為",
+  "대문자":"大寫",
+  "소문자":"小寫",
+  "단어 첫 글자만 대문자":"每個單字首字母大寫",
+});
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,

@@ -62,6 +62,15 @@ describe("step list", () => {
     expect(describeStep(cast)).toBe("형식 바꾸기: amount → 실수");
   });
 
+  it("changes letter case right after trimming", () => {
+    const trim: TransformStep = { type: "trim_column", column: "email" };
+    const letterCase: TransformStep = { type: "change_case", column: "email", case: "lower" };
+    expect(fitsForm([trim, letterCase])).toBe(true);
+    expect(fitsForm([letterCase, trim])).toBe(false);
+    expect(describeStep(letterCase)).toBe("대/소문자: email → 소문자");
+    expect(describeStep({ type: "change_case", column: "name", case: "proper" })).toBe("대/소문자: name → 단어 첫 글자만 대문자");
+  });
+
   it("describes text filters", () => {
     const step: TransformStep = {
       type: "filter",
