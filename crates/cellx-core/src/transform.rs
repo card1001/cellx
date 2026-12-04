@@ -444,6 +444,10 @@ pub enum WindowFunction {
     Lead,
     RunningSum,
     MovingAverage,
+    /// The value divided by the total of its partition, or of every row without one
+    /// (Excel pivot "% of Grand Total" / "% of Parent Total"). A fraction: 0.25 is 25 %.
+    /// Needs no ordering; an empty value or a zero total gives NULL.
+    PercentOfTotal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -720,7 +724,7 @@ impl TransformPipeline {
                     {
                         return Err(CellxError::InvalidName(as_name.clone()));
                     }
-                    if order_by.is_empty() {
+                    if order_by.is_empty() && *function != WindowFunction::PercentOfTotal {
                         return Err(CellxError::Bridge("윈도 함수에는 정렬 기준이 하나 이상 필요합니다".into()));
                     }
                     if !partition_by.is_empty() { validate_column_list(partition_by, &columns)?; }
@@ -742,11 +746,13 @@ impl TransformPipeline {
                         order_parts.push(format!("{} ASC", quote_ident("_rid")));
                     }
                     let order = order_parts.join(", ");
+                    let mut percent_value = String::new();
                     let target = match function {
                         WindowFunction::RowNumber => "ROW_NUMBER()".to_string(),
                         WindowFunction::Rank => "RANK()".to_string(),
                         WindowFunction::DenseRank => "DENSE_RANK()".to_string(),
-                        WindowFunction::Lag | WindowFunction::Lead | WindowFunction::RunningSum | WindowFunction::MovingAverage => {
+                        WindowFunction::Lag | WindowFunction::Lead | WindowFunction::RunningSum
+                        | WindowFunction::MovingAverage | WindowFunction::PercentOfTotal => {
                             let name = column.as_deref().ok_or_else(|| CellxError::Bridge("이 윈도 함수에는 대상 열이 필요합니다".into()))?;
                             let actual = &columns[find_column(&columns, name)?];
                             let quoted = quote_ident(actual);
@@ -758,6 +764,10 @@ impl TransformPipeline {
                                     format!("{}({quoted}, {offset})", if *function == WindowFunction::Lag { "LAG" } else { "LEAD" })
                                 }
                                 WindowFunction::RunningSum => format!("SUM({quoted})"),
+                                WindowFunction::PercentOfTotal => {
+                                    percent_value = format!("CAST({quoted} AS DOUBLE)");
+                                    format!("SUM({percent_value})")
+                                }
                                 WindowFunction::MovingAverage => {
                                     if *offset == 0 || *offset > 100_000 {
                                         return Err(CellxError::Bridge("이동 평균 구간은 1~100,000이어야 합니다".into()));
@@ -773,7 +783,12 @@ impl TransformPipeline {
                         WindowFunction::MovingAverage => format!(" ROWS BETWEEN {offset} PRECEDING AND CURRENT ROW"),
                         _ => String::new(),
                     };
-                    let expression = format!("{target} OVER ({partition}ORDER BY {order}{frame})");
+                    let expression = if *function == WindowFunction::PercentOfTotal {
+                        // The whole partition: an ordering would turn the total into a running one.
+                        format!("{percent_value} / NULLIF({target} OVER ({}), 0)", partition.trim_end())
+                    } else {
+                        format!("{target} OVER ({partition}ORDER BY {order}{frame})")
+                    };
                     let mut projection = vec![quote_ident("_rid")];
                     projection.extend(columns.iter().map(|name| quote_ident(name)));
                     projection.push(format!("{expression} AS {}", quote_ident(as_name)));

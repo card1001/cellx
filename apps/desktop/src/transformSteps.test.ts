@@ -117,3 +117,15 @@ describe("remove blank rows", () => {
     expect(describeStep({ type: "remove_blank_rows", columns: ["region", "amount"] })).toBe("빈 행 제거: region, amount");
   });
 });
+
+describe("percent of total", () => {
+  it("fits the form after a grouping, unlike other window functions", () => {
+    const group: TransformStep = { type: "group_by", columns: ["region"], aggregates: [{ function: "sum", column: "amount", as_name: "total" }] };
+    const share: TransformStep = { type: "window", function: "percent_of_total", column: "total", partition_by: [], order_by: [], offset: 0, as_name: "share" };
+    expect(fitsForm([group, share])).toBe(true);
+    expect(fitsForm([group, { ...share, function: "running_sum" } as TransformStep])).toBe(false);
+    expect(fitsForm([share, group])).toBe(false);
+    expect(describeStep(share)).toBe("윈도 함수: 전체 대비 비율 total → share");
+    expect(describeStep({ ...share, partition_by: ["region"] } as TransformStep)).toBe("윈도 함수: 전체 대비 비율 total / region → share");
+  });
+});

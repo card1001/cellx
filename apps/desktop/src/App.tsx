@@ -4242,6 +4242,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [windowOrderDescending, setWindowOrderDescending] = useState(false);
   const [windowOffset, setWindowOffset] = useState("1");
   const [windowAsName, setWindowAsName] = useState("window_value");
+  // A share of total needs only its value column; the other window functions need an ordering.
+  const percentOfTotal = windowFunction === "percent_of_total";
+  const windowActive = percentOfTotal ? !!windowColumn : !!windowOrderColumn;
   const [groupColumnsText, setGroupColumnsText] = useState("");
   const [aggregateColumn, setAggregateColumn] = useState("");
   const [aggregateName, setAggregateName] = useState("total");
@@ -4406,6 +4409,11 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
    * `only`, just that kind's step (for adding it to the step list); with
    * `skip`, every step but that kind's.
    */
+  // Columns a grouping makes, from the form or the step list, for a share of total to divide.
+  const aggregateOutputs = [...new Set([
+    ...((groupColumnsText.trim() || aggregateColumn.trim()) && aggregateName.trim() ? [aggregateName.trim()] : []),
+    ...(stepList ?? []).flatMap((step) => (step.type === "group_by" ? step.aggregates.map((a) => a.as_name) : [])),
+  ])].filter((name) => ![...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].some((c) => c.name === name));
   const buildFormSteps = (only?: StepKind, skip?: StepKind): TransformPipeline["steps"] => {
     const want = (kind: StepKind) => (!only || only === kind) && kind !== skip;
     const steps: TransformPipeline["steps"] = [];
@@ -4511,20 +4519,22 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       : [];
     const grouped = groups.length > 0 || aggregates.length > 0;
     if (want("group_by") && grouped) {
-      if (!only && windowOrderColumn) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
+      if (!only && windowActive && !percentOfTotal) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
       steps.push({ type: "group_by", columns: groups, aggregates });
     }
     const pivoted = want("pivot_column") ? pivotStep(pivot) : null;
     if (pivoted) {
       if (!only && grouped) throw new Error(tr("열 피벗과 그룹 집계는 폼에서 함께 쓸 수 없습니다. 단계 목록으로 편집하세요."));
-      if (!only && windowOrderColumn) throw new Error(tr("열 피벗과 윈도 함수는 폼에서 함께 쓸 수 없습니다. 단계 목록으로 편집하세요."));
+      if (!only && windowActive) throw new Error(tr("열 피벗과 윈도 함수는 폼에서 함께 쓸 수 없습니다. 단계 목록으로 편집하세요."));
       steps.push(pivoted);
     }
-    // The form puts no window or column selection after a grouping or a pivot; the step list can.
-    if ((!grouped && !pivoted) || only) {
-      if (want("window") && windowOrderColumn) {
+    // The form puts no window (but a share of total after a grouping) or column selection
+    // after a grouping or a pivot; the step list can.
+    const plain = (!grouped && !pivoted) || !!only;
+    if (plain || (percentOfTotal && !pivoted)) {
+      if (want("window") && windowActive) {
         if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
-        const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
+        const needsColumn = ["lag", "lead", "running_sum", "moving_average", "percent_of_total"].includes(windowFunction);
         if (needsColumn && !windowColumn) throw new Error(tr("윈도 함수 대상 열을 선택하세요."));
         const offset = Number(windowOffset);
         if (["lag", "lead", "moving_average"].includes(windowFunction) && (!Number.isInteger(offset) || offset < 1)) {
@@ -4538,11 +4548,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           function: windowFunction,
           column: needsColumn ? windowColumn : null,
           partition_by: windowPartitionText.split(",").map((v) => v.trim()).filter(Boolean),
-          order_by: [{ column: windowOrderColumn, descending: windowOrderDescending }],
+          order_by: percentOfTotal ? [] : [{ column: windowOrderColumn, descending: windowOrderDescending }],
           offset: ["lag", "lead", "moving_average"].includes(windowFunction) ? offset : 0,
           as_name: windowAsName.trim(),
         });
       }
+    }
+    if (plain) {
       if (want("select_columns")) {
         const typed = columnsText.split(",").map((v) => v.trim()).filter(Boolean);
         // Added on its own, the columns are taken as typed: the list's earlier steps are the user's to match.
@@ -5260,18 +5272,20 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             <option value="lead">LEAD</option>
             <option value="running_sum">RUNNING SUM</option>
             <option value="moving_average">MOVING AVERAGE</option>
+            <option value="percent_of_total">{tr("전체 대비 비율")}</option>
           </select>
         </label>
-        {["lag", "lead", "running_sum", "moving_average"].includes(windowFunction) && <label>{tr("대상 열")}
-          <select value={windowColumn} onChange={(e) => setWindowColumn(e.target.value)}>
+        {["lag", "lead", "running_sum", "moving_average", "percent_of_total"].includes(windowFunction) && <label>{tr("대상 열")}
+          <select value={windowColumn} onChange={(e) => { setWindowColumn(e.target.value); if (percentOfTotal && e.target.value) setIncrementalMode(false); }}>
             <option value="">{tr("열 선택")}</option>
             {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
+            {percentOfTotal && aggregateOutputs.map((name) => <option key={`agg-${name}`} value={name}>{name}</option>)}
           </select>
         </label>}
         <label>{tr("분할 기준 열 (쉼표 구분)")}
           <input value={windowPartitionText} onChange={(e) => setWindowPartitionText(e.target.value)} placeholder={tr("지역, 상품군")} />
         </label>
-        <label>{tr("정렬 기준 열")}
+        {!percentOfTotal && <><label>{tr("정렬 기준 열")}
           <select value={windowOrderColumn} onChange={(e) => { setWindowOrderColumn(e.target.value); if (e.target.value) setIncrementalMode(false); }}>
             <option value="">{tr("정렬 열 선택")}</option>
             {[...(current?.columns ?? []), ...(joinedTable?.columns ?? [])].map((c, i) => <option key={i} value={c.name}>{c.name}</option>)}
@@ -5280,13 +5294,14 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <label className="check">
           <input type="checkbox" checked={windowOrderDescending} onChange={(e) => setWindowOrderDescending(e.target.checked)} />
           {tr("내림차순 정렬")}
-        </label>
+        </label></>}
         {["lag", "lead", "moving_average"].includes(windowFunction) && <label>{tr("오프셋 / 이전 행 범위")}
           <input type="number" min={1} max={1000000} value={windowOffset} onChange={(e) => setWindowOffset(e.target.value)} />
         </label>}
         <label>{tr("결과 열 이름")}
           <input value={windowAsName} onChange={(e) => setWindowAsName(e.target.value)} />
         </label>
+        {percentOfTotal && <p className="muted">{tr("대상 열의 값을 전체 합계(분할 기준 열이 있으면 그 그룹 합계)로 나눕니다. 0.25는 25%입니다. 그룹 집계 결과 열에도 쓸 수 있습니다.")}</p>}
         <p className="muted">{tr("윈도 함수는 파티션과 정렬 순서를 기준으로 행별 순위·이전 값·누적 합계·이동 평균을 계산합니다. 증분 실행은 지원하지 않습니다.")}</p>
       </details>
       <details>
@@ -5350,7 +5365,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <input value={output} onChange={(e) => setOutput(e.target.value)} />
       </label>
       <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <input type="checkbox" checked={incrementalMode} disabled={!!unionTable || !!windowOrderColumn} onChange={(e) => setIncrementalMode(e.target.checked)} />
+        <input type="checkbox" checked={incrementalMode} disabled={!!unionTable || windowActive} onChange={(e) => setIncrementalMode(e.target.checked)} />
         {tr("추가된 행만 증분 실행")}
       </label>
       {incrementalMode && <p className="muted">

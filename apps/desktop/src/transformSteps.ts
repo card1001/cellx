@@ -107,8 +107,11 @@ export function fitsForm(steps: TransformStep[]): boolean {
     last = index;
   }
   // The form puts no window or column selection after a grouping or a pivot, and not both of them.
+  // The one exception is a share of total over a grouping's results.
   const grouping = steps.filter((s) => s.type === "group_by" || s.type === "pivot_column").length;
-  return grouping === 0 || (grouping === 1 && !steps.some((s) => s.type === "window" || s.type === "select_columns"));
+  const grouped = steps.some((s) => s.type === "group_by");
+  return grouping === 0 || (grouping === 1 && !steps.some((s) =>
+    s.type === "select_columns" || (s.type === "window" && !(grouped && s.function === "percent_of_total"))));
 }
 
 /** Group aggregate functions in the order the form lists them, with the Excel name each matches. */
@@ -197,7 +200,9 @@ export function describeStep(step: TransformStep): string {
       case "limit": return String(step.rows);
       case "join": return `${step.table} (${step.left_column} = ${step.right_column})`;
       case "union": return step.table + (step.all ? " (ALL)" : "");
-      case "window": return `${step.function} → ${step.as_name}`;
+      case "window": return step.function === "percent_of_total"
+        ? `${tr("전체 대비 비율")} ${step.column ?? ""}${step.partition_by.length ? ` / ${list(step.partition_by)}` : ""} → ${step.as_name}`
+        : `${step.function} → ${step.as_name}`;
       case "group_by": return `${list(step.columns)}${step.aggregates.length ? " → " + list(step.aggregates.map((a) => a.as_name)) : ""}`;
       case "remove_duplicates": return list(step.columns);
       case "fill_nulls": return step.column;

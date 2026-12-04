@@ -3462,6 +3462,45 @@ mod tests {
     }
 
     #[test]
+    fn percent_of_total_divides_by_the_grand_or_partition_total() {
+        use crate::transform::{AggregateFunction, AggregateSpec, TransformPipeline, TransformStep, WindowFunction};
+
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES ('a', 'x', 10), ('a', 'y', 30), ('b', 'x', 60), ('c', 'x', 0), ('c', 'y', NULL)) AS t(region, item, amount)",
+        ).unwrap();
+        let share = |partition: &[&str], name: &str| TransformStep::Window {
+            function: WindowFunction::PercentOfTotal,
+            column: Some("total".into()),
+            partition_by: partition.iter().map(|s| s.to_string()).collect(),
+            order_by: vec![],
+            offset: 0,
+            as_name: name.into(),
+        };
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::GroupBy {
+                    columns: vec!["region".into(), "item".into()],
+                    aggregates: vec![AggregateSpec { function: AggregateFunction::Sum, column: Some("amount".into()), as_name: "total".into() }],
+                },
+                share(&[], "of_all"),
+                share(&["region"], "of_region"),
+            ],
+        };
+        store.execute_transform("shares", &pipeline).unwrap();
+        let (_, rows, _) = store.rows("SELECT of_all, of_region FROM shares ORDER BY region, item", &[], 10).unwrap();
+        let number = Scalar::Number;
+        assert_eq!(rows[0], vec![number(0.1), number(0.25)]);
+        assert_eq!(rows[1], vec![number(0.3), number(0.75)]);
+        assert_eq!(rows[2], vec![number(0.6), number(1.0)]);
+        // A zero total and an empty value give empty shares.
+        assert_eq!(rows[3], vec![number(0.0), Scalar::Empty]);
+        assert_eq!(rows[4], vec![Scalar::Empty, Scalar::Empty]);
+    }
+
+    #[test]
     fn union_numbers_rows_source_first_and_distinct_keeps_the_first_copy() {
         use crate::transform::{TransformPipeline, TransformStep};
         let mut store = DataStore::open_in_memory().unwrap();
