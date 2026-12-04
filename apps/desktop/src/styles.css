@@ -313,8 +313,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-hf { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 0 4px; font: 11px "맑은 고딕", sans-serif; color: #333; white-space: pre-wrap; }
 .print-hf span:nth-child(2) { text-align: center; }
 .print-hf span:nth-child(3) { text-align: right; }
-.print-header { top: 4px; }
-.print-footer { bottom: 4px; }
+.print-body { position: absolute; overflow: hidden; }
 .print-page .print-table { border-collapse: collapse; table-layout: fixed; }
 .print-page .print-table td { padding: 0 3px; overflow: hidden; }
 .print-page .print-table th { background: #f3f3f3; border: 1px solid #c8c8c8; font: 11px "맑은 고딕", sans-serif; color: #444; }
