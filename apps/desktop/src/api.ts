@@ -584,6 +584,7 @@ export type FilterExpr =
   | { op: "not"; expression: FilterExpr };
 
 export type TextMatchMode = "contains" | "not_contains" | "starts_with" | "ends_with";
+export type LetterCase = "upper" | "lower" | "proper";
 export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "date" | "timestamp";
 export interface TransformSortKey { column: string; descending: boolean }
 export type JoinKind = "inner" | "left";
@@ -604,6 +605,7 @@ export type TransformStep =
   | { type: "remove_duplicates"; columns: string[] }
   | { type: "fill_nulls"; column: string; value: TransformValue }
   | { type: "trim_column"; column: string }
+  | { type: "change_case"; column: string; case: LetterCase }
   | { type: "replace_text"; column: string; find: string; replace: string }
   | { type: "split_column"; column: string; delimiter: string; output_columns: string[]; trim: boolean }
   | { type: "merge_columns"; columns: string[]; as_name: string; separator: string; skip_nulls: boolean }

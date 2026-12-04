@@ -2871,6 +2871,42 @@ mod tests {
     }
 
     #[test]
+    fn change_case_matches_excel_upper_lower_and_proper() {
+        use crate::transform::LetterCase;
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "people",
+            "SELECT * FROM (VALUES ('kim MIN-SU'), ('o''neil 2nd-floor'), ('76BudGet'), ('this is a TITLE'), ('서울 seoul'), (''), (NULL)) AS t(name)",
+        ).unwrap();
+        let mut run = |case| {
+            let pipeline = TransformPipeline {
+                source_table: "people".into(),
+                steps: vec![TransformStep::ChangeCase { column: "NAME".into(), case }],
+            };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (_, rows, _) = store.rows("SELECT name FROM out ORDER BY _rid", &[], 10).unwrap();
+            rows.into_iter().map(|row| match &row[0] {
+                Scalar::Text(text) => text.clone(),
+                Scalar::Empty => "(null)".into(),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(run(LetterCase::Upper), vec!["KIM MIN-SU", "O'NEIL 2ND-FLOOR", "76BUDGET", "THIS IS A TITLE", "서울 SEOUL", "", "(null)"]);
+        assert_eq!(run(LetterCase::Lower), vec!["kim min-su", "o'neil 2nd-floor", "76budget", "this is a title", "서울 seoul", "", "(null)"]);
+        // Excel PROPER examples: "this is a TITLE" -> "This Is A Title",
+        // "2-way street" -> "2-Way Street", "76BudGet" -> "76Budget".
+        assert_eq!(run(LetterCase::Proper), vec!["Kim Min-Su", "O'Neil 2Nd-Floor", "76Budget", "This Is A Title", "서울 Seoul", "", "(null)"]);
+        let saved: TransformStep = serde_json::from_str(r#"{"type":"change_case","column":"name","case":"proper"}"#).unwrap();
+        assert_eq!(saved, TransformStep::ChangeCase { column: "name".into(), case: LetterCase::Proper });
+        // Row by row, so it may run incrementally.
+        let pipeline = TransformPipeline {
+            source_table: "people".into(),
+            steps: vec![TransformStep::ChangeCase { column: "name".into(), case: LetterCase::Upper }],
+        };
+        assert!(store.execute_transform_incremental("people_inc", &pipeline, None, None).is_ok());
+    }
+
+    #[test]
     fn text_match_filters_contain_start_and_end_ignoring_case() {
         use crate::transform::{FilterExpr, TextMatchMode};
         let mut store = DataStore::open_in_memory().unwrap();

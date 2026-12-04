@@ -33,6 +33,7 @@ import {
   type TransformPipeline,
   type DatePartKind,
   type CastType,
+  type LetterCase,
   type TextMatchMode,
   type WindowFunction,
   type SavedPipeline,
@@ -86,7 +87,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
-import { CAST_TYPES, castTypeLabel, describeStep, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
+import { CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
@@ -4238,6 +4239,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [fillNullValue, setFillNullValue] = useState("");
   const [fillNullValueType, setFillNullValueType] = useState<"text" | "number" | "boolean">("text");
   const [trimColumn, setTrimColumn] = useState("");
+  const [caseColumn, setCaseColumn] = useState("");
+  const [caseTarget, setCaseTarget] = useState<LetterCase>("upper");
   const [replaceColumn, setReplaceColumn] = useState("");
   const [replaceFind, setReplaceFind] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
@@ -4330,6 +4333,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setCastTarget("double");
       setCastInvalidToNull(true);
       setTrimColumn("");
+      setCaseColumn("");
+      setCaseTarget("upper");
       setReplaceColumn("");
       setReplaceFind("");
       setReplaceWith("");
@@ -4413,6 +4418,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       steps.push({ type: "join", table: joinTable, left_column: joinLeft, right_column: joinRight, kind: "left", suffix: joinTable });
     }
     if (want("trim_column") && trimColumn) steps.push({ type: "trim_column", column: trimColumn });
+    if (want("change_case") && caseColumn) steps.push({ type: "change_case", column: caseColumn, case: caseTarget });
     if (want("replace_text") && replaceColumn && replaceFind) {
       steps.push({ type: "replace_text", column: replaceColumn, find: replaceFind, replace: replaceWith });
     }
@@ -4702,6 +4708,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     setCastInvalidToNull(cast?.type === "cast_column" ? cast.invalid_to_null : true);
     const trim = item.pipeline.steps.find((step) => step.type === "trim_column");
     setTrimColumn(trim?.type === "trim_column" ? trim.column : "");
+    const letterCase = item.pipeline.steps.find((step) => step.type === "change_case");
+    setCaseColumn(letterCase?.type === "change_case" ? letterCase.column : "");
+    setCaseTarget(letterCase?.type === "change_case" ? letterCase.case : "upper");
     const replace = item.pipeline.steps.find((step) => step.type === "replace_text");
     if (replace?.type === "replace_text") {
       setReplaceColumn(replace.column);
@@ -4987,6 +4996,17 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             {textColumns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </select>
         </label>
+        <label>{tr("대/소문자 바꿀 열")}
+          <select value={caseColumn} onChange={(e) => setCaseColumn(e.target.value)}>
+            <option value="">{tr("대/소문자 바꾸지 않음")}</option>
+            {textColumns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        {caseColumn && <label>{tr("바꿀 형태")}
+          <select value={caseTarget} onChange={(e) => setCaseTarget(e.target.value as LetterCase)}>
+            {LETTER_CASES.map((c) => <option key={c} value={c}>{letterCaseLabel(c)}</option>)}
+          </select>
+        </label>}
         <label>{tr("문자열 치환 열")}
           <select value={replaceColumn} onChange={(e) => setReplaceColumn(e.target.value)}>
             <option value="">{tr("문자열 치환 안 함")}</option>
