@@ -24,7 +24,15 @@ pub enum TransformStep {
     SelectColumns { columns: Vec<String> },
     Filter { predicate: FilterExpr },
     RenameColumn { from: String, to: String },
-    CastColumn { column: String, target: CastType },
+    /// Change one column's type. A value that cannot be converted fails the
+    /// run unless `invalid_to_null` is set, which turns it into NULL instead
+    /// (`TRY_CAST`), so one `N/A` among millions of numbers does not stop it.
+    CastColumn {
+        column: String,
+        target: CastType,
+        #[serde(default)]
+        invalid_to_null: bool,
+    },
     Sort { keys: Vec<SortKey> },
     Limit { rows: u64 },
     Join { table: String, left_column: String, right_column: String, kind: JoinKind, suffix: String },
@@ -112,6 +120,16 @@ pub enum FilterExpr {
         column: String,
         negated: bool,
     },
+    /// Part of a text: the column's value (as text) contains, starts with or
+    /// ends with `text`. Case is ignored unless `case_sensitive`. NULL never
+    /// matches, except that it counts as "does not contain".
+    TextMatch {
+        column: String,
+        mode: TextMatchMode,
+        text: String,
+        #[serde(default)]
+        case_sensitive: bool,
+    },
     And {
         conditions: Vec<FilterExpr>,
     },
@@ -145,6 +163,15 @@ impl CompareOperator {
             Self::LessThanOrEqual => "<=",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextMatchMode {
+    Contains,
+    NotContains,
+    StartsWith,
+    EndsWith,
 }
 
 /// Values are always bound as parameters; they are never interpolated into SQL.
@@ -327,9 +354,9 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                     columns = renamed;
                 }
-                TransformStep::CastColumn { column, target } => {
+                TransformStep::CastColumn { column, target, invalid_to_null } => {
                     let index = find_column(&columns, column)?;
-                    let projection = cast_projection(&columns, index, *target);
+                    let projection = cast_projection(&columns, index, *target, *invalid_to_null);
                     sql = wrap_select(&sql, &projection);
                 }
                 TransformStep::Sort { keys } => {
@@ -828,13 +855,14 @@ fn identity_projection(columns: &[String], rename: Option<(usize, &String)>) -> 
     projection
 }
 
-fn cast_projection(columns: &[String], target_index: usize, target: CastType) -> Vec<String> {
+fn cast_projection(columns: &[String], target_index: usize, target: CastType, invalid_to_null: bool) -> Vec<String> {
     let mut projection = Vec::with_capacity(columns.len() + 1);
     projection.push(quote_ident("_rid"));
     for (index, column) in columns.iter().enumerate() {
         if index == target_index {
             projection.push(format!(
-                "CAST({} AS {}) AS {}",
+                "{}({} AS {}) AS {}",
+                if invalid_to_null { "TRY_CAST" } else { "CAST" },
                 quote_ident(column),
                 target.sql(),
                 quote_ident(column)
@@ -915,6 +943,24 @@ fn compile_predicate(
                 if *negated { "NOT " } else { "" }
             ))
         }
+        FilterExpr::TextMatch { column, mode, text, case_sensitive } => {
+            if text.is_empty() {
+                return Err(CellxError::Bridge("찾을 텍스트가 비어 있습니다".into()));
+            }
+            let mut value = format!("CAST({} AS VARCHAR)", quote_ident(&columns[find_column(columns, column)?]));
+            let mut pattern = "?".to_string();
+            if !case_sensitive {
+                value = format!("lower({value})");
+                pattern = "lower(?)".into();
+            }
+            parameters.push(TransformValue::Text(text.clone()));
+            Ok(match mode {
+                TextMatchMode::Contains => format!("contains({value}, {pattern})"),
+                TextMatchMode::NotContains => format!("coalesce(NOT contains({value}, {pattern}), TRUE)"),
+                TextMatchMode::StartsWith => format!("starts_with({value}, {pattern})"),
+                TextMatchMode::EndsWith => format!("suffix({value}, {pattern})"),
+            })
+        }
         FilterExpr::And { conditions } | FilterExpr::Or { conditions } => {
             if conditions.is_empty() {
                 return Err(CellxError::Bridge(
@@ -968,6 +1014,7 @@ mod tests {
                 TransformStep::CastColumn {
                     column: "amount".into(),
                     target: CastType::Double,
+                    invalid_to_null: false,
                 },
                 TransformStep::Sort {
                     keys: vec![SortKey {

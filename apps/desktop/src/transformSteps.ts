@@ -1,4 +1,4 @@
-import type { TransformStep } from "./api";
+import type { CastType, TransformStep } from "./api";
 import { tr } from "./i18n";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -72,7 +72,7 @@ export type StepKind = TransformStep["type"];
  * a repeated step, or a kind the form has no fields for needs the step list.
  */
 export const FORM_ORDER: StepKind[] = [
-  "union", "filter", "join", "trim_column", "replace_text", "split_column", "merge_columns",
+  "union", "cast_column", "filter", "join", "trim_column", "replace_text", "split_column", "merge_columns",
   "date_part", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
 ];
 
@@ -84,6 +84,21 @@ export function fitsForm(steps: TransformStep[]): boolean {
     last = index;
   }
   return !(steps.some((s) => s.type === "group_by") && steps.some((s) => s.type === "window" || s.type === "select_columns"));
+}
+
+export const CAST_TYPES: CastType[] = ["text", "integer", "big_int", "double", "boolean", "date", "timestamp"];
+
+/** The name of a column type the "change type" step converts to. */
+export function castTypeLabel(type: CastType): string {
+  switch (type) {
+    case "text": return tr("텍스트");
+    case "integer": return tr("정수");
+    case "big_int": return tr("큰 정수");
+    case "double": return tr("실수");
+    case "boolean": return tr("논리값");
+    case "date": return tr("날짜");
+    case "timestamp": return tr("날짜 시간");
+  }
 }
 
 /** The name of a step kind, for the step list. */
@@ -119,12 +134,16 @@ export function describeStep(step: TransformStep): string {
       case "filter": {
         const p = step.predicate;
         if (p.op === "is_null") return `${p.column} ${p.negated ? "IS NOT NULL" : "IS NULL"}`;
+        if (p.op === "text_match") {
+          const mode = { contains: tr("포함"), not_contains: tr("포함하지 않음"), starts_with: tr("시작 문자"), ends_with: tr("끝 문자") }[p.mode];
+          return `${p.column} ${mode} "${p.text}"`;
+        }
         if (p.op !== "compare") return "";
         const symbol = { equal: "=", not_equal: "≠", greater_than: ">", greater_than_or_equal: "≥", less_than: "<", less_than_or_equal: "≤" }[p.operator];
         return `${p.column} ${symbol} ${String(p.value.value)}`;
       }
       case "rename_column": return `${step.from} → ${step.to}`;
-      case "cast_column": return step.column;
+      case "cast_column": return `${step.column} → ${castTypeLabel(step.target)}`;
       case "sort": return list(step.keys.map((k) => k.column + (k.descending ? " ↓" : "")));
       case "limit": return String(step.rows);
       case "join": return `${step.table} (${step.left_column} = ${step.right_column})`;

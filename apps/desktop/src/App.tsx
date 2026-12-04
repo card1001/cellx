@@ -32,6 +32,8 @@ import {
   type TableInfo,
   type TransformPipeline,
   type DatePartKind,
+  type CastType,
+  type TextMatchMode,
   type WindowFunction,
   type SavedPipeline,
   type TransformPreview,
@@ -84,7 +86,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
-import { describeStep, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
+import { CAST_TYPES, castTypeLabel, describeStep, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
@@ -4209,7 +4211,12 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [filterValue, setFilterValue] = useState("");
   const [filterOperator, setFilterOperator] = useState<import("./api").CompareOperator>("equal");
   const [filterValueType, setFilterValueType] = useState<"text" | "number" | "boolean">("text");
-  const [filterMode, setFilterMode] = useState<"compare" | "is_null" | "is_not_null">("compare");
+  const [filterMode, setFilterMode] = useState<"compare" | "text_match" | "is_null" | "is_not_null">("compare");
+  const [filterTextMode, setFilterTextMode] = useState<TextMatchMode>("contains");
+  const [filterCaseSensitive, setFilterCaseSensitive] = useState(false);
+  const [castColumn, setCastColumn] = useState("");
+  const [castTarget, setCastTarget] = useState<CastType>("double");
+  const [castInvalidToNull, setCastInvalidToNull] = useState(true);
   const [joinTable, setJoinTable] = useState("");
   const [joinLeft, setJoinLeft] = useState("");
   const [joinRight, setJoinRight] = useState("");
@@ -4319,6 +4326,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setFillNullColumn("");
       setFillNullValue("");
       setFillNullValueType("text");
+      setCastColumn("");
+      setCastTarget("double");
+      setCastInvalidToNull(true);
       setTrimColumn("");
       setReplaceColumn("");
       setReplaceFind("");
@@ -4372,11 +4382,17 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (want("union") && unionTable) {
       steps.push({ type: "union", table: unionTable, all: unionAll });
     }
-    if (want("filter") && filterColumn && (filterMode !== "compare" || filterValue.trim())) {
+    if (want("cast_column") && castColumn) {
+      steps.push({ type: "cast_column", column: castColumn, target: castTarget, invalid_to_null: castInvalidToNull });
+    }
+    const needsValue = filterMode === "compare" || filterMode === "text_match";
+    if (want("filter") && filterColumn && (!needsValue || filterValue.trim())) {
       const predicate: import("./api").FilterExpr = filterMode === "is_null"
         ? { op: "is_null", column: filterColumn, negated: false }
         : filterMode === "is_not_null"
           ? { op: "is_null", column: filterColumn, negated: true }
+          : filterMode === "text_match"
+            ? { op: "text_match", column: filterColumn, mode: filterTextMode, text: filterValue, case_sensitive: filterCaseSensitive }
           : {
               op: "compare",
               column: filterColumn,
@@ -4640,6 +4656,12 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setFilterOperator(filter.predicate.operator);
       setFilterValueType(filter.predicate.value.type);
       setFilterValue(String(filter.predicate.value.value));
+    } else if (filter?.type === "filter" && filter.predicate.op === "text_match") {
+      setFilterMode("text_match");
+      setFilterColumn(filter.predicate.column);
+      setFilterTextMode(filter.predicate.mode);
+      setFilterCaseSensitive(filter.predicate.case_sensitive);
+      setFilterValue(filter.predicate.text);
     } else if (filter?.type === "filter" && filter.predicate.op === "is_null") {
       setFilterColumn(filter.predicate.column);
       setFilterMode(filter.predicate.negated ? "is_not_null" : "is_null");
@@ -4674,6 +4696,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setWindowOrderColumn(""); setWindowOrderDescending(false); setWindowOffset("1"); setWindowAsName("window_value");
     }
 
+    const cast = item.pipeline.steps.find((step) => step.type === "cast_column");
+    setCastColumn(cast?.type === "cast_column" ? cast.column : "");
+    setCastTarget(cast?.type === "cast_column" ? cast.target : "double");
+    setCastInvalidToNull(cast?.type === "cast_column" ? cast.invalid_to_null : true);
     const trim = item.pipeline.steps.find((step) => step.type === "trim_column");
     setTrimColumn(trim?.type === "trim_column" ? trim.column : "");
     const replace = item.pipeline.steps.find((step) => step.type === "replace_text");
@@ -4880,6 +4906,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <label>{tr("조건 유형")}
           <select value={filterMode} onChange={(e) => setFilterMode(e.target.value as typeof filterMode)}>
             <option value="compare">{tr("값 비교")}</option>
+            <option value="text_match">{tr("텍스트 일부")}</option>
             <option value="is_null">{tr("NULL인 값")}</option>
             <option value="is_not_null">{tr("NULL이 아닌 값")}</option>
           </select>
@@ -4917,9 +4944,43 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
                   onChange={(e) => setFilterValue(e.target.value)} placeholder={tr("비우면 필터 미적용")} />
               </label>}
         </>}
+        {filterMode === "text_match" && <>
+          <label>{tr("텍스트 조건")}
+            <select value={filterTextMode} onChange={(e) => setFilterTextMode(e.target.value as TextMatchMode)}>
+              <option value="contains">{tr("포함")}</option>
+              <option value="not_contains">{tr("포함하지 않음")}</option>
+              <option value="starts_with">{tr("시작 문자")}</option>
+              <option value="ends_with">{tr("끝 문자")}</option>
+            </select>
+          </label>
+          <label>{tr("찾을 텍스트")}
+            <input value={filterValue} onChange={(e) => setFilterValue(e.target.value)} placeholder={tr("비우면 필터 미적용")} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={filterCaseSensitive} onChange={(e) => setFilterCaseSensitive(e.target.checked)} />
+            {tr("대/소문자 구분")}
+          </label>
+        </>}
       </details>
       <details>
         <summary>{tr("데이터 정제")}</summary>
+        <label>{tr("형식 바꿀 열")}
+          <select value={castColumn} onChange={(e) => setCastColumn(e.target.value)}>
+            <option value="">{tr("형식 바꾸기 안 함")}</option>
+            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        {castColumn && <>
+          <label>{tr("바꿀 형식")}
+            <select value={castTarget} onChange={(e) => setCastTarget(e.target.value as CastType)}>
+              {CAST_TYPES.map((type) => <option key={type} value={type}>{castTypeLabel(type)}</option>)}
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={castInvalidToNull} onChange={(e) => setCastInvalidToNull(e.target.checked)} />
+            {tr("바꿀 수 없는 값은 빈 값(NULL)으로")}
+          </label>
+        </>}
         <label>{tr("공백 제거 열")}
           <select value={trimColumn} onChange={(e) => setTrimColumn(e.target.value)}>
             <option value="">{tr("공백 제거 안 함")}</option>

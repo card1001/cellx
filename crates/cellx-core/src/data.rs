@@ -2846,6 +2846,71 @@ mod tests {
     }
 
     #[test]
+    fn cast_column_fails_on_bad_values_unless_they_become_null() {
+        use crate::transform::CastType;
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "raw",
+            "SELECT * FROM (VALUES ('1.5'), ('N/A'), (NULL), ('42')) AS t(amount)",
+        ).unwrap();
+        let cast = |invalid_to_null| TransformPipeline {
+            source_table: "raw".into(),
+            steps: vec![TransformStep::CastColumn { column: "amount".into(), target: CastType::Double, invalid_to_null }],
+        };
+        assert!(store.execute_transform("strict", &cast(false)).is_err());
+        store.execute_transform("lenient", &cast(true)).unwrap();
+        let (_, rows, _) = store.rows("SELECT amount FROM lenient ORDER BY _rid", &[], 10).unwrap();
+        assert_eq!(rows, vec![
+            vec![Scalar::Number(1.5)], vec![Scalar::Empty], vec![Scalar::Empty], vec![Scalar::Number(42.0)],
+        ]);
+        // Row by row, so it may run incrementally.
+        assert!(store.execute_transform_incremental("lenient_inc", &cast(true), None, None).is_ok());
+        // Older saved pipelines have no `invalid_to_null` and keep failing on bad values.
+        let saved: TransformStep = serde_json::from_str(r#"{"type":"cast_column","column":"amount","target":"double"}"#).unwrap();
+        assert_eq!(saved, TransformStep::CastColumn { column: "amount".into(), target: CastType::Double, invalid_to_null: false });
+    }
+
+    #[test]
+    fn text_match_filters_contain_start_and_end_ignoring_case() {
+        use crate::transform::{FilterExpr, TextMatchMode};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "pay",
+            "SELECT * FROM (VALUES ('신한카드 결제'), ('계좌이체'), ('VISA card'), (NULL), ('카드')) AS t(memo)",
+        ).unwrap();
+        let mut run = |mode, text: &str, case_sensitive| {
+            let pipeline = TransformPipeline {
+                source_table: "pay".into(),
+                steps: vec![TransformStep::Filter {
+                    predicate: FilterExpr::TextMatch { column: "MEMO".into(), mode, text: text.into(), case_sensitive },
+                }],
+            };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (_, rows, _) = store.rows("SELECT memo FROM out ORDER BY _rid", &[], 10).unwrap();
+            rows.into_iter().map(|row| match &row[0] {
+                Scalar::Text(text) => text.clone(),
+                Scalar::Empty => "(null)".into(),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(run(TextMatchMode::Contains, "카드", false), vec!["신한카드 결제", "카드"]);
+        assert_eq!(run(TextMatchMode::Contains, "CARD", false), vec!["VISA card"]);
+        assert!(run(TextMatchMode::Contains, "CARD", true).is_empty());
+        assert_eq!(run(TextMatchMode::NotContains, "카드", false), vec!["계좌이체", "VISA card", "(null)"]);
+        assert_eq!(run(TextMatchMode::StartsWith, "visa", false), vec!["VISA card"]);
+        assert_eq!(run(TextMatchMode::EndsWith, "결제", false), vec!["신한카드 결제"]);
+        // A wildcard-looking or quote-bearing text is a literal bound parameter.
+        assert!(run(TextMatchMode::Contains, "%' OR 1=1 --", false).is_empty());
+        let empty = TransformPipeline {
+            source_table: "pay".into(),
+            steps: vec![TransformStep::Filter {
+                predicate: FilterExpr::TextMatch { column: "memo".into(), mode: TextMatchMode::Contains, text: String::new(), case_sensitive: false },
+            }],
+        };
+        assert!(store.execute_transform("out2", &empty).is_err());
+    }
+
+    #[test]
     fn profile_reports_null_empty_distinct_and_range_statistics() {
         let mut store = store_with_sales();
         let profile = store.profile("sales").unwrap();
