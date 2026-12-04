@@ -1,6 +1,7 @@
 import type { CastType, LetterCase, TransformStep } from "./api";
 import { tr } from "./i18n";
 import { conditionalDraft, describeConditional } from "./conditionalColumn";
+import { describeExtract } from "./textExtract";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const includes = (list: string[], name: string) => list.some((item) => same(item, name));
@@ -43,6 +44,11 @@ export function selectionAfterSteps(
         result = result.flatMap((name) => (same(name, step.column) ? step.output_columns : [name]));
         all = all.flatMap((name) => (same(name, step.column) ? step.output_columns : [name]));
         break;
+      case "extract_text":
+        if (!step.as_name) break;
+        if (!includes(result, step.as_name)) result.push(step.as_name);
+        if (!includes(all, step.as_name)) all.push(step.as_name);
+        break;
       case "merge_columns":
       case "date_part":
       case "conditional_column":
@@ -74,7 +80,7 @@ export type StepKind = TransformStep["type"];
  * a repeated step, or a kind the form has no fields for needs the step list.
  */
 export const FORM_ORDER: StepKind[] = [
-  "union", "cast_column", "filter", "join", "trim_column", "change_case", "replace_text", "split_column", "merge_columns",
+  "union", "cast_column", "filter", "join", "trim_column", "change_case", "extract_text", "replace_text", "split_column", "merge_columns",
   "date_part", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
 ];
 
@@ -134,6 +140,7 @@ export function stepKindLabel(kind: StepKind): string {
     case "trim_column": return tr("공백 제거");
     case "change_case": return tr("대/소문자");
     case "conditional_column": return tr("조건 열");
+    case "extract_text": return tr("텍스트 추출");
     case "replace_text": return tr("문자열 치환");
     case "split_column": return tr("열 분할");
     case "merge_columns": return tr("열 결합");
@@ -172,6 +179,7 @@ export function describeStep(step: TransformStep): string {
       case "trim_column": return step.column;
       case "change_case": return `${step.column} → ${letterCaseLabel(step.case)}`;
       case "conditional_column": return describeConditional(step);
+      case "extract_text": return describeExtract(step);
       case "replace_text": return `${step.column}: ${step.find} → ${step.replace}`;
       case "split_column": return `${step.column} → ${list(step.output_columns)}`;
       case "merge_columns": return `${list(step.columns)} → ${step.as_name}`;

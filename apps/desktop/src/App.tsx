@@ -59,6 +59,8 @@ import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
 import { ColorPicker } from "./components/ColorPicker";
 import { ConditionalColumnForm } from "./components/ConditionalColumnForm";
+import { ExtractTextForm } from "./components/ExtractTextForm";
+import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
 import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -4244,6 +4246,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [caseColumn, setCaseColumn] = useState("");
   const [caseTarget, setCaseTarget] = useState<LetterCase>("upper");
   const [conditional, setConditional] = useState<ConditionalDraft>(emptyConditionalDraft);
+  const [extract, setExtract] = useState<ExtractDraft>(emptyExtractDraft);
   const [replaceColumn, setReplaceColumn] = useState("");
   const [replaceFind, setReplaceFind] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
@@ -4339,6 +4342,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setCaseColumn("");
       setCaseTarget("upper");
       setConditional(emptyConditionalDraft());
+      setExtract(emptyExtractDraft());
       setReplaceColumn("");
       setReplaceFind("");
       setReplaceWith("");
@@ -4423,6 +4427,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     }
     if (want("trim_column") && trimColumn) steps.push({ type: "trim_column", column: trimColumn });
     if (want("change_case") && caseColumn) steps.push({ type: "change_case", column: caseColumn, case: caseTarget });
+    if (want("extract_text")) {
+      const step = extractStep(extract);
+      if (step) steps.push(step);
+    }
     if (want("replace_text") && replaceColumn && replaceFind) {
       steps.push({ type: "replace_text", column: replaceColumn, find: replaceFind, replace: replaceWith });
     }
@@ -4748,6 +4756,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     } else {
       setDatePartColumn(""); setDatePartKind("year_month"); setDatePartAsName("year_month");
     }
+    const extractSaved = item.pipeline.steps.find((step) => step.type === "extract_text");
+    setExtract((extractSaved && extractDraft(extractSaved)) || emptyExtractDraft());
     const conditionalSaved = item.pipeline.steps.find((step) => step.type === "conditional_column");
     setConditional((conditionalSaved && conditionalDraft(conditionalSaved)) || emptyConditionalDraft());
     const unpivot = item.pipeline.steps.find((step) => step.type === "unpivot_columns");
@@ -5018,6 +5028,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             {LETTER_CASES.map((c) => <option key={c} value={c}>{letterCaseLabel(c)}</option>)}
           </select>
         </label>}
+        <ExtractTextForm draft={extract} columns={textColumns.map((c) => c.name)} onChange={setExtract} />
         <label>{tr("문자열 치환 열")}
           <select value={replaceColumn} onChange={(e) => setReplaceColumn(e.target.value)}>
             <option value="">{tr("문자열 치환 안 함")}</option>
