@@ -78,6 +78,22 @@ pub enum TransformStep {
     /// …), typically as a grouping key before an aggregate. Text in a date
     /// format is read as a date; values that are not dates give NULL.
     DatePart { column: String, part: DatePartKind, as_name: String },
+    /// Add a column whose value depends on conditions, like Excel's IF/IFS or
+    /// Power Query's "Conditional column": the first rule whose condition
+    /// holds gives the value; a row no rule matches gets `default` (NULL when
+    /// absent). Conditions are the same as the filter step's.
+    ConditionalColumn {
+        as_name: String,
+        rules: Vec<ConditionalRule>,
+        #[serde(default)]
+        default: Option<TransformValue>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConditionalRule {
+    pub condition: FilterExpr,
+    pub value: TransformValue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -818,6 +834,41 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
+                TransformStep::ConditionalColumn { as_name, rules, default } => {
+                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    {
+                        return Err(CellxError::Bridge(format!("조건 열 이름을 사용할 수 없습니다: {as_name}")));
+                    }
+                    if rules.is_empty() {
+                        return Err(CellxError::Bridge("조건 열에 조건이 하나 이상 필요합니다".into()));
+                    }
+                    let values = rules.iter().map(|rule| &rule.value).chain(default.iter());
+                    let (result_type, values) = conditional_values(values)?;
+                    let mut values = values.into_iter();
+                    let mut inner_parameters = Vec::new();
+                    let mut case = String::from("CASE");
+                    for rule in rules {
+                        let condition = compile_predicate(&rule.condition, &columns, &mut inner_parameters)?;
+                        inner_parameters.push(values.next().expect("one value per rule"));
+                        case.push_str(&format!(" WHEN {condition} THEN CAST(? AS {result_type})"));
+                    }
+                    match values.next() {
+                        Some(value) => {
+                            inner_parameters.push(value);
+                            case.push_str(&format!(" ELSE CAST(? AS {result_type}) END"));
+                        }
+                        None => case.push_str(&format!(" ELSE CAST(NULL AS {result_type}) END")),
+                    }
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{case} AS {}", quote_ident(as_name)));
+                    // This step wraps the previous query, so its placeholders
+                    // come before all placeholders already in the inner query.
+                    parameters.splice(0..0, inner_parameters);
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
+                }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
                     if groups.is_empty() && aggregates.is_empty() {
                         return Err(CellxError::Bridge("그룹 기준 또는 집계 항목이 필요합니다".into()));
@@ -916,6 +967,33 @@ fn cast_projection(columns: &[String], target_index: usize, target: CastType, in
         }
     }
     projection
+}
+
+/// The SQL type of a conditional column and its values bound for that type.
+/// All numbers give DOUBLE and all true/false give BOOLEAN; a mix gives text,
+/// with numbers written as Excel shows them (`1`, `2.5`, not `1.0`).
+fn conditional_values<'a>(
+    values: impl Iterator<Item = &'a TransformValue>,
+) -> Result<(&'static str, Vec<TransformValue>)> {
+    let values = values.cloned().collect::<Vec<_>>();
+    if values.iter().any(|value| matches!(value, TransformValue::Number(number) if !number.is_finite())) {
+        return Err(CellxError::Bridge("조건 열 숫자는 유한한 값이어야 합니다".into()));
+    }
+    if values.iter().all(|value| matches!(value, TransformValue::Number(_))) {
+        return Ok(("DOUBLE", values));
+    }
+    if values.iter().all(|value| matches!(value, TransformValue::Boolean(_))) {
+        return Ok(("BOOLEAN", values));
+    }
+    let text = values
+        .into_iter()
+        .map(|value| match value {
+            TransformValue::Text(text) => TransformValue::Text(text),
+            TransformValue::Number(number) => TransformValue::Text(number.to_string()),
+            TransformValue::Boolean(flag) => TransformValue::Text(if flag { "TRUE" } else { "FALSE" }.into()),
+        })
+        .collect();
+    Ok(("VARCHAR", text))
 }
 
 fn validate_column_list(selected: &[String], available: &[String]) -> Result<()> {

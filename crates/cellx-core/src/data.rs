@@ -2907,6 +2907,53 @@ mod tests {
     }
 
     #[test]
+    fn conditional_column_takes_the_first_matching_rule_like_excel_ifs() {
+        use crate::transform::{CompareOperator, ConditionalRule, FilterExpr, TextMatchMode};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES (5, 'A-1'), (50, 'B-2'), (500, 'A-3'), (NULL, 'C-4'), (100, NULL)) AS t(amount, code)",
+        ).unwrap();
+        let ge = |n: f64| FilterExpr::Compare { column: "amount".into(), operator: CompareOperator::GreaterThanOrEqual, value: TransformValue::Number(n) };
+        let mut run = |rules: Vec<ConditionalRule>, default: Option<TransformValue>| {
+            let pipeline = TransformPipeline {
+                source_table: "orders".into(),
+                steps: vec![
+                    TransformStep::Filter { predicate: FilterExpr::TextMatch { column: "code".into(), mode: TextMatchMode::NotContains, text: "z".into(), case_sensitive: false } },
+                    TransformStep::ConditionalColumn { as_name: "band".into(), rules, default },
+                ],
+            };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (columns, rows, _) = store.rows("SELECT * FROM out ORDER BY _rid", &[], 10).unwrap();
+            assert_eq!(columns.last().map(String::as_str), Some("band"));
+            rows.into_iter().map(|row| match row.last().unwrap() {
+                Scalar::Text(text) => text.clone(),
+                Scalar::Number(n) => format!("{n}"),
+                Scalar::Bool(b) => format!("{b}"),
+                Scalar::Empty => "(null)".into(),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        // First match wins (500 is also >= 10), NULL compares false, mixed values become text.
+        let bands = vec![
+            ConditionalRule { condition: ge(100.0), value: TransformValue::Text("large".into()) },
+            ConditionalRule { condition: ge(10.0), value: TransformValue::Number(2.0) },
+        ];
+        assert_eq!(run(bands.clone(), Some(TransformValue::Text("small".into()))), vec!["small", "2", "large", "small", "large"]);
+        assert_eq!(run(bands, None), vec!["(null)", "2", "large", "(null)", "large"]);
+        // All numbers stay numbers; text conditions work too.
+        let prefix = vec![ConditionalRule {
+            condition: FilterExpr::TextMatch { column: "code".into(), mode: TextMatchMode::StartsWith, text: "a-".into(), case_sensitive: false },
+            value: TransformValue::Number(1.0),
+        }];
+        assert_eq!(run(prefix, Some(TransformValue::Number(0.0))), vec!["1", "0", "1", "0", "0"]);
+        let saved: TransformStep = serde_json::from_str(
+            r#"{"type":"conditional_column","as_name":"vip","rules":[{"condition":{"op":"is_null","column":"code","negated":false},"value":{"type":"boolean","value":true}}]}"#,
+        ).unwrap();
+        assert!(matches!(saved, TransformStep::ConditionalColumn { ref default, .. } if default.is_none()));
+    }
+
+    #[test]
     fn text_match_filters_contain_start_and_end_ignoring_case() {
         use crate::transform::{FilterExpr, TextMatchMode};
         let mut store = DataStore::open_in_memory().unwrap();

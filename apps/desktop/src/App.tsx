@@ -58,6 +58,8 @@ import { RecoveryDialog, SaveChangesDialog, type SaveChoice } from "./components
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
 import { ColorPicker } from "./components/ColorPicker";
+import { ConditionalColumnForm } from "./components/ConditionalColumnForm";
+import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   type ColumnChoice,
@@ -4241,6 +4243,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [trimColumn, setTrimColumn] = useState("");
   const [caseColumn, setCaseColumn] = useState("");
   const [caseTarget, setCaseTarget] = useState<LetterCase>("upper");
+  const [conditional, setConditional] = useState<ConditionalDraft>(emptyConditionalDraft);
   const [replaceColumn, setReplaceColumn] = useState("");
   const [replaceFind, setReplaceFind] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
@@ -4335,6 +4338,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setTrimColumn("");
       setCaseColumn("");
       setCaseTarget("upper");
+      setConditional(emptyConditionalDraft());
       setReplaceColumn("");
       setReplaceFind("");
       setReplaceWith("");
@@ -4437,6 +4441,11 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (want("date_part") && datePartColumn) {
       if (!datePartAsName.trim()) throw new Error(tr("날짜 부분 결과 열 이름을 입력하세요."));
       steps.push({ type: "date_part", column: datePartColumn, part: datePartKind, as_name: datePartAsName.trim() });
+    }
+    if (want("conditional_column")) {
+      const kinds = Object.fromEntries((current?.columns ?? []).map((c) => [c.name, c.kind]));
+      const step = conditionalStep(conditional, kinds);
+      if (step) steps.push(step);
     }
     if (want("fill_nulls") && fillNullColumn) {
       const value: import("./api").TransformValue = fillNullValueType === "number"
@@ -4739,6 +4748,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     } else {
       setDatePartColumn(""); setDatePartKind("year_month"); setDatePartAsName("year_month");
     }
+    const conditionalSaved = item.pipeline.steps.find((step) => step.type === "conditional_column");
+    setConditional((conditionalSaved && conditionalDraft(conditionalSaved)) || emptyConditionalDraft());
     const unpivot = item.pipeline.steps.find((step) => step.type === "unpivot_columns");
     if (unpivot?.type === "unpivot_columns") {
       setUnpivotColumnsText(unpivot.columns.join(", ")); setUnpivotNameColumn(unpivot.name_column);
@@ -5085,6 +5096,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             <input value={datePartAsName} onChange={(e) => setDatePartAsName(e.target.value)} />
           </label>
         </>}
+        <ConditionalColumnForm draft={conditional} columns={(current?.columns ?? []).map((c) => c.name)} onChange={setConditional} />
         <h5>{tr("열 피벗 해제")}</h5>
         <label>{tr("행으로 바꿀 열 이름 (쉼표로 구분)")}
           <input value={unpivotColumnsText} onChange={(e) => setUnpivotColumnsText(e.target.value)} placeholder={tr("예: 1월, 2월, 3월")} />
