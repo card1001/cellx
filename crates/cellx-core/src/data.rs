@@ -3,7 +3,7 @@
 //! Every imported table gets a stable `_rid` column so that rows keep their
 //! identity after sorting or filtering.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -17,6 +17,14 @@ use crate::error::{CellxError, Result};
 use crate::value::{from_duckdb, Scalar};
 use crate::job::{JobMonitor, JobPhase};
 use crate::transform::{TransformPipeline, TransformPlan, TransformStep, TransformValue};
+
+fn duckdb_parameters(values: &[TransformValue]) -> Vec<duckdb::types::Value> {
+    values.iter().map(|value| match value {
+        TransformValue::Text(value) => duckdb::types::Value::Text(value.clone()),
+        TransformValue::Number(value) => duckdb::types::Value::Double(*value),
+        TransformValue::Boolean(value) => duckdb::types::Value::Boolean(*value),
+    }).collect()
+}
 
 mod spreadsheet;
 mod xlsx_export;
@@ -857,7 +865,35 @@ impl DataStore {
                 joined.columns.iter().map(|column| column.name.clone()).collect(),
             );
         }
-        pipeline.compile_with_schemas(&columns, &joined_schemas)
+        // Unpivot puts several columns in one value column. DuckDB needs one type
+        // for it, so when the columns' types do not combine (number and text, say)
+        // the values become text. Bind a probe of each unpivot's input to find out.
+        let mut text_unpivots = HashSet::new();
+        for (index, step) in pipeline.steps.iter().enumerate() {
+            let TransformStep::UnpivotColumns { columns: selected, .. } = step else { continue };
+            let prefix = TransformPipeline {
+                source_table: pipeline.source_table.clone(),
+                steps: pipeline.steps[..index].to_vec(),
+            };
+            let plan = prefix.compile_with_options(&columns, &joined_schemas, &text_unpivots)?;
+            let Some(values) = selected.iter().map(|name| {
+                plan.output_columns.iter().find(|column| column.eq_ignore_ascii_case(name)).map(|column| quote_ident(column))
+            }).collect::<Option<Vec<_>>>() else { continue };
+            let probe = format!(
+                "SELECT [{}] FROM ({}) AS {} LIMIT 0",
+                values.join(", "),
+                plan.sql,
+                quote_ident("_cellx_probe")
+            );
+            let parameters = duckdb_parameters(&plan.parameters);
+            let combines = self.conn.prepare(&probe)
+                .and_then(|mut statement| statement.query(params_from_iter(parameters.iter())).map(|_| ()))
+                .is_ok();
+            if !combines {
+                text_unpivots.insert(index);
+            }
+        }
+        pipeline.compile_with_options(&columns, &joined_schemas, &text_unpivots)
     }
 
     /// Returns a bounded preview without materializing or modifying a table.
@@ -989,10 +1025,11 @@ impl DataStore {
         if pipeline.steps.iter().any(|step| matches!(
             step,
             TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
-            TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. }
+            TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. } |
+            TransformStep::UnpivotColumns { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한은 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗 해제는 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
@@ -2657,6 +2694,121 @@ mod tests {
         assert_eq!(rows[0], vec![text("Seoul"), text("Gangnam"), text("Seoul-A"), text("Seoul-A")]);
         assert_eq!(rows[1], vec![text("Busan"), Scalar::Empty, text("Busan"), Scalar::Empty]);
         assert_eq!(rows[2], vec![text("x'y"), text("z"), text("x'y-C"), text("x'y-C")]);
+    }
+
+    #[test]
+    fn unpivot_turns_month_columns_into_rows_for_grouping() {
+        use crate::transform::{AggregateFunction, AggregateSpec};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "wide",
+            "SELECT * FROM (VALUES ('Seoul', 10.0, 20.0, 1), ('Busan', NULL, 5.5, 2), ('Daegu', 3.0, NULL, 3)) AS t(region, \"1월\", \"2월\", code)",
+        ).unwrap();
+        let unpivot = TransformStep::UnpivotColumns {
+            columns: vec!["1월".into(), "2월".into()],
+            name_column: "month".into(),
+            value_column: "amount".into(),
+            keep_nulls: false,
+        };
+        let pipeline = TransformPipeline { source_table: "wide".into(), steps: vec![unpivot.clone()] };
+        let info = store.execute_transform("long", &pipeline).unwrap();
+        assert_eq!(info.rows, 4, "NULL values are dropped");
+        assert_eq!(info.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["region", "code", "month", "amount"]);
+        let (_, rows, _) = store.rows("SELECT _rid, region, month, amount FROM long ORDER BY _rid", &[], 10).unwrap();
+        let text = |v: &str| Scalar::Text(v.into());
+        assert_eq!(rows, vec![
+            vec![Scalar::Number(1.0), text("Seoul"), text("1월"), Scalar::Number(10.0)],
+            vec![Scalar::Number(2.0), text("Seoul"), text("2월"), Scalar::Number(20.0)],
+            vec![Scalar::Number(3.0), text("Busan"), text("2월"), Scalar::Number(5.5)],
+            vec![Scalar::Number(4.0), text("Daegu"), text("1월"), Scalar::Number(3.0)],
+        ]);
+
+        let keep = TransformPipeline {
+            source_table: "wide".into(),
+            steps: vec![TransformStep::UnpivotColumns {
+                columns: vec!["1월".into(), "2월".into()],
+                name_column: "month".into(),
+                value_column: "amount".into(),
+                keep_nulls: true,
+            }],
+        };
+        assert_eq!(store.execute_transform("long_all", &keep).unwrap().rows, 6);
+
+        let grouped = TransformPipeline {
+            source_table: "wide".into(),
+            steps: vec![unpivot.clone(), TransformStep::GroupBy {
+                columns: vec!["month".into()],
+                aggregates: vec![AggregateSpec { function: AggregateFunction::Sum, column: Some("amount".into()), as_name: "total".into() }],
+            }],
+        };
+        store.execute_transform("by_month", &grouped).unwrap();
+        let (_, rows, _) = store.rows("SELECT month, total FROM by_month ORDER BY month", &[], 10).unwrap();
+        assert_eq!(rows, vec![vec![text("1월"), Scalar::Number(13.0)], vec![text("2월"), Scalar::Number(25.5)]]);
+
+        let error = store.execute_transform_incremental("long_inc", &pipeline, None, None).unwrap_err();
+        assert!(error.to_string().contains("열 피벗 해제"));
+    }
+
+    #[test]
+    fn unpivot_mixed_text_and_number_columns_gives_text_values() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "mixed",
+            "SELECT * FROM (VALUES ('a', 1.5, 'x'), ('b', 2.0, NULL)) AS t(id, num, label)",
+        ).unwrap();
+        let pipeline = TransformPipeline {
+            source_table: "mixed".into(),
+            steps: vec![TransformStep::UnpivotColumns {
+                columns: vec!["num".into(), "label".into()],
+                name_column: "field".into(),
+                value_column: "value".into(),
+                keep_nulls: false,
+            }],
+        };
+        store.execute_transform("mixed_long", &pipeline).unwrap();
+        let (_, rows, _) = store.rows("SELECT id, field, value FROM mixed_long ORDER BY _rid", &[], 10).unwrap();
+        let text = |v: &str| Scalar::Text(v.into());
+        assert_eq!(rows, vec![
+            vec![text("a"), text("num"), text("1.5")],
+            vec![text("a"), text("label"), text("x")],
+            vec![text("b"), text("num"), text("2.0")],
+        ]);
+    }
+
+    #[test]
+    fn date_part_reads_dates_timestamps_and_date_text() {
+        use crate::transform::DatePartKind;
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "events",
+            "SELECT * FROM (VALUES (DATE '2025-03-09', TIMESTAMP '2025-12-31 23:15:00', '2024-02-29'), (NULL, NULL, 'not a date')) AS t(d, ts, txt)",
+        ).unwrap();
+        let part = |column: &str, part: DatePartKind, as_name: &str| TransformStep::DatePart {
+            column: column.into(), part, as_name: as_name.into(),
+        };
+        let pipeline = TransformPipeline {
+            source_table: "events".into(),
+            steps: vec![
+                part("d", DatePartKind::Year, "year"),
+                part("d", DatePartKind::Quarter, "quarter"),
+                part("d", DatePartKind::Month, "month"),
+                part("d", DatePartKind::Day, "day"),
+                part("d", DatePartKind::Weekday, "weekday"),
+                part("ts", DatePartKind::IsoWeek, "week"),
+                part("ts", DatePartKind::Hour, "hour"),
+                part("txt", DatePartKind::YearMonth, "ym"),
+            ],
+        };
+        store.execute_transform("parts", &pipeline).unwrap();
+        let (_, rows, _) = store
+            .rows("SELECT year, quarter, month, day, weekday, week, hour, ym FROM parts ORDER BY _rid", &[], 10)
+            .unwrap();
+        let n = |v: f64| Scalar::Number(v);
+        // 2025-03-09 is a Sunday (Excel WEEKDAY 1); 2025-12-31 is in ISO week 1 of 2026.
+        assert_eq!(rows[0], vec![n(2025.0), n(1.0), n(3.0), n(9.0), n(1.0), n(1.0), n(23.0), Scalar::Text("2024-02".into())]);
+        assert!(rows[1].iter().all(|value| *value == Scalar::Empty), "{:?}", rows[1]);
+        // A row-preserving step, so it may run incrementally.
+        assert!(store.execute_transform_incremental("parts_inc", &pipeline, None, None).is_ok());
     }
 
     #[test]
