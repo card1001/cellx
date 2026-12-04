@@ -598,11 +598,14 @@ pub async fn export_table(
     path: String,
     locale: String,
     encoding: Option<String>,
+    sort: Option<Sort>,
+    filters: Option<Vec<ColumnFilter>>,
 ) -> CmdResult<()> {
     let _ = locale;
     let label = file_label(&path);
+    let filters = filters.unwrap_or_default();
     data_jobs::run(&state, &jobs, "export", label, false, |wb| {
-        wb.data().export_with_encoding(&table, Path::new(&path), encoding.as_deref())
+        wb.data().export_view(&table, Path::new(&path), encoding.as_deref(), sort.as_ref(), &filters)
     })
 }
 

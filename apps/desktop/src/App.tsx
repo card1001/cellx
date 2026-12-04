@@ -1270,17 +1270,18 @@ export default function App() {
       defaultPath: `${src.info.name}.csv`,
       filters: [
         { name: "CSV", extensions: ["csv"] },
+        { name: tr("Excel 통합 문서"), extensions: ["xlsx"] },
         { name: "Parquet", extensions: ["parquet"] },
       ],
     });
     if (!path) return;
     let encoding: string | null = null;
-    if (!/\.parquet$/i.test(path)) {
+    if (!/\.(parquet|xlsx)$/i.test(path)) {
       const picked = await new Promise<string | null | undefined>((resolve) => setDialog({ kind: "exportEncoding", resolve }));
       if (picked === undefined) return;
       encoding = picked;
     }
-    const ok = await runDataJob("내보내는 중", () => api.exportTable(src.info.name, path, locale, encoding));
+    const ok = await runDataJob("내보내는 중", () => api.exportTable(src.info.name, path, locale, encoding, src.sort, src.filters));
     if (ok !== undefined) say(`내보냈습니다: ${path}`);
   };
 

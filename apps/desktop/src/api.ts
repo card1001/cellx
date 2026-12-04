@@ -970,8 +970,15 @@ export const api = {
     invoke<KeysetPage>("data_page_after_sort", { table, cursor, limit, sort, filters }),
   updateDataCell: (table: string, rid: number, column: string, text: string) =>
     invoke<RecalcStats>("update_data_cell", { table, rid, column, text }),
-  exportTable: (table: string, path: string, locale: string, encoding: string | null = null) =>
-    invoke<void>("export_table", { table, path, locale, encoding }),
+  /** Writes what the grid shows (its filters and sort) to CSV, Parquet or xlsx. */
+  exportTable: (
+    table: string,
+    path: string,
+    locale: string,
+    encoding: string | null = null,
+    sort: Sort | null = null,
+    filters: ColumnFilter[] = [],
+  ) => invoke<void>("export_table", { table, path, locale, encoding, sort, filters }),
   dropTable: (table: string) => invoke<BookInfo>("drop_table", { table }),
   dataJobProgress: () => invoke<DataJobStatus | null>("data_job_progress"),
   cancelDataJob: () => invoke<boolean>("cancel_data_job"),

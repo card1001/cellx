@@ -892,7 +892,7 @@ export function Ribbon(props: Props) {
               <Btn big title={tr("SELECT 결과를 새 데이터 시트로")} on={props.sqlOpen} onClick={a.toggleSql}>
                 <span className="ic">⌘</span>SQL
               </Btn>
-              <Btn big title={tr("데이터 시트를 CSV·Parquet으로")} disabled={!props.onDataSheet} onClick={a.exportTable}>
+              <Btn big title={tr("데이터 시트를 CSV·Excel·Parquet으로 (현재 필터·정렬 반영)")} disabled={!props.onDataSheet} onClick={a.exportTable}>
                 <span className="ic">⇪</span>{tr("내보내기")}
               </Btn>
             </Group>
