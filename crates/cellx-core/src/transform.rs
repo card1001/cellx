@@ -4,7 +4,7 @@
 //! SQL fragments. The resulting plan can be reviewed before execution and reused
 //! by the desktop UI, workflow runtime, and local AI tools.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,52 @@ pub enum TransformStep {
     SplitColumn { column: String, delimiter: String, output_columns: Vec<String>, trim: bool },
     /// Concatenate two or more columns into a new text column.
     MergeColumns { columns: Vec<String>, as_name: String, separator: String, skip_nulls: bool },
+    /// Turn columns into rows ("unpivot"): each source row becomes one row per
+    /// listed column holding that column's name and value. The other columns
+    /// repeat on every output row. Rows whose value is NULL are dropped unless
+    /// `keep_nulls` is set, as Power Query's "Unpivot columns" does.
+    UnpivotColumns {
+        columns: Vec<String>,
+        name_column: String,
+        value_column: String,
+        #[serde(default)]
+        keep_nulls: bool,
+    },
+    /// Add a column with one part of a date or date-time column (year, month,
+    /// …), typically as a grouping key before an aggregate. Text in a date
+    /// format is read as a date; values that are not dates give NULL.
+    DatePart { column: String, part: DatePartKind, as_name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatePartKind {
+    Year,
+    Quarter,
+    Month,
+    Day,
+    /// Day of the week as Excel's WEEKDAY returns it by default: Sunday = 1 … Saturday = 7.
+    Weekday,
+    /// ISO 8601 week number (weeks start on Monday; week 1 holds the first Thursday).
+    IsoWeek,
+    /// Year and month as text, `2025-03`, which sorts in date order.
+    YearMonth,
+    Hour,
+}
+
+impl DatePartKind {
+    fn sql(self, timestamp: &str) -> String {
+        match self {
+            Self::Year => format!("year({timestamp})"),
+            Self::Quarter => format!("quarter({timestamp})"),
+            Self::Month => format!("month({timestamp})"),
+            Self::Day => format!("day({timestamp})"),
+            Self::Weekday => format!("(dayofweek({timestamp}) + 1)"),
+            Self::IsoWeek => format!("week({timestamp})"),
+            Self::YearMonth => format!("strftime({timestamp}, '%Y-%m')"),
+            Self::Hour => format!("hour({timestamp})"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -222,6 +268,19 @@ impl TransformPipeline {
         source_columns: &[String],
         joined_schemas: &HashMap<String, Vec<String>>,
     ) -> Result<TransformPlan> {
+        self.compile_with_options(source_columns, joined_schemas, &HashSet::new())
+    }
+
+    /// Like `compile_with_schemas`; `text_unpivots` holds the indexes of unpivot
+    /// steps whose columns have types DuckDB cannot put in one list (number and
+    /// text, say). Their values are turned into text. The caller finds these
+    /// from the column types, which the recipe alone does not know.
+    pub fn compile_with_options(
+        &self,
+        source_columns: &[String],
+        joined_schemas: &HashMap<String, Vec<String>>,
+        text_unpivots: &HashSet<usize>,
+    ) -> Result<TransformPlan> {
         if !is_valid_table_name(&self.source_table) {
             return Err(CellxError::InvalidName(self.source_table.clone()));
         }
@@ -234,7 +293,7 @@ impl TransformPipeline {
         let mut sql = format!("SELECT * FROM {}", quote_ident(&self.source_table));
         let mut parameters = Vec::new();
 
-        for step in &self.steps {
+        for (step_index, step) in self.steps.iter().enumerate() {
             match step {
                 TransformStep::SelectColumns { columns: selected } => {
                     validate_column_list(selected, &columns)?;
@@ -610,6 +669,81 @@ impl TransformPipeline {
                     projection.extend(columns.iter().map(|name| quote_ident(name)));
                     projection.push(format!("{expression} AS {}", quote_ident(as_name)));
                     parameters.insert(0, TransformValue::Text(separator.clone()));
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
+                }
+                TransformStep::UnpivotColumns { columns: selected, name_column, value_column, keep_nulls } => {
+                    validate_column_list(selected, &columns)?;
+                    if selected.len() > 1024 {
+                        return Err(CellxError::Bridge("열 피벗 해제는 1,024개 열까지 할 수 있습니다".into()));
+                    }
+                    let unpivoted = selected.iter()
+                        .map(|name| find_column(&columns, name).expect("validated column"))
+                        .collect::<Vec<_>>();
+                    let kept = columns.iter().enumerate()
+                        .filter(|(index, _)| !unpivoted.contains(index))
+                        .map(|(_, name)| name.clone())
+                        .collect::<Vec<_>>();
+                    let mut next_columns = kept.clone();
+                    next_columns.push(name_column.clone());
+                    next_columns.push(value_column.clone());
+                    ensure_unique_columns(&next_columns)?;
+                    if [name_column, value_column].iter().any(|name| name.eq_ignore_ascii_case("_rid")) {
+                        return Err(CellxError::Bridge("_rid는 결과 열 이름으로 사용할 수 없습니다".into()));
+                    }
+                    let source = quote_ident("_cellx_source_rid");
+                    let order = quote_ident("_cellx_column_order");
+                    let name = quote_ident(name_column);
+                    let value = quote_ident(value_column);
+                    let kept_projection = kept.iter().map(|name| quote_ident(name)).collect::<Vec<_>>();
+                    let mut inner = vec![format!("{} AS {source}", quote_ident("_rid"))];
+                    inner.extend(kept_projection.iter().cloned());
+                    // Lists unnested in one SELECT advance together, so each output row
+                    // pairs a column's name with that column's value.
+                    inner.push(format!(
+                        "unnest([{}]) AS {name}",
+                        vec!["CAST(? AS VARCHAR)"; unpivoted.len()].join(", ")
+                    ));
+                    inner.push(format!(
+                        "unnest([{}]) AS {value}",
+                        unpivoted.iter().map(|&index| {
+                            let column = quote_ident(&columns[index]);
+                            if text_unpivots.contains(&step_index) { format!("CAST({column} AS VARCHAR)") } else { column }
+                        }).collect::<Vec<_>>().join(", ")
+                    ));
+                    inner.push(format!(
+                        "unnest([{}]) AS {order}",
+                        (1..=unpivoted.len()).map(|k| k.to_string()).collect::<Vec<_>>().join(", ")
+                    ));
+                    let mut outer = vec![format!("row_number() OVER (ORDER BY {source}, {order}) AS {}", quote_ident("_rid"))];
+                    outer.extend(kept_projection);
+                    outer.push(name.clone());
+                    outer.push(value.clone());
+                    let filter = if *keep_nulls { String::new() } else { format!(" WHERE {value} IS NOT NULL") };
+                    sql = format!(
+                        "SELECT {} FROM (SELECT {} FROM ({sql}) AS {}) AS {}{filter}",
+                        outer.join(", "),
+                        inner.join(", "),
+                        quote_ident("_cellx_unpivot_source"),
+                        quote_ident("_cellx_unpivot"),
+                    );
+                    parameters.splice(
+                        0..0,
+                        unpivoted.iter().map(|&index| TransformValue::Text(columns[index].clone())),
+                    );
+                    columns = next_columns;
+                }
+                TransformStep::DatePart { column, part, as_name } => {
+                    let index = find_column(&columns, column)?;
+                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    {
+                        return Err(CellxError::Bridge(format!("날짜 부분 결과 열 이름을 사용할 수 없습니다: {as_name}")));
+                    }
+                    let timestamp = format!("TRY_CAST({} AS TIMESTAMP)", quote_ident(&columns[index]));
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{} AS {}", part.sql(&timestamp), quote_ident(as_name)));
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
@@ -1095,6 +1229,84 @@ mod tests {
         assert!(plan.sql.contains("concat_ws(?, CAST(\"region\" AS VARCHAR), CAST(\"order date\" AS VARCHAR))"));
         assert_eq!(plan.parameters, vec![TransformValue::Text(" / ".into())]);
         assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "label"]);
+    }
+
+    #[test]
+    fn unpivot_binds_column_names_and_renumbers_rows_in_source_order() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::UnpivotColumns {
+                columns: vec!["AMOUNT".into(), "order date".into()],
+                name_column: "attribute".into(),
+                value_column: "value".into(),
+                keep_nulls: false,
+            }],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("unnest([CAST(? AS VARCHAR), CAST(? AS VARCHAR)]) AS \"attribute\""));
+        assert!(plan.sql.contains("unnest([\"amount\", \"order date\"]) AS \"value\""));
+        assert!(plan.sql.contains("ORDER BY \"_cellx_source_rid\", \"_cellx_column_order\""));
+        assert!(plan.sql.ends_with("WHERE \"value\" IS NOT NULL"));
+        // Names come from the schema's spelling, not the request's.
+        assert_eq!(plan.parameters, vec![TransformValue::Text("amount".into()), TransformValue::Text("order date".into())]);
+        assert_eq!(plan.output_columns, vec!["region", "attribute", "value"]);
+
+        let keep = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::UnpivotColumns {
+                columns: vec!["amount".into()],
+                name_column: "k".into(),
+                value_column: "v".into(),
+                keep_nulls: true,
+            }],
+        };
+        assert!(!keep.compile(&schema()).unwrap().sql.contains("IS NOT NULL"));
+    }
+
+    #[test]
+    fn unpivot_rejects_clashing_or_missing_columns() {
+        let make = |columns: Vec<&str>, name: &str, value: &str| TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::UnpivotColumns {
+                columns: columns.into_iter().map(String::from).collect(),
+                name_column: name.into(),
+                value_column: value.into(),
+                keep_nulls: false,
+            }],
+        };
+        assert!(make(vec![], "k", "v").compile(&schema()).is_err());
+        assert!(make(vec!["missing"], "k", "v").compile(&schema()).is_err());
+        assert!(make(vec!["amount"], "region", "v").compile(&schema()).is_err(), "clashes with a kept column");
+        assert!(make(vec!["amount"], "k", "K").compile(&schema()).is_err(), "name and value columns clash");
+        assert!(make(vec!["amount"], "_rid", "v").compile(&schema()).is_err());
+        assert!(make(vec!["amount"], " ", "v").compile(&schema()).is_err());
+        // The unpivoted column's own name may be reused for the output.
+        assert!(make(vec!["amount"], "k", "amount").compile(&schema()).is_ok());
+    }
+
+    #[test]
+    fn date_part_appends_a_column_and_reads_text_dates() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::DatePart { column: "order date".into(), part: DatePartKind::YearMonth, as_name: "month".into() },
+                TransformStep::DatePart { column: "order date".into(), part: DatePartKind::Weekday, as_name: "weekday".into() },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("strftime(TRY_CAST(\"order date\" AS TIMESTAMP), '%Y-%m') AS \"month\""));
+        assert!(plan.sql.contains("(dayofweek(TRY_CAST(\"order date\" AS TIMESTAMP)) + 1) AS \"weekday\""));
+        assert!(plan.parameters.is_empty());
+        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "month", "weekday"]);
+        let clash = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::DatePart { column: "order date".into(), part: DatePartKind::Year, as_name: "Amount".into() }],
+        };
+        assert!(clash.compile(&schema()).is_err());
+        let json = serde_json::to_string(&pipeline.steps[0]).unwrap();
+        assert_eq!(json, r#"{"type":"date_part","column":"order date","part":"year_month","as_name":"month"}"#);
+        let old: TransformStep = serde_json::from_str(r#"{"type":"unpivot_columns","columns":["a"],"name_column":"k","value_column":"v"}"#).unwrap();
+        assert!(matches!(old, TransformStep::UnpivotColumns { keep_nulls: false, .. }));
     }
 
     #[test]

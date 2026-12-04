@@ -31,6 +31,7 @@ import {
   type SelectionStats,
   type TableInfo,
   type TransformPipeline,
+  type DatePartKind,
   type WindowFunction,
   type SavedPipeline,
   type TransformPreview,
@@ -83,6 +84,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
+import { selectionAfterSteps } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
@@ -4198,6 +4200,8 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
   );
 }
 
+const DATE_PART_KINDS: DatePartKind[] = ["year", "quarter", "month", "day", "weekday", "iso_week", "year_month", "hour"];
+
 function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInfo): Promise<void> }) {
   const [source, setSource] = useState(props.tables[0]?.name ?? "");
   const [columnsText, setColumnsText] = useState(props.tables[0]?.columns.map((c) => c.name).join(", ") ?? "");
@@ -4238,6 +4242,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [mergeAsName, setMergeAsName] = useState("combined");
   const [mergeSeparator, setMergeSeparator] = useState(" ");
   const [mergeSkipNulls, setMergeSkipNulls] = useState(true);
+  const [datePartColumn, setDatePartColumn] = useState("");
+  const [datePartKind, setDatePartKind] = useState<DatePartKind>("year_month");
+  const [datePartAsName, setDatePartAsName] = useState("year_month");
+  const [unpivotColumnsText, setUnpivotColumnsText] = useState("");
+  const [unpivotNameColumn, setUnpivotNameColumn] = useState("attribute");
+  const [unpivotValueColumn, setUnpivotValueColumn] = useState("value");
+  const [unpivotKeepNulls, setUnpivotKeepNulls] = useState(false);
   const [name, setName] = useState("정제 파이프라인");
   const [output, setOutput] = useState("clean_result");
   const [incrementalMode, setIncrementalMode] = useState(false);
@@ -4315,6 +4326,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setMergeAsName("combined");
       setMergeSeparator(" ");
       setMergeSkipNulls(true);
+      setDatePartColumn("");
+      setDatePartKind("year_month");
+      setDatePartAsName("year_month");
+      setUnpivotColumnsText("");
+      setUnpivotNameColumn("attribute");
+      setUnpivotValueColumn("value");
+      setUnpivotKeepNulls(false);
     }
     const selected = stored?.pipeline.steps.find((step) => step.type === "select_columns");
     setColumnsText(selected?.type === "select_columns"
@@ -4385,6 +4403,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       if (!mergeAsName.trim()) throw new Error("결합 결과 열 이름을 입력하세요.");
       steps.push({ type: "merge_columns", columns: mergeColumns, as_name: mergeAsName.trim(), separator: mergeSeparator, skip_nulls: mergeSkipNulls });
     }
+    if (datePartColumn) {
+      if (!datePartAsName.trim()) throw new Error(tr("날짜 부분 결과 열 이름을 입력하세요."));
+      steps.push({ type: "date_part", column: datePartColumn, part: datePartKind, as_name: datePartAsName.trim() });
+    }
     if (fillNullColumn) {
       const value: import("./api").TransformValue = fillNullValueType === "number"
         ? { type: "number", value: Number(fillNullValue) }
@@ -4398,6 +4420,17 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     }
     const dedupeColumns = dedupeColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
     if (dedupeColumns.length) steps.push({ type: "remove_duplicates", columns: dedupeColumns });
+    const unpivotColumns = unpivotColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
+    if (unpivotColumns.length) {
+      if (!unpivotNameColumn.trim() || !unpivotValueColumn.trim()) throw new Error(tr("피벗 해제 결과 열 이름을 입력하세요."));
+      steps.push({
+        type: "unpivot_columns",
+        columns: unpivotColumns,
+        name_column: unpivotNameColumn.trim(),
+        value_column: unpivotValueColumn.trim(),
+        keep_nulls: unpivotKeepNulls,
+      });
+    }
     const groups = groupColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
     const aggregates = (aggregateColumn.trim() || aggregateFunction === "count") && aggregateName.trim()
       ? [{ function: aggregateFunction, column: aggregateColumn.trim() || null, as_name: aggregateName.trim() }]
@@ -4427,10 +4460,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           as_name: windowAsName.trim(),
         });
       }
-      const selected = columnsText.split(",").map((v) => v.trim()).filter(Boolean);
-      if (windowOrderColumn && !selected.some((name) => name.toLowerCase() === windowAsName.trim().toLowerCase())) {
-        selected.push(windowAsName.trim());
-      }
+      const selected = selectionAfterSteps(columnsText.split(",").map((v) => v.trim()).filter(Boolean), steps);
       if (selected.length) steps.push({ type: "select_columns", columns: selected });
     }
     return { source_table: source, steps };
@@ -4632,6 +4662,19 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setMergeSeparator(merge.separator); setMergeSkipNulls(merge.skip_nulls);
     } else {
       setMergeColumnsText(""); setMergeAsName("combined"); setMergeSeparator(" "); setMergeSkipNulls(true);
+    }
+    const datePart = item.pipeline.steps.find((step) => step.type === "date_part");
+    if (datePart?.type === "date_part") {
+      setDatePartColumn(datePart.column); setDatePartKind(datePart.part); setDatePartAsName(datePart.as_name);
+    } else {
+      setDatePartColumn(""); setDatePartKind("year_month"); setDatePartAsName("year_month");
+    }
+    const unpivot = item.pipeline.steps.find((step) => step.type === "unpivot_columns");
+    if (unpivot?.type === "unpivot_columns") {
+      setUnpivotColumnsText(unpivot.columns.join(", ")); setUnpivotNameColumn(unpivot.name_column);
+      setUnpivotValueColumn(unpivot.value_column); setUnpivotKeepNulls(unpivot.keep_nulls);
+    } else {
+      setUnpivotColumnsText(""); setUnpivotNameColumn("attribute"); setUnpivotValueColumn("value"); setUnpivotKeepNulls(false);
     }
     const fill = item.pipeline.steps.find((step) => step.type === "fill_nulls");
     if (fill?.type === "fill_nulls") {
@@ -4895,6 +4938,51 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           <label className="check">
             <input type="checkbox" checked={mergeSkipNulls} onChange={(e) => setMergeSkipNulls(e.target.checked)} />
             {tr("NULL 값은 건너뛰기")}
+          </label>
+        </>}
+        <h5>{tr("날짜 부분 열 추가")}</h5>
+        <label>{tr("날짜 열")}
+          <select value={datePartColumn} onChange={(e) => setDatePartColumn(e.target.value)}>
+            <option value="">{tr("추가 안 함")}</option>
+            {(current?.columns ?? []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </label>
+        {datePartColumn && <>
+          <label>{tr("날짜 부분")}
+            <select value={datePartKind} onChange={(e) => {
+              const next = e.target.value as DatePartKind;
+              // Keep a name the user typed; follow the part while it is still a default name.
+              if (DATE_PART_KINDS.includes(datePartAsName as DatePartKind)) setDatePartAsName(next);
+              setDatePartKind(next);
+            }}>
+              <option value="year_month">{tr("연-월 (2025-03)")}</option>
+              <option value="year">{tr("연도")}</option>
+              <option value="quarter">{tr("분기")}</option>
+              <option value="month">{tr("월")}</option>
+              <option value="day">{tr("일")}</option>
+              <option value="weekday">{tr("요일 (일요일=1)")}</option>
+              <option value="iso_week">{tr("주 (ISO 주차)")}</option>
+              <option value="hour">{tr("시")}</option>
+            </select>
+          </label>
+          <label>{tr("결과 열 이름")}
+            <input value={datePartAsName} onChange={(e) => setDatePartAsName(e.target.value)} />
+          </label>
+        </>}
+        <h5>{tr("열 피벗 해제")}</h5>
+        <label>{tr("행으로 바꿀 열 이름 (쉼표로 구분)")}
+          <input value={unpivotColumnsText} onChange={(e) => setUnpivotColumnsText(e.target.value)} placeholder={tr("예: 1월, 2월, 3월")} />
+        </label>
+        {unpivotColumnsText.trim() && <>
+          <label>{tr("이름 열")}
+            <input value={unpivotNameColumn} onChange={(e) => setUnpivotNameColumn(e.target.value)} />
+          </label>
+          <label>{tr("값 열")}
+            <input value={unpivotValueColumn} onChange={(e) => setUnpivotValueColumn(e.target.value)} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={unpivotKeepNulls} onChange={(e) => setUnpivotKeepNulls(e.target.checked)} />
+            {tr("빈 값(NULL)도 행으로 남기기")}
           </label>
         </>}
         <label>{tr("NULL 대체 열")}
