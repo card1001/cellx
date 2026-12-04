@@ -68,6 +68,36 @@ export function pageSize(setup: Pick<PageSetup, "landscape" | "paper_size" | "ma
   return { w: Math.max(96, Math.round((p.w - m.left - m.right) * 96)), h: Math.max(96, Math.round((p.h - m.top - m.bottom) * 96)) };
 }
 
+/** The whole paper at 96 dpi; a printed page is drawn at this size with its margins inside. */
+export function paperSize(setup: Pick<PageSetup, "landscape" | "paper_size">): { w: number; h: number } {
+  const p = paperInches(setup);
+  return { w: Math.round(p.w * 96), h: Math.round(p.h * 96) };
+}
+
+/** Height of one header or footer line at 96 dpi. */
+const HF_LINE = 16;
+
+/**
+ * Where the header and footer print, as Excel does: the header's top sits the
+ * header margin below the paper's top edge and the footer's bottom the footer
+ * margin above its bottom edge, both inside the top and bottom margins. The
+ * body only gives up room (`top`/`bottom` reserve) when a margin is too small
+ * to hold its line, so the text never overlaps the cells.
+ */
+export function headerFooterLayout(setup: PageSetup): { header: number; footer: number; topReserve: number; bottomReserve: number } {
+  const m = pageMargins(setup);
+  const header = Math.round(m.header * 96);
+  const footer = Math.round(m.footer * 96);
+  const hasHeader = (setup.header ?? []).some((x) => x);
+  const hasFooter = effectiveFooter(setup).some((x) => x);
+  return {
+    header,
+    footer,
+    topReserve: hasHeader ? Math.max(0, header + HF_LINE - Math.round(m.top * 96)) : 0,
+    bottomReserve: hasFooter ? Math.max(0, footer + HF_LINE - Math.round(m.bottom * 96)) : 0,
+  };
+}
+
 export interface Pagination {
   scale: number;
   rowPages: [number, number][];
@@ -111,8 +141,6 @@ export function renderHeaderFooter(part: string, page: number, pages: number, fi
   );
 }
 
-const HF_H = 28;
-
 export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   const page = pageSize(setup);
   const headW = setup.headings ? 40 : 0;
@@ -121,8 +149,9 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   for (let c = job.c0; c <= job.c1; c++) totalW += job.colWidth(c);
   let totalH = headH;
   for (let r = job.r0; r <= job.r1; r++) totalH += job.rowHeight(r);
-  // Room for the header and the footer.
-  const footer = ((setup.header ?? []).some((x) => x) ? HF_H : 0) + (effectiveFooter(setup).some((x) => x) ? HF_H : 0);
+  // The header and footer print in the margins; only text that does not fit there takes body room.
+  const hf = headerFooterLayout(setup);
+  const footer = hf.topReserve + hf.bottomReserve;
   const scale = setup.fit === "None" ? Math.min(4, Math.max(0.1, (setup.scale ?? 100) / 100)) : Math.min(1, page.w / totalW, setup.fit === "Page" ? (page.h - footer) / totalH : 1);
   const titles = setup.title_rows;
   let titleH = 0;
@@ -181,6 +210,10 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const [ra, rb] = pag.rowPages[rp];
   const [ca, cb] = pag.colPages[cp];
   const page = pageSize(setup);
+  const paper = paperSize(setup);
+  const m = pageMargins(setup);
+  const px = (inches: number) => Math.round(inches * 96);
+  const hf = headerFooterLayout(setup);
   const header = setup.header ?? ["", "", ""];
   const footer = effectiveFooter(setup);
   const t = setup.title_rows;
@@ -213,15 +246,19 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
     (x) => x.picture.anchor.row >= ra && x.picture.anchor.row <= rb && x.picture.anchor.col >= ca && x.picture.anchor.col <= cb,
   );
   return (
-    <div className="print-page" style={{ width: page.w, height: page.h }}>
+    <div className="print-page" style={{ width: paper.w, height: paper.h }}>
       {header.some((x) => x) && (
-        <div className="print-hf print-header">
+        <div className="print-hf print-header" style={{ top: hf.header, left: px(m.left), right: px(m.right) }}>
           {header.map((x, i) => (
             <span key={i}>{renderHeaderFooter(x, props.index + 1, pag.order.length, job.file, job.title)}</span>
           ))}
         </div>
       )}
-      <div style={{ zoom: pag.scale, position: "relative", width, marginTop: header.some((x) => x) ? HF_H : 0 }}>
+      <div
+        className="print-body"
+        style={{ left: px(m.left), top: px(m.top) + hf.topReserve, width: page.w, height: Math.max(0, page.h - hf.topReserve - hf.bottomReserve) }}
+      >
+      <div style={{ zoom: pag.scale, position: "relative", width }}>
         <table className="print-table" style={{ width }}>
           <colgroup>
             {setup.headings && <col style={{ width: headW }} />}
@@ -299,8 +336,9 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
           );
         })}
       </div>
+      </div>
       {footer.some((x) => x) && (
-        <div className="print-hf print-footer">
+        <div className="print-hf print-footer" style={{ bottom: hf.footer, left: px(m.left), right: px(m.right) }}>
           {footer.map((x, i) => (
             <span key={i}>{renderHeaderFooter(x, props.index + 1, pag.order.length, job.file, job.title)}</span>
           ))}
@@ -317,12 +355,14 @@ export function marginPreset(setup: Pick<PageSetup, "margins">): string {
   return MARGIN_PRESETS.find((x) => same(x[1]))?.[0] ?? "";
 }
 
-/** The `@page` rule: the paper (already oriented) and its margins. */
+/**
+ * The `@page` rule: the paper (already oriented) with no margin of its own —
+ * each page draws its margins, so the header and footer can print in them.
+ */
 export function pageCss(setup: PageSetup): string {
   const p = paperInches(setup);
-  const m = pageMargins(setup);
   const n = (x: number) => +x.toFixed(3);
-  return `@page { size: ${n(p.w)}in ${n(p.h)}in; margin: ${n(m.top)}in ${n(m.right)}in ${n(m.bottom)}in ${n(m.left)}in; }`;
+  return `@page { size: ${n(p.w)}in ${n(p.h)}in; margin: 0; }`;
 }
 
 /** Every page, for the print dialog; hidden on screen. */
@@ -354,7 +394,7 @@ export function PrintPreviewDialog(props: {
   const pag = useMemo(() => paginate(props.job, s), [props.job, s]);
   const [index, setIndex] = useState(0);
   const i = Math.min(index, pag.order.length - 1);
-  const page = pageSize(s);
+  const page = paperSize(s);
   const viewScale = Math.min(0.62, 440 / page.h, 520 / page.w);
   const [titles, setTitles] = useState(s.title_rows ? `${s.title_rows[0]}:${s.title_rows[1]}` : "");
   return (
