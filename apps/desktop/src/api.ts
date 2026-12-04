@@ -589,6 +589,9 @@ export type LetterCase = "upper" | "lower" | "proper";
 export type TextExtract =
   | { kind: "first" | "last"; count: number }
   | { kind: "before" | "after"; delimiter: string; from_end: boolean };
+/** One side of a computed column: a column or a number. */
+export type Operand = { kind: "column"; name: string } | { kind: "number"; value: number };
+export type ArithmeticOperator = "add" | "subtract" | "multiply" | "divide";
 /** One rule of a conditional column: the first rule whose condition holds gives the row its value. */
 export interface ConditionalRule { condition: FilterExpr; value: TransformValue }
 export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "date" | "timestamp";
@@ -614,6 +617,7 @@ export type TransformStep =
   | { type: "change_case"; column: string; case: LetterCase }
   | { type: "extract_text"; column: string; extract: TextExtract; as_name: string | null }
   | { type: "conditional_column"; as_name: string; rules: ConditionalRule[]; default: TransformValue | null }
+  | { type: "computed_column"; as_name: string; left: Operand; operator: ArithmeticOperator; right: Operand; round: number | null }
   | { type: "replace_text"; column: string; find: string; replace: string }
   | { type: "split_column"; column: string; delimiter: string; output_columns: string[]; trim: boolean }
   | { type: "merge_columns"; columns: string[]; as_name: string; separator: string; skip_nulls: boolean }
