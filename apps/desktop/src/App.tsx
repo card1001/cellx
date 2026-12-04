@@ -93,7 +93,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
-import { CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
+import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
@@ -5251,8 +5251,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         </label>
         <label>{tr("집계 함수")}
           <select value={aggregateFunction} onChange={(e) => setAggregateFunction(e.target.value as AggregateFunction)}>
-            <option value="sum">SUM</option><option value="count">COUNT</option><option value="average">AVERAGE</option>
-            <option value="min">MIN</option><option value="max">MAX</option>
+            {AGGREGATE_FUNCTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         <label>{tr("집계 대상 열")}
