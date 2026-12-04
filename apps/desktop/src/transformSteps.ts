@@ -1,4 +1,5 @@
 import type { TransformStep } from "./api";
+import { tr } from "./i18n";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const includes = (list: string[], name: string) => list.some((item) => same(item, name));
@@ -60,4 +61,94 @@ export function selectionAfterSteps(
     }
   }
   return result;
+}
+
+export type StepKind = TransformStep["type"];
+
+/**
+ * The step kinds the form builds, in the order it puts them in a pipeline
+ * (group_by and window never together). A pipeline that keeps this order
+ * with each kind at most once can be edited in the form; any other order,
+ * a repeated step, or a kind the form has no fields for needs the step list.
+ */
+export const FORM_ORDER: StepKind[] = [
+  "union", "filter", "join", "trim_column", "replace_text", "split_column", "merge_columns",
+  "date_part", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
+];
+
+export function fitsForm(steps: TransformStep[]): boolean {
+  let last = -1;
+  for (const step of steps) {
+    const index = FORM_ORDER.indexOf(step.type);
+    if (index <= last) return false;
+    last = index;
+  }
+  return !(steps.some((s) => s.type === "group_by") && steps.some((s) => s.type === "window" || s.type === "select_columns"));
+}
+
+/** The name of a step kind, for the step list. */
+export function stepKindLabel(kind: StepKind): string {
+  switch (kind) {
+    case "select_columns": return tr("출력 열");
+    case "filter": return tr("필터");
+    case "rename_column": return tr("이름 바꾸기");
+    case "cast_column": return tr("형식 바꾸기");
+    case "sort": return tr("정렬");
+    case "limit": return tr("행 제한");
+    case "join": return tr("테이블 조인");
+    case "union": return tr("UNION 데이터 결합");
+    case "window": return tr("윈도 함수");
+    case "group_by": return tr("그룹 및 집계");
+    case "remove_duplicates": return tr("중복 제거");
+    case "fill_nulls": return tr("NULL 값 채우기");
+    case "trim_column": return tr("공백 제거");
+    case "replace_text": return tr("문자열 치환");
+    case "split_column": return tr("열 분할");
+    case "merge_columns": return tr("열 결합");
+    case "date_part": return tr("날짜 부분");
+    case "unpivot_columns": return tr("열 피벗 해제");
+  }
+}
+
+/** One line for a step in the step list: its kind and what it works on. */
+export function describeStep(step: TransformStep): string {
+  const list = (names: string[]) => names.join(", ");
+  const detail = (() => {
+    switch (step.type) {
+      case "select_columns": return list(step.columns);
+      case "filter": {
+        const p = step.predicate;
+        if (p.op === "is_null") return `${p.column} ${p.negated ? "IS NOT NULL" : "IS NULL"}`;
+        if (p.op !== "compare") return "";
+        const symbol = { equal: "=", not_equal: "≠", greater_than: ">", greater_than_or_equal: "≥", less_than: "<", less_than_or_equal: "≤" }[p.operator];
+        return `${p.column} ${symbol} ${String(p.value.value)}`;
+      }
+      case "rename_column": return `${step.from} → ${step.to}`;
+      case "cast_column": return step.column;
+      case "sort": return list(step.keys.map((k) => k.column + (k.descending ? " ↓" : "")));
+      case "limit": return String(step.rows);
+      case "join": return `${step.table} (${step.left_column} = ${step.right_column})`;
+      case "union": return step.table + (step.all ? " (ALL)" : "");
+      case "window": return `${step.function} → ${step.as_name}`;
+      case "group_by": return `${list(step.columns)}${step.aggregates.length ? " → " + list(step.aggregates.map((a) => a.as_name)) : ""}`;
+      case "remove_duplicates": return list(step.columns);
+      case "fill_nulls": return step.column;
+      case "trim_column": return step.column;
+      case "replace_text": return `${step.column}: ${step.find} → ${step.replace}`;
+      case "split_column": return `${step.column} → ${list(step.output_columns)}`;
+      case "merge_columns": return `${list(step.columns)} → ${step.as_name}`;
+      case "date_part": return `${step.column} → ${step.as_name}`;
+      case "unpivot_columns": return `${list(step.columns)} → ${step.name_column}, ${step.value_column}`;
+    }
+  })();
+  return detail ? `${stepKindLabel(step.type)}: ${detail}` : stepKindLabel(step.type);
+}
+
+/** The list with the step at `index` moved by `delta` (−1 up, +1 down); unchanged at either end. */
+export function moveStep<T>(steps: T[], index: number, delta: number): T[] {
+  const target = index + delta;
+  if (index < 0 || index >= steps.length || target < 0 || target >= steps.length) return steps;
+  const next = [...steps];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
 }

@@ -2697,6 +2697,40 @@ mod tests {
     }
 
     #[test]
+    fn steps_run_in_any_order_and_repeat() {
+        // The step list can put a filter after a grouping (like HAVING) and
+        // use one kind of step twice; each step works on the one before it.
+        use crate::transform::{AggregateFunction, AggregateSpec, CompareOperator, FilterExpr, TransformValue};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "sales",
+            "SELECT * FROM (VALUES ('Seoul-N', 10.0), ('Seoul_S', 20.0), ('Busan-1', 5.0), ('Daegu', 1.0)) AS t(place, amount)",
+        ).unwrap();
+        let replace = |find: &str| TransformStep::ReplaceText { column: "place".into(), find: find.into(), replace: "|".into() };
+        let pipeline = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![
+                replace("-"),
+                replace("_"),
+                TransformStep::SplitColumn { column: "place".into(), delimiter: "|".into(), output_columns: vec!["city".into(), "part".into()], trim: true },
+                TransformStep::GroupBy {
+                    columns: vec!["city".into()],
+                    aggregates: vec![AggregateSpec { function: AggregateFunction::Sum, column: Some("amount".into()), as_name: "total".into() }],
+                },
+                TransformStep::Filter { predicate: FilterExpr::Compare { column: "total".into(), operator: CompareOperator::GreaterThan, value: TransformValue::Number(2.0) } },
+                TransformStep::SelectColumns { columns: vec!["total".into(), "city".into()] },
+            ],
+        };
+        let info = store.execute_transform("by_city", &pipeline).unwrap();
+        assert_eq!(info.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["total", "city"]);
+        let (_, rows, _) = store.rows("SELECT city, total FROM by_city ORDER BY city", &[], 10).unwrap();
+        assert_eq!(rows, vec![
+            vec![Scalar::Text("Busan".into()), Scalar::Number(5.0)],
+            vec![Scalar::Text("Seoul".into()), Scalar::Number(30.0)],
+        ]);
+    }
+
+    #[test]
     fn unpivot_turns_month_columns_into_rows_for_grouping() {
         use crate::transform::{AggregateFunction, AggregateSpec};
         let mut store = DataStore::open_in_memory().unwrap();

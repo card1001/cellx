@@ -84,7 +84,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
-import { selectionAfterSteps } from "./transformSteps";
+import { describeStep, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
@@ -4249,6 +4249,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [unpivotNameColumn, setUnpivotNameColumn] = useState("attribute");
   const [unpivotValueColumn, setUnpivotValueColumn] = useState("value");
   const [unpivotKeepNulls, setUnpivotKeepNulls] = useState(false);
+  // The pipeline as an ordered list of steps, when it is edited as one; null
+  // while the form's fields make the pipeline (one of each step, fixed order).
+  const [stepList, setStepList] = useState<TransformPipeline["steps"] | null>(null);
+  const [addKind, setAddKind] = useState<StepKind>("filter");
   const [name, setName] = useState("정제 파이프라인");
   const [output, setOutput] = useState("clean_result");
   const [incrementalMode, setIncrementalMode] = useState(false);
@@ -4297,6 +4301,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   useEffect(() => {
     const stored = saved.find((item) => item.id === selectedId && item.pipeline.source_table === source);
     if (!selectedId) {
+      setStepList(null);
       setUnionTable("");
       setUnionAll(true);
       setWindowFunction("row_number");
@@ -4357,13 +4362,17 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setJoinRight("");
     }
   }, [source, selectedId, saved]);
-  const buildPipeline = (): TransformPipeline => {
-    if (!source) throw new Error("원본 데이터 시트를 선택하세요.");
+  /**
+   * The steps the form's fields describe, in the form's fixed order. With
+   * `only`, just that kind's step (for adding it to the step list).
+   */
+  const buildFormSteps = (only?: StepKind): TransformPipeline["steps"] => {
+    const want = (kind: StepKind) => !only || only === kind;
     const steps: TransformPipeline["steps"] = [];
-    if (unionTable) {
+    if (want("union") && unionTable) {
       steps.push({ type: "union", table: unionTable, all: unionAll });
     }
-    if (filterColumn && (filterMode !== "compare" || filterValue.trim())) {
+    if (want("filter") && filterColumn && (filterMode !== "compare" || filterValue.trim())) {
       const predicate: import("./api").FilterExpr = filterMode === "is_null"
         ? { op: "is_null", column: filterColumn, negated: false }
         : filterMode === "is_not_null"
@@ -4383,31 +4392,31 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       }
       steps.push({ type: "filter", predicate });
     }
-    if (joinTable) {
+    if (want("join") && joinTable) {
       if (!joinLeft || !joinRight) throw new Error("조인 기준 열을 모두 선택하세요.");
       steps.push({ type: "join", table: joinTable, left_column: joinLeft, right_column: joinRight, kind: "left", suffix: joinTable });
     }
-    if (trimColumn) steps.push({ type: "trim_column", column: trimColumn });
-    if (replaceColumn && replaceFind) {
+    if (want("trim_column") && trimColumn) steps.push({ type: "trim_column", column: trimColumn });
+    if (want("replace_text") && replaceColumn && replaceFind) {
       steps.push({ type: "replace_text", column: replaceColumn, find: replaceFind, replace: replaceWith });
     }
-    if (splitColumn) {
+    if (want("split_column") && splitColumn) {
       const outputColumns = splitOutputColumnsText.split(",").map((value) => value.trim()).filter(Boolean);
       if (!splitDelimiter) throw new Error("분할 구분자를 입력하세요.");
       if (outputColumns.length < 2) throw new Error("분할 결과 열 이름을 2개 이상 입력하세요.");
       steps.push({ type: "split_column", column: splitColumn, delimiter: splitDelimiter, output_columns: outputColumns, trim: splitTrim });
     }
     const mergeColumns = mergeColumnsText.split(",").map((value) => value.trim()).filter(Boolean);
-    if (mergeColumns.length) {
+    if (want("merge_columns") && mergeColumns.length) {
       if (mergeColumns.length < 2) throw new Error("결합할 열을 2개 이상 선택하세요.");
       if (!mergeAsName.trim()) throw new Error("결합 결과 열 이름을 입력하세요.");
       steps.push({ type: "merge_columns", columns: mergeColumns, as_name: mergeAsName.trim(), separator: mergeSeparator, skip_nulls: mergeSkipNulls });
     }
-    if (datePartColumn) {
+    if (want("date_part") && datePartColumn) {
       if (!datePartAsName.trim()) throw new Error(tr("날짜 부분 결과 열 이름을 입력하세요."));
       steps.push({ type: "date_part", column: datePartColumn, part: datePartKind, as_name: datePartAsName.trim() });
     }
-    if (fillNullColumn) {
+    if (want("fill_nulls") && fillNullColumn) {
       const value: import("./api").TransformValue = fillNullValueType === "number"
         ? { type: "number", value: Number(fillNullValue) }
         : fillNullValueType === "boolean"
@@ -4419,9 +4428,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       steps.push({ type: "fill_nulls", column: fillNullColumn, value });
     }
     const dedupeColumns = dedupeColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
-    if (dedupeColumns.length) steps.push({ type: "remove_duplicates", columns: dedupeColumns });
+    if (want("remove_duplicates") && dedupeColumns.length) steps.push({ type: "remove_duplicates", columns: dedupeColumns });
     const unpivotColumns = unpivotColumnsText.split(",").map((v) => v.trim()).filter(Boolean);
-    if (unpivotColumns.length) {
+    if (want("unpivot_columns") && unpivotColumns.length) {
       if (!unpivotNameColumn.trim() || !unpivotValueColumn.trim()) throw new Error(tr("피벗 해제 결과 열 이름을 입력하세요."));
       steps.push({
         type: "unpivot_columns",
@@ -4435,11 +4444,14 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     const aggregates = (aggregateColumn.trim() || aggregateFunction === "count") && aggregateName.trim()
       ? [{ function: aggregateFunction, column: aggregateColumn.trim() || null, as_name: aggregateName.trim() }]
       : [];
-    if (groups.length || aggregates.length) {
-      if (windowOrderColumn) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
+    const grouped = groups.length > 0 || aggregates.length > 0;
+    if (want("group_by") && grouped) {
+      if (!only && windowOrderColumn) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
       steps.push({ type: "group_by", columns: groups, aggregates });
-    } else {
-      if (windowOrderColumn) {
+    }
+    // The form puts no window or column selection after a grouping; the step list can.
+    if (!grouped || only) {
+      if (want("window") && windowOrderColumn) {
         if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
         const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
         if (needsColumn && !windowColumn) throw new Error(tr("윈도 함수 대상 열을 선택하세요."));
@@ -4460,13 +4472,31 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           as_name: windowAsName.trim(),
         });
       }
-      const selected = selectionAfterSteps(columnsText.split(",").map((v) => v.trim()).filter(Boolean), steps, {
-        sourceColumns: current?.columns.map((c) => c.name),
-        tableColumns: (table) => props.tables.find((t) => t.name.toLowerCase() === table.toLowerCase())?.columns.map((c) => c.name),
-      });
-      if (selected.length) steps.push({ type: "select_columns", columns: selected });
+      if (want("select_columns")) {
+        const typed = columnsText.split(",").map((v) => v.trim()).filter(Boolean);
+        // Added on its own, the columns are taken as typed: the list's earlier steps are the user's to match.
+        const selected = only ? typed : selectionAfterSteps(typed, steps, {
+          sourceColumns: current?.columns.map((c) => c.name),
+          tableColumns: (table) => props.tables.find((t) => t.name.toLowerCase() === table.toLowerCase())?.columns.map((c) => c.name),
+        });
+        if (selected.length) steps.push({ type: "select_columns", columns: selected });
+      }
     }
-    return { source_table: source, steps };
+    return steps;
+  };
+  const buildPipeline = (): TransformPipeline => {
+    if (!source) throw new Error("원본 데이터 시트를 선택하세요.");
+    return { source_table: source, steps: stepList ?? buildFormSteps() };
+  };
+  const addListStep = () => {
+    setError("");
+    try {
+      const steps = buildFormSteps(addKind);
+      if (!steps.length) throw new Error(tr("추가할 단계의 입력란을 먼저 채우세요."));
+      setStepList((list) => [...(list ?? []), ...steps]);
+    } catch (e) {
+      setError(errorText(e));
+    }
   };
   const runBusy = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -4599,6 +4629,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (!item) return;
     setName(item.name);
     setSource(item.pipeline.source_table);
+    // A pipeline the form cannot hold (another order, a repeated or form-less step) opens as a step list.
+    setStepList(fitsForm(item.pipeline.steps) ? null : item.pipeline.steps);
     const select = item.pipeline.steps.find((step) => step.type === "select_columns");
     if (select?.type === "select_columns") setColumnsText(select.columns.join(", "));
     const filter = item.pipeline.steps.find((step) => step.type === "filter");
@@ -5101,6 +5133,38 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <label>{tr("집계 결과 열 이름")}
           <input value={aggregateName} onChange={(e) => setAggregateName(e.target.value)} />
         </label>
+      </details>
+      <details open={stepList !== null}>
+        <summary>{tr("단계 목록")}{stepList ? ` (${stepList.length})` : ""}</summary>
+        {stepList === null ? <>
+          <p className="muted">{tr("위 입력란은 단계마다 한 번씩 정해진 순서로 쌓입니다. 순서를 바꾸거나 같은 단계를 여러 번 쓰려면 단계 목록으로 편집하세요.")}</p>
+          <button disabled={busy || !source} onClick={() => {
+            setError("");
+            try { setStepList(buildFormSteps()); } catch (e) { setError(errorText(e)); }
+          }}>{tr("단계 목록으로 편집")}</button>
+        </> : <>
+          <ol className="transform-step-list">
+            {stepList.map((step, index) => (
+              <li key={index}>
+                <span>{describeStep(step)}</span>
+                <button title={tr("위로")} aria-label={tr("위로")} disabled={index === 0} onClick={() => setStepList(moveStep(stepList, index, -1))}>↑</button>
+                <button title={tr("아래로")} aria-label={tr("아래로")} disabled={index === stepList.length - 1} onClick={() => setStepList(moveStep(stepList, index, 1))}>↓</button>
+                <button title={tr("삭제")} aria-label={tr("삭제")} onClick={() => setStepList(stepList.filter((_, i) => i !== index))}>✕</button>
+              </li>
+            ))}
+          </ol>
+          {!stepList.length && <p className="muted">{tr("단계가 없습니다.")}</p>}
+          <label>{tr("추가할 단계")}
+            <select value={addKind} onChange={(e) => setAddKind(e.target.value as StepKind)}>
+              {FORM_ORDER.map((kind) => <option key={kind} value={kind}>{stepKindLabel(kind)}</option>)}
+            </select>
+          </label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button disabled={busy || !source} onClick={addListStep}>{tr("위 입력란으로 단계 추가")}</button>
+            <button disabled={busy} onClick={() => setStepList(null)}>{tr("입력란으로 돌아가기")}</button>
+          </div>
+          <p className="muted">{tr("단계는 목록 순서대로 실행됩니다. 위 입력란에 단계 내용을 넣고 종류를 골라 추가하세요. 입력란으로 돌아가면 목록은 버려집니다.")}</p>
+        </>}
       </details>
       <label>{tr("결과 데이터 시트 이름")}
         <input value={output} onChange={(e) => setOutput(e.target.value)} />
