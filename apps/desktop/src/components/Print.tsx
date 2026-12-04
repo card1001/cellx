@@ -6,7 +6,7 @@ import { ShapeFigure, ShapeText } from "./Shape";
 import { SparklineSvg } from "./Sparkline";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CellStyle, CellView, Chart, ChartData, PageSetup, Picture, Shape, SparklineView } from "../api";
+import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
 import type { Merge } from "../grid/sources";
 import { ChartSvg } from "./Chart";
@@ -33,9 +33,39 @@ export interface PrintJob {
   sparklines?: SparklineView[];
 }
 
-/** Printable A4 area at 96 dpi with Excel's normal margins (0.7" sides, 0.75" top/bottom). */
-export function pageSize(landscape: boolean): { w: number; h: number } {
-  return landscape ? { w: 989, h: 650 } : { w: 660, h: 979 };
+/** Excel's paper sizes (paperSize code → name, width and height in inches, portrait). */
+export const PAPERS: [number, string, number, number][] = [
+  [9, "A4", 210 / 25.4, 297 / 25.4],
+  [8, "A3", 297 / 25.4, 420 / 25.4],
+  [11, "A5", 148 / 25.4, 210 / 25.4],
+  [12, "B4", 250 / 25.4, 353 / 25.4],
+  [13, "B5", 176 / 25.4, 250 / 25.4],
+  [1, "Letter", 8.5, 11],
+  [5, "Legal", 8.5, 14],
+];
+
+/** Excel's margin presets (보통, 넓게, 좁게), in inches. */
+export const MARGIN_PRESETS: [string, PageMargins][] = [
+  ["보통", { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 }],
+  ["넓게", { left: 1, right: 1, top: 1, bottom: 1, header: 0.5, footer: 0.5 }],
+  ["좁게", { left: 0.25, right: 0.25, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 }],
+];
+
+/** The paper in inches (oriented), A4 for an unknown code. */
+export function paperInches(setup: Pick<PageSetup, "landscape" | "paper_size">): { w: number; h: number } {
+  const p = PAPERS.find((x) => x[0] === (setup.paper_size ?? 9)) ?? PAPERS[0];
+  return setup.landscape ? { w: p[3], h: p[2] } : { w: p[2], h: p[3] };
+}
+
+export function pageMargins(setup: Pick<PageSetup, "margins">): PageMargins {
+  return setup.margins ?? MARGIN_PRESETS[0][1];
+}
+
+/** Printable area at 96 dpi: the paper less its margins (A4 at 「보통」 is 659 × 979). */
+export function pageSize(setup: Pick<PageSetup, "landscape" | "paper_size" | "margins">): { w: number; h: number } {
+  const p = paperInches(setup);
+  const m = pageMargins(setup);
+  return { w: Math.max(96, Math.round((p.w - m.left - m.right) * 96)), h: Math.max(96, Math.round((p.h - m.top - m.bottom) * 96)) };
 }
 
 export interface Pagination {
@@ -84,7 +114,7 @@ export function renderHeaderFooter(part: string, page: number, pages: number, fi
 const HF_H = 28;
 
 export function paginate(job: PrintJob, setup: PageSetup): Pagination {
-  const page = pageSize(setup.landscape);
+  const page = pageSize(setup);
   const headW = setup.headings ? 40 : 0;
   const headH = setup.headings ? 20 : 0;
   let totalW = headW;
@@ -93,7 +123,7 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   for (let r = job.r0; r <= job.r1; r++) totalH += job.rowHeight(r);
   // Room for the header and the footer.
   const footer = ((setup.header ?? []).some((x) => x) ? HF_H : 0) + (effectiveFooter(setup).some((x) => x) ? HF_H : 0);
-  const scale = setup.fit === "None" ? 1 : Math.min(1, page.w / totalW, setup.fit === "Page" ? (page.h - footer) / totalH : 1);
+  const scale = setup.fit === "None" ? Math.min(4, Math.max(0.1, (setup.scale ?? 100) / 100)) : Math.min(1, page.w / totalW, setup.fit === "Page" ? (page.h - footer) / totalH : 1);
   const titles = setup.title_rows;
   let titleH = 0;
   if (titles) for (let r = titles[0]; r <= titles[1]; r++) titleH += job.rowHeight(r);
@@ -150,7 +180,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const [rp, cp] = pag.order[props.index];
   const [ra, rb] = pag.rowPages[rp];
   const [ca, cb] = pag.colPages[cp];
-  const page = pageSize(setup.landscape);
+  const page = pageSize(setup);
   const header = setup.header ?? ["", "", ""];
   const footer = effectiveFooter(setup);
   const t = setup.title_rows;
@@ -280,12 +310,27 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   );
 }
 
+/** The margin preset's name, or "" for margins of the file's own. */
+export function marginPreset(setup: Pick<PageSetup, "margins">): string {
+  const m = pageMargins(setup);
+  const same = (a: PageMargins) => (Object.keys(a) as (keyof PageMargins)[]).every((k) => Math.abs(a[k] - m[k]) < 1e-9);
+  return MARGIN_PRESETS.find((x) => same(x[1]))?.[0] ?? "";
+}
+
+/** The `@page` rule: the paper (already oriented) and its margins. */
+export function pageCss(setup: PageSetup): string {
+  const p = paperInches(setup);
+  const m = pageMargins(setup);
+  const n = (x: number) => +x.toFixed(3);
+  return `@page { size: ${n(p.w)}in ${n(p.h)}in; margin: ${n(m.top)}in ${n(m.right)}in ${n(m.bottom)}in ${n(m.left)}in; }`;
+}
+
 /** Every page, for the print dialog; hidden on screen. */
 export function PrintView(props: { job: PrintJob; setup: PageSetup }) {
   const pag = useMemo(() => paginate(props.job, props.setup), [props.job, props.setup]);
   return createPortal(
     <div id="print-root">
-      <style>{`@page { size: A4 ${props.setup.landscape ? "landscape" : "portrait"}; margin: 0.75in 0.7in; }`}</style>
+      <style>{pageCss(props.setup)}</style>
       {pag.order.map((_, i) => (
         <PageView key={i} job={props.job} setup={props.setup} pag={pag} index={i} />
       ))}
@@ -309,7 +354,7 @@ export function PrintPreviewDialog(props: {
   const pag = useMemo(() => paginate(props.job, s), [props.job, s]);
   const [index, setIndex] = useState(0);
   const i = Math.min(index, pag.order.length - 1);
-  const page = pageSize(s.landscape);
+  const page = pageSize(s);
   const viewScale = Math.min(0.62, 440 / page.h, 520 / page.w);
   const [titles, setTitles] = useState(s.title_rows ? `${s.title_rows[0]}:${s.title_rows[1]}` : "");
   return (
@@ -336,6 +381,34 @@ export function PrintPreviewDialog(props: {
             </select>
           </label>
           <label>
+            {tr("용지 크기")}
+            <select value={s.paper_size ?? 9} onChange={(e) => props.onChange({ ...s, paper_size: Number(e.target.value) === 9 ? null : Number(e.target.value) })}>
+              {PAPERS.map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+              {!PAPERS.some((p) => p[0] === (s.paper_size ?? 9)) && <option value={s.paper_size ?? 9}>{tr("파일의 용지")}</option>}
+            </select>
+          </label>
+          <label>
+            {tr("여백")}
+            <select
+              value={marginPreset(s)}
+              onChange={(e) => {
+                const m = MARGIN_PRESETS.find((x) => x[0] === e.target.value);
+                if (m) props.onChange({ ...s, margins: m[0] === "보통" ? null : m[1] });
+              }}
+            >
+              {MARGIN_PRESETS.map(([name]) => (
+                <option key={name} value={name}>
+                  {tr(name)}
+                </option>
+              ))}
+              {marginPreset(s) === "" && <option value="">{tr("사용자 지정 여백")}</option>}
+            </select>
+          </label>
+          <label>
             {tr("배율")}
             <select value={s.fit} onChange={(e) => props.onChange({ ...s, fit: e.target.value as PageSetup["fit"] })}>
               <option value="None">{tr("현재 크기")}</option>
@@ -343,6 +416,21 @@ export function PrintPreviewDialog(props: {
               <option value="Page">{tr("한 페이지에 시트 맞추기")}</option>
             </select>
           </label>
+          {s.fit === "None" && (
+            <label>
+              {tr("확대/축소 (%)")}
+              <input
+                type="number"
+                min={10}
+                max={400}
+                value={s.scale ?? 100}
+                onChange={(e) => {
+                  const v = Math.round(Number(e.target.value));
+                  if (v >= 10 && v <= 400) props.onChange({ ...s, scale: v === 100 ? null : v });
+                }}
+              />
+            </label>
+          )}
           <label>
             {tr("인쇄 제목 (반복할 행)")}
             <input
