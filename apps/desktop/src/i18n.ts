@@ -2838,6 +2838,30 @@ Object.assign(traditionalChinese, {
   "추출 구분자를 입력하세요.":"請輸入用於擷取的分隔符號。",
   "텍스트 추출":"擷取文字",
 });
+Object.assign(english, {
+  "빈 값을 위 행 값으로 채울 열 (쉼표로 구분)":"Columns to fill empty values from the row above (comma-separated)",
+  "예: 지역, 팀":"e.g. Region, Team",
+  "아래 행 값으로 채우기 (위로 채우기)":"Fill from the row below (fill up)",
+  "아래로·위로 채우기":"Fill down/up",
+});
+Object.assign(japanese, {
+  "빈 값을 위 행 값으로 채울 열 (쉼표로 구분)":"空の値を上の行の値で埋める列 (カンマ区切り)",
+  "예: 지역, 팀":"例: 地域, チーム",
+  "아래 행 값으로 채우기 (위로 채우기)":"下の行の値で埋める (上方向へコピー)",
+  "아래로·위로 채우기":"下方向/上方向へコピー",
+});
+Object.assign(simplifiedChinese, {
+  "빈 값을 위 행 값으로 채울 열 (쉼표로 구분)":"用上一行的值填充空值的列 (以逗号分隔)",
+  "예: 지역, 팀":"例如: 地区, 团队",
+  "아래 행 값으로 채우기 (위로 채우기)":"用下一行的值填充 (向上填充)",
+  "아래로·위로 채우기":"向下/向上填充",
+});
+Object.assign(traditionalChinese, {
+  "빈 값을 위 행 값으로 채울 열 (쉼표로 구분)":"以上一列的值填入空值的欄 (以逗號分隔)",
+  "예: 지역, 팀":"例如: 地區, 團隊",
+  "아래 행 값으로 채우기 (위로 채우기)":"以下一列的值填入 (向上填滿)",
+  "아래로·위로 채우기":"向下/向上填滿",
+});
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,
