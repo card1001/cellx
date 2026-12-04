@@ -87,3 +87,14 @@ describe("step list", () => {
     expect(moveStep(["a", "b", "c"], 0, -1)).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("fill down", () => {
+  it("comes before the filter in the form and shows its direction", () => {
+    const fill: TransformStep = { type: "fill_down", columns: ["region", "team"], up: false };
+    const filter: TransformStep = { type: "filter", predicate: { op: "is_null", column: "n", negated: true } };
+    expect(fitsForm([fill, filter])).toBe(true);
+    expect(fitsForm([filter, fill])).toBe(false);
+    expect(describeStep(fill)).toBe("아래로·위로 채우기: region, team ↓");
+    expect(describeStep({ ...fill, up: true } as TransformStep)).toBe("아래로·위로 채우기: region, team ↑");
+  });
+});

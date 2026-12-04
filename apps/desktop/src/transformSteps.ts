@@ -82,7 +82,7 @@ export type StepKind = TransformStep["type"];
  * a repeated step, or a kind the form has no fields for needs the step list.
  */
 export const FORM_ORDER: StepKind[] = [
-  "union", "cast_column", "filter", "join", "trim_column", "change_case", "extract_text", "replace_text", "split_column", "merge_columns",
+  "union", "cast_column", "fill_down", "filter", "join", "trim_column", "change_case", "extract_text", "replace_text", "split_column", "merge_columns",
   "date_part", "computed_column", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
 ];
 
@@ -144,6 +144,7 @@ export function stepKindLabel(kind: StepKind): string {
     case "conditional_column": return tr("조건 열");
     case "computed_column": return tr("계산 열");
     case "extract_text": return tr("텍스트 추출");
+    case "fill_down": return tr("아래로·위로 채우기");
     case "replace_text": return tr("문자열 치환");
     case "split_column": return tr("열 분할");
     case "merge_columns": return tr("열 결합");
@@ -184,6 +185,7 @@ export function describeStep(step: TransformStep): string {
       case "conditional_column": return describeConditional(step);
       case "computed_column": return describeComputed(step);
       case "extract_text": return describeExtract(step);
+      case "fill_down": return `${list(step.columns)} ${step.up ? "↑" : "↓"}`;
       case "replace_text": return `${step.column}: ${step.find} → ${step.replace}`;
       case "split_column": return `${step.column} → ${list(step.output_columns)}`;
       case "merge_columns": return `${list(step.columns)} → ${step.as_name}`;

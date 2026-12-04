@@ -615,6 +615,7 @@ export type TransformStep =
   | { type: "fill_nulls"; column: string; value: TransformValue }
   | { type: "trim_column"; column: string }
   | { type: "change_case"; column: string; case: LetterCase }
+  | { type: "fill_down"; columns: string[]; up: boolean }
   | { type: "extract_text"; column: string; extract: TextExtract; as_name: string | null }
   | { type: "conditional_column"; as_name: string; rules: ConditionalRule[]; default: TransformValue | null }
   | { type: "computed_column"; as_name: string; left: Operand; operator: ArithmeticOperator; right: Operand; round: number | null }
