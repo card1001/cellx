@@ -189,7 +189,7 @@ impl LetterCase {
             // upper-case each run's first character (a no-op for non-letters).
             // One regex pass per value keeps it fast on millions of rows.
             LetterCase::Proper => format!(
-                "array_to_string(list_transform(regexp_extract_all(lower({value}), '\\p{{L}}+|\\P{{L}}+'), w -> upper(w[1]) || w[2:]), '')"
+                "array_to_string(list_transform(regexp_extract_all(lower({value}), '\\p{{L}}+|\\P{{L}}+'), lambda w: upper(w[1]) || w[2:]), '')"
             ),
         }
     }
