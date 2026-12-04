@@ -1026,10 +1026,10 @@ impl DataStore {
             step,
             TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
             TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. } |
-            TransformStep::UnpivotColumns { .. }
+            TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗 해제는 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗 해제, 아래로·위로 채우기는 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
@@ -2904,6 +2904,44 @@ mod tests {
             steps: vec![TransformStep::ChangeCase { column: "name".into(), case: LetterCase::Upper }],
         };
         assert!(store.execute_transform_incremental("people_inc", &pipeline, None, None).is_ok());
+    }
+
+    #[test]
+    fn fill_down_and_up_copy_the_nearest_value_in_row_order() {
+        use crate::transform::{CompareOperator, FilterExpr};
+        let mut store = DataStore::open_in_memory().unwrap();
+        // A report with group labels only on each group's first row.
+        store.create_table_from_sql(
+            "report",
+            "SELECT * FROM (VALUES (NULL, NULL, 0), ('서울', 'A', 1), (NULL, NULL, 2), (NULL, 'B', 3), ('부산', NULL, 4), (NULL, NULL, 5)) AS t(region, team, n)",
+        ).unwrap();
+        let mut run = |up: bool| {
+            let pipeline = TransformPipeline {
+                source_table: "report".into(),
+                steps: vec![
+                    // A filter in front binds a parameter; rows keep their order.
+                    TransformStep::Filter { predicate: FilterExpr::Compare { column: "n".into(), operator: CompareOperator::LessThan, value: TransformValue::Number(10.0) } },
+                    TransformStep::FillDown { columns: vec!["REGION".into(), "team".into()], up },
+                ],
+            };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (_, rows, _) = store.rows("SELECT region, team FROM out ORDER BY _rid", &[], 10).unwrap();
+            rows.into_iter().map(|row| row.iter().map(|value| match value {
+                Scalar::Text(text) => text.clone(),
+                Scalar::Empty => "-".into(),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>().join("/")).collect::<Vec<_>>()
+        };
+        // Down: rows before the first value stay empty (Power Query "Fill down").
+        assert_eq!(run(false), vec!["-/-", "서울/A", "서울/A", "서울/B", "부산/B", "부산/B"]);
+        assert_eq!(run(true), vec!["서울/A", "서울/A", "부산/B", "부산/B", "부산/-", "-/-"]);
+        let saved: TransformStep = serde_json::from_str(r#"{"type":"fill_down","columns":["region"]}"#).unwrap();
+        assert_eq!(saved, TransformStep::FillDown { columns: vec!["region".into()], up: false });
+        // It looks at neighbouring rows, so it needs a full run.
+        let pipeline = TransformPipeline { source_table: "report".into(), steps: vec![saved] };
+        assert!(store.execute_transform_incremental("report_inc", &pipeline, None, None).is_err());
+        let empty = TransformPipeline { source_table: "report".into(), steps: vec![TransformStep::FillDown { columns: vec![], up: false }] };
+        assert!(store.execute_transform("bad", &empty).is_err());
     }
 
     #[test]

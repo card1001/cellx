@@ -4222,6 +4222,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [castColumn, setCastColumn] = useState("");
   const [castTarget, setCastTarget] = useState<CastType>("double");
   const [castInvalidToNull, setCastInvalidToNull] = useState(true);
+  const [fillDownText, setFillDownText] = useState("");
+  const [fillUp, setFillUp] = useState(false);
   const [joinTable, setJoinTable] = useState("");
   const [joinLeft, setJoinLeft] = useState("");
   const [joinRight, setJoinRight] = useState("");
@@ -4342,6 +4344,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setCaseColumn("");
       setCaseTarget("upper");
       setConditional(emptyConditionalDraft());
+      setFillDownText("");
+      setFillUp(false);
       setExtract(emptyExtractDraft());
       setReplaceColumn("");
       setReplaceFind("");
@@ -4398,6 +4402,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (want("cast_column") && castColumn) {
       steps.push({ type: "cast_column", column: castColumn, target: castTarget, invalid_to_null: castInvalidToNull });
     }
+    const fillDownColumns = fillDownText.split(",").map((value) => value.trim()).filter(Boolean);
+    if (want("fill_down") && fillDownColumns.length) steps.push({ type: "fill_down", columns: fillDownColumns, up: fillUp });
     const needsValue = filterMode === "compare" || filterMode === "text_match";
     if (want("filter") && filterColumn && (!needsValue || filterValue.trim())) {
       const predicate: import("./api").FilterExpr = filterMode === "is_null"
@@ -4756,6 +4762,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     } else {
       setDatePartColumn(""); setDatePartKind("year_month"); setDatePartAsName("year_month");
     }
+    const fillDown = item.pipeline.steps.find((step) => step.type === "fill_down");
+    setFillDownText(fillDown?.type === "fill_down" ? fillDown.columns.join(", ") : "");
+    setFillUp(fillDown?.type === "fill_down" ? fillDown.up : false);
     const extractSaved = item.pipeline.steps.find((step) => step.type === "extract_text");
     setExtract((extractSaved && extractDraft(extractSaved)) || emptyExtractDraft());
     const conditionalSaved = item.pipeline.steps.find((step) => step.type === "conditional_column");
@@ -5011,6 +5020,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             {tr("바꿀 수 없는 값은 빈 값(NULL)으로")}
           </label>
         </>}
+        <label>{tr("빈 값을 위 행 값으로 채울 열 (쉼표로 구분)")}
+          <input value={fillDownText} onChange={(e) => setFillDownText(e.target.value)} placeholder={tr("예: 지역, 팀")} />
+        </label>
+        {fillDownText.trim() && <label className="check">
+          <input type="checkbox" checked={fillUp} onChange={(e) => setFillUp(e.target.checked)} />
+          {tr("아래 행 값으로 채우기 (위로 채우기)")}
+        </label>}
         <label>{tr("공백 제거 열")}
           <select value={trimColumn} onChange={(e) => setTrimColumn(e.target.value)}>
             <option value="">{tr("공백 제거 안 함")}</option>

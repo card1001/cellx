@@ -67,6 +67,14 @@ pub enum TransformStep {
         #[serde(default)]
         as_name: Option<String>,
     },
+    /// Fill empty (NULL) values with the nearest value above in row order,
+    /// or below with `up` (Power Query "Fill down/up"). For reports where a
+    /// group label is only on the group's first row.
+    FillDown {
+        columns: Vec<String>,
+        #[serde(default)]
+        up: bool,
+    },
     /// Replace literal text occurrences in one column using bound parameters.
     ReplaceText { column: String, find: String, replace: String },
     /// Replace one text column with multiple delimiter-separated output columns.
@@ -743,6 +751,28 @@ impl TransformPipeline {
                             if i == index {
                                 let value = format!("CAST({} AS VARCHAR)", quote_ident(name));
                                 format!("{} AS {}", case.sql(&value), quote_ident(name))
+                            } else {
+                                quote_ident(name)
+                            }
+                        }))
+                        .collect::<Vec<_>>();
+                    sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::FillDown { columns: filled, up } => {
+                    if filled.is_empty() {
+                        return Err(CellxError::Bridge("채울 열을 하나 이상 고르세요".into()));
+                    }
+                    validate_column_list(filled, &columns)?;
+                    let indexes = filled.iter().map(|name| find_column(&columns, name)).collect::<Result<HashSet<_>>>()?;
+                    let window = if *up {
+                        "first_value({} IGNORE NULLS) OVER (ORDER BY \"_rid\" ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)"
+                    } else {
+                        "last_value({} IGNORE NULLS) OVER (ORDER BY \"_rid\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
+                    };
+                    let projection = std::iter::once(quote_ident("_rid"))
+                        .chain(columns.iter().enumerate().map(|(i, name)| {
+                            if indexes.contains(&i) {
+                                format!("{} AS {}", window.replace("{}", &quote_ident(name)), quote_ident(name))
                             } else {
                                 quote_ident(name)
                             }
