@@ -61,6 +61,8 @@ import { ColorPicker } from "./components/ColorPicker";
 import { ConditionalColumnForm } from "./components/ConditionalColumnForm";
 import { ExtractTextForm } from "./components/ExtractTextForm";
 import { ComputedColumnForm } from "./components/ComputedColumnForm";
+import { PivotColumnForm } from "./components/PivotColumnForm";
+import { emptyPivotDraft, formatPivotValues, pivotDraft, pivotStep, pivotValueSteps, pivotValuesFromPreview, type PivotDraft } from "./pivotColumn";
 import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } from "./computedColumn";
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
 import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
@@ -4252,6 +4254,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [conditional, setConditional] = useState<ConditionalDraft>(emptyConditionalDraft);
   const [extract, setExtract] = useState<ExtractDraft>(emptyExtractDraft);
   const [computed, setComputed] = useState<ComputedDraft>(emptyComputedDraft);
+  const [pivot, setPivot] = useState<PivotDraft>(emptyPivotDraft);
   const [replaceColumn, setReplaceColumn] = useState("");
   const [replaceFind, setReplaceFind] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
@@ -4351,6 +4354,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setFillUp(false);
       setExtract(emptyExtractDraft());
       setComputed(emptyComputedDraft());
+      setPivot(emptyPivotDraft());
       setReplaceColumn("");
       setReplaceFind("");
       setReplaceWith("");
@@ -4395,10 +4399,11 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   }, [source, selectedId, saved]);
   /**
    * The steps the form's fields describe, in the form's fixed order. With
-   * `only`, just that kind's step (for adding it to the step list).
+   * `only`, just that kind's step (for adding it to the step list); with
+   * `skip`, every step but that kind's.
    */
-  const buildFormSteps = (only?: StepKind): TransformPipeline["steps"] => {
-    const want = (kind: StepKind) => !only || only === kind;
+  const buildFormSteps = (only?: StepKind, skip?: StepKind): TransformPipeline["steps"] => {
+    const want = (kind: StepKind) => (!only || only === kind) && kind !== skip;
     const steps: TransformPipeline["steps"] = [];
     if (want("union") && unionTable) {
       steps.push({ type: "union", table: unionTable, all: unionAll });
@@ -4502,8 +4507,14 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       if (!only && windowOrderColumn) throw new Error(tr("윈도 함수와 그룹 집계는 현재 한 파이프라인에서 함께 사용할 수 없습니다."));
       steps.push({ type: "group_by", columns: groups, aggregates });
     }
-    // The form puts no window or column selection after a grouping; the step list can.
-    if (!grouped || only) {
+    const pivoted = want("pivot_column") ? pivotStep(pivot) : null;
+    if (pivoted) {
+      if (!only && grouped) throw new Error(tr("열 피벗과 그룹 집계는 폼에서 함께 쓸 수 없습니다. 단계 목록으로 편집하세요."));
+      if (!only && windowOrderColumn) throw new Error(tr("열 피벗과 윈도 함수는 폼에서 함께 쓸 수 없습니다. 단계 목록으로 편집하세요."));
+      steps.push(pivoted);
+    }
+    // The form puts no window or column selection after a grouping or a pivot; the step list can.
+    if ((!grouped && !pivoted) || only) {
       if (want("window") && windowOrderColumn) {
         if (!windowAsName.trim()) throw new Error(tr("결과 열 이름을 입력하세요."));
         const needsColumn = ["lag", "lead", "running_sum", "moving_average"].includes(windowFunction);
@@ -4633,6 +4644,21 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     await props.onExecuted(table);
   };
   const profileNow = () => runBusy(async () => { setProfile(await api.profileDataTable(source)); });
+  // Fill the pivot values with the column's distinct values after the steps ahead of the pivot.
+  const loadPivotValues = () => runBusy(async () => {
+    if (!source) throw new Error("원본 데이터 시트를 선택하세요.");
+    if (!pivot.column) return;
+    // In the form the pivot comes after every step but the window and column
+    // selection, which the form leaves out when there is a pivot.
+    const steps = stepList ?? buildFormSteps(undefined, "pivot_column").filter((step) => step.type !== "window" && step.type !== "select_columns");
+    const at = steps.findIndex((step) => step.type === "pivot_column");
+    const before = at < 0 ? steps : steps.slice(0, at);
+    const preview = await api.previewTransform({ source_table: source, steps: pivotValueSteps(before, pivot.column) });
+    const { values, more } = pivotValuesFromPreview(preview);
+    if (!values.length) throw new Error(tr("이 열에 값이 없습니다."));
+    setPivot((draft) => ({ ...draft, valuesText: formatPivotValues(values) }));
+    if (more) setError(tr("값이 1,024개를 넘어 앞의 1,024개만 넣었습니다."));
+  });
   const previewNow = () => runBusy(async () => { setStepPreviews([]); setPreview(await api.previewTransform(buildPipeline())); });
   const previewStepsNow = () => runBusy(async () => {
     const pipeline = buildPipeline();
@@ -4777,6 +4803,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     setExtract((extractSaved && extractDraft(extractSaved)) || emptyExtractDraft());
     const computedSaved = item.pipeline.steps.find((step) => step.type === "computed_column");
     setComputed((computedSaved && computedDraft(computedSaved)) || emptyComputedDraft());
+    const pivotSaved = item.pipeline.steps.find((step) => step.type === "pivot_column");
+    setPivot((pivotSaved && pivotDraft(pivotSaved)) || emptyPivotDraft());
     const conditionalSaved = item.pipeline.steps.find((step) => step.type === "conditional_column");
     setConditional((conditionalSaved && conditionalDraft(conditionalSaved)) || emptyConditionalDraft());
     const unpivot = item.pipeline.steps.find((step) => step.type === "unpivot_columns");
@@ -5263,6 +5291,11 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
         <label>{tr("집계 결과 열 이름")}
           <input value={aggregateName} onChange={(e) => setAggregateName(e.target.value)} />
         </label>
+      </details>
+      <details>
+        <summary>{tr("열 피벗")}</summary>
+        <PivotColumnForm draft={pivot} columns={(current?.columns ?? []).map((c) => c.name)} busy={busy || !source}
+          onChange={setPivot} onLoadValues={loadPivotValues} />
       </details>
       <details open={stepList !== null}>
         <summary>{tr("단계 목록")}{stepList ? ` (${stepList.length})` : ""}</summary>
