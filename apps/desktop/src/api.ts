@@ -597,7 +597,7 @@ export interface ConditionalRule { condition: FilterExpr; value: TransformValue 
 export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "date" | "timestamp";
 export interface TransformSortKey { column: string; descending: boolean }
 export type JoinKind = "inner" | "left";
-export type WindowFunction = "row_number" | "rank" | "dense_rank" | "lag" | "lead" | "running_sum" | "moving_average";
+export type WindowFunction = "row_number" | "rank" | "dense_rank" | "lag" | "lead" | "running_sum" | "moving_average" | "percent_of_total";
 export type AggregateFunction = "count" | "count_distinct" | "sum" | "average" | "median" | "min" | "max";
 export interface AggregateSpec { function: AggregateFunction; column: string | null; as_name: string }
 export type TransformStep =

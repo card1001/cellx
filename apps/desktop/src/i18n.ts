@@ -2886,6 +2886,22 @@ Object.assign(traditionalChinese, {
   "빈 행 제거 (값이 모두 비었거나 공백뿐인 행)":"移除空白列 (所有值皆為空或只有空格的列)",
   "빈 값인지 볼 열 (쉼표로 구분, 비우면 모든 열)":"檢查空值的欄 (以逗號分隔，留空表示所有欄)",
 });
+Object.assign(english, {
+  "전체 대비 비율":"Percent of total",
+  "대상 열의 값을 전체 합계(분할 기준 열이 있으면 그 그룹 합계)로 나눕니다. 0.25는 25%입니다. 그룹 집계 결과 열에도 쓸 수 있습니다.":"Divides the value column by the grand total (or by its group total when partition columns are given). 0.25 means 25%. Works on grouped results too.",
+});
+Object.assign(japanese, {
+  "전체 대비 비율":"全体に対する比率",
+  "대상 열의 값을 전체 합계(분할 기준 열이 있으면 그 그룹 합계)로 나눕니다. 0.25는 25%입니다. 그룹 집계 결과 열에도 쓸 수 있습니다.":"対象列の値を全体の合計（分割基準列がある場合はそのグループの合計）で割ります。0.25は25%です。グループ集計の結果列にも使えます。",
+});
+Object.assign(simplifiedChinese, {
+  "전체 대비 비율":"占总计的比例",
+  "대상 열의 값을 전체 합계(분할 기준 열이 있으면 그 그룹 합계)로 나눕니다. 0.25는 25%입니다. 그룹 집계 결과 열에도 쓸 수 있습니다.":"将目标列的值除以总计（指定分区列时除以该组合计）。0.25 表示 25%。也可用于分组汇总的结果列。",
+});
+Object.assign(traditionalChinese, {
+  "전체 대비 비율":"佔總計比例",
+  "대상 열의 값을 전체 합계(분할 기준 열이 있으면 그 그룹 합계)로 나눕니다. 0.25는 25%입니다. 그룹 집계 결과 열에도 쓸 수 있습니다.":"將目標欄的值除以總計（指定分割欄時除以該群組合計）。0.25 表示 25%。也可用於群組彙總的結果欄。",
+});
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,
