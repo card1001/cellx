@@ -4460,7 +4460,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           as_name: windowAsName.trim(),
         });
       }
-      const selected = selectionAfterSteps(columnsText.split(",").map((v) => v.trim()).filter(Boolean), steps);
+      const selected = selectionAfterSteps(columnsText.split(",").map((v) => v.trim()).filter(Boolean), steps, {
+        sourceColumns: current?.columns.map((c) => c.name),
+        tableColumns: (table) => props.tables.find((t) => t.name.toLowerCase() === table.toLowerCase())?.columns.map((c) => c.name),
+      });
       if (selected.length) steps.push({ type: "select_columns", columns: selected });
     }
     return { source_table: source, steps };
