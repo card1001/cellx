@@ -31,6 +31,7 @@ xlsx를 열고 저장하는 Excel 호환 시트 위에 DuckDB 기반 **데이터
 
 - [기능](docs/features.md): 데이터 시트, DB 연결, 데이터 정리, 대시보드, Excel 호환 기능, 단축키, 보안 원칙, 알려진 한계
 - [측정 결과](docs/benchmarks.md): 호환성·성능 측정과 측정 도구(`cellx`)
+- [실사용 점검표](docs/field-test.md): 실제 PC와 업무 파일로 확인할 목록, 문제 적는 법
 - [빌드와 릴리스](docs/building.md): Windows·macOS 빌드, CI, 릴리스, 코드 구조
 - [원격 데이터 연결](docs/remote-connectors.md), [코드 서명](docs/code-signing.md), [개발 백로그](docs/backlog.md)
 
