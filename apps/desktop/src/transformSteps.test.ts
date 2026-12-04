@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { selectionAfterSteps } from "./transformSteps";
+import type { TransformStep } from "./api";
+import { describeStep, fitsForm, moveStep, selectionAfterSteps } from "./transformSteps";
 
 describe("selection after transform steps", () => {
   it("replaces unpivoted columns with the name and value columns", () => {
@@ -37,5 +38,28 @@ describe("selection after transform steps", () => {
       { type: "join", table: "t", left_column: "id", right_column: "id", kind: "left", suffix: "" },
       { type: "split_column", column: "full", delimiter: " ", output_columns: ["first", "last"], trim: true },
     ], { tableColumns: () => ["_rid", "id", "full"] })).toEqual(["id", "id_t", "first", "last"]);
+  });
+});
+
+describe("step list", () => {
+  const filter = { type: "filter", predicate: { op: "compare", column: "amount", operator: "greater_than", value: { type: "number", value: 100 } } } satisfies TransformStep;
+  const group = { type: "group_by", columns: ["region"], aggregates: [{ function: "sum", column: "amount", as_name: "total" }] } satisfies TransformStep;
+
+  it("knows which pipelines the form can hold", () => {
+    expect(fitsForm([])).toBe(true);
+    expect(fitsForm([filter, group])).toBe(true);
+    // A filter after the grouping, a repeated step, or a step the form has no fields for.
+    expect(fitsForm([group, filter])).toBe(false);
+    expect(fitsForm([filter, filter])).toBe(false);
+    expect(fitsForm([{ type: "rename_column", from: "a", to: "b" }])).toBe(false);
+    expect(fitsForm([group, { type: "select_columns", columns: ["region"] }])).toBe(false);
+  });
+
+  it("describes and moves steps", () => {
+    expect(describeStep(filter)).toBe("필터: amount > 100");
+    expect(describeStep(group)).toBe("그룹 및 집계: region → total");
+    expect(describeStep({ type: "limit", rows: 10 })).toBe("행 제한: 10");
+    expect(moveStep(["a", "b", "c"], 2, -1)).toEqual(["a", "c", "b"]);
+    expect(moveStep(["a", "b", "c"], 0, -1)).toEqual(["a", "b", "c"]);
   });
 });
