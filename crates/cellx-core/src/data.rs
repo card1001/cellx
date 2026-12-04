@@ -2945,6 +2945,34 @@ mod tests {
     }
 
     #[test]
+    fn remove_blank_rows_drops_rows_with_only_empty_or_whitespace_values() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        // Separator lines in an imported report: NULLs, empty and space-only text.
+        store.create_table_from_sql(
+            "report",
+            "SELECT * FROM (VALUES ('서울', 1.0, 'x'), (NULL, NULL, NULL), ('', NULL, '  '), (NULL, 0.0, NULL), ('부산', NULL, NULL), ('  ', NULL, 'memo')) AS t(region, amount, note)",
+        ).unwrap();
+        let mut run = |columns: Vec<String>| {
+            let pipeline = TransformPipeline { source_table: "report".into(), steps: vec![TransformStep::RemoveBlankRows { columns }] };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (_, rows, _) = store.rows("SELECT _rid FROM out ORDER BY _rid", &[], 10).unwrap();
+            rows.into_iter().map(|row| match row[0] { Scalar::Number(n) => n as i64, ref other => panic!("{other:?}") }).collect::<Vec<_>>()
+        };
+        // Every column: a zero is a value, so only rows 2 and 3 go.
+        assert_eq!(run(vec![]), vec![1, 4, 5, 6]);
+        // Chosen columns only (case-insensitive names).
+        assert_eq!(run(vec!["REGION".into(), "amount".into()]), vec![1, 4, 5]);
+        let saved: TransformStep = serde_json::from_str(r#"{"type":"remove_blank_rows"}"#).unwrap();
+        assert_eq!(saved, TransformStep::RemoveBlankRows { columns: vec![] });
+        // A row-by-row filter, so incremental runs append only new rows.
+        let pipeline = TransformPipeline { source_table: "report".into(), steps: vec![saved] };
+        let first = store.execute_transform_incremental("report_inc", &pipeline, None, None).unwrap();
+        assert_eq!(first.table.rows, 4);
+        let missing = TransformPipeline { source_table: "report".into(), steps: vec![TransformStep::RemoveBlankRows { columns: vec!["nope".into()] }] };
+        assert!(store.execute_transform("bad", &missing).is_err());
+    }
+
+    #[test]
     fn extract_text_matches_excel_left_right_textbefore_and_textafter() {
         use crate::transform::TextExtract;
         let mut store = DataStore::open_in_memory().unwrap();

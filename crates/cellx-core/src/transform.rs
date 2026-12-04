@@ -75,6 +75,13 @@ pub enum TransformStep {
         #[serde(default)]
         up: bool,
     },
+    /// Drop rows whose checked columns are all empty: NULL, or text that is
+    /// empty or only whitespace (Power Query "Remove blank rows"). No columns
+    /// means every column. For separator lines in imported reports and CSVs.
+    RemoveBlankRows {
+        #[serde(default)]
+        columns: Vec<String>,
+    },
     /// Replace literal text occurrences in one column using bound parameters.
     ReplaceText { column: String, find: String, replace: String },
     /// Replace one text column with multiple delimiter-separated output columns.
@@ -859,6 +866,27 @@ impl TransformPipeline {
                         }))
                         .collect::<Vec<_>>();
                     sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::RemoveBlankRows { columns: checked } => {
+                    if !checked.is_empty() { validate_column_list(checked, &columns)?; }
+                    let names = if checked.is_empty() {
+                        columns.clone()
+                    } else {
+                        checked.iter().map(|name| find_column(&columns, name).map(|i| columns[i].clone())).collect::<Result<Vec<_>>>()?
+                    };
+                    if names.is_empty() {
+                        return Err(CellxError::Bridge("빈 행을 판단할 열이 없습니다".into()));
+                    }
+                    // A value counts as blank when it is NULL or its text is only
+                    // whitespace; numbers, dates and booleans are never blank.
+                    let blank = names.iter()
+                        .map(|name| format!("COALESCE(TRIM(CAST({} AS VARCHAR)), '') = ''", quote_ident(name)))
+                        .collect::<Vec<_>>()
+                        .join(" AND ");
+                    sql = format!(
+                        "SELECT * FROM ({sql}) AS {} WHERE NOT ({blank})",
+                        quote_ident("_cellx_step")
+                    );
                 }
                 TransformStep::ExtractText { column, extract, as_name } => {
                     let index = find_column(&columns, column)?;
