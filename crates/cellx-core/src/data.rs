@@ -2872,7 +2872,7 @@ mod tests {
 
     #[test]
     fn text_match_filters_contain_start_and_end_ignoring_case() {
-        use crate::transform::TextMatchMode;
+        use crate::transform::{FilterExpr, TextMatchMode};
         let mut store = DataStore::open_in_memory().unwrap();
         store.create_table_from_sql(
             "pay",
