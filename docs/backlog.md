@@ -2,6 +2,7 @@
 
 자동 개발은 위에서부터 체크되지 않은 항목을 하나 골라 PR로 진행합니다. 끝나면 `[x]`와 PR 번호를 적습니다.
 비용이 드는 일(인증서 구매 등), 외부 계정·로그인이 필요한 일, 설계 판단이 필요한 일은 건너뛰고 사용자에게 묻습니다.
+`(opus)` 표시 항목은 Opus 하위 작업이 개발하고, 나머지는 Sonnet이 개발합니다(`docs/auto-dev.md`의 '모델 나누기'). 백로그 작성과 표시는 Opus가 합니다.
 
 ## 제품 방향 (2026-12-03 사용자 결정)
 - 중심: **Excel 호환 + 대용량 데이터**. Excel 파일·화면·수식은 그대로 쓰면서, 일반 시트로는 다룰 수 없는 1천만~1억 행 데이터(데이터 시트, DB 연결, 데이터 정리)를 다루는 도구. Excel의 모든 기능을 대체하는 것보다 이 조합을 우선합니다.
@@ -90,10 +91,10 @@
 - [x] 극 근처 삼각함수: Excel은 인수를 64비트 가수 π(x87 확장 정밀도, π보다 5.0e-20 큼)로 줄이므로 SIN·COS·TAN·COT·CSC·SEC를 그 π로 줄여 계산(`TAN(PI()/2)`=16324552277619072, `SIN(PI())`=1.22514845490862E-16), T.INV.2T의 p가 1에 가까울 때 중심 확률로 뉴턴 보정 (IronCalc TRIGONOMETRIC·TAN·T_DIST 11개) (#103)
 - [x] XLOOKUP의 돌려줄 배열이 찾는 열보다 넓으면(`XLOOKUP(B2,B5:B14,C5:D14)`) 찾은 행 전체를 펼침(세로로 찾을 때는 행 수만, 가로로 찾을 때는 열 수만 같으면 됨, 이전에는 #VALUE!) (POI xlookup.xlsx) (#106)
 - [x] 이름에 역슬래시(`HSI\10_1\1460_1___val`)가 있는 정의되지 않은 이름은 #NAME?(지금은 수식을 못 읽어 #ERROR!) (POI 46535.xlsx 3개) (#107)
-- [ ] BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
+- [ ] (opus) BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
 - [x] SWITCH의 비교 값이 범위·배열이면(`SWITCH(A1:A3,1,"a","b")`) 값마다 결과를 펼침(이전에는 결과 하나), 오류 값은 그 자리에 그대로, 결과가 범위면 같은 자리의 값 (vendor `switch.rs`의 TODO) (#105). Excel 365에서 직접 확인하지 못함(IF·CHOOSE와 같은 스칼라 인수 펼치기 규칙)
 - [x] `vendor/ironcalc`(xlsx 읽기·쓰기) 단위 테스트를 CI에서 돌리기: `src/export/mod.rs`의 `mod test;` 파일이 빠져 `cargo test -p ironcalc`가 컴파일되지 않음(#104의 rich value 테스트는 로컬에서 빈 파일을 만들어 확인) → GitHub v0.9.1의 `src/export/test/` 3개 파일(59개 테스트)을 가져와 CI에서 실행 (#108)
-- [ ] ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 지금은 #VALUE!·FALSE 하나 — Excel 365가 칸마다 펼치는지 근거 확인 후 맞추기 (vendor `information/mod.rs`의 FIXME)
+- [ ] (opus) ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 지금은 #VALUE!·FALSE 하나 — Excel 365가 칸마다 펼치는지 근거 확인 후 맞추기 (vendor `information/mod.rs`의 FIXME)
 - [x] 차트에서 숨긴 행·열의 데이터 빼기: Excel 기본값(`plotVisOnly` 1, 숨겨진 셀 데이터 표시 끔)처럼 숨긴 행·열의 항목·계열을 그리지 않고, xlsx의 `plotVisOnly`를 읽고 쓰기 (README '알려진 한계') (#116)
 - [x] 표를 범위로 변환한 뒤 실행 취소하면 수식의 구조화 참조(`표1[열]`)도 되돌리기 (README '알려진 한계') (#117)
 - [x] VALUE·VALUETOTEXT에 범위·배열을 주면(`VALUE(A1:A3)`) 칸마다 펼치기(이전 VALUE는 #VALUE!·#N/IMPL!, VALUETOTEXT는 #N/IMPL!), VALUETOTEXT의 두 번째 인수(1이면 문자열을 따옴표로 감쌈)를 받기(이전에는 인수 2개면 #ERROR!) (#109). Excel 365에서 직접 확인하지 못함(다른 텍스트 함수와 같은 스칼라 인수 펼치기 규칙)
@@ -110,5 +111,5 @@
 - VBA 사용자 함수(`xffvol`, `gencost`, `INDGENCOST` 등, Enron 표본 약 1,400셀과 그것을 읽는 셀): 지금은 Excel처럼 #NAME?. 열 때 저장된 값을 그대로 두고 그 칸만 다시 계산하지 않는 선택지(LibreOffice와 비슷)가 있으나, 입력을 바꿔도 값이 안 바뀌어 틀린 값을 믿게 될 수 있어 판단이 필요합니다.
 
 ## 나중
-- [ ] XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
+- [ ] (opus) XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
 - [ ] 대시보드를 시트 탭으로 열기, PDF·이미지로 내보내기
