@@ -55,6 +55,21 @@ describe("step list", () => {
     expect(fitsForm([group, { type: "select_columns", columns: ["region"] }])).toBe(false);
   });
 
+  it("puts a type change before the filter so the filter sees the new type", () => {
+    const cast: TransformStep = { type: "cast_column", column: "amount", target: "double", invalid_to_null: true };
+    expect(fitsForm([cast, filter, group])).toBe(true);
+    expect(fitsForm([filter, cast])).toBe(false);
+    expect(describeStep(cast)).toBe("형식 바꾸기: amount → 실수");
+  });
+
+  it("describes text filters", () => {
+    const step: TransformStep = {
+      type: "filter",
+      predicate: { op: "text_match", column: "memo", mode: "not_contains", text: "카드", case_sensitive: false },
+    };
+    expect(describeStep(step)).toBe('필터: memo 포함하지 않음 "카드"');
+  });
+
   it("describes and moves steps", () => {
     expect(describeStep(filter)).toBe("필터: amount > 100");
     expect(describeStep(group)).toBe("그룹 및 집계: region → total");

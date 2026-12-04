@@ -579,9 +579,11 @@ export type CompareOperator = "equal" | "not_equal" | "greater_than" | "greater_
 export type FilterExpr =
   | { op: "compare"; column: string; operator: CompareOperator; value: TransformValue }
   | { op: "is_null"; column: string; negated: boolean }
+  | { op: "text_match"; column: string; mode: TextMatchMode; text: string; case_sensitive: boolean }
   | { op: "and" | "or"; conditions: FilterExpr[] }
   | { op: "not"; expression: FilterExpr };
 
+export type TextMatchMode = "contains" | "not_contains" | "starts_with" | "ends_with";
 export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "date" | "timestamp";
 export interface TransformSortKey { column: string; descending: boolean }
 export type JoinKind = "inner" | "left";
@@ -592,7 +594,7 @@ export type TransformStep =
   | { type: "select_columns"; columns: string[] }
   | { type: "filter"; predicate: FilterExpr }
   | { type: "rename_column"; from: string; to: string }
-  | { type: "cast_column"; column: string; target: CastType }
+  | { type: "cast_column"; column: string; target: CastType; invalid_to_null: boolean }
   | { type: "sort"; keys: TransformSortKey[] }
   | { type: "limit"; rows: number }
   | { type: "join"; table: string; left_column: string; right_column: string; kind: JoinKind; suffix: string }
