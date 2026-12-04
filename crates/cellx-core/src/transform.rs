@@ -57,6 +57,16 @@ pub enum TransformStep {
     /// Change the letter case of text values in one column, like Excel's
     /// UPPER, LOWER and PROPER (Power Query "Format").
     ChangeCase { column: String, case: LetterCase },
+    /// Keep part of each text value: the first or last characters, or the text
+    /// before or after a delimiter (Excel LEFT, RIGHT, TEXTBEFORE, TEXTAFTER;
+    /// Power Query "Extract"). With `as_name` the part goes into a new column
+    /// and the source column stays; without it the column is replaced.
+    ExtractText {
+        column: String,
+        extract: TextExtract,
+        #[serde(default)]
+        as_name: Option<String>,
+    },
     /// Replace literal text occurrences in one column using bound parameters.
     ReplaceText { column: String, find: String, replace: String },
     /// Replace one text column with multiple delimiter-separated output columns.
@@ -208,6 +218,74 @@ impl LetterCase {
                 "array_to_string(list_transform(regexp_extract_all(lower({value}), '\\p{{L}}+|\\P{{L}}+'), lambda w: upper(w[1]) || w[2:]), '')"
             ),
         }
+    }
+}
+
+/// Which part of a text the extract step keeps. Counts are in characters, so
+/// `서울시` is three. Delimiters are matched exactly (case-sensitive), as in
+/// Excel's TEXTBEFORE and TEXTAFTER.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TextExtract {
+    /// The first `count` characters (LEFT).
+    First { count: u32 },
+    /// The last `count` characters (RIGHT).
+    Last { count: u32 },
+    /// The text before the first delimiter, or the last one with `from_end`
+    /// (TEXTBEFORE with instance 1 or -1). NULL when the delimiter is absent,
+    /// where Excel gives #N/A.
+    Before {
+        delimiter: String,
+        #[serde(default)]
+        from_end: bool,
+    },
+    /// The text after the first (or last) delimiter (TEXTAFTER).
+    After {
+        delimiter: String,
+        #[serde(default)]
+        from_end: bool,
+    },
+}
+
+impl TextExtract {
+    /// SQL for the part of `value` (a VARCHAR expression without
+    /// placeholders) and the parameters its placeholders take, in order.
+    fn sql(&self, value: &str) -> Result<(String, Vec<TransformValue>)> {
+        let delimiter = |delimiter: &str| {
+            if delimiter.is_empty() {
+                Err(CellxError::Bridge("추출 구분자를 입력하세요".into()))
+            } else {
+                Ok(TransformValue::Text(delimiter.to_string()))
+            }
+        };
+        Ok(match self {
+            Self::First { count } | Self::Last { count } if *count == 0 => {
+                return Err(CellxError::Bridge("추출할 글자 수는 1 이상이어야 합니다".into()));
+            }
+            Self::First { count } => (format!("left({value}, {count})"), vec![]),
+            Self::Last { count } => (format!("right({value}, {count})"), vec![]),
+            Self::Before { delimiter: d, from_end: false } => (
+                format!("CASE WHEN instr({value}, ?) > 0 THEN substr({value}, 1, instr({value}, ?) - 1) END"),
+                vec![delimiter(d)?; 2],
+            ),
+            Self::After { delimiter: d, from_end: false } => (
+                format!("CASE WHEN instr({value}, ?) > 0 THEN substr({value}, instr({value}, ?) + length(?)) END"),
+                vec![delimiter(d)?; 3],
+            ),
+            // The last occurrence starts at length(v) - instr(reverse(v), reverse(d)) - length(d) + 2.
+            Self::Before { delimiter: d, from_end: true } => (
+                format!(
+                    "CASE WHEN instr({value}, ?) > 0 THEN substr({value}, 1, length({value}) - instr(reverse({value}), reverse(?)) - length(?) + 1) END"
+                ),
+                vec![delimiter(d)?; 3],
+            ),
+            Self::After { delimiter: d, from_end: true } => (
+                format!(
+                    "CASE WHEN instr({value}, ?) > 0 THEN substr({value}, length({value}) - instr(reverse({value}), reverse(?)) + 2) END"
+                ),
+                vec![delimiter(d)?; 2],
+            ),
+        })
     }
 }
 
@@ -670,6 +748,31 @@ impl TransformPipeline {
                             }
                         }))
                         .collect::<Vec<_>>();
+                    sql = wrap_select(&sql, &projection);
+                }
+                TransformStep::ExtractText { column, extract, as_name } => {
+                    let index = find_column(&columns, column)?;
+                    let value = format!("CAST({} AS VARCHAR)", quote_ident(&columns[index]));
+                    let (part, part_parameters) = extract.sql(&value)?;
+                    let mut projection = vec![quote_ident("_rid")];
+                    match as_name {
+                        Some(as_name) => {
+                            if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                                || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                            {
+                                return Err(CellxError::Bridge(format!("추출 결과 열 이름을 사용할 수 없습니다: {as_name}")));
+                            }
+                            projection.extend(columns.iter().map(|name| quote_ident(name)));
+                            projection.push(format!("{part} AS {}", quote_ident(as_name)));
+                            columns.push(as_name.clone());
+                        }
+                        None => projection.extend(columns.iter().enumerate().map(|(i, name)| {
+                            if i == index { format!("{part} AS {}", quote_ident(name)) } else { quote_ident(name) }
+                        })),
+                    }
+                    // This step wraps the previous query, so its placeholders
+                    // come before all placeholders already in the inner query.
+                    parameters.splice(0..0, part_parameters);
                     sql = wrap_select(&sql, &projection);
                 }
                 TransformStep::ReplaceText { column, find, replace } => {

@@ -2907,6 +2907,66 @@ mod tests {
     }
 
     #[test]
+    fn extract_text_matches_excel_left_right_textbefore_and_textafter() {
+        use crate::transform::TextExtract;
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "mails",
+            "SELECT * FROM (VALUES ('kim@corp.co.kr', 1), ('서울시 강남구', 2), ('no-at-sign', 3), ('a--b--c', 4), ('', 5), (NULL, 6)) AS t(email, n)",
+        ).unwrap();
+        let mut run = |extract: TextExtract, delimiter_filter: bool| {
+            let mut steps = Vec::new();
+            if delimiter_filter {
+                // A filter before the extract binds a parameter of its own; the
+                // extract's placeholders must stay in front of it.
+                steps.push(TransformStep::Filter { predicate: crate::transform::FilterExpr::TextMatch {
+                    column: "email".into(), mode: crate::transform::TextMatchMode::NotContains, text: "zzz".into(), case_sensitive: false,
+                } });
+            }
+            steps.push(TransformStep::ExtractText { column: "email".into(), extract, as_name: Some("part".into()) });
+            let pipeline = TransformPipeline { source_table: "mails".into(), steps };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (columns, rows, _) = store.rows("SELECT * FROM out ORDER BY _rid", &[], 10).unwrap();
+            assert_eq!(columns.iter().filter(|c| c.as_str() != "_rid").cloned().collect::<Vec<_>>(), vec!["email", "n", "part"]);
+            rows.into_iter().map(|row| match row.last().unwrap() {
+                Scalar::Text(text) => text.clone(),
+                Scalar::Empty => "(null)".into(),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        let d = |s: &str| s.to_string();
+        assert_eq!(run(TextExtract::First { count: 3 }, false), vec!["kim", "서울시", "no-", "a--", "", "(null)"]);
+        assert_eq!(run(TextExtract::Last { count: 3 }, true), vec![".kr", "강남구", "ign", "--c", "", "(null)"]);
+        // TEXTAFTER("kim@corp.co.kr", "@") = "corp.co.kr"; no delimiter gives NULL (Excel #N/A).
+        assert_eq!(run(TextExtract::After { delimiter: d("@"), from_end: false }, true), vec!["corp.co.kr", "(null)", "(null)", "(null)", "(null)", "(null)"]);
+        assert_eq!(run(TextExtract::Before { delimiter: d("@"), from_end: false }, false), vec!["kim", "(null)", "(null)", "(null)", "(null)", "(null)"]);
+        // TEXTBEFORE(..., ".", -1) and TEXTAFTER(..., ".", -1); multi-character delimiters.
+        assert_eq!(run(TextExtract::Before { delimiter: d("."), from_end: true }, true), vec!["kim@corp.co", "(null)", "(null)", "(null)", "(null)", "(null)"]);
+        assert_eq!(run(TextExtract::After { delimiter: d("."), from_end: true }, false), vec!["kr", "(null)", "(null)", "(null)", "(null)", "(null)"]);
+        assert_eq!(run(TextExtract::Before { delimiter: d("--"), from_end: true }, false)[3], "a--b");
+        assert_eq!(run(TextExtract::After { delimiter: d("--"), from_end: false }, true)[3], "b--c");
+        assert_eq!(run(TextExtract::After { delimiter: d(" "), from_end: false }, false)[1], "강남구");
+        // Without a new name the column is replaced; the step runs row by row.
+        let pipeline = TransformPipeline {
+            source_table: "mails".into(),
+            steps: vec![TransformStep::ExtractText { column: "email".into(), extract: TextExtract::Before { delimiter: d("@"), from_end: false }, as_name: None }],
+        };
+        store.execute_transform("inplace", &pipeline).unwrap();
+        let (_, rows, _) = store.rows("SELECT email FROM inplace ORDER BY _rid", &[], 1).unwrap();
+        assert_eq!(rows[0][0], Scalar::Text("kim".into()));
+        assert!(store.execute_transform_incremental("inplace_inc", &pipeline, None, None).is_ok());
+        let saved: TransformStep = serde_json::from_str(
+            r#"{"type":"extract_text","column":"email","extract":{"kind":"after","delimiter":"@"}}"#,
+        ).unwrap();
+        assert_eq!(saved, TransformStep::ExtractText { column: "email".into(), extract: TextExtract::After { delimiter: d("@"), from_end: false }, as_name: None });
+        let bad = TransformPipeline {
+            source_table: "mails".into(),
+            steps: vec![TransformStep::ExtractText { column: "email".into(), extract: TextExtract::First { count: 0 }, as_name: None }],
+        };
+        assert!(store.execute_transform("bad", &bad).is_err());
+    }
+
+    #[test]
     fn conditional_column_takes_the_first_matching_rule_like_excel_ifs() {
         use crate::transform::{CompareOperator, ConditionalRule, FilterExpr, TextMatchMode};
         let mut store = DataStore::open_in_memory().unwrap();

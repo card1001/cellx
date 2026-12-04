@@ -585,6 +585,10 @@ export type FilterExpr =
 
 export type TextMatchMode = "contains" | "not_contains" | "starts_with" | "ends_with";
 export type LetterCase = "upper" | "lower" | "proper";
+/** The part of a text the extract step keeps (Excel LEFT, RIGHT, TEXTBEFORE, TEXTAFTER). */
+export type TextExtract =
+  | { kind: "first" | "last"; count: number }
+  | { kind: "before" | "after"; delimiter: string; from_end: boolean };
 /** One rule of a conditional column: the first rule whose condition holds gives the row its value. */
 export interface ConditionalRule { condition: FilterExpr; value: TransformValue }
 export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "date" | "timestamp";
@@ -608,6 +612,7 @@ export type TransformStep =
   | { type: "fill_nulls"; column: string; value: TransformValue }
   | { type: "trim_column"; column: string }
   | { type: "change_case"; column: string; case: LetterCase }
+  | { type: "extract_text"; column: string; extract: TextExtract; as_name: string | null }
   | { type: "conditional_column"; as_name: string; rules: ConditionalRule[]; default: TransformValue | null }
   | { type: "replace_text"; column: string; find: string; replace: string }
   | { type: "split_column"; column: string; delimiter: string; output_columns: string[]; trim: boolean }
