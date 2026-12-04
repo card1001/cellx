@@ -92,6 +92,20 @@ pub enum TransformStep {
         #[serde(default)]
         keep_nulls: bool,
     },
+    /// Turn the values of one column into columns ("pivot", the reverse of
+    /// unpivot; Power Query's "Pivot column", an Excel pivot's column labels).
+    /// Rows are grouped by every other column (except `value_column`); each
+    /// listed value becomes a column holding `function` over `value_column`
+    /// for the group's rows with that value (row count when `value_column`
+    /// is absent). Values are compared as text. Rows whose pivot value is not
+    /// listed are left out. Output rows keep the order of each group's first
+    /// source row.
+    PivotColumn {
+        column: String,
+        values: Vec<String>,
+        value_column: Option<String>,
+        function: AggregateFunction,
+    },
     /// Add a column with one part of a date or date-time column (year, month,
     /// …), typically as a grouping key before an aggregate. Text in a date
     /// format is read as a date; values that are not dates give NULL.
@@ -1090,6 +1104,65 @@ impl TransformPipeline {
                     projection.push(format!("{value} AS {}", quote_ident(as_name)));
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
+                }
+                TransformStep::PivotColumn { column, values, value_column, function } => {
+                    let pivot = find_column(&columns, column)?;
+                    let value_index = value_column.as_deref().map(|name| find_column(&columns, name)).transpose()?;
+                    if value_index == Some(pivot) {
+                        return Err(CellxError::Bridge("피벗할 열과 값 열은 달라야 합니다".into()));
+                    }
+                    if value_index.is_none() && *function != AggregateFunction::Count {
+                        return Err(CellxError::Bridge("개수 외 집계에는 값 열이 필요합니다".into()));
+                    }
+                    if values.is_empty() || values.len() > 1024 {
+                        return Err(CellxError::Bridge("새 열로 만들 값은 1개부터 1,024개까지입니다".into()));
+                    }
+                    let kept = columns.iter().enumerate()
+                        .filter(|(index, _)| *index != pivot && Some(*index) != value_index)
+                        .map(|(_, name)| name.clone())
+                        .collect::<Vec<_>>();
+                    let mut next_columns = kept.clone();
+                    for value in values {
+                        if value.trim().is_empty() || value.eq_ignore_ascii_case("_rid") {
+                            return Err(CellxError::Bridge(format!("피벗 값을 열 이름으로 사용할 수 없습니다: {value:?}")));
+                        }
+                        next_columns.push(value.clone());
+                    }
+                    ensure_unique_columns(&next_columns)?;
+                    let key = format!("CAST({} AS VARCHAR)", quote_ident(&columns[pivot]));
+                    let target = value_index.map(|index| quote_ident(&columns[index]));
+                    let mut projection = vec![format!(
+                        "row_number() OVER (ORDER BY MIN({})) AS {}",
+                        quote_ident("_rid"),
+                        quote_ident("_rid")
+                    )];
+                    projection.extend(kept.iter().map(|name| quote_ident(name)));
+                    for value in values {
+                        let aggregate = match &target {
+                            Some(target) => function.sql(target),
+                            None => "COUNT(*)".to_string(),
+                        };
+                        projection.push(format!("{aggregate} FILTER (WHERE {key} = ?) AS {}", quote_ident(value)));
+                    }
+                    let group_sql = if kept.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" GROUP BY {}", kept.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", "))
+                    };
+                    sql = format!(
+                        "SELECT {} FROM (SELECT * FROM ({sql}) AS {} WHERE {key} IN ({})) AS {}{group_sql}",
+                        projection.join(", "),
+                        quote_ident("_cellx_step"),
+                        vec!["?"; values.len()].join(", "),
+                        quote_ident("_cellx_pivot")
+                    );
+                    // Placeholders in text order: the FILTER values, then the
+                    // inner query's (already collected), then the IN list.
+                    let mut ordered = values.iter().map(|value| TransformValue::Text(value.clone())).collect::<Vec<_>>();
+                    ordered.append(&mut parameters);
+                    ordered.extend(values.iter().map(|value| TransformValue::Text(value.clone())));
+                    parameters = ordered;
+                    columns = next_columns;
                 }
                 TransformStep::GroupBy { columns: groups, aggregates } => {
                     if groups.is_empty() && aggregates.is_empty() {

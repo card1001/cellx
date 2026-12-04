@@ -3,6 +3,7 @@ import { tr } from "./i18n";
 import { conditionalDraft, describeConditional } from "./conditionalColumn";
 import { describeExtract } from "./textExtract";
 import { describeComputed } from "./computedColumn";
+import { describePivot } from "./pivotColumn";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const includes = (list: string[], name: string) => list.some((item) => same(item, name));
@@ -66,6 +67,16 @@ export function selectionAfterSteps(
           if (!includes(all, name)) all.push(name);
         }
         break;
+      case "pivot_column": {
+        const dropped = [step.column, ...(step.value_column ? [step.value_column] : [])];
+        result = result.filter((name) => !includes(dropped, name));
+        all = all.filter((name) => !includes(dropped, name));
+        for (const name of step.values) {
+          if (!includes(result, name)) result.push(name);
+          if (!includes(all, name)) all.push(name);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -77,13 +88,13 @@ export type StepKind = TransformStep["type"];
 
 /**
  * The step kinds the form builds, in the order it puts them in a pipeline
- * (group_by and window never together). A pipeline that keeps this order
+ * (group_by, pivot_column and window: at most one of them). A pipeline that keeps this order
  * with each kind at most once can be edited in the form; any other order,
  * a repeated step, or a kind the form has no fields for needs the step list.
  */
 export const FORM_ORDER: StepKind[] = [
   "union", "cast_column", "fill_down", "filter", "join", "trim_column", "change_case", "extract_text", "replace_text", "split_column", "merge_columns",
-  "date_part", "computed_column", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
+  "date_part", "computed_column", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "pivot_column", "window", "select_columns",
 ];
 
 export function fitsForm(steps: TransformStep[]): boolean {
@@ -95,7 +106,9 @@ export function fitsForm(steps: TransformStep[]): boolean {
     if (step.type === "conditional_column" && !conditionalDraft(step)) return false;
     last = index;
   }
-  return !(steps.some((s) => s.type === "group_by") && steps.some((s) => s.type === "window" || s.type === "select_columns"));
+  // The form puts no window or column selection after a grouping or a pivot, and not both of them.
+  const grouping = steps.filter((s) => s.type === "group_by" || s.type === "pivot_column").length;
+  return grouping === 0 || (grouping === 1 && !steps.some((s) => s.type === "window" || s.type === "select_columns"));
 }
 
 /** Group aggregate functions in the order the form lists them, with the Excel name each matches. */
@@ -156,6 +169,7 @@ export function stepKindLabel(kind: StepKind): string {
     case "merge_columns": return tr("열 결합");
     case "date_part": return tr("날짜 부분");
     case "unpivot_columns": return tr("열 피벗 해제");
+    case "pivot_column": return tr("열 피벗");
   }
 }
 
@@ -197,6 +211,7 @@ export function describeStep(step: TransformStep): string {
       case "merge_columns": return `${list(step.columns)} → ${step.as_name}`;
       case "date_part": return `${step.column} → ${step.as_name}`;
       case "unpivot_columns": return `${list(step.columns)} → ${step.name_column}, ${step.value_column}`;
+      case "pivot_column": return describePivot(step);
     }
   })();
   return detail ? `${stepKindLabel(step.type)}: ${detail}` : stepKindLabel(step.type);

@@ -1026,10 +1026,10 @@ impl DataStore {
             step,
             TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
             TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. } |
-            TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. }
+            TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. } | TransformStep::PivotColumn { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗 해제, 아래로·위로 채우기는 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗·피벗 해제, 아래로·위로 채우기는 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
@@ -3620,6 +3620,76 @@ mod tests {
         assert_eq!(value("median", "부산"), Scalar::Number(7.5));
         // Text has no mean: the middle value in sort order (a a b → a). Excel MEDIAN would skip text.
         assert_eq!(value("middle_customer", "서울"), Scalar::Text("a".into()));
+    }
+
+    #[test]
+    fn pivot_column_spreads_values_into_columns_like_an_excel_pivot() {
+        use crate::transform::{AggregateFunction, CompareOperator, FilterExpr, TransformPipeline, TransformStep, TransformValue};
+
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "sales",
+            "SELECT * FROM (VALUES ('부산', 1, 10.0, 'x'), ('서울', 1, 5.0, 'x'), ('서울', 2, 7.0, 'y'), ('서울', 1, 3.0, 'y'), \
+             ('부산', 3, 99.0, 'x'), ('대구', 4, 1.0, 'skip'), ('부산', 2, NULL, 'x')) AS t(region, month, amount, tag)",
+        ).unwrap();
+        let pivot = |values: &[&str], value_column: Option<&str>, function| TransformStep::PivotColumn {
+            column: "month".into(),
+            values: values.iter().map(|v| v.to_string()).collect(),
+            value_column: value_column.map(Into::into),
+            function,
+        };
+        let skip_tag = TransformStep::Filter { predicate: FilterExpr::Compare {
+            column: "tag".into(), operator: CompareOperator::NotEqual, value: TransformValue::Text("skip".into()),
+        } };
+        let select = TransformStep::SelectColumns { columns: vec!["region".into(), "month".into(), "amount".into()] };
+        let pipeline = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![skip_tag.clone(), select.clone(), pivot(&["1", "2"], Some("amount"), AggregateFunction::Sum)],
+        };
+        store.execute_transform("by_month", &pipeline).unwrap();
+        let (columns, rows, _) = store.rows("SELECT * FROM by_month ORDER BY _rid", &[], 10).unwrap();
+        assert_eq!(columns, ["_rid", "region", "1", "2"]);
+        let text = |rows: &[Vec<Scalar>]| rows.iter().map(|row| row[1..].iter().map(|v| match v {
+            Scalar::Number(n) => format!("{n}"),
+            Scalar::Text(t) => t.clone(),
+            Scalar::Empty => "".into(),
+            other => format!("{other:?}"),
+        }).collect::<Vec<_>>().join("|")).collect::<Vec<_>>();
+        // Groups keep the order of their first row; a month with no rows (or only NULL amounts) is empty,
+        // as in an Excel pivot. Month 3 is not listed, so it is left out; 대구 is filtered before the pivot.
+        assert_eq!(text(&rows), ["부산|10|", "서울|8|7"]);
+
+        // Without a value column the cells count rows (0 where none), and later steps see the new columns.
+        let counted = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![
+                TransformStep::SelectColumns { columns: vec!["region".into(), "month".into()] },
+                pivot(&["1", "2", "3"], None, AggregateFunction::Count),
+                TransformStep::Filter { predicate: FilterExpr::Compare {
+                    column: "1".into(), operator: CompareOperator::GreaterThan, value: TransformValue::Number(0.0),
+                } },
+            ],
+        };
+        store.execute_transform("counts", &counted).unwrap();
+        let (_, rows, _) = store.rows("SELECT * FROM counts ORDER BY _rid", &[], 10).unwrap();
+        assert_eq!(text(&rows), ["부산|1|1|1", "서울|2|1|0"]);
+        assert!(store.execute_transform_incremental("inc", &pipeline, None, None).is_err());
+
+        let saved: TransformStep = serde_json::from_str(
+            r#"{"type":"pivot_column","column":"month","values":["1"],"value_column":null,"function":"count"}"#,
+        ).unwrap();
+        assert_eq!(saved, pivot(&["1"], None, AggregateFunction::Count));
+        for bad in [
+            pivot(&[], Some("amount"), AggregateFunction::Sum),
+            pivot(&["1", "1"], Some("amount"), AggregateFunction::Sum),
+            pivot(&["region"], None, AggregateFunction::Count),
+            pivot(&["1"], None, AggregateFunction::Sum),
+            pivot(&["1"], Some("month"), AggregateFunction::Sum),
+            pivot(&["_rid"], None, AggregateFunction::Count),
+            pivot(&["1"], Some("nope"), AggregateFunction::Sum),
+        ] {
+            assert!(store.execute_transform("bad", &TransformPipeline { source_table: "sales".into(), steps: vec![select.clone(), bad] }).is_err());
+        }
     }
 
     #[test]
