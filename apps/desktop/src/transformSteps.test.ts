@@ -22,4 +22,20 @@ describe("selection after transform steps", () => {
       { type: "unpivot_columns", columns: ["amount"], name_column: "k", value_column: "amount", keep_nulls: true },
     ])).toEqual(["id", "k", "amount"]);
   });
+
+  it("adds a joined table's columns, renaming clashes with the table suffix", () => {
+    const tables: Record<string, string[]> = { regions: ["code", "name", "manager"] };
+    expect(selectionAfterSteps(["code", "amount"], [
+      { type: "join", table: "regions", left_column: "code", right_column: "code", kind: "left", suffix: "regions" },
+    ], { sourceColumns: ["code", "name", "amount"], tableColumns: (table) => tables[table] }))
+      // "name" clashes with an unselected source column, so it is renamed too.
+      .toEqual(["code", "amount", "code_regions", "name_regions", "manager"]);
+  });
+
+  it("names joined columns before later steps change them", () => {
+    expect(selectionAfterSteps(["id"], [
+      { type: "join", table: "t", left_column: "id", right_column: "id", kind: "left", suffix: "" },
+      { type: "split_column", column: "full", delimiter: " ", output_columns: ["first", "last"], trim: true },
+    ], { tableColumns: () => ["_rid", "id", "full"] })).toEqual(["id", "id_t", "first", "last"]);
+  });
 });
