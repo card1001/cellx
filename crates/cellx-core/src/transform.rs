@@ -429,20 +429,27 @@ pub enum WindowFunction {
 #[serde(rename_all = "snake_case")]
 pub enum AggregateFunction {
     Count,
+    /// Distinct non-empty values (Excel pivot "Distinct Count"); NULLs are not counted.
+    CountDistinct,
     Sum,
     Average,
+    /// Middle value, the mean of the two middle values for an even count (Excel MEDIAN); NULLs are skipped.
+    Median,
     Min,
     Max,
 }
 
 impl AggregateFunction {
-    fn sql(self) -> &'static str {
+    /// The SQL aggregate over an already quoted column.
+    fn sql(self, column: &str) -> String {
         match self {
-            Self::Count => "COUNT",
-            Self::Sum => "SUM",
-            Self::Average => "AVG",
-            Self::Min => "MIN",
-            Self::Max => "MAX",
+            Self::Count => format!("COUNT({column})"),
+            Self::CountDistinct => format!("COUNT(DISTINCT {column})"),
+            Self::Sum => format!("SUM({column})"),
+            Self::Average => format!("AVG({column})"),
+            Self::Median => format!("MEDIAN({column})"),
+            Self::Min => format!("MIN({column})"),
+            Self::Max => format!("MAX({column})"),
         }
     }
 }
@@ -1106,7 +1113,7 @@ impl TransformPipeline {
                             (AggregateFunction::Count, None) => "COUNT(*)".to_string(),
                             (_, Some(column)) => {
                                 let actual = &columns[find_column(&columns, column)?];
-                                format!("{}({})", aggregate.function.sql(), quote_ident(actual))
+                                aggregate.function.sql(&quote_ident(actual))
                             }
                             _ => return Err(CellxError::Bridge("COUNT(*) 외 집계에는 대상 열이 필요합니다".into())),
                         };

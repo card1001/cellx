@@ -598,7 +598,7 @@ export type CastType = "text" | "integer" | "big_int" | "double" | "boolean" | "
 export interface TransformSortKey { column: string; descending: boolean }
 export type JoinKind = "inner" | "left";
 export type WindowFunction = "row_number" | "rank" | "dense_rank" | "lag" | "lead" | "running_sum" | "moving_average";
-export type AggregateFunction = "count" | "sum" | "average" | "min" | "max";
+export type AggregateFunction = "count" | "count_distinct" | "sum" | "average" | "median" | "min" | "max";
 export interface AggregateSpec { function: AggregateFunction; column: string | null; as_name: string }
 export type TransformStep =
   | { type: "select_columns"; columns: string[] }

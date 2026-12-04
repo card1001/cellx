@@ -1,4 +1,4 @@
-import type { CastType, LetterCase, TransformStep } from "./api";
+import type { AggregateFunction, CastType, LetterCase, TransformStep } from "./api";
 import { tr } from "./i18n";
 import { conditionalDraft, describeConditional } from "./conditionalColumn";
 import { describeExtract } from "./textExtract";
@@ -97,6 +97,12 @@ export function fitsForm(steps: TransformStep[]): boolean {
   }
   return !(steps.some((s) => s.type === "group_by") && steps.some((s) => s.type === "window" || s.type === "select_columns"));
 }
+
+/** Group aggregate functions in the order the form lists them, with the Excel name each matches. */
+export const AGGREGATE_FUNCTIONS: [AggregateFunction, string][] = [
+  ["sum", "SUM"], ["count", "COUNT"], ["count_distinct", "COUNT DISTINCT"], ["average", "AVERAGE"],
+  ["median", "MEDIAN"], ["min", "MIN"], ["max", "MAX"],
+];
 
 export const LETTER_CASES: LetterCase[] = ["upper", "lower", "proper"];
 

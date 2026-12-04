@@ -3589,6 +3589,40 @@ mod tests {
     }
 
     #[test]
+    fn group_by_counts_distinct_values_and_takes_medians() {
+        use crate::transform::{AggregateFunction, AggregateSpec, TransformPipeline, TransformStep};
+
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES ('서울', 'a', 10), ('서울', 'a', 40), ('서울', 'b', 20), ('서울', NULL, NULL), \
+             ('부산', 'c', 5), ('부산', 'c', 9), ('부산', 'c', 7), ('부산', 'c', 8)) AS t(region, customer, amount)",
+        ).unwrap();
+        let spec = |function, column: &str, as_name: &str| AggregateSpec { function, column: Some(column.into()), as_name: as_name.into() };
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::GroupBy {
+                columns: vec!["region".into()],
+                aggregates: vec![
+                    spec(AggregateFunction::CountDistinct, "customer", "customers"),
+                    spec(AggregateFunction::Median, "amount", "median"),
+                    spec(AggregateFunction::Median, "customer", "middle_customer"),
+                ],
+            }],
+        };
+        store.execute_transform("by_region", &pipeline).unwrap();
+        let value = |column: &str, region: &str| store.scalar(&format!("SELECT {column} FROM by_region WHERE region = '{region}'"), &[]).unwrap();
+        // NULL is neither a distinct value nor part of the median (Excel MEDIAN skips blanks).
+        assert_eq!(value("customers", "서울"), Scalar::Number(2.0));
+        assert_eq!(value("customers", "부산"), Scalar::Number(1.0));
+        // Odd count: the middle value, 10 20 40 → 20; even count: the mean of the middle two, 5 7 8 9 → 7.5.
+        assert_eq!(value("median", "서울"), Scalar::Number(20.0));
+        assert_eq!(value("median", "부산"), Scalar::Number(7.5));
+        // Text has no mean: the middle value in sort order (a a b → a). Excel MEDIAN would skip text.
+        assert_eq!(value("middle_customer", "서울"), Scalar::Text("a".into()));
+    }
+
+    #[test]
     fn transform_preview_is_bounded_and_does_not_create_a_table() {
         use crate::transform::{TransformPipeline, TransformStep};
 

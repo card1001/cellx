@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TransformStep } from "./api";
-import { describeStep, fitsForm, moveStep, selectionAfterSteps } from "./transformSteps";
+import { AGGREGATE_FUNCTIONS, describeStep, fitsForm, moveStep, selectionAfterSteps } from "./transformSteps";
 
 describe("selection after transform steps", () => {
   it("replaces unpivoted columns with the name and value columns", () => {
@@ -44,6 +44,14 @@ describe("selection after transform steps", () => {
 describe("step list", () => {
   const filter = { type: "filter", predicate: { op: "compare", column: "amount", operator: "greater_than", value: { type: "number", value: 100 } } } satisfies TransformStep;
   const group = { type: "group_by", columns: ["region"], aggregates: [{ function: "sum", column: "amount", as_name: "total" }] } satisfies TransformStep;
+
+  it("offers distinct count and median next to the other group aggregates", () => {
+    const functions = AGGREGATE_FUNCTIONS.map(([value]) => value);
+    expect(functions).toEqual(["sum", "count", "count_distinct", "average", "median", "min", "max"]);
+    expect(new Set(AGGREGATE_FUNCTIONS.map(([, label]) => label)).size).toBe(functions.length);
+    const median = { ...group, aggregates: [{ function: "median", column: "amount", as_name: "middle" }] } satisfies TransformStep;
+    expect(fitsForm([filter, median])).toBe(true);
+  });
 
   it("knows which pipelines the form can hold", () => {
     expect(fitsForm([])).toBe(true);
