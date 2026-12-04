@@ -421,6 +421,21 @@ export interface PageSetup {
   /** 머리글 and 바닥글: left, center, right, with Excel's codes (&P, &N, &D, &T, &F, &A). */
   header: [string, string, string];
   footer: [string, string, string];
+  /** 여백 in inches; null/absent is Excel's 「보통」. */
+  margins?: PageMargins | null;
+  /** Excel's paperSize code (1 Letter, 5 Legal, 8 A3, 9 A4, 11 A5, 12 B4, 13 B5); null/absent is A4. */
+  paper_size?: number | null;
+  /** 확대/축소 percent (10–400) when not fitting; null/absent is 100. */
+  scale?: number | null;
+}
+
+export interface PageMargins {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  header: number;
+  footer: number;
 }
 
 /** IronCalc's conditional formatting rule input (tagged by `type`). */

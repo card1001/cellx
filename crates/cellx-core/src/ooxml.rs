@@ -318,13 +318,25 @@ pub(crate) fn page_xml_parts(p: &PageSetup) -> [String; 6] {
     } else {
         String::new()
     };
-    let margins = r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#.to_string();
+    let m = p.margins.unwrap_or(crate::sheetopts::PageMargins::NORMAL);
+    let margins = format!(
+        r#"<pageMargins left="{}" right="{}" top="{}" bottom="{}" header="{}" footer="{}"/>"#,
+        m.left, m.right, m.top, m.bottom, m.header, m.footer
+    );
     let fit = match p.fit {
         FitMode::None => String::new(),
         FitMode::Width => r#" fitToWidth="1" fitToHeight="0""#.into(),
         FitMode::Page => r#" fitToWidth="1" fitToHeight="1""#.into(),
     };
-    let setup = format!(r#"<pageSetup paperSize="9" orientation="{}"{fit}/>"#, if p.landscape { "landscape" } else { "portrait" });
+    let scale = match p.scale {
+        Some(n) if p.fit == FitMode::None && n != 100 => format!(r#" scale="{}""#, n.clamp(10, 400)),
+        _ => String::new(),
+    };
+    let setup = format!(
+        r#"<pageSetup paperSize="{}"{scale} orientation="{}"{fit}/>"#,
+        p.paper_size.unwrap_or(9),
+        if p.landscape { "landscape" } else { "portrait" }
+    );
     let header = crate::sheetopts::header_footer_code(&p.header);
     let footer = crate::sheetopts::header_footer_code(&p.effective_footer());
     let mut hf = String::new();
@@ -364,8 +376,27 @@ pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -
         page.gridlines = matches!(po.attribute("gridLines"), Some("1") | Some("true"));
         page.headings = matches!(po.attribute("headings"), Some("1") | Some("true"));
     }
+    if let Some(pm) = root.children().find(|n| n.has_tag_name("pageMargins")) {
+        let get = |a: &str, d: f64| pm.attribute(a).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(d);
+        let n = crate::sheetopts::PageMargins::NORMAL;
+        let m = crate::sheetopts::PageMargins {
+            left: get("left", n.left),
+            right: get("right", n.right),
+            top: get("top", n.top),
+            bottom: get("bottom", n.bottom),
+            header: get("header", n.header),
+            footer: get("footer", n.footer),
+        };
+        if m != n {
+            page.margins = Some(m);
+        }
+    }
     if let Some(ps) = root.children().find(|n| n.has_tag_name("pageSetup")) {
         page.landscape = ps.attribute("orientation") == Some("landscape");
+        page.paper_size = ps.attribute("paperSize").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 9 && *n > 0);
+        if !fit_to_page {
+            page.scale = ps.attribute("scale").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 100 && (10..=400).contains(n));
+        }
         if fit_to_page {
             page.fit = if ps.attribute("fitToHeight") == Some("0") { FitMode::Width } else { FitMode::Page };
         }

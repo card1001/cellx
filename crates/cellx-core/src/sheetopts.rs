@@ -175,6 +175,32 @@ pub struct PageSetup {
     pub header: [String; 3],
     #[serde(default)]
     pub footer: [String; 3],
+    /// 여백 in inches, read from the file; `None` is Excel's 「보통」
+    /// (0.7" sides, 0.75" top/bottom, 0.3" header/footer).
+    #[serde(default)]
+    pub margins: Option<PageMargins>,
+    /// Excel's `paperSize` code (1 Letter, 5 Legal, 8 A3, 9 A4, 11 A5, 12 B4,
+    /// 13 B5 …); `None` is A4.
+    #[serde(default)]
+    pub paper_size: Option<u32>,
+    /// 확대/축소 비율 in percent (10–400) when not fitting to pages; `None` is 100.
+    #[serde(default)]
+    pub scale: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct PageMargins {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+    pub header: f64,
+    pub footer: f64,
+}
+
+impl PageMargins {
+    /// Excel's 「보통」 margins.
+    pub const NORMAL: PageMargins = PageMargins { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 };
 }
 
 impl PageSetup {
@@ -192,6 +218,9 @@ impl PageSetup {
             print_area: None,
             header: Default::default(),
             footer: Default::default(),
+            margins: None,
+            paper_size: None,
+            scale: None,
         }
     }
 

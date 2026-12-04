@@ -327,6 +327,40 @@ mod tests {
     }
 
     #[test]
+    fn margins_paper_size_and_scale_round_trip() {
+        use crate::sheetopts::{PageMargins, PageSetup};
+        let mut wb = three();
+        let m = PageMargins { left: 0.25, right: 0.25, top: 1.0, bottom: 0.5, header: 0.1, footer: 0.2 };
+        wb.set_page_setup(PageSetup { margins: Some(m), paper_size: Some(1), scale: Some(85), ..PageSetup::new(1) }).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("margins.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let back = Workbook::open_xlsx(&path).unwrap();
+        let p = back.page_setup(1);
+        assert_eq!((p.margins, p.paper_size, p.scale), (Some(m), Some(1), Some(85)));
+        assert!(back.page_setup(0).is_default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn page_margins_and_paper_are_read_from_excel_xml() {
+        let read = |xml: &str| {
+            let doc = roxmltree::Document::parse(xml).unwrap();
+            crate::ooxml::parse_page(doc.root_element(), 0, false)
+        };
+        // Excel's 「좁게」 margins on Letter at 70%.
+        let p = read(r#"<worksheet><pageMargins left="0.25" right="0.25" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="1" scale="70" orientation="portrait"/></worksheet>"#);
+        assert_eq!(p.margins.map(|m| (m.left, m.top)), Some((0.25, 0.75)));
+        assert_eq!((p.paper_size, p.scale), (Some(1), Some(70)));
+        // Excel's defaults stay unset, so the sheet keeps no page setup.
+        let p = read(r#"<worksheet><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="9" scale="100"/></worksheet>"#);
+        assert!(p.is_default());
+        // Scale is ignored when the sheet fits to pages.
+        let doc = roxmltree::Document::parse(r#"<worksheet><pageSetup scale="50" fitToHeight="0"/></worksheet>"#).unwrap();
+        assert_eq!(crate::ooxml::parse_page(doc.root_element(), 0, true).scale, None);
+    }
+
+    #[test]
     fn tab_colors_and_hidden_sheets_round_trip() {
         let mut wb = three();
         wb.set_sheet_color(1, Some("#ff0000".into())).unwrap();
