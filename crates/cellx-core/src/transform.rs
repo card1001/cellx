@@ -106,6 +106,65 @@ pub enum TransformStep {
         #[serde(default)]
         default: Option<TransformValue>,
     },
+    /// Add a column computed from two operands, each a column or a number,
+    /// like an Excel formula `=B2*C2` (Power Query "Custom column" or
+    /// "Standard"). Values are read as numbers (DOUBLE, as in Excel); text
+    /// that is not a number, NULL, division by zero and overflow give NULL. With
+    /// `round` the result is rounded half away from zero to that many decimal
+    /// places (negative rounds to tens, hundreds, …), like Excel's ROUND.
+    ComputedColumn {
+        as_name: String,
+        left: Operand,
+        operator: ArithmeticOperator,
+        right: Operand,
+        #[serde(default)]
+        round: Option<i32>,
+    },
+}
+
+/// One side of a computed column.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Operand {
+    Column { name: String },
+    Number { value: f64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArithmeticOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+impl Operand {
+    /// A DOUBLE expression for the operand. Numbers are written as literals
+    /// (a finite f64 prints as plain digits and exponent), so the step binds
+    /// no parameters.
+    fn sql(&self, columns: &[String]) -> Result<String> {
+        match self {
+            Self::Column { name } => {
+                let index = find_column(columns, name)?;
+                // Text such as " 12.5 " reads as a number; anything else is NULL.
+                Ok(format!("TRY_CAST(trim(CAST({} AS VARCHAR)) AS DOUBLE)", quote_ident(&columns[index])))
+            }
+            Self::Number { value } if value.is_finite() => Ok(format!("CAST({value:?} AS DOUBLE)")),
+            Self::Number { .. } => Err(CellxError::Bridge("계산 열의 숫자가 올바르지 않습니다".into())),
+        }
+    }
+}
+
+impl ArithmeticOperator {
+    fn sql(self, left: &str, right: &str) -> String {
+        match self {
+            Self::Add => format!("({left} + {right})"),
+            Self::Subtract => format!("({left} - {right})"),
+            Self::Multiply => format!("({left} * {right})"),
+            Self::Divide => format!("({left} / NULLIF({right}, 0))"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -999,6 +1058,29 @@ impl TransformPipeline {
                     // This step wraps the previous query, so its placeholders
                     // come before all placeholders already in the inner query.
                     parameters.splice(0..0, inner_parameters);
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
+                }
+                TransformStep::ComputedColumn { as_name, left, operator, right, round } => {
+                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
+                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    {
+                        return Err(CellxError::Bridge(format!("계산 열 이름을 사용할 수 없습니다: {as_name}")));
+                    }
+                    if round.is_some_and(|digits| !(-15..=15).contains(&digits)) {
+                        return Err(CellxError::Bridge("반올림 자릿수는 -15부터 15까지입니다".into()));
+                    }
+                    let value = operator.sql(&left.sql(&columns)?, &right.sql(&columns)?);
+                    // A result too large for a DOUBLE is infinite in DuckDB;
+                    // Excel gives #NUM!, so the cell is NULL.
+                    let value = format!("CASE WHEN isfinite({value}) THEN {value} END");
+                    let value = match round {
+                        Some(digits) => format!("round({value}, {digits})"),
+                        None => value,
+                    };
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{value} AS {}", quote_ident(as_name)));
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }

@@ -3005,6 +3005,62 @@ mod tests {
     }
 
     #[test]
+    fn computed_column_does_arithmetic_like_an_excel_formula() {
+        use crate::transform::{ArithmeticOperator as Op, Operand};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES (1, 2.5, '4'), (2, 3.0, ' 2 '), (3, NULL, '1'), (4, 7.0, 'N/A'), (5, 1.0, '0'), (6, 1e300, '1e300'), (7, -2.5, '1')) AS t(id, price, qty)",
+        ).unwrap();
+        let col = |name: &str| Operand::Column { name: name.into() };
+        let num = |value: f64| Operand::Number { value };
+        let mut run = |left: Operand, operator: Op, right: Operand, round: Option<i32>| {
+            let pipeline = TransformPipeline {
+                source_table: "orders".into(),
+                steps: vec![TransformStep::ComputedColumn { as_name: "amount".into(), left, operator, right, round }],
+            };
+            store.execute_transform("out", &pipeline).unwrap();
+            let (columns, rows, _) = store.rows("SELECT * FROM out ORDER BY _rid", &[], 10).unwrap();
+            assert_eq!(columns.last().unwrap(), "amount");
+            rows.into_iter().map(|row| match row.last().unwrap() {
+                Scalar::Number(n) => format!("{n}"),
+                Scalar::Empty => "(null)".into(),
+                other => format!("{other:?}"),
+            }).collect::<Vec<_>>()
+        };
+        // Number text reads as a number; NULL and non-numbers give NULL.
+        assert_eq!(run(col("price"), Op::Multiply, col("qty"), None)[..5], ["10", "6", "(null)", "(null)", "0"]);
+        // Division by zero is NULL (Excel #DIV/0!).
+        assert_eq!(run(col("price"), Op::Divide, col("qty"), None)[..5], ["0.625", "1.5", "(null)", "(null)", "(null)"]);
+        assert_eq!(run(col("price"), Op::Subtract, num(0.5), None)[..2], ["2", "2.5"]);
+        assert_eq!(run(num(100.0), Op::Add, col("id"), None)[..2], ["101", "102"]);
+        // ROUND rounds half away from zero, also with negative digits.
+        let rounded = run(col("price"), Op::Divide, num(4.0), Some(1));
+        assert_eq!(rounded[0], "0.6"); // 0.625 → 0.6
+        assert_eq!(rounded[6], "-0.6"); // -0.625 → -0.6
+        assert_eq!(run(col("price"), Op::Add, num(0.0), Some(0))[6], "-3"); // ROUND(-2.5,0) = -3
+        assert_eq!(run(col("id"), Op::Multiply, num(1234.0), Some(-2))[0], "1200");
+        // Overflow is NULL (Excel #NUM!), not infinity.
+        assert_eq!(run(col("price"), Op::Multiply, col("qty"), None)[5], "(null)");
+        assert!(store.execute_transform_incremental("inc", &TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::ComputedColumn { as_name: "amount".into(), left: col("price"), operator: Op::Add, right: col("qty"), round: None }],
+        }, None, None).is_ok());
+        let saved: TransformStep = serde_json::from_str(
+            r#"{"type":"computed_column","as_name":"amount","left":{"kind":"column","name":"price"},"operator":"multiply","right":{"kind":"number","value":1.1}}"#,
+        ).unwrap();
+        assert_eq!(saved, TransformStep::ComputedColumn { as_name: "amount".into(), left: col("price"), operator: Op::Multiply, right: num(1.1), round: None });
+        for bad in [
+            TransformStep::ComputedColumn { as_name: "price".into(), left: col("price"), operator: Op::Add, right: num(1.0), round: None },
+            TransformStep::ComputedColumn { as_name: "x".into(), left: col("nope"), operator: Op::Add, right: num(1.0), round: None },
+            TransformStep::ComputedColumn { as_name: "x".into(), left: col("price"), operator: Op::Add, right: num(f64::NAN), round: None },
+            TransformStep::ComputedColumn { as_name: "x".into(), left: col("price"), operator: Op::Add, right: num(1.0), round: Some(16) },
+        ] {
+            assert!(store.execute_transform("bad", &TransformPipeline { source_table: "orders".into(), steps: vec![bad] }).is_err());
+        }
+    }
+
+    #[test]
     fn conditional_column_takes_the_first_matching_rule_like_excel_ifs() {
         use crate::transform::{CompareOperator, ConditionalRule, FilterExpr, TextMatchMode};
         let mut store = DataStore::open_in_memory().unwrap();

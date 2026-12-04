@@ -60,6 +60,8 @@ import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } fro
 import { ColorPicker } from "./components/ColorPicker";
 import { ConditionalColumnForm } from "./components/ConditionalColumnForm";
 import { ExtractTextForm } from "./components/ExtractTextForm";
+import { ComputedColumnForm } from "./components/ComputedColumnForm";
+import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } from "./computedColumn";
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
 import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -4249,6 +4251,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [caseTarget, setCaseTarget] = useState<LetterCase>("upper");
   const [conditional, setConditional] = useState<ConditionalDraft>(emptyConditionalDraft);
   const [extract, setExtract] = useState<ExtractDraft>(emptyExtractDraft);
+  const [computed, setComputed] = useState<ComputedDraft>(emptyComputedDraft);
   const [replaceColumn, setReplaceColumn] = useState("");
   const [replaceFind, setReplaceFind] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
@@ -4347,6 +4350,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setFillDownText("");
       setFillUp(false);
       setExtract(emptyExtractDraft());
+      setComputed(emptyComputedDraft());
       setReplaceColumn("");
       setReplaceFind("");
       setReplaceWith("");
@@ -4455,6 +4459,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     if (want("date_part") && datePartColumn) {
       if (!datePartAsName.trim()) throw new Error(tr("날짜 부분 결과 열 이름을 입력하세요."));
       steps.push({ type: "date_part", column: datePartColumn, part: datePartKind, as_name: datePartAsName.trim() });
+    }
+    if (want("computed_column")) {
+      const step = computedStep(computed);
+      if (step) steps.push(step);
     }
     if (want("conditional_column")) {
       const kinds = Object.fromEntries((current?.columns ?? []).map((c) => [c.name, c.kind]));
@@ -4767,6 +4775,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     setFillUp(fillDown?.type === "fill_down" ? fillDown.up : false);
     const extractSaved = item.pipeline.steps.find((step) => step.type === "extract_text");
     setExtract((extractSaved && extractDraft(extractSaved)) || emptyExtractDraft());
+    const computedSaved = item.pipeline.steps.find((step) => step.type === "computed_column");
+    setComputed((computedSaved && computedDraft(computedSaved)) || emptyComputedDraft());
     const conditionalSaved = item.pipeline.steps.find((step) => step.type === "conditional_column");
     setConditional((conditionalSaved && conditionalDraft(conditionalSaved)) || emptyConditionalDraft());
     const unpivot = item.pipeline.steps.find((step) => step.type === "unpivot_columns");
@@ -5123,6 +5133,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             <input value={datePartAsName} onChange={(e) => setDatePartAsName(e.target.value)} />
           </label>
         </>}
+        <ComputedColumnForm draft={computed} columns={(current?.columns ?? []).map((c) => c.name)} onChange={setComputed} />
         <ConditionalColumnForm draft={conditional} columns={(current?.columns ?? []).map((c) => c.name)} onChange={setConditional} />
         <h5>{tr("열 피벗 해제")}</h5>
         <label>{tr("행으로 바꿀 열 이름 (쉼표로 구분)")}

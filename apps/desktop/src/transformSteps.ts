@@ -2,6 +2,7 @@ import type { CastType, LetterCase, TransformStep } from "./api";
 import { tr } from "./i18n";
 import { conditionalDraft, describeConditional } from "./conditionalColumn";
 import { describeExtract } from "./textExtract";
+import { describeComputed } from "./computedColumn";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const includes = (list: string[], name: string) => list.some((item) => same(item, name));
@@ -52,6 +53,7 @@ export function selectionAfterSteps(
       case "merge_columns":
       case "date_part":
       case "conditional_column":
+      case "computed_column":
       case "window":
         if (!includes(result, step.as_name)) result.push(step.as_name);
         if (!includes(all, step.as_name)) all.push(step.as_name);
@@ -81,7 +83,7 @@ export type StepKind = TransformStep["type"];
  */
 export const FORM_ORDER: StepKind[] = [
   "union", "cast_column", "fill_down", "filter", "join", "trim_column", "change_case", "extract_text", "replace_text", "split_column", "merge_columns",
-  "date_part", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
+  "date_part", "computed_column", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
 ];
 
 export function fitsForm(steps: TransformStep[]): boolean {
@@ -140,6 +142,7 @@ export function stepKindLabel(kind: StepKind): string {
     case "trim_column": return tr("공백 제거");
     case "change_case": return tr("대/소문자");
     case "conditional_column": return tr("조건 열");
+    case "computed_column": return tr("계산 열");
     case "extract_text": return tr("텍스트 추출");
     case "fill_down": return tr("아래로·위로 채우기");
     case "replace_text": return tr("문자열 치환");
@@ -180,6 +183,7 @@ export function describeStep(step: TransformStep): string {
       case "trim_column": return step.column;
       case "change_case": return `${step.column} → ${letterCaseLabel(step.case)}`;
       case "conditional_column": return describeConditional(step);
+      case "computed_column": return describeComputed(step);
       case "extract_text": return describeExtract(step);
       case "fill_down": return `${list(step.columns)} ${step.up ? "↑" : "↓"}`;
       case "replace_text": return `${step.column}: ${step.find} → ${step.replace}`;
