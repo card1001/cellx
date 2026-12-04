@@ -1,5 +1,6 @@
 import type { CastType, LetterCase, TransformStep } from "./api";
 import { tr } from "./i18n";
+import { conditionalDraft, describeConditional } from "./conditionalColumn";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const includes = (list: string[], name: string) => list.some((item) => same(item, name));
@@ -44,6 +45,7 @@ export function selectionAfterSteps(
         break;
       case "merge_columns":
       case "date_part":
+      case "conditional_column":
       case "window":
         if (!includes(result, step.as_name)) result.push(step.as_name);
         if (!includes(all, step.as_name)) all.push(step.as_name);
@@ -73,7 +75,7 @@ export type StepKind = TransformStep["type"];
  */
 export const FORM_ORDER: StepKind[] = [
   "union", "cast_column", "filter", "join", "trim_column", "change_case", "replace_text", "split_column", "merge_columns",
-  "date_part", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
+  "date_part", "conditional_column", "fill_nulls", "remove_duplicates", "unpivot_columns", "group_by", "window", "select_columns",
 ];
 
 export function fitsForm(steps: TransformStep[]): boolean {
@@ -81,6 +83,8 @@ export function fitsForm(steps: TransformStep[]): boolean {
   for (const step of steps) {
     const index = FORM_ORDER.indexOf(step.type);
     if (index <= last) return false;
+    // A condition built from and/or/not has no fields in the form.
+    if (step.type === "conditional_column" && !conditionalDraft(step)) return false;
     last = index;
   }
   return !(steps.some((s) => s.type === "group_by") && steps.some((s) => s.type === "window" || s.type === "select_columns"));
@@ -129,6 +133,7 @@ export function stepKindLabel(kind: StepKind): string {
     case "fill_nulls": return tr("NULL 값 채우기");
     case "trim_column": return tr("공백 제거");
     case "change_case": return tr("대/소문자");
+    case "conditional_column": return tr("조건 열");
     case "replace_text": return tr("문자열 치환");
     case "split_column": return tr("열 분할");
     case "merge_columns": return tr("열 결합");
@@ -166,6 +171,7 @@ export function describeStep(step: TransformStep): string {
       case "fill_nulls": return step.column;
       case "trim_column": return step.column;
       case "change_case": return `${step.column} → ${letterCaseLabel(step.case)}`;
+      case "conditional_column": return describeConditional(step);
       case "replace_text": return `${step.column}: ${step.find} → ${step.replace}`;
       case "split_column": return `${step.column} → ${list(step.output_columns)}`;
       case "merge_columns": return `${list(step.columns)} → ${step.as_name}`;
