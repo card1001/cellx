@@ -106,3 +106,14 @@ describe("fill down", () => {
     expect(describeStep({ ...fill, up: true } as TransformStep)).toBe("아래로·위로 채우기: region, team ↑");
   });
 });
+
+describe("remove blank rows", () => {
+  it("comes before fill down in the form and names the checked columns", () => {
+    const blank: TransformStep = { type: "remove_blank_rows", columns: [] };
+    const fill: TransformStep = { type: "fill_down", columns: ["region"], up: false };
+    expect(fitsForm([blank, fill])).toBe(true);
+    expect(fitsForm([fill, blank])).toBe(false);
+    expect(describeStep(blank)).toBe("빈 행 제거: 모든 열");
+    expect(describeStep({ type: "remove_blank_rows", columns: ["region", "amount"] })).toBe("빈 행 제거: region, amount");
+  });
+});

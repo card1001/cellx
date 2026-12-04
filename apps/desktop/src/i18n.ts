@@ -2862,6 +2862,30 @@ Object.assign(traditionalChinese, {
   "아래 행 값으로 채우기 (위로 채우기)":"以下一列的值填入 (向上填滿)",
   "아래로·위로 채우기":"向下/向上填滿",
 });
+Object.assign(english, {
+  "빈 행 제거":"Remove blank rows",
+  "모든 열":"All columns",
+  "빈 행 제거 (값이 모두 비었거나 공백뿐인 행)":"Remove blank rows (every value empty or only spaces)",
+  "빈 값인지 볼 열 (쉼표로 구분, 비우면 모든 열)":"Columns to check for empty values (comma-separated, empty for all columns)",
+});
+Object.assign(japanese, {
+  "빈 행 제거":"空白行の削除",
+  "모든 열":"すべての列",
+  "빈 행 제거 (값이 모두 비었거나 공백뿐인 행)":"空白行の削除 (値がすべて空かスペースのみの行)",
+  "빈 값인지 볼 열 (쉼표로 구분, 비우면 모든 열)":"空かどうかを調べる列 (カンマ区切り、空欄ならすべての列)",
+});
+Object.assign(simplifiedChinese, {
+  "빈 행 제거":"删除空行",
+  "모든 열":"所有列",
+  "빈 행 제거 (값이 모두 비었거나 공백뿐인 행)":"删除空行 (所有值为空或仅含空格的行)",
+  "빈 값인지 볼 열 (쉼표로 구분, 비우면 모든 열)":"检查空值的列 (以逗号分隔，留空表示所有列)",
+});
+Object.assign(traditionalChinese, {
+  "빈 행 제거":"移除空白列",
+  "모든 열":"所有欄",
+  "빈 행 제거 (값이 모두 비었거나 공백뿐인 행)":"移除空白列 (所有值皆為空或只有空格的列)",
+  "빈 값인지 볼 열 (쉼표로 구분, 비우면 모든 열)":"檢查空值的欄 (以逗號分隔，留空表示所有欄)",
+});
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,

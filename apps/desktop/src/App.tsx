@@ -4228,6 +4228,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   const [castInvalidToNull, setCastInvalidToNull] = useState(true);
   const [fillDownText, setFillDownText] = useState("");
   const [fillUp, setFillUp] = useState(false);
+  const [removeBlankRows, setRemoveBlankRows] = useState(false);
+  const [removeBlankText, setRemoveBlankText] = useState("");
   const [joinTable, setJoinTable] = useState("");
   const [joinLeft, setJoinLeft] = useState("");
   const [joinRight, setJoinRight] = useState("");
@@ -4352,6 +4354,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       setConditional(emptyConditionalDraft());
       setFillDownText("");
       setFillUp(false);
+      setRemoveBlankRows(false);
+      setRemoveBlankText("");
       setExtract(emptyExtractDraft());
       setComputed(emptyComputedDraft());
       setPivot(emptyPivotDraft());
@@ -4407,6 +4411,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     const steps: TransformPipeline["steps"] = [];
     if (want("union") && unionTable) {
       steps.push({ type: "union", table: unionTable, all: unionAll });
+    }
+    if (want("remove_blank_rows") && removeBlankRows) {
+      steps.push({ type: "remove_blank_rows", columns: removeBlankText.split(",").map((value) => value.trim()).filter(Boolean) });
     }
     if (want("cast_column") && castColumn) {
       steps.push({ type: "cast_column", column: castColumn, target: castTarget, invalid_to_null: castInvalidToNull });
@@ -4799,6 +4806,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     const fillDown = item.pipeline.steps.find((step) => step.type === "fill_down");
     setFillDownText(fillDown?.type === "fill_down" ? fillDown.columns.join(", ") : "");
     setFillUp(fillDown?.type === "fill_down" ? fillDown.up : false);
+    const blankRows = item.pipeline.steps.find((step) => step.type === "remove_blank_rows");
+    setRemoveBlankRows(blankRows?.type === "remove_blank_rows");
+    setRemoveBlankText(blankRows?.type === "remove_blank_rows" ? blankRows.columns.join(", ") : "");
     const extractSaved = item.pipeline.steps.find((step) => step.type === "extract_text");
     setExtract((extractSaved && extractDraft(extractSaved)) || emptyExtractDraft());
     const computedSaved = item.pipeline.steps.find((step) => step.type === "computed_column");
@@ -5058,6 +5068,13 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
             {tr("바꿀 수 없는 값은 빈 값(NULL)으로")}
           </label>
         </>}
+        <label className="check">
+          <input type="checkbox" checked={removeBlankRows} onChange={(e) => setRemoveBlankRows(e.target.checked)} />
+          {tr("빈 행 제거 (값이 모두 비었거나 공백뿐인 행)")}
+        </label>
+        {removeBlankRows && <label>{tr("빈 값인지 볼 열 (쉼표로 구분, 비우면 모든 열)")}
+          <input value={removeBlankText} onChange={(e) => setRemoveBlankText(e.target.value)} placeholder={tr("예: 지역, 팀")} />
+        </label>}
         <label>{tr("빈 값을 위 행 값으로 채울 열 (쉼표로 구분)")}
           <input value={fillDownText} onChange={(e) => setFillDownText(e.target.value)} placeholder={tr("예: 지역, 팀")} />
         </label>
