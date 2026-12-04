@@ -535,6 +535,10 @@ pub struct ScaleResult {
     pub filter_ms: f64,
     pub group_ms: f64,
     pub export_ms: f64,
+    /// The same table written as an Excel workbook (split into sheets of
+    /// 1,048,575 rows). Missing in reports made before it was measured.
+    #[serde(default)]
+    pub xlsx_ms: f64,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -543,13 +547,14 @@ pub struct ScaleReport {
     pub results: Vec<ScaleResult>,
 }
 
-const SCALE_METRICS: [(&str, fn(&ScaleResult) -> f64); 6] = [
+const SCALE_METRICS: [(&str, fn(&ScaleResult) -> f64); 7] = [
     ("가져오기", |r| r.import_ms),
     ("첫 화면", |r| r.first_page_ms),
     ("정렬 첫 화면", |r| r.sort_ms),
     ("필터 첫 화면", |r| r.filter_ms),
     ("그룹 집계", |r| r.group_ms),
     ("CSV 내보내기", |r| r.export_ms),
+    ("xlsx 내보내기", |r| r.xlsx_ms),
 ];
 
 pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
@@ -582,12 +587,15 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
         })?;
         let out = dir.join(format!("scale-{rows}-out.csv"));
         let export_ms = timed(&mut || wb.data().export("orders", &out).map_err(Into::into))?;
+        let xlsx = dir.join(format!("scale-{rows}-out.xlsx"));
+        let xlsx_ms = timed(&mut || wb.data().export_view("orders", &xlsx, None, None, &[]).map_err(Into::into))?;
         let _ = std::fs::remove_file(&csv);
         let _ = std::fs::remove_file(&out);
-        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms };
+        let _ = std::fs::remove_file(&xlsx);
+        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms };
         println!(
-            "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms",
-            r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms
+            "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms · xlsx {:.0} ms",
+            r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms, r.xlsx_ms
         );
         results.push(r);
     }

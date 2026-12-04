@@ -19,6 +19,8 @@ use crate::job::{JobMonitor, JobPhase};
 use crate::transform::{TransformPipeline, TransformPlan, TransformStep, TransformValue};
 
 mod spreadsheet;
+mod xlsx_export;
+pub use xlsx_export::XLSX_DATA_ROWS_PER_SHEET;
 pub use spreadsheet::{is_spreadsheet, spreadsheet_schema, spreadsheet_sheets, SPREADSHEET_EXTENSIONS};
 
 /// Column kind as the bridge needs it to translate Excel criteria.
@@ -1150,16 +1152,15 @@ impl DataStore {
         })
     }
 
-    fn page_inner(
+    /// The `WHERE` (empty when nothing is filtered) and `ORDER BY` clauses of
+    /// a grid's sort and filters, with the filter parameters. Rows keep their
+    /// table order (`_rid`) when unsorted and among equal sort values.
+    pub(crate) fn view_clauses(
         &mut self,
         table: &str,
-        offset: u64,
-        limit: u64,
         sort: Option<&Sort>,
         filters: &[ColumnFilter],
-    ) -> Result<Page> {
-        let info = self.table_info(table)?;
-        let limit = limit.min(MAX_PAGE_SIZE);
+    ) -> Result<(String, String, Vec<duckdb::types::Value>)> {
         let mut where_sql = Vec::new();
         let mut params = Vec::new();
         for f in filters {
@@ -1190,9 +1191,23 @@ impl DataStore {
             }
             None => "ORDER BY _rid".to_string(),
         };
+        Ok((where_clause, order, params))
+    }
+
+    fn page_inner(
+        &mut self,
+        table: &str,
+        offset: u64,
+        limit: u64,
+        sort: Option<&Sort>,
+        filters: &[ColumnFilter],
+    ) -> Result<Page> {
+        let info = self.table_info(table)?;
+        let limit = limit.min(MAX_PAGE_SIZE);
+        let (where_clause, order, mut params) = self.view_clauses(table, sort, filters)?;
         let cols: Vec<String> = info.columns.iter().map(|c| quote_ident(&c.name)).collect();
         let t = quote_ident(table);
-        let plain = sort.is_none() && where_sql.is_empty();
+        let plain = sort.is_none() && where_clause.is_empty();
         // Everything that decides which rows match and in what order.
         let key = format!(
             "{}\u{1}{}\u{1}{}\u{1}{}\u{1}{:?}",
@@ -1545,12 +1560,60 @@ impl DataStore {
     pub fn export_with_encoding(&self, table: &str, path: &Path, encoding: Option<&str>) -> Result<()> {
         let monitor = self.monitor.clone();
         monitor.begin();
-        let result = monitor.map_err(self.export_inner(table, path, encoding));
+        let result = monitor.map_err(self.export_inner(table, path, encoding, "ORDER BY _rid"));
         monitor.end();
         result
     }
 
-    fn export_inner(&self, table: &str, path: &Path, encoding: Option<&str>) -> Result<()> {
+    /// Writes what the grid shows of a data sheet — the rows its filters
+    /// keep, in its sort order — to CSV, Parquet or an Excel workbook
+    /// (`.xlsx`, split into sheets of 1,048,575 rows).
+    pub fn export_view(
+        &mut self,
+        table: &str,
+        path: &Path,
+        encoding: Option<&str>,
+        sort: Option<&Sort>,
+        filters: &[ColumnFilter],
+    ) -> Result<()> {
+        self.export_view_split(table, path, encoding, sort, filters, XLSX_DATA_ROWS_PER_SHEET)
+    }
+
+    pub(crate) fn export_view_split(
+        &mut self,
+        table: &str,
+        path: &Path,
+        encoding: Option<&str>,
+        sort: Option<&Sort>,
+        filters: &[ColumnFilter],
+        rows_per_sheet: u64,
+    ) -> Result<()> {
+        let monitor = self.monitor.clone();
+        monitor.begin();
+        let result = (|| -> Result<()> {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext.eq_ignore_ascii_case("xlsx") {
+                static XLSX_ID: AtomicU64 = AtomicU64::new(1);
+                let id = XLSX_ID.fetch_add(1, Ordering::Relaxed);
+                let file_name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("cellx");
+                let temp = path.with_file_name(format!(".{file_name}.cellx-export-{}-{id}.xlsx", std::process::id()));
+                let written = self
+                    .export_xlsx_file(table, &temp, sort, filters, rows_per_sheet.max(1))
+                    .and_then(|_| self.monitor.check())
+                    .and_then(|_| Self::replace_export_file(&temp, path));
+                let _ = fs::remove_file(&temp);
+                return written;
+            }
+            let (where_clause, order, params) = self.view_clauses(table, sort, filters)?;
+            let view = format!("{} {order}", inline_params(&where_clause, &params)?);
+            self.export_inner(table, path, encoding, &view)
+        })();
+        let result = monitor.map_err(result);
+        monitor.end();
+        result
+    }
+
+    fn export_inner(&self, table: &str, path: &Path, encoding: Option<&str>, view: &str) -> Result<()> {
         static EXPORT_ID: AtomicU64 = AtomicU64::new(1);
         let legacy = match encoding.map(|e| e.trim().to_ascii_lowercase()) {
             None => None,
@@ -1576,11 +1639,11 @@ impl DataStore {
 
         let result = (|| -> Result<()> {
             if let (Some(enc), Some(utf8_path)) = (legacy, utf8_temp.as_deref()) {
-                self.export_utf8(table, utf8_path, false)?;
+                self.export_utf8(table, utf8_path, false, view)?;
                 self.monitor.check()?;
                 transcode_from_utf8(utf8_path, &temp, enc, &self.monitor)?;
             } else {
-                self.export_utf8(table, &temp, true)?;
+                self.export_utf8(table, &temp, true, view)?;
             }
             self.monitor.check()?;
             Self::replace_export_file(&temp, path)?;
@@ -1621,7 +1684,7 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
 }
 
 
-    fn export_utf8(&self, table: &str, path: &Path, bom: bool) -> Result<()> {
+    fn export_utf8(&self, table: &str, path: &Path, bom: bool, view: &str) -> Result<()> {
         let path_text = path
             .to_str()
             .ok_or_else(|| CellxError::InvalidName(path.display().to_string()))?;
@@ -1630,7 +1693,7 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
         if is_parquet {
             let escaped = path_text.replace('\'', "''");
             if let Err(error) = self.conn.execute_batch(&format!(
-                "COPY (SELECT * EXCLUDE (_rid) FROM {t} ORDER BY _rid) TO '{escaped}' (FORMAT parquet)",
+                "COPY (SELECT * EXCLUDE (_rid) FROM {t} {view}) TO '{escaped}' (FORMAT parquet)",
                 t = quote_ident(table)
             )) {
                 let _ = fs::remove_file(path);
@@ -1649,7 +1712,7 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
         // DuckDB writes PREFIX and SUFFIX around the rows; with no rows the
         // file is just the header line, written here.
         let empty = self.conn.query_row(
-            &format!("SELECT NOT EXISTS (SELECT 1 FROM {})", quote_ident(table)),
+            &format!("SELECT NOT EXISTS (SELECT 1 FROM {} {view})", quote_ident(table)),
             [],
             |r| r.get::<_, bool>(0),
         )?;
@@ -1661,7 +1724,7 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
         let prefix = format!("{bom}{header}\n").replace('\'', "''");
         let path_sql = path_text.replace('\'', "''");
         let sql = format!(
-            "COPY (SELECT * EXCLUDE (_rid) FROM {t} ORDER BY _rid) TO '{path_sql}' (FORMAT csv, HEADER false, DELIMITER ',', PREFIX '{prefix}', SUFFIX '\n')",
+            "COPY (SELECT * EXCLUDE (_rid) FROM {t} {view}) TO '{path_sql}' (FORMAT csv, HEADER false, DELIMITER ',', PREFIX '{prefix}', SUFFIX '\n')",
             t = quote_ident(table)
         );
         if let Err(error) = self.conn.execute_batch(&sql) {
@@ -1687,6 +1750,34 @@ fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
         self.conn.execute_batch("CHECKPOINT")?;
         Ok(())
     }
+}
+
+/// Writes a filter's parameters into its SQL as literals, for `COPY`, which
+/// takes no parameters. The criteria produce only numbers, text and booleans.
+fn inline_params(sql: &str, params: &[duckdb::types::Value]) -> Result<String> {
+    use duckdb::types::Value;
+    let mut out = String::with_capacity(sql.len());
+    let mut values = params.iter();
+    let (mut in_string, mut in_ident) = (false, false);
+    for ch in sql.chars() {
+        if ch == '\'' && !in_ident {
+            in_string = !in_string;
+        } else if ch == '"' && !in_string {
+            in_ident = !in_ident;
+        }
+        if ch == '?' && !in_string && !in_ident {
+            let literal = match values.next() {
+                Some(Value::Double(n)) if n.is_finite() => format!("CAST('{n:?}' AS DOUBLE)"),
+                Some(Value::Boolean(b)) => b.to_string(),
+                Some(Value::Text(t)) => format!("'{}'", t.replace('\'', "''")),
+                _ => return Err(CellxError::InvalidName("filter".into())),
+            };
+            out.push_str(&literal);
+        } else {
+            out.push(ch);
+        }
+    }
+    Ok(out)
 }
 
 /// A CSV field, quoted when it holds a comma, a quote or a line break.
@@ -2149,7 +2240,7 @@ mod tests {
         let monitor = store.monitor();
         monitor.begin();
         monitor.cancel();
-        let result = monitor.map_err(store.export_inner("sales", &path, Some("cp949")));
+        let result = monitor.map_err(store.export_inner("sales", &path, Some("cp949"), "ORDER BY _rid"));
         assert!(matches!(result, Err(CellxError::Cancelled)), "{result:?}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep me");
         let _ = fs::remove_file(path);
@@ -2324,6 +2415,133 @@ mod tests {
             .rows("SELECT id FROM t ORDER BY v ASC NULLS LAST, _rid LIMIT 5 OFFSET 25000", &[], 5)
             .unwrap();
         assert_eq!(ids(&deep), rows.into_iter().map(|mut r| r.remove(0)).collect::<Vec<_>>());
+    }
+
+    fn read_xlsx(path: &Path) -> Vec<(String, Vec<Vec<calamine::Data>>)> {
+        use calamine::Reader;
+        let mut book = calamine::open_workbook_auto(path).unwrap();
+        let names = book.sheet_names().to_vec();
+        names
+            .into_iter()
+            .map(|n| {
+                let range = book.worksheet_range(&n).unwrap();
+                (n, range.rows().map(|r| r.to_vec()).collect())
+            })
+            .collect()
+    }
+
+    fn serial(d: &calamine::Data) -> f64 {
+        match d {
+            calamine::Data::DateTime(x) => x.as_f64(),
+            calamine::Data::Float(f) => *f,
+            other => panic!("not a number: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn xlsx_export_keeps_the_grid_filter_and_sort() {
+        use calamine::Data;
+        let mut store = store_with_sales();
+        let path = std::env::temp_dir().join(format!("cellx-view-{}.xlsx", std::process::id()));
+        let sort = Sort { column: "amount".into(), descending: true };
+        let filters = [ColumnFilter { column: "status".into(), criterion: "정상".into() }];
+        store.export_view("sales", &path, None, Some(&sort), &filters).unwrap();
+        let sheets = read_xlsx(&path);
+        assert_eq!(sheets.len(), 1);
+        let (name, rows) = &sheets[0];
+        assert_eq!(name, "sales");
+        assert_eq!(rows[0], vec![
+            Data::String("region".into()),
+            Data::String("amount".into()),
+            Data::String("order_date".into()),
+            Data::String("status".into()),
+        ]);
+        // Rows kept by the filter, largest amount first, the empty amount last.
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[1][0], Data::String("서울".into()));
+        assert_eq!(rows[1][1], Data::Float(300.0));
+        assert_eq!(serial(&rows[1][2]), 46091.0);
+        assert!(matches!(rows[1][2], Data::DateTime(_)), "{:?}", rows[1][2]);
+        assert_eq!(rows[2][1], Data::Float(100.0));
+        assert_eq!(rows[3][0], Data::String("대구".into()));
+        assert_eq!(rows[3][1], Data::Empty);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn xlsx_export_splits_rows_over_sheets() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("big", "SELECT range AS n FROM range(5)").unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-split-{}.xlsx", std::process::id()));
+        store.export_view_split("big", &path, None, None, &[], 2).unwrap();
+        let sheets = read_xlsx(&path);
+        let names: Vec<&str> = sheets.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["big", "big (2)", "big (3)"]);
+        let values: Vec<Vec<f64>> = sheets
+            .iter()
+            .map(|(_, rows)| {
+                assert_eq!(rows[0], vec![calamine::Data::String("n".into())]);
+                rows[1..].iter().map(|r| serial(&r[0])).collect()
+            })
+            .collect();
+        assert_eq!(values, vec![vec![0.0, 1.0], vec![2.0, 3.0], vec![4.0]]);
+
+        // An empty result still makes a workbook with the header row.
+        let filters = [ColumnFilter { column: "n".into(), criterion: ">100".into() }];
+        store.export_view_split("big", &path, None, None, &filters, 2).unwrap();
+        let sheets = read_xlsx(&path);
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].1.len(), 1);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn xlsx_export_writes_each_kind_of_value() {
+        use calamine::Data;
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql(
+                "kinds",
+                "SELECT * FROM (VALUES
+                    (DATE '1900-01-01', TIMESTAMP '2026-03-10 12:00:00', true, ' a<b> & \"c\" ', 1.5::DOUBLE),
+                    (DATE '1899-12-31', TIMESTAMP '1800-01-01 00:00:00', false, '_x0041_', 'NaN'::DOUBLE),
+                    (DATE '1900-03-01', NULL, NULL, NULL, 12345678901234::BIGINT)
+                 ) AS t(d, ts, ok, label, n)",
+            )
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-kinds-{}.xlsx", std::process::id()));
+        store.export_view("kinds", &path, None, None, &[]).unwrap();
+        let rows = read_xlsx(&path).remove(0).1;
+        // Excel's serials: 1 for 1900-01-01, 61 for 1900-03-01.
+        assert_eq!(serial(&rows[1][0]), 1.0);
+        assert_eq!(serial(&rows[3][0]), 61.0);
+        assert_eq!(serial(&rows[1][1]), 46091.5);
+        // Dates Excel cannot show stay as their text.
+        assert_eq!(rows[2][0], Data::String("1899-12-31".into()));
+        assert_eq!(rows[2][1], Data::String("1800-01-01 00:00:00".into()));
+        assert_eq!(rows[1][2], Data::Bool(true));
+        assert_eq!(rows[2][2], Data::Bool(false));
+        assert_eq!(rows[1][3], Data::String(" a<b> & \"c\" ".into()));
+        assert_eq!(rows[2][3], Data::String("_x0041_".into()));
+        assert_eq!(serial(&rows[1][4]), 1.5);
+        assert_eq!(rows[2][4], Data::Empty);
+        assert_eq!(serial(&rows[3][4]), 12345678901234.0);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn csv_export_of_a_view_keeps_quotes_in_the_criterion() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store
+            .create_table_from_sql("people", "SELECT * FROM (VALUES ('O''Brien?', 2), ('Kim', 1), ('O''Brien?', 3)) AS t(name, n)")
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-view-{}.csv", std::process::id()));
+        let filters = [ColumnFilter { column: "name".into(), criterion: "O'Brien~?".into() }];
+        let sort = Sort { column: "n".into(), descending: true };
+        store.export_view("people", &path, None, Some(&sort), &filters).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.trim_start_matches('\u{feff}'), "name,n\nO'Brien?,3\nO'Brien?,2\n");
+        let _ = fs::remove_file(path);
     }
 
     fn store_with_sales() -> DataStore {
