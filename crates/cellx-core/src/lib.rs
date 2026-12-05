@@ -5,6 +5,7 @@
 //! * [`bridge`] — turns `SUMIFS(sales[amount], …)` and friends into SQL.
 //! * [`data::DataStore`] — the DuckDB side: imports, paging, safe user SQL.
 //! * [`transform`] — typed, validated data-transformation recipes and SQL plans.
+//! * [`model`] — relationships between data sheets (the data model) and their joins.
 //! * [`project`] — the `.cellx` project file.
 
 pub mod bridge;
@@ -15,6 +16,7 @@ pub mod datatools;
 pub mod error;
 pub mod extras;
 pub mod job;
+pub mod model;
 pub mod objects;
 pub mod outline;
 pub mod ai;
