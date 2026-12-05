@@ -1,6 +1,6 @@
 # 설계: 데이터 모델 (Excel Power Pivot 대응)
 
-상태: 1단계(모델 코어, `crates/cellx-core/src/model.rs`), 2단계(관계 대화 상자), 3단계(모델 피벗 코어, `objects.rs` `model_pivot_sources`), 4단계(피벗 대화 상자), 5단계(측정값 코어, `crates/cellx-core/src/measure.rs`), 6단계(측정값 대화 상자·피벗·카드 화면) 구현됨, 나머지는 설계. 백로그 '확장'의 데이터 모델 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1단계(모델 코어, `crates/cellx-core/src/model.rs`), 2단계(관계 대화 상자), 3단계(모델 피벗 코어, `objects.rs` `model_pivot_sources`), 4단계(피벗 대화 상자), 5단계(측정값 코어, `crates/cellx-core/src/measure.rs`), 6단계(측정값 대화 상자·피벗·카드 화면), 7단계(관련 표 조건 수식, `bridge.rs` `compile_with_model`) 구현됨, 나머지는 설계. 백로그 '확장'의 데이터 모델 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 
@@ -51,7 +51,7 @@
 - 피벗(`objects.rs` `compute_pivot`·`pivot_query`, `extras.rs` `PivotDef`)은 원본이 시트 범위 또는 데이터 시트 하나이고, 한 번의 `GROUP BY GROUPING SETS` 질의로 칸·소계·총계를 만듭니다. 집계는 합계·개수·평균·최대·최소(고유 개수 없음). 필터·날짜 그룹은 `pivot_source`가 원본을 감싸는 하위 질의로 만듭니다.
 - 데이터 시트 피벗은 xlsx에 Excel 피벗으로 쓰지 않고 값으로만 저장합니다(`pivotxml.rs` `pivot_parts`가 `PivotSource::Range`만 씀, `docs/features.md`).
 - 지표 카드(`dashboard.rs` `Widget::Card`)는 표 하나, 열 하나, 집계 하나(고유 개수 포함), 같은 표의 열 조건 하나입니다.
-- 수식 브리지(`bridge.rs` `compile`)는 한 호출의 범위가 모두 같은 데이터 시트여야 하며, 다르면 '범위는 모두 같은 데이터 시트에 있어야 합니다' 오류입니다(테스트 `mixed_tables_are_rejected`).
+- (7단계 전) 수식 브리지(`bridge.rs` `compile`)는 한 호출의 범위가 모두 같은 데이터 시트여야 하며, 다르면 '범위는 모두 같은 데이터 시트에 있어야 합니다' 오류였습니다(테스트 `mixed_tables_are_rejected`, 관계 없는 `compile`에서 그대로).
 - `.cellx`는 ZIP 안에 `pivots.json`·`dashboards.json` 등을 두고, 나중에 생긴 항목은 없어도 열리게 읽습니다(`project.rs`). `FORMAT_VERSION`은 1이고 더 큰 버전은 열기를 거부합니다.
 - 데이터 정리에는 조인 단계(`transform.rs` `TransformStep::Join`, 내부·왼쪽 조인)가 이미 있어 조인 SQL과 열 이름 충돌 처리의 선례가 있습니다.
 - 데이터 시트 이름 바꾸기는 코어에서 찾지 못했습니다(`RENAME` 없음). 삭제(`drop_table`)는 있습니다.
@@ -183,6 +183,12 @@ pub struct PivotValue {
 - `compile`에서 범위가 여러 데이터 시트에 걸치면 오류 대신 모델에 묻습니다: 값 범위(합계·평균 대상)의 표가 기준 표, 조건 범위의 표는 기준 표에서 다 → 일 경로로 닿아야 합니다. `COUNTIFS`처럼 값 범위가 없으면 조건 표들 중 나머지 모두에 닿는 표를 기준으로 하고 없으면 오류.
 - `CompiledCall.tables`에 조인한 모든 표를 넣어 기존 버전 캐시가 그대로 동작하게 하고, 캐시 키에 `model_version`을 더합니다.
 - `XLOOKUP`은 바꾸지 않습니다(관계 없이도 다른 표를 찾는 함수).
+- 구현(7단계)에서 정한 것:
+  - `bridge::JoinPlanner`(관계 경로 판정·조인 계획)를 `compile_with_model`에 넘깁니다. 워크북은 `model::ModelJoins`(관계 목록과 일 쪽 키 캐시를 빌림)를 쓰고, 예전 `compile`은 `NoJoins`로 '같은 데이터 시트' 오류를 그대로 냅니다. `Workbook::model_join`과 같은 `plan_join`을 써서 관계 상태 검사(키 중복 등)와 오류 문구가 피벗과 같습니다.
+  - 한 표만 쓰는 호출은 SQL이 예전과 똑같습니다. 여러 표면 쓰는 열마다 `_c{n}` 이름을 붙인 하위 질의 `(SELECT t0."amount" AS "_c0", t1."region" AS "_c1" FROM … LEFT JOIN …) AS _m` 위에 기존 조건 SQL(`criteria.rs`)을 그대로 씁니다. 같은 열은 한 번만 고릅니다.
+  - 기준 표: 값 범위가 있으면 그 표(`SUMIF`는 셋째 인수, 없으면 조건 열), `COUNTIF(S)`는 조건 표들 중 나머지 모두에 닿는 첫 표. 그런 표가 없으면 첫 조건 표에서 조인을 시도한 오류(어느 표가 닿지 않는지)를 보여 줍니다. 일 쪽 표 두 개만 조건으로 쓰는 `COUNTIFS`(공통 다 쪽 표가 호출에 없음)는 오류입니다 — 다 쪽 표의 열을 조건에 하나 넣으면 됩니다.
+  - 불일치 키 행의 관련 표 열은 NULL이라 빈 칸 규칙(`""`, `"<>x"`가 빈 칸 포함)을 따릅니다. Excel에는 대응 기능이 없어(Excel은 `CUBEVALUE`로 모델을 부름) 비교 근거 없음.
+  - 결과 캐시 키는 SQL·파라미터·`tables`의 각 표 버전·`model_version`입니다. 관계 추가·삭제는 `recalc`를 불러 이미 입력된 수식을 바로 다시 계산하고, 화면은 관계 대화 상자가 바뀐 뒤 시트를 다시 읽습니다.
 
 ### 6.5 프로젝트 파일 (`project.rs`)
 - `model.json`에 `DataModel`을 저장하고, 없으면 빈 모델로 엽니다(예전 프로젝트).

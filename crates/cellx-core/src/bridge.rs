@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::criteria::{criterion_sql, numeric_expr};
 use crate::data::{quote_ident, ColumnInfo, DataStore};
 use crate::error::{CellxError, Result};
+use crate::model::JoinPlan;
 use crate::value::Scalar;
 
 /// Maximum number of result rows `DQUERY` spills into the sheet.
@@ -672,8 +673,49 @@ fn expect_value(r: Resolved, function: &str, index: usize) -> Result<Scalar> {
     }
 }
 
+/// Joins related data sheets for a call whose ranges lie in several of them
+/// (the data model's relationships, `docs/design/data-model.md` 6.4).
+pub trait JoinPlanner {
+    /// Whether `table` can be reached from `base` along relationships (many →
+    /// one), whether or not the relationships on the way can be used now.
+    fn reaches(&self, base: &str, table: &str) -> bool;
+    /// The joins from `base` to each of `tables`; fails with the reason when a
+    /// table cannot be reached or a relationship on the way cannot be used.
+    fn plan(&mut self, store: &mut DataStore, base: &str, tables: &[&str]) -> Result<JoinPlan>;
+}
+
+/// No relationships: every range of a call must be in the same data sheet.
+pub struct NoJoins;
+
+impl JoinPlanner for NoJoins {
+    fn reaches(&self, _base: &str, _table: &str) -> bool {
+        false
+    }
+
+    fn plan(&mut self, _store: &mut DataStore, base: &str, tables: &[&str]) -> Result<JoinPlan> {
+        Err(CellxError::Bridge(format!(
+            "범위는 모두 같은 데이터 시트에 있어야 합니다 ({base}, {})",
+            tables.join(", ")
+        )))
+    }
+}
+
 /// Compiles a bridge call to SQL, resolving cell references through `cells`.
+/// All ranges must be in one data sheet ([`compile_with_model`] joins related ones).
 pub fn compile(call: &BridgeCall, store: &mut DataStore, cells: &dyn CellResolver) -> Result<CompiledCall> {
+    compile_with_model(call, store, cells, &mut NoJoins)
+}
+
+/// Compiles a bridge call to SQL. When the ranges lie in several data sheets,
+/// the table of the value range (`SUMIFS`' first argument) is the base and the
+/// other tables are `LEFT JOIN`ed to it along the relationships; without a
+/// value range (`COUNTIFS`) the base is the first table that reaches all others.
+pub fn compile_with_model(
+    call: &BridgeCall,
+    store: &mut DataStore,
+    cells: &dyn CellResolver,
+    joins: &mut dyn JoinPlanner,
+) -> Result<CompiledCall> {
     let f = call.function.as_str();
     if f == "DQUERY" {
         if call.args.len() != 1 {
@@ -706,63 +748,56 @@ pub fn compile(call: &BridgeCall, store: &mut DataStore, cells: &dyn CellResolve
         }
     };
 
-    let mut table: Option<String> = None;
-    let mut use_table = |t: &str| -> Result<()> {
-        match &table {
-            Some(existing) if existing != t => Err(CellxError::Bridge(format!(
-                "{f}의 범위는 모두 같은 데이터 시트에 있어야 합니다 ({existing}, {t})"
-            ))),
-            _ => {
-                table = Some(t.to_string());
-                Ok(())
-            }
+    if f == "XLOOKUP" {
+        // XLOOKUP finds a row of one data sheet; relationships do not apply.
+        arity(3, 4)?;
+        let key = expect_value(resolved.remove(0), f, 0)?;
+        let (key_col, t) = expect_column(resolved.remove(0), f, 1)?;
+        let (ret_col, t2) = expect_column(resolved.remove(0), f, 2)?;
+        if t != t2 {
+            return Err(CellxError::Bridge(format!(
+                "{f}의 범위는 모두 같은 데이터 시트에 있어야 합니다 ({t}, {t2})"
+            )));
         }
-    };
+        let not_found = if resolved.is_empty() {
+            Scalar::Error("#N/A".into())
+        } else {
+            expect_value(resolved.remove(0), f, 3)?
+        };
+        // XLOOKUP matches exactly: no wildcards, no operators.
+        let exact = match &key {
+            Scalar::Text(s) => Scalar::Text(format!("={}", s.replace('~', "~~").replace('*', "~*").replace('?', "~?"))),
+            other => other.clone(),
+        };
+        let (w, params) = criterion_sql(&key_col, &exact);
+        let sql = format!(
+            "SELECT {c} FROM {tbl} WHERE {w} ORDER BY _rid LIMIT 1",
+            c = quote_ident(&ret_col.name),
+            tbl = quote_ident(&t),
+        );
+        return Ok(CompiledCall { sql, params, tables: vec![t], kind: CallKind::Scalar, if_empty: not_found });
+    }
 
-    let mut where_parts: Vec<String> = Vec::new();
-    let mut params: Vec<Value> = Vec::new();
-    let mut add_criterion = |col: &ColumnInfo, crit: &Scalar| {
-        let (sql, mut p) = criterion_sql(col, crit);
-        where_parts.push(sql);
-        params.append(&mut p);
-    };
-
-    let (select, if_empty) = match f {
+    // The columns the call uses (with their tables), its criteria and the
+    // column it aggregates, as indexes into `used`.
+    let mut used: Vec<(ColumnInfo, String)> = Vec::new();
+    let mut criteria: Vec<(usize, Scalar)> = Vec::new();
+    let mut target: Option<usize> = None;
+    match f {
         "SUM" | "COUNT" | "COUNTA" | "AVERAGE" | "MIN" | "MAX" => {
             arity(1, 1)?;
-            let (col, t) = expect_column(resolved.remove(0), f, 0)?;
-            use_table(&t)?;
-            let num = numeric_expr(&col);
-            let c = quote_ident(&col.name);
-            match f {
-                "SUM" => (format!("SUM({num})"), Scalar::Number(0.0)),
-                "COUNT" => (format!("COUNT({num})"), Scalar::Number(0.0)),
-                "COUNTA" => (
-                    format!("COUNT(CASE WHEN {c} IS NOT NULL AND CAST({c} AS VARCHAR) <> '' THEN 1 END)"),
-                    Scalar::Number(0.0),
-                ),
-                "AVERAGE" => (format!("AVG({num})"), Scalar::Error("#DIV/0!".into())),
-                "MIN" => (format!("MIN({num})"), Scalar::Number(0.0)),
-                _ => (format!("MAX({num})"), Scalar::Number(0.0)),
-            }
+            used.push(expect_column(resolved.remove(0), f, 0)?);
+            target = Some(0);
         }
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => {
             arity(2, if f == "COUNTIF" { 2 } else { 3 })?;
-            let (crit_col, t) = expect_column(resolved.remove(0), f, 0)?;
-            use_table(&t)?;
-            let crit = expect_value(resolved.remove(0), f, 1)?;
-            add_criterion(&crit_col, &crit);
-            let target = if resolved.is_empty() {
-                crit_col
-            } else {
-                let (c, t2) = expect_column(resolved.remove(0), f, 2)?;
-                use_table(&t2)?;
-                c
-            };
-            match f {
-                "COUNTIF" => ("COUNT(*)".to_string(), Scalar::Number(0.0)),
-                "SUMIF" => (format!("SUM({})", numeric_expr(&target)), Scalar::Number(0.0)),
-                _ => (format!("AVG({})", numeric_expr(&target)), Scalar::Error("#DIV/0!".into())),
+            used.push(expect_column(resolved.remove(0), f, 0)?);
+            criteria.push((0, expect_value(resolved.remove(0), f, 1)?));
+            if !resolved.is_empty() {
+                used.push(expect_column(resolved.remove(0), f, 2)?);
+                target = Some(1);
+            } else if f != "COUNTIF" {
+                target = Some(0);
             }
         }
         "COUNTIFS" | "SUMIFS" | "AVERAGEIFS" | "MINIFS" | "MAXIFS" => {
@@ -771,82 +806,102 @@ pub fn compile(call: &BridgeCall, store: &mut DataStore, cells: &dyn CellResolve
             if resolved.len() < min || (resolved.len() - usize::from(has_target)) % 2 != 0 {
                 return Err(CellxError::Bridge(format!("{f}의 인수 개수가 맞지 않습니다")));
             }
-            let target = if has_target {
-                let (c, t) = expect_column(resolved.remove(0), f, 0)?;
-                use_table(&t)?;
-                Some(c)
-            } else {
-                None
-            };
+            if has_target {
+                used.push(expect_column(resolved.remove(0), f, 0)?);
+                target = Some(0);
+            }
             let offset = usize::from(has_target);
             let mut i = 0;
             while !resolved.is_empty() {
-                let (col, t) = expect_column(resolved.remove(0), f, offset + i)?;
-                use_table(&t)?;
+                used.push(expect_column(resolved.remove(0), f, offset + i)?);
                 let crit = expect_value(resolved.remove(0), f, offset + i + 1)?;
                 if let Scalar::Error(e) = &crit {
                     return Ok(constant(Scalar::Error(e.clone())));
                 }
-                add_criterion(&col, &crit);
+                criteria.push((used.len() - 1, crit));
                 i += 2;
             }
-            match (f, target) {
-                ("COUNTIFS", _) => ("COUNT(*)".to_string(), Scalar::Number(0.0)),
-                ("SUMIFS", Some(c)) => (format!("SUM({})", numeric_expr(&c)), Scalar::Number(0.0)),
-                ("AVERAGEIFS", Some(c)) => {
-                    (format!("AVG({})", numeric_expr(&c)), Scalar::Error("#DIV/0!".into()))
-                }
-                ("MINIFS", Some(c)) => (format!("MIN({})", numeric_expr(&c)), Scalar::Number(0.0)),
-                (_, Some(c)) => (format!("MAX({})", numeric_expr(&c)), Scalar::Number(0.0)),
-                _ => unreachable!(),
-            }
-        }
-        "XLOOKUP" => {
-            arity(3, 4)?;
-            let key = expect_value(resolved.remove(0), f, 0)?;
-            let (key_col, t) = expect_column(resolved.remove(0), f, 1)?;
-            use_table(&t)?;
-            let (ret_col, t2) = expect_column(resolved.remove(0), f, 2)?;
-            use_table(&t2)?;
-            let not_found = if resolved.is_empty() {
-                Scalar::Error("#N/A".into())
-            } else {
-                expect_value(resolved.remove(0), f, 3)?
-            };
-            // XLOOKUP matches exactly: no wildcards, no operators.
-            let exact = match &key {
-                Scalar::Text(s) => Scalar::Text(format!("={}", s.replace('~', "~~").replace('*', "~*").replace('?', "~?"))),
-                other => other.clone(),
-            };
-            add_criterion(&key_col, &exact);
-            let t = table.clone().unwrap_or_default();
-            let sql = format!(
-                "SELECT {c} FROM {tbl} WHERE {w} ORDER BY _rid LIMIT 1",
-                c = quote_ident(&ret_col.name),
-                tbl = quote_ident(&t),
-                w = where_parts.join(" AND ")
-            );
-            return Ok(CompiledCall {
-                sql,
-                params,
-                tables: vec![t],
-                kind: CallKind::Scalar,
-                if_empty: not_found,
-            });
         }
         other => return Err(CellxError::Bridge(format!("{other}는 데이터 시트에서 지원하지 않습니다"))),
+    }
+
+    // The tables in order of first use.
+    let mut tables: Vec<String> = Vec::new();
+    for (_, t) in &used {
+        if !tables.contains(t) {
+            tables.push(t.clone());
+        }
+    }
+    let (from, tables, used) = if tables.len() == 1 {
+        (quote_ident(&tables[0]), tables, used.into_iter().map(|(c, _)| c).collect::<Vec<_>>())
+    } else {
+        let base = match target {
+            Some(i) => used[i].1.clone(),
+            None => tables
+                .iter()
+                .find(|b| tables.iter().all(|t| t == *b || joins.reaches(b, t)))
+                .unwrap_or(&tables[0])
+                .clone(),
+        };
+        let others: Vec<&str> = tables.iter().filter(|t| **t != base).map(String::as_str).collect();
+        let plan = joins.plan(store, &base, &others).map_err(|e| match e {
+            CellxError::Bridge(m) => CellxError::Bridge(format!("{f}: {m}")),
+            other => other,
+        })?;
+        // Each column used becomes `_c{n}` of a joined subquery, so the
+        // criteria SQL (which names bare columns) works unchanged.
+        let mut select: Vec<String> = Vec::new();
+        let mut names: Vec<(String, String)> = Vec::new();
+        let mut renamed = Vec::with_capacity(used.len());
+        for (col, table) in used {
+            let n = match names.iter().position(|(t, c)| *t == table && *c == col.name) {
+                Some(n) => n,
+                None => {
+                    let sql = plan
+                        .column_sql(&table, &col.name)
+                        .ok_or_else(|| CellxError::Bridge(format!("{f}: '{table}' 표를 조인하지 못했습니다")))?;
+                    select.push(format!("{sql} AS {}", quote_ident(&format!("_c{}", names.len()))));
+                    names.push((table, col.name.clone()));
+                    names.len() - 1
+                }
+            };
+            renamed.push(ColumnInfo { name: format!("_c{n}"), ..col });
+        }
+        (format!("(SELECT {} FROM {}) AS _m", select.join(", "), plan.from_sql()), plan.tables, renamed)
     };
 
-    let t = table.ok_or_else(|| CellxError::Bridge(format!("{f}에 데이터 시트 범위가 없습니다")))?;
+    let mut where_parts: Vec<String> = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+    for (i, crit) in &criteria {
+        let (sql, mut p) = criterion_sql(&used[*i], crit);
+        where_parts.push(sql);
+        params.append(&mut p);
+    }
+    let num = target.map(|i| numeric_expr(&used[i])).unwrap_or_default();
+    let (select, if_empty) = match f {
+        "SUM" | "SUMIF" | "SUMIFS" => (format!("SUM({num})"), Scalar::Number(0.0)),
+        "COUNT" => (format!("COUNT({num})"), Scalar::Number(0.0)),
+        "COUNTA" => {
+            let c = quote_ident(&used[0].name);
+            (
+                format!("COUNT(CASE WHEN {c} IS NOT NULL AND CAST({c} AS VARCHAR) <> '' THEN 1 END)"),
+                Scalar::Number(0.0),
+            )
+        }
+        "AVERAGE" | "AVERAGEIF" | "AVERAGEIFS" => (format!("AVG({num})"), Scalar::Error("#DIV/0!".into())),
+        "MIN" | "MINIFS" => (format!("MIN({num})"), Scalar::Number(0.0)),
+        "MAX" | "MAXIFS" => (format!("MAX({num})"), Scalar::Number(0.0)),
+        _ => ("COUNT(*)".to_string(), Scalar::Number(0.0)),
+    };
     let where_clause = if where_parts.is_empty() {
         String::new()
     } else {
         format!(" WHERE {}", where_parts.join(" AND "))
     };
     Ok(CompiledCall {
-        sql: format!("SELECT {select} FROM {}{where_clause}", quote_ident(&t)),
+        sql: format!("SELECT {select} FROM {from}{where_clause}"),
         params,
-        tables: vec![t],
+        tables,
         kind: CallKind::Scalar,
         if_empty,
     })
@@ -1073,6 +1128,68 @@ mod tests {
             .remove(0)
             .unwrap();
         assert!(compile(&call, &mut s, &NoCells).is_err());
+    }
+
+    /// sales.region → regions.region (one side), for the joined SQL shape.
+    struct SalesToRegions;
+    impl JoinPlanner for SalesToRegions {
+        fn reaches(&self, base: &str, table: &str) -> bool {
+            base == "sales" && table == "regions"
+        }
+        fn plan(&mut self, _store: &mut DataStore, base: &str, tables: &[&str]) -> Result<JoinPlan> {
+            if base != "sales" || tables != ["regions"] {
+                return Err(CellxError::Bridge(format!("{base} → {tables:?}")));
+            }
+            Ok(JoinPlan {
+                tables: vec!["sales".into(), "regions".into()],
+                joins: vec![crate::model::JoinStep {
+                    relationship: 1,
+                    from: 0,
+                    from_column: "region".into(),
+                    to: 1,
+                    to_column: "region".into(),
+                }],
+            })
+        }
+    }
+
+    #[test]
+    fn related_tables_are_joined_through_the_planner() {
+        let mut s = store();
+        s.create_table_from_sql(
+            "regions",
+            "SELECT * FROM (VALUES ('서울', '수도권'), ('부산', '영남')) AS t(region, area)",
+        )
+        .unwrap();
+        let is_table = |n: &str| n == "sales" || n == "regions";
+        let compile_run = |s: &mut DataStore, formula: &str| -> (CompiledCall, BridgeValue) {
+            let call = find_calls(formula, &is_table).remove(0).unwrap();
+            let compiled = compile_with_model(&call, s, &NoCells, &mut SalesToRegions).unwrap();
+            let v = execute(&compiled, s).unwrap();
+            (compiled, v)
+        };
+        let (c, v) = compile_run(&mut s, "=SUMIFS(sales[amount], regions[area], \"수도권\", sales[amount], \">100\")");
+        assert_eq!(num(v), 300.0);
+        assert_eq!(c.tables, vec!["sales", "regions"]);
+        assert!(
+            c.sql.contains(
+                "FROM (SELECT t0.\"amount\" AS \"_c0\", t1.\"area\" AS \"_c1\" FROM \"sales\" AS t0 LEFT JOIN \"regions\" AS t1 ON t0.\"region\" = t1.\"region\") AS _m WHERE "
+            ),
+            "{}",
+            c.sql
+        );
+        // The same column twice is selected once.
+        assert_eq!(c.sql.matches("t0.\"amount\"").count(), 1, "{}", c.sql);
+        // Unmatched rows (대구, 서울특별시) have an empty area.
+        let (_, v) = compile_run(&mut s, "=COUNTIFS(regions[area], \"\", sales[order_id], \">0\")");
+        assert_eq!(num(v), 2.0);
+        // One table: the SQL is the same as without a model.
+        let (c, _) = compile_run(&mut s, "=SUMIFS(sales[amount], sales[region], \"서울\")");
+        assert!(c.sql.starts_with("SELECT SUM(") && c.sql.contains("FROM \"sales\" WHERE"), "{}", c.sql);
+        // The planner's reason is reported with the function name.
+        let call = find_calls("=SUMIFS(regions[area], sales[amount], 1)", &is_table).remove(0).unwrap();
+        let e = compile_with_model(&call, &mut s, &NoCells, &mut SalesToRegions).unwrap_err().to_string();
+        assert!(e.contains("SUMIFS: regions"), "{e}");
     }
 
     #[test]

@@ -443,6 +443,8 @@ impl Workbook {
         }
         self.data_model.relationships.push(candidate.clone());
         self.model_version = self.model_version.wrapping_add(1);
+        // Data-sheet formulas over related tables follow the relationships.
+        self.recalc()?;
         Ok(candidate)
     }
 
@@ -466,6 +468,7 @@ impl Workbook {
             return Err(bad("관계를 찾을 수 없습니다"));
         }
         self.model_version = self.model_version.wrapping_add(1);
+        self.recalc()?;
         Ok(())
     }
 
@@ -543,55 +546,82 @@ impl Workbook {
     /// (relationships only lead from the many side to the one side) or a
     /// relationship on the way cannot be used.
     pub fn model_join(&mut self, base: &str, tables: &[&str]) -> Result<JoinPlan> {
-        let base_t = self
-            .data
-            .canonical_table(base)
-            .ok_or_else(|| CellxError::UnknownTable(base.to_string()))?;
-        let rels = self.data_model.relationships.clone();
-        let (graph, _) = structure(&rels);
-        let mut plan = JoinPlan { tables: vec![base_t.clone()], joins: Vec::new() };
-        let mut checked: HashSet<usize> = HashSet::new();
-        for table in tables {
-            // A dropped table is still found through its relationship, whose
-            // state then says what is wrong.
-            let target = self.data.canonical_table(table).unwrap_or_else(|| table.to_string());
-            let Some(path) = graph.path(&base_t.to_lowercase(), &target.to_lowercase()) else {
-                if !self.data.has_table(&target) {
-                    return Err(CellxError::UnknownTable(target));
-                }
-                return Err(bad(format!(
-                    "'{target}' 표는 '{base_t}' 표에서 관계로 닿지 않습니다 (관계는 다 쪽 표에서 일 쪽 표로 이어집니다)"
-                )));
-            };
-            for index in path {
-                let r = &rels[index];
-                if checked.insert(index) {
-                    let state = data_state(&mut self.data, &mut self.key_cache, r)?;
-                    if !state.is_ok() {
-                        return Err(bad(format!("관계 {}을(를) 쓸 수 없습니다: {}", r.label(), state.message())));
-                    }
-                }
-                if plan.alias(&r.to_table).is_some() {
-                    continue;
-                }
-                let from = plan
-                    .tables
-                    .iter()
-                    .position(|t| t.eq_ignore_ascii_case(&r.from_table))
-                    .ok_or_else(|| bad("관계 경로를 만들 수 없습니다"))?;
-                let to_name = self.data.canonical_table(&r.to_table).unwrap_or_else(|| r.to_table.clone());
-                plan.tables.push(to_name);
-                plan.joins.push(JoinStep {
-                    relationship: r.id,
-                    from,
-                    from_column: r.from_column.clone(),
-                    to: plan.tables.len() - 1,
-                    to_column: r.to_column.clone(),
-                });
-            }
-        }
-        Ok(plan)
+        plan_join(&mut self.data, &mut self.key_cache, &self.data_model.relationships, base, tables)
     }
+}
+
+/// The relationships and one-side key cache a formula needs to join related
+/// data sheets ([`crate::bridge::JoinPlanner`]), borrowed from a workbook.
+pub(crate) struct ModelJoins<'a> {
+    pub rels: &'a [Relationship],
+    pub key_cache: &'a mut KeyCache,
+}
+
+impl crate::bridge::JoinPlanner for ModelJoins<'_> {
+    fn reaches(&self, base: &str, table: &str) -> bool {
+        let (graph, _) = structure(self.rels);
+        graph.path(&base.to_lowercase(), &table.to_lowercase()).is_some()
+    }
+
+    fn plan(&mut self, store: &mut DataStore, base: &str, tables: &[&str]) -> Result<JoinPlan> {
+        plan_join(store, self.key_cache, self.rels, base, tables)
+    }
+}
+
+/// [`Workbook::model_join`] over borrowed parts.
+fn plan_join(
+    data: &mut DataStore,
+    key_cache: &mut KeyCache,
+    rels: &[Relationship],
+    base: &str,
+    tables: &[&str],
+) -> Result<JoinPlan> {
+    let base_t = data
+        .canonical_table(base)
+        .ok_or_else(|| CellxError::UnknownTable(base.to_string()))?;
+    let (graph, _) = structure(rels);
+    let mut plan = JoinPlan { tables: vec![base_t.clone()], joins: Vec::new() };
+    let mut checked: HashSet<usize> = HashSet::new();
+    for table in tables {
+        // A dropped table is still found through its relationship, whose
+        // state then says what is wrong.
+        let target = data.canonical_table(table).unwrap_or_else(|| table.to_string());
+        let Some(path) = graph.path(&base_t.to_lowercase(), &target.to_lowercase()) else {
+            if !data.has_table(&target) {
+                return Err(CellxError::UnknownTable(target));
+            }
+            return Err(bad(format!(
+                "'{target}' 표는 '{base_t}' 표에서 관계로 닿지 않습니다 (관계는 다 쪽 표에서 일 쪽 표로 이어집니다)"
+            )));
+        };
+        for index in path {
+            let r = &rels[index];
+            if checked.insert(index) {
+                let state = data_state(data, key_cache, r)?;
+                if !state.is_ok() {
+                    return Err(bad(format!("관계 {}을(를) 쓸 수 없습니다: {}", r.label(), state.message())));
+                }
+            }
+            if plan.alias(&r.to_table).is_some() {
+                continue;
+            }
+            let from = plan
+                .tables
+                .iter()
+                .position(|t| t.eq_ignore_ascii_case(&r.from_table))
+                .ok_or_else(|| bad("관계 경로를 만들 수 없습니다"))?;
+            let to_name = data.canonical_table(&r.to_table).unwrap_or_else(|| r.to_table.clone());
+            plan.tables.push(to_name);
+            plan.joins.push(JoinStep {
+                relationship: r.id,
+                from,
+                from_column: r.from_column.clone(),
+                to: plan.tables.len() - 1,
+                to_column: r.to_column.clone(),
+            });
+        }
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -840,5 +870,89 @@ mod tests {
         let v = serde_json::to_value(&status).unwrap();
         assert_eq!(v["from_table"], "a");
         assert_eq!(v["status"]["state"], "missing_table");
+    }
+
+    /// Data-sheet formulas whose ranges lie in related tables (backlog 7).
+    #[test]
+    fn formulas_join_related_data_sheets() {
+        let mut wb = book();
+        let f = |wb: &mut Workbook, formula: &str| -> (Scalar, Option<String>) {
+            wb.set_input(0, 1, 1, formula).unwrap();
+            (wb.value(0, 1, 1).unwrap(), wb.detail(0, 1, 1).unwrap().bridge_error)
+        };
+        // Before any relationship: the tables cannot be joined.
+        let (v, e) = f(&mut wb, "=SUMIFS(sales[amount], regions[name], \"서울\")");
+        assert!(matches!(v, Scalar::Error(_)), "{v:?}");
+        assert!(e.unwrap().contains("닿지 않습니다"));
+        // Adding the relationships recalculates the formula already typed.
+        wb.add_relationship("sales", "cid", "customers", "cid").unwrap();
+        wb.add_relationship("customers", "region_id", "regions", "region_id").unwrap();
+        wb.add_relationship("sales", "pid", "products", "pid").unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(12.0));
+        // Star and snowflake criteria together, and the same table twice.
+        assert_eq!(
+            f(&mut wb, "=SUMIFS(sales[amount], products[category], \"A\", regions[name], \"부산\")").0,
+            Scalar::Number(1.0)
+        );
+        assert_eq!(
+            f(&mut wb, "=SUMIFS(sales[amount], sales[amount], \">1\", regions[name], \"서울\", sales[amount], \"<7\")").0,
+            Scalar::Number(5.0)
+        );
+        // Unmatched keys (99, empty) have empty one-side values.
+        assert_eq!(f(&mut wb, "=SUMIFS(sales[amount], regions[name], \"<>서울\")").0, Scalar::Number(7.0));
+        assert_eq!(f(&mut wb, "=SUMIFS(sales[amount], customers[region_id], \"\")").0, Scalar::Number(6.0));
+        assert_eq!(f(&mut wb, "=AVERAGEIFS(sales[amount], products[category], \"B\")").0, Scalar::Number(5.5));
+        assert_eq!(f(&mut wb, "=MAXIFS(sales[amount], regions[name], \"서울\")").0, Scalar::Number(7.0));
+        assert_eq!(f(&mut wb, "=SUMIF(customers[region_id], 2, sales[amount])").0, Scalar::Number(1.0));
+        // Without a value range the base is the criteria table reaching the others.
+        assert_eq!(f(&mut wb, "=COUNTIFS(regions[name], \"서울\", sales[amount], \">0\")").0, Scalar::Number(2.0));
+        // Inside an ordinary formula and with a cell criterion.
+        wb.set_input(0, 2, 1, "A").unwrap();
+        assert_eq!(
+            f(&mut wb, "=ROUND(SUMIFS(sales[amount], products[category], A2) / 2, 0)").0,
+            Scalar::Number(4.0)
+        );
+        // The value range is on the one side: the many side cannot be reached.
+        let (v, e) = f(&mut wb, "=SUMIFS(customers[region_id], sales[amount], \">0\")");
+        assert!(matches!(v, Scalar::Error(_)));
+        assert!(e.unwrap().contains("'sales' 표는 'customers' 표에서 관계로 닿지 않습니다"));
+        // Two one-side tables only: no criteria table reaches the other.
+        let (_, e) = f(&mut wb, "=COUNTIFS(regions[name], \"서울\", products[category], \"A\")");
+        assert!(e.unwrap().contains("닿지 않습니다"));
+        // XLOOKUP still needs one data sheet.
+        let (_, e) = f(&mut wb, "=XLOOKUP(1, sales[sid], products[category])");
+        assert!(e.unwrap().contains("같은 데이터 시트"));
+
+        // Edits to a one-side table are seen (its version is in the cache key).
+        f(&mut wb, "=SUMIFS(sales[amount], regions[name], \"서울\")");
+        wb.update_data_cell("regions", 2, "name", "서울").unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(13.0));
+        // A key that starts to repeat stops the join with the relationship's state.
+        wb.update_data_cell("customers", 2, "cid", "10").unwrap();
+        let e = wb.detail(0, 1, 1).unwrap().bridge_error.unwrap();
+        assert!(e.contains("쓸 수 없습니다") && e.contains("고유하지"), "{e}");
+        wb.update_data_cell("customers", 2, "cid", "11").unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(13.0));
+        // Deleting a relationship recalculates too.
+        let id = wb.data_model().relationships[1].id;
+        wb.delete_relationship(id).unwrap();
+        assert!(matches!(wb.value(0, 1, 1).unwrap(), Scalar::Error(_)));
+    }
+
+    #[test]
+    fn joined_formula_cache_key_has_model_version() {
+        let mut wb = book();
+        wb.add_relationship("sales", "pid", "products", "pid").unwrap();
+        wb.set_input(0, 1, 1, "=SUMIFS(sales[amount], products[category], \"A\")").unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(8.0));
+        let stats = wb.recalc().unwrap();
+        assert!(stats.bridge_cache_hits >= 1, "{stats:?}");
+        // A model change (here a measure list change) bumps the version: no stale hit.
+        let v = wb.model_version();
+        wb.set_measures(Vec::new());
+        assert!(wb.model_version() > v);
+        let stats = wb.recalc().unwrap();
+        assert_eq!(stats.bridge_cache_hits, 0, "{stats:?}");
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(8.0));
     }
 }
