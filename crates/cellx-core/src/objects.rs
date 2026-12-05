@@ -1077,8 +1077,11 @@ impl Workbook {
         if def.values.is_empty() && def.rows.is_empty() && def.columns.is_none() {
             return Err(CellxError::Calc("행, 열 또는 값에 필드를 하나 이상 넣으세요".into()));
         }
+        if def.values.iter().any(|v| v.measure.is_some()) && !matches!(def.source, PivotSource::Model) {
+            return Err(CellxError::Bridge("측정값은 데이터 모델 피벗에서만 쓸 수 있습니다".into()));
+        }
         if matches!(def.source, PivotSource::Model) {
-            // Fields as the data sheets spell their names.
+            // Fields as the data sheets spell their names; measures as saved.
             let mut canon = |f: &mut String| -> Result<()> {
                 let (t, c) = self.model_column(f)?;
                 *f = model_field(&t, &c);
@@ -1088,13 +1091,22 @@ impl Workbook {
                 canon(f)?;
             }
             for v in &mut def.values {
-                canon(&mut v.field)?;
+                if v.measure.is_none() {
+                    canon(&mut v.field)?;
+                }
             }
             for f in &mut def.filters {
                 canon(&mut f.field)?;
             }
             for g in &mut def.date_groups {
                 canon(&mut g.field)?;
+            }
+            for v in &mut def.values {
+                if let Some(m) = &v.measure {
+                    let name = self.measure_name(m)?;
+                    v.field = name.clone();
+                    v.measure = Some(name);
+                }
             }
         }
         let start = self.begin();
@@ -1216,11 +1228,18 @@ impl Workbook {
                 self.load_range_table(range, def.sheet)?;
                 (quote_ident(PIVOT_TABLE), true)
             }
+            PivotSource::Model if def.values.iter().any(|v| v.measure.is_some()) => return self.measure_pivot(def),
             PivotSource::Model => {
                 let parts = self.model_pivot_sources(def)?;
                 return self.pivot_query(def, &parts);
             }
         };
+        if def.values.iter().any(|v| v.measure.is_some()) {
+            if temp {
+                let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+            }
+            return Err(CellxError::Bridge("측정값은 데이터 모델 피벗에서만 쓸 수 있습니다".into()));
+        }
         if def.values.iter().any(|v| v.agg == Aggregate::CountDistinct) {
             if temp {
                 let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
@@ -1490,6 +1509,45 @@ impl Workbook {
         Ok(out)
     }
 
+    /// A data model pivot with measures among its values: every value is
+    /// compiled into aggregate items and arithmetic ([`crate::measure`]); a
+    /// plain column value is one item. Rows and columns whose values are all
+    /// blank are left out, as Excel does for measures.
+    fn measure_pivot(&mut self, def: &PivotDef) -> Result<PivotGrid> {
+        use crate::measure::{AggFunc, OuterFilter, Program, Slicer};
+        let mut slicers = Vec::new();
+        for f in def.rows.iter().chain(def.columns.iter()) {
+            let (table, column) = self.model_column(f)?;
+            let group = def.date_groups.iter().find(|g| g.field == *f).map(|g| g.group);
+            slicers.push(Slicer { table, column, group });
+        }
+        let mut outer = Vec::new();
+        for f in def.filters.iter().filter(|f| !f.values.is_empty()) {
+            let (table, column) = self.model_column(&f.field)?;
+            outer.push(OuterFilter { table, column, values: f.values.clone() });
+        }
+        let mut prog = Program::default();
+        for v in &def.values {
+            match &v.measure {
+                Some(m) => self.compile_measure(m, &mut prog)?,
+                None => {
+                    let (table, column) = self.model_column(&v.field)?;
+                    let func = match v.agg {
+                        Aggregate::Sum => AggFunc::Sum,
+                        Aggregate::Count => AggFunc::Count,
+                        Aggregate::Average => AggFunc::Average,
+                        Aggregate::Max => AggFunc::Max,
+                        Aggregate::Min => AggFunc::Min,
+                        Aggregate::CountDistinct => AggFunc::DistinctCount,
+                    };
+                    prog.add_column(func, table, column);
+                }
+            }
+        }
+        let m = self.evaluate_program(&prog, &slicers, def.rows.len(), def.columns.is_some(), &outer)?;
+        self.pivot_layout_grid(def, m.row_keys, m.col_keys, m.cells, m.row_totals, m.col_totals, m.grand)
+    }
+
     /// The data sheet and column of a data model field (`table[column]`),
     /// spelled as the data sheet spells them.
     fn model_column(&mut self, field: &str) -> Result<(String, String)> {
@@ -1714,7 +1772,7 @@ const PIVOT_TABLE: &str = "_cellx_pivot_source";
 
 /// A date field's group (year, quarter, month) as SQL. Dates from a sheet
 /// range are Excel serial numbers; from a data sheet, dates.
-fn date_group_sql(f: &str, group: DateGroup) -> String {
+pub(crate) fn date_group_sql(f: &str, group: DateGroup) -> String {
     let d = format!(
         "(CASE WHEN TRY_CAST({f} AS DOUBLE) IS NOT NULL AND TRY_CAST(CAST({f} AS VARCHAR) AS DATE) IS NULL \
          THEN DATE '1899-12-30' + CAST(floor(TRY_CAST({f} AS DOUBLE)) AS INTEGER) ELSE TRY_CAST({f} AS DATE) END)"
@@ -1900,7 +1958,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -1935,7 +1993,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -1998,7 +2056,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
             rows: vec!["Category".into()],
             columns: None,
-            values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 8,
             col: 1,
@@ -2050,7 +2108,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "A1:C6".into() },
             rows,
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col,
@@ -2122,7 +2180,7 @@ pub(crate) mod tests {
             source: PivotSource::Model,
             rows: rows.iter().map(|r| r.to_string()).collect(),
             columns: columns.map(str::to_string),
-            values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg }).collect(),
+            values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg, measure: None }).collect(),
             sheet: 0,
             row: 1,
             col,

@@ -27,6 +27,8 @@ pub enum CardAggregate {
 /// What a card adds up: a data sheet, optionally only rows whose column holds one of `values`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardFilter {
+    /// A column of the card's data sheet; for a measure card also
+    /// `table[column]` of a table the measure's tables reach.
     pub column: String,
     pub values: Vec<String>,
 }
@@ -52,6 +54,10 @@ pub enum Widget {
         /// Digits after the decimal point.
         #[serde(default)]
         decimals: u8,
+        /// A data model measure shown instead of `aggregate` over `column`
+        /// (`table` is then where a plain filter column is looked up).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        measure: Option<String>,
     },
     /// One of the workbook's charts.
     Chart { chart_id: u32 },
@@ -182,9 +188,12 @@ impl Workbook {
     }
 
     fn card_view(&mut self, widget: &Widget) -> Result<ItemView> {
-        let Widget::Card { title, table, column, aggregate, filter, prefix, suffix, decimals } = widget else {
+        let Widget::Card { title, table, column, aggregate, filter, prefix, suffix, decimals, measure } = widget else {
             unreachable!()
         };
+        if let Some(name) = measure {
+            return self.measure_card(title, table, name, filter.as_ref(), prefix, suffix, *decimals);
+        }
         let info = self.data().table_info(table).map_err(|_| bad(format!("데이터 시트가 없습니다: {table}")))?;
         let find = |name: &str| {
             info.columns
@@ -226,6 +235,33 @@ impl Workbook {
         let decimals = if matches!(aggregate, CardAggregate::Count | CardAggregate::CountDistinct) { 0 } else { *decimals };
         let text = value.map_or_else(|| "—".to_string(), |v| format!("{prefix}{}{suffix}", format_number(v, decimals)));
         Ok(ItemView::Card { title: title.clone(), value, text })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn measure_card(
+        &mut self,
+        title: &str,
+        table: &str,
+        name: &str,
+        filter: Option<&CardFilter>,
+        prefix: &str,
+        suffix: &str,
+        decimals: u8,
+    ) -> Result<ItemView> {
+        let mut outer = Vec::new();
+        if let Some(f) = filter.filter(|f| !f.values.is_empty()) {
+            let (t, c) = crate::extras::parse_model_field(&f.column).unwrap_or_else(|| (table.to_string(), f.column.clone()));
+            let t = self.data().canonical_table(&t).ok_or_else(|| bad(format!("데이터 시트가 없습니다: {t}")))?;
+            let c = self.data().column(&t, &c).map_err(|_| bad(format!("열이 없습니다: {}", f.column)))?.name;
+            outer.push(crate::measure::OuterFilter { table: t, column: c, values: f.values.clone() });
+        }
+        let value = self.measure_total(name, &outer)?;
+        let (value, text) = match value {
+            Scalar::Number(n) => (Some(n), format!("{prefix}{}{suffix}", format_number(n, decimals))),
+            Scalar::Error(e) => (None, e),
+            _ => (None, "—".to_string()),
+        };
+        Ok(ItemView::Card { title: title.to_string(), value, text })
     }
 
     fn chart_view(&self, chart_id: u32) -> ItemView {
@@ -286,6 +322,7 @@ mod tests {
                 prefix: "₩".into(),
                 suffix: String::new(),
                 decimals: 1,
+                measure: None,
             },
             span: 9,
         };
