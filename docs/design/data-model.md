@@ -1,6 +1,6 @@
 # 설계: 데이터 모델 (Excel Power Pivot 대응)
 
-상태: 1단계(모델 코어, `crates/cellx-core/src/model.rs`), 2단계(관계 대화 상자), 3단계(모델 피벗 코어, `objects.rs` `model_pivot_sources`), 4단계(피벗 대화 상자), 5단계(측정값 코어, `crates/cellx-core/src/measure.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 데이터 모델 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1단계(모델 코어, `crates/cellx-core/src/model.rs`), 2단계(관계 대화 상자), 3단계(모델 피벗 코어, `objects.rs` `model_pivot_sources`), 4단계(피벗 대화 상자), 5단계(측정값 코어, `crates/cellx-core/src/measure.rs`), 6단계(측정값 대화 상자·피벗·카드 화면) 구현됨, 나머지는 설계. 백로그 '확장'의 데이터 모델 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 

@@ -2,7 +2,8 @@
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { groupModelFields, parseModelField } from "../pivotModel";
-import { type Aggregate, api, type CfView, type Chart, type ChartKind, type PasteSpecial, type PivotDef, type PivotSource, type DateGroup } from "../api";
+import { groupMeasures, toggleMeasure } from "../measures";
+import { type Aggregate, api, type CfView, type Chart, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS } from "./Chart";
 import { Modal } from "./Dialogs";
@@ -191,6 +192,7 @@ export function PivotDialog(props: {
 }) {
   const [def, setDef] = useState<PivotDef>(props.initial);
   const [fields, setFields] = useState<string[]>([]);
+  const [measures, setMeasures] = useState<Measure[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [newSheet, setNewSheet] = useState(props.initial.id === 0);
   const [location, setLocation] = useState("");
@@ -211,6 +213,15 @@ export function PivotDialog(props: {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(source)]);
+
+  useEffect(() => {
+    if (source.kind !== "Model") return;
+    let live = true;
+    api.measures().then((m) => live && setMeasures(m)).catch((e) => live && setError(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [source.kind]);
 
   const used = new Set([...def.rows, ...(def.columns ? [def.columns] : []), ...def.values.map((v) => v.field)]);
   const toggle = (f: string, on: boolean) => {
@@ -306,6 +317,19 @@ export function PivotDialog(props: {
                   </details>
                 ))
               : fields.map((f) => fieldRow(f, f))}
+            {source.kind === "Model" &&
+              groupMeasures(measures).map((g) => (
+                <details key={g.table} open>
+                  <summary>{tr("측정값")} · {g.table}</summary>
+                  {g.measures.map((m) => (
+                    <div key={m.name} className="pivot-field">
+                      <label className="check">
+                        <input type="checkbox" checked={def.values.some((v) => v.measure === m.name)} onChange={(e) => setDef(toggleMeasure(def, m.name, e.target.checked))} /> {m.name}
+                      </label>
+                    </div>
+                  ))}
+                </details>
+              ))}
             {source.kind === "Model" && <div className="muted">{tr("여러 표의 필드는 관계(데이터 탭 → 관계)로 이어져 있어야 합니다.")}</div>}
             {fields.length === 0 && !error && <div className="muted">{tr("머리글 행이 있는 범위를 지정하세요.")}</div>}
           </div>
@@ -325,23 +349,27 @@ export function PivotDialog(props: {
             <div className="pivot-area">
               <div className="pivot-head">{tr("값")}</div>
               {def.values.map((v, i) => (
-                <div key={v.field} className="pivot-chip">
-                  <select
-                    value={v.agg}
-                    onChange={(e) => {
-                      const values = [...def.values];
-                      values[i] = { ...v, agg: e.target.value as Aggregate };
-                      setDef({ ...def, values });
-                    }}
-                  >
-                    {aggs.map(([a, l]) => (
-                      <option key={a} value={a}>
-                        {tr(l)}
-                      </option>
-                    ))}
-                  </select>
-                  : {v.field}
-                </div>
+                v.measure ? (
+                  <div key={v.field} className="pivot-chip">{tr("측정값")}: {v.measure}</div>
+                ) : (
+                  <div key={v.field} className="pivot-chip">
+                    <select
+                      value={v.agg}
+                      onChange={(e) => {
+                        const values = [...def.values];
+                        values[i] = { ...v, agg: e.target.value as Aggregate };
+                        setDef({ ...def, values });
+                      }}
+                    >
+                      {aggs.map(([a, l]) => (
+                        <option key={a} value={a}>
+                          {tr(l)}
+                        </option>
+                      ))}
+                    </select>
+                    : {v.field}
+                  </div>
+                )
               ))}
             </div>
           </div>

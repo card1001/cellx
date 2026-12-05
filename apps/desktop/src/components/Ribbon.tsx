@@ -98,6 +98,7 @@ export interface RibbonActions {
   hyperlink(): void;
   nameManager(): void;
   relationships(): void;
+  measures(): void;
   tracePrecedents(): void;
   traceDependents(): void;
   removeArrows(): void;
@@ -898,6 +899,9 @@ export function Ribbon(props: Props) {
               </Btn>
               <Btn big title={tr("데이터 시트 사이의 관계를 관리합니다")} onClick={a.relationships}>
                 <span className="ic">⋈</span>{tr("관계")}
+              </Btn>
+              <Btn big title={tr("데이터 모델의 측정값을 관리합니다")} onClick={a.measures}>
+                <span className="ic">∑</span>{tr("측정값")}
               </Btn>
             </Group>
             <Group label={tr("정렬 및 필터")}>
