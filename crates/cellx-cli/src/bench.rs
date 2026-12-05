@@ -539,6 +539,108 @@ pub struct ScaleResult {
     /// 1,048,575 rows). Missing in reports made before it was measured.
     #[serde(default)]
     pub xlsx_ms: f64,
+    /// The data model measurements. Missing in older reports.
+    #[serde(default)]
+    pub model: ModelResult,
+}
+
+/// Data model work on a fact table of `rows` rows with two dimension tables of
+/// [`DIMENSION_ROWS`] rows (`docs/design/data-model.md` section 8).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+pub struct ModelResult {
+    /// Adding a relationship to a one side of [`DIMENSION_ROWS`] rows.
+    pub relate_ms: f64,
+    /// Adding a relationship to a one side of `rows` rows.
+    pub relate_big_ms: f64,
+    /// Two row fields from two dimension tables, a column field, two values.
+    pub pivot_ms: f64,
+    /// A measure with one `CALCULATE` filter on a related table.
+    pub measure_ms: f64,
+    /// `SUMIFS` with one condition on the fact table.
+    pub sumifs_ms: f64,
+    /// `SUMIFS` with one condition on a related table.
+    pub related_sumifs_ms: f64,
+}
+
+const DIMENSION_ROWS: u64 = 100_000;
+
+const MODEL_METRICS: [(&str, fn(&ScaleResult) -> f64); 6] = [
+    ("관계 만들기(10만)", |r| r.model.relate_ms),
+    ("관계 만들기(전체 행)", |r| r.model.relate_big_ms),
+    ("모델 피벗", |r| r.model.pivot_ms),
+    ("측정값", |r| r.model.measure_ms),
+    ("SUMIFS", |r| r.model.sumifs_ms),
+    ("관련 표 SUMIFS", |r| r.model.related_sumifs_ms),
+];
+
+fn elapsed_ms<T>(f: impl FnOnce() -> cellx_core::Result<T>) -> Result<(T, f64)> {
+    let t = Instant::now();
+    let value = f()?;
+    Ok((value, t.elapsed().as_secs_f64() * 1000.0))
+}
+
+/// Builds a star schema from the imported `orders` table and measures the data
+/// model on it.
+fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
+    use cellx_core::extras::{Aggregate, PivotDef, PivotSource, PivotValue};
+    use cellx_core::Scalar;
+    let list = |items: &[&str]| items.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
+    let n = DIMENSION_ROWS;
+    for (table, sql) in [
+        (
+            "customers",
+            format!("SELECT i AS cid, ([{}])[(i % {}) + 1] AS region FROM range(1, {}) t(i)", list(REGIONS), REGIONS.len(), n + 1),
+        ),
+        (
+            "products",
+            format!("SELECT i AS pid, ([{}])[(i % {}) + 1] AS category FROM range(1, {}) t(i)", list(CATEGORIES), CATEGORIES.len(), n + 1),
+        ),
+        (
+            "sales",
+            format!(
+                "SELECT id AS sid, CAST(customer_id % {n} + 1 AS BIGINT) AS cid, CAST((id * 7919) % {n} + 1 AS BIGINT) AS pid, \
+                 region, status, quantity, amount FROM orders"
+            ),
+        ),
+        ("refs", "SELECT id AS order_id FROM orders ORDER BY id LIMIT 1000".to_string()),
+    ] {
+        wb.data().create_table_from_sql(table, &sql)?;
+    }
+    let (_, relate_ms) = elapsed_ms(|| wb.add_relationship("sales", "cid", "customers", "cid"))?;
+    wb.add_relationship("sales", "pid", "products", "pid")?;
+    let (_, relate_big_ms) = elapsed_ms(|| wb.add_relationship("refs", "order_id", "orders", "id"))?;
+
+    let sum = |field: &str| PivotValue { field: field.to_string(), agg: Aggregate::Sum, measure: None };
+    let pivot = PivotDef {
+        id: 0,
+        source: PivotSource::Model,
+        rows: vec!["customers[region]".into(), "products[category]".into()],
+        columns: Some("sales[status]".into()),
+        values: vec![sum("sales[amount]"), sum("sales[quantity]")],
+        sheet: 0,
+        row: 1,
+        col: 5,
+        extent: (0, 0),
+        filters: Vec::new(),
+        date_groups: Vec::new(),
+        sort: None,
+        top: None,
+        excel_items: None,
+        lookup: None,
+    };
+    let (_, pivot_ms) = elapsed_ms(|| wb.save_pivot(pivot, true))?;
+    let (value, measure_ms) = elapsed_ms(|| wb.measure_preview("CALCULATE(SUM(sales[amount]), customers[region] = \"서울\")"))?;
+    anyhow::ensure!(matches!(value, Scalar::Number(v) if v > 0.0), "측정값 결과가 이상합니다: {}", value.display());
+
+    let mut formula = |row: i32, input: &str| -> Result<f64> {
+        let (_, ms) = elapsed_ms(|| wb.set_input(0, row, 1, input))?;
+        let value = wb.value(0, row, 1)?;
+        anyhow::ensure!(matches!(value, Scalar::Number(v) if v > 0.0), "{input}의 결과가 이상합니다: {}", value.display());
+        Ok(ms)
+    };
+    let sumifs_ms = formula(1, r#"=SUMIFS(sales[amount], sales[region], "서울")"#)?;
+    let related_sumifs_ms = formula(2, r#"=SUMIFS(sales[amount], customers[region], "서울")"#)?;
+    Ok(ModelResult { relate_ms, relate_big_ms, pivot_ms, measure_ms, sumifs_ms, related_sumifs_ms })
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -592,10 +694,16 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
         let _ = std::fs::remove_file(&csv);
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_file(&xlsx);
-        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms };
+        let model = bench_model(&mut wb)?;
+        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms, model };
         println!(
             "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms · xlsx {:.0} ms",
             r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms, r.xlsx_ms
+        );
+        println!(
+            "{:>11}    데이터 모델: {}",
+            "",
+            MODEL_METRICS.iter().map(|(name, get)| format!("{name} {:.1}", get(&r))).collect::<Vec<_>>().join(" · ")
         );
         results.push(r);
     }
@@ -605,29 +713,33 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
 /// A Markdown table of the report, with a ⚠ where a value is more than
 /// `tolerance` times its baseline (runners vary, so this warns rather than fails).
 pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tolerance: f64) -> (String, usize) {
-    let mut md = format!("### 대용량 처리 벤치마크 (DuckDB {})\n\n| 행 수 | CSV |", report.duckdb);
-    for (name, _) in SCALE_METRICS {
-        md.push_str(&format!(" {name} (ms) |"));
-    }
-    md.push_str("\n|---:|---:|");
-    md.push_str(&"---:|".repeat(SCALE_METRICS.len()));
-    md.push('\n');
+    let mut md = format!("### 대용량 처리 벤치마크 (DuckDB {})\n", report.duckdb);
     let mut slower = 0;
-    for r in &report.results {
-        let base = baseline.and_then(|b| b.results.iter().find(|x| x.rows == r.rows));
-        md.push_str(&format!("| {} | {:.0} MB |", r.rows, r.csv_mb));
-        for (_, get) in SCALE_METRICS {
-            let v = get(r);
-            match base.map(get) {
-                // Sub-10 ms values are noise on shared runners.
-                Some(b) if b >= 10.0 && v > b * tolerance => {
-                    slower += 1;
-                    md.push_str(&format!(" ⚠ {v:.0} (기준 {b:.0}) |"));
-                }
-                _ => md.push_str(&format!(" {v:.1} |")),
-            }
+    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 2] = [&SCALE_METRICS, &MODEL_METRICS];
+    for metrics in groups {
+        md.push_str("\n| 행 수 | CSV |");
+        for (name, _) in metrics {
+            md.push_str(&format!(" {name} (ms) |"));
         }
+        md.push_str("\n|---:|---:|");
+        md.push_str(&"---:|".repeat(metrics.len()));
         md.push('\n');
+        for r in &report.results {
+            let base = baseline.and_then(|b| b.results.iter().find(|x| x.rows == r.rows));
+            md.push_str(&format!("| {} | {:.0} MB |", r.rows, r.csv_mb));
+            for (_, get) in metrics {
+                let v = get(r);
+                match base.map(get) {
+                    // Sub-10 ms values are noise on shared runners.
+                    Some(b) if b >= 10.0 && v > b * tolerance => {
+                        slower += 1;
+                        md.push_str(&format!(" ⚠ {v:.0} (기준 {b:.0}) |"));
+                    }
+                    _ => md.push_str(&format!(" {v:.1} |")),
+                }
+            }
+            md.push('\n');
+        }
     }
     if baseline.is_some() {
         md.push_str(&format!("\n기준보다 {tolerance:.1}배 넘게 느린 항목: {slower}개\n"));
