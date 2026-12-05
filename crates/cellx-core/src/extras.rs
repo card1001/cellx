@@ -244,6 +244,9 @@ pub enum Aggregate {
     Average,
     Max,
     Min,
+    /// Distinct values, a blank counting as one more (DAX `DISTINCTCOUNT`).
+    /// Data model pivots only, like Excel's "Distinct Count".
+    CountDistinct,
 }
 
 impl Aggregate {
@@ -254,6 +257,7 @@ impl Aggregate {
             Aggregate::Average => "평균",
             Aggregate::Max => "최대",
             Aggregate::Min => "최소",
+            Aggregate::CountDistinct => "고유 개수",
         }
     }
 }
@@ -271,6 +275,53 @@ pub enum PivotSource {
     Range { range: String },
     /// A data sheet (DuckDB table).
     Table { name: String },
+    /// The data model: data sheets joined along their relationships. Every
+    /// field is `table[column]` (`'table name'[column]` also reads).
+    Model,
+}
+
+/// Splits a data model field `table[column]` (or `'table'[column]`, with `''`
+/// for a quote and `]]` for a bracket, as in DAX) into its table and column.
+pub fn parse_model_field(field: &str) -> Option<(String, String)> {
+    let s = field.trim();
+    let (table, rest) = if let Some(body) = s.strip_prefix('\'') {
+        let mut table = String::new();
+        let mut chars = body.char_indices().peekable();
+        let mut end = None;
+        while let Some((i, c)) = chars.next() {
+            if c == '\'' {
+                if matches!(chars.peek(), Some((_, '\''))) {
+                    chars.next();
+                    table.push('\'');
+                } else {
+                    end = Some(i + 1);
+                    break;
+                }
+            } else {
+                table.push(c);
+            }
+        }
+        (table, &body[end?..])
+    } else {
+        let open = s.find('[')?;
+        (s[..open].trim().to_string(), &s[open..])
+    };
+    let inner = rest.trim_start().strip_prefix('[')?.strip_suffix(']')?;
+    if inner.replace("]]", "").contains(']') {
+        return None;
+    }
+    let column = inner.replace("]]", "]");
+    if table.is_empty() || column.is_empty() {
+        return None;
+    }
+    Some((table, column))
+}
+
+/// `table[column]`, quoting the table when it is not a plain name.
+pub fn model_field(table: &str, column: &str) -> String {
+    let plain = table.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let t = if plain { table.to_string() } else { format!("'{}'", table.replace('\'', "''")) };
+    format!("{t}[{}]", column.replace(']', "]]"))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -308,6 +359,37 @@ pub struct PivotDef {
     /// CellX wrote. Not saved: worked out again when a project opens.
     #[serde(skip)]
     pub lookup: Option<std::sync::Arc<ironcalc_base::PivotLayout>>,
+}
+
+impl PivotDef {
+    /// The name a field shows in the pivot's headings and that GETPIVOTDATA
+    /// finds it by: the field itself, or for a data model pivot its column,
+    /// unless another table's field in the pivot has a column of that name
+    /// (then `table[column]`).
+    pub fn field_label(&self, field: &str) -> String {
+        if !matches!(self.source, PivotSource::Model) {
+            return field.to_string();
+        }
+        let Some((table, column)) = parse_model_field(field) else { return field.to_string() };
+        let clash = self
+            .rows
+            .iter()
+            .chain(self.columns.iter())
+            .chain(self.values.iter().map(|v| &v.field))
+            .chain(self.filters.iter().map(|f| &f.field))
+            .filter_map(|f| parse_model_field(f))
+            .any(|(t, c)| c.eq_ignore_ascii_case(&column) && !t.eq_ignore_ascii_case(&table));
+        if clash {
+            field.to_string()
+        } else {
+            column
+        }
+    }
+
+    /// A value's heading: "합계 : 금액".
+    pub fn value_label(&self, v: &PivotValue) -> String {
+        format!("{} : {}", v.agg.label(), self.field_label(&v.field))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

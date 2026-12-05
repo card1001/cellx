@@ -21,7 +21,7 @@ pub struct PivotXml {
 fn subtotal(a: Aggregate) -> &'static str {
     match a {
         Aggregate::Sum => "sum",
-        Aggregate::Count => "count",
+        Aggregate::Count | Aggregate::CountDistinct => "count",
         Aggregate::Average => "average",
         Aggregate::Max => "max",
         Aggregate::Min => "min",
@@ -491,15 +491,16 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
 }
 
 /// Excel's caption of a value: "Sum of Score".
-fn excel_caption(v: &PivotValue) -> String {
+fn excel_caption(v: &PivotValue, field: &str) -> String {
     let agg = match v.agg {
         Aggregate::Sum => "Sum",
         Aggregate::Count => "Count",
         Aggregate::Average => "Average",
         Aggregate::Max => "Max",
         Aggregate::Min => "Min",
+        Aggregate::CountDistinct => "Distinct Count",
     };
-    format!("{agg} of {}", v.field)
+    format!("{agg} of {field}")
 }
 
 /// What each row and column of a pivot table's cells stands for, as CellX
@@ -519,26 +520,35 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
     let labels: Vec<String> = if def.values.is_empty() {
         vec!["개수".into()]
     } else {
-        def.values.iter().map(|v| format!("{} : {}", v.agg.label(), v.field)).collect()
+        def.values.iter().map(|v| def.value_label(v)).collect()
     };
     let data_fields: Vec<Vec<String>> = if def.values.is_empty() {
         vec![vec!["개수".into(), "Count".into()]]
     } else {
-        def.values.iter().zip(&labels).map(|(v, l)| vec![l.clone(), v.field.clone(), excel_caption(v)]).collect()
+        def.values
+            .iter()
+            .zip(&labels)
+            .map(|(v, l)| {
+                let f = def.field_label(&v.field);
+                vec![l.clone(), f.clone(), excel_caption(v, &f)]
+            })
+            .collect()
     };
     // The heading row names the row fields.
-    for (k, f) in def.rows.iter().enumerate() {
+    let row_fields: Vec<String> = def.rows.iter().map(|f| def.field_label(f)).collect();
+    let column_field = def.columns.as_ref().map(|f| def.field_label(f));
+    for (k, f) in row_fields.iter().enumerate() {
         if cell(header_rows - 1, k as i32) != *f {
             return None;
         }
     }
     let line = |offset: i32, items: Vec<(String, String)>, data: Option<usize>| PivotLine { offset, items, data };
     let mut rows: Vec<PivotLine> = (header_rows..h - 1)
-        .map(|i| line(i, def.rows.iter().enumerate().map(|(k, f)| (f.clone(), cell(i, k as i32))).collect(), None))
+        .map(|i| line(i, row_fields.iter().enumerate().map(|(k, f)| (f.clone(), cell(i, k as i32))).collect(), None))
         .collect();
     rows.push(line(h - 1, Vec::new(), None));
     let mut columns = Vec::new();
-    match &def.columns {
+    match &column_field {
         None => {
             if w != nr + nv {
                 return None;
@@ -566,7 +576,7 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
         .date_groups
         .iter()
         .map(|g| LookupDateGroup {
-            field: g.field.clone(),
+            field: def.field_label(&g.field),
             by: match g.group {
                 DateGroup::Year => PivotGroupBy::Years,
                 DateGroup::Quarter => PivotGroupBy::YearQuarters,
@@ -579,8 +589,8 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
         .collect();
     Some(PivotLayout {
         data_fields,
-        row_fields: def.rows.clone(),
-        column_fields: def.columns.iter().cloned().collect(),
+        row_fields,
+        column_fields: column_field.into_iter().collect(),
         rows,
         columns,
         date_groups,

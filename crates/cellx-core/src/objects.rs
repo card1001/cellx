@@ -1,7 +1,7 @@
 //! Memos, charts, conditional formatting, paste special and pivot tables.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use ironcalc_base::cf_types::{CfRuleInput, ConditionalFormattingView};
 use ironcalc_base::types::{Comment, Style};
@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::data::quote_ident;
 use crate::error::{CellxError, Result};
 use crate::extras::{
-    chart_data, default_series_in_rows, parse_range, Aggregate, Anchor, Chart, ChartData, ChartKind, PivotDef,
-    PivotSource,
+    chart_data, default_series_in_rows, model_field, parse_model_field, parse_range, Aggregate, Anchor, Chart,
+    ChartData, ChartKind, DateGroup, PivotDef, PivotSource, PivotValue,
 };
 use crate::ooxml::{self, ChartXml, Marker, MemoXml, SheetParts, EMU_PER_PX};
 use crate::refs::{self, column_name, Axis};
@@ -1027,6 +1027,14 @@ impl Workbook {
     pub fn pivot_fields(&mut self, source: &PivotSource, default_sheet: u32) -> Result<Vec<String>> {
         match source {
             PivotSource::Table { name } => Ok(self.data().table_info(name)?.columns.into_iter().map(|c| c.name).collect()),
+            PivotSource::Model => {
+                // Every data sheet's columns as `table[column]`.
+                let mut out = Vec::new();
+                for t in self.tables()? {
+                    out.extend(t.columns.iter().map(|c| model_field(&t.name, &c.name)));
+                }
+                Ok(out)
+            }
             PivotSource::Range { range } => {
                 let (sn, r0, c0, _, c1) =
                     parse_range(range).ok_or_else(|| CellxError::Calc(format!("범위가 올바르지 않습니다: {range}")))?;
@@ -1068,6 +1076,26 @@ impl Workbook {
     pub fn save_pivot(&mut self, mut def: PivotDef, new_sheet: bool) -> Result<PivotDef> {
         if def.values.is_empty() && def.rows.is_empty() && def.columns.is_none() {
             return Err(CellxError::Calc("행, 열 또는 값에 필드를 하나 이상 넣으세요".into()));
+        }
+        if matches!(def.source, PivotSource::Model) {
+            // Fields as the data sheets spell their names.
+            let mut canon = |f: &mut String| -> Result<()> {
+                let (t, c) = self.model_column(f)?;
+                *f = model_field(&t, &c);
+                Ok(())
+            };
+            for f in def.rows.iter_mut().chain(def.columns.iter_mut()) {
+                canon(f)?;
+            }
+            for v in &mut def.values {
+                canon(&mut v.field)?;
+            }
+            for f in &mut def.filters {
+                canon(&mut f.field)?;
+            }
+            for g in &mut def.date_groups {
+                canon(&mut g.field)?;
+            }
         }
         let start = self.begin();
         if new_sheet {
@@ -1188,8 +1216,21 @@ impl Workbook {
                 self.load_range_table(range, def.sheet)?;
                 (quote_ident(PIVOT_TABLE), true)
             }
+            PivotSource::Model => {
+                let parts = self.model_pivot_sources(def)?;
+                return self.pivot_query(def, &parts);
+            }
         };
-        let result = self.pivot_source(def, &table).and_then(|source| self.pivot_query(def, &source));
+        if def.values.iter().any(|v| v.agg == Aggregate::CountDistinct) {
+            if temp {
+                let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+            }
+            return Err(CellxError::Calc("고유 개수는 데이터 모델 피벗에서만 쓸 수 있습니다".into()));
+        }
+        let all: Vec<usize> = (0..def.values.len()).collect();
+        let result = self
+            .pivot_source(def, &table)
+            .and_then(|source| self.pivot_query(def, &[(source, all)]));
         if temp {
             let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
         }
@@ -1262,18 +1303,7 @@ impl Workbook {
         let mut replace = Vec::new();
         for g in &def.date_groups {
             let f = quote_ident(&g.field);
-            // Dates from a sheet range are Excel serial numbers; from a data sheet, dates.
-            let d = format!(
-                "(CASE WHEN TRY_CAST({f} AS DOUBLE) IS NOT NULL AND TRY_CAST(CAST({f} AS VARCHAR) AS DATE) IS NULL \
-                 THEN DATE '1899-12-30' + CAST(floor(TRY_CAST({f} AS DOUBLE)) AS INTEGER) ELSE TRY_CAST({f} AS DATE) END)"
-            );
-            let expr = match g.group {
-                crate::extras::DateGroup::Year => format!("CAST(year({d}) AS VARCHAR)"),
-                crate::extras::DateGroup::Quarter => format!("CAST(year({d}) AS VARCHAR) || '-Q' || CAST(quarter({d}) AS VARCHAR)"),
-                crate::extras::DateGroup::Month => format!("printf('%02d', month({d}))"),
-                crate::extras::DateGroup::YearMonth => format!("strftime({d}, '%Y-%m')"),
-            };
-            replace.push(format!("{expr} AS {f}"));
+            replace.push(format!("{} AS {f}", date_group_sql(&f, g.group)));
         }
         let mut conditions = Vec::new();
         for filter in &def.filters {
@@ -1293,8 +1323,25 @@ impl Workbook {
     /// The distinct values of a pivot field as filters compare them, for the
     /// filter list in the pivot dialog (at most 1,000).
     pub fn pivot_field_values(&mut self, def: &PivotDef, field: &str) -> Result<Vec<String>> {
+        if matches!(def.source, PivotSource::Model) {
+            // The values in the column's own data sheet.
+            let (table, column) = self.model_column(field)?;
+            let f = quote_ident(&column);
+            return self
+                .data()
+                .rows(
+                    &format!(
+                        "SELECT DISTINCT COALESCE(CAST({f} AS VARCHAR), '') AS v FROM {} ORDER BY v LIMIT 1000",
+                        quote_ident(&table)
+                    ),
+                    &[],
+                    1000,
+                )
+                .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect());
+        }
         let (table, temp) = match &def.source {
             PivotSource::Table { name } => (quote_ident(name), false),
+            PivotSource::Model => unreachable!(),
             PivotSource::Range { range } => {
                 self.load_range_table(range, def.sheet)?;
                 (quote_ident(PIVOT_TABLE), true)
@@ -1311,7 +1358,132 @@ impl Workbook {
         result
     }
 
-    fn pivot_query(&mut self, def: &PivotDef, table: &str) -> Result<PivotGrid> {
+    /// A data model pivot's queries: one source per base table (the table of a
+    /// value's column), each joining the tables of the row, column and filter
+    /// fields along the relationships, with the indexes of the values it gives.
+    /// The sources expose each field as a column named by the field itself.
+    fn model_pivot_sources(&mut self, def: &PivotDef) -> Result<Vec<(String, Vec<usize>)>> {
+        // Fields that slice the values: every query must reach their tables.
+        let mut slicers: Vec<&String> = def.rows.iter().chain(def.columns.iter()).collect();
+        slicers.extend(def.filters.iter().filter(|f| !f.values.is_empty()).map(|f| &f.field));
+        slicers.extend(def.date_groups.iter().map(|g| &g.field));
+        let mut columns: HashMap<String, (String, String)> = HashMap::new();
+        for f in slicers.iter().copied().chain(def.values.iter().map(|v| &v.field)) {
+            if !columns.contains_key(f) {
+                let tc = self.model_column(f)?;
+                columns.insert(f.clone(), tc);
+            }
+        }
+        let mut dims: Vec<String> = Vec::new();
+        for f in &slicers {
+            let t = &columns[*f].0;
+            if !dims.iter().any(|d| d.eq_ignore_ascii_case(t)) {
+                dims.push(t.clone());
+            }
+        }
+        // Values grouped by their base table, in the order they first appear.
+        let mut bases: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, v) in def.values.iter().enumerate() {
+            let t = &columns[&v.field].0;
+            match bases.iter_mut().find(|(b, _)| b.eq_ignore_ascii_case(t)) {
+                Some((_, idx)) => idx.push(i),
+                None => bases.push((t.clone(), vec![i])),
+            }
+        }
+        let dim_refs: Vec<&str> = dims.iter().map(String::as_str).collect();
+        let mut plans = Vec::new();
+        if bases.is_empty() {
+            // Only rows and columns: count the rows of a table that reaches
+            // all of them (a field's own table first, then the many sides).
+            let mut candidates = dims.clone();
+            for r in &self.data_model().relationships {
+                if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&r.from_table)) {
+                    candidates.push(r.from_table.clone());
+                }
+            }
+            let mut first_err = None;
+            for c in candidates {
+                match self.model_join(&c, &dim_refs) {
+                    Ok(plan) => {
+                        plans.push((plan, Vec::new()));
+                        break;
+                    }
+                    Err(e) => {
+                        first_err.get_or_insert(e);
+                    }
+                }
+            }
+            if plans.is_empty() {
+                return Err(first_err.unwrap_or_else(|| CellxError::Calc("피벗에 넣을 필드가 없습니다".into())));
+            }
+        } else {
+            for (base, idx) in bases {
+                let plan = self.model_join(&base, &dim_refs).map_err(|e| match e {
+                    CellxError::Bridge(m) => CellxError::Bridge(format!(
+                        "데이터 모델 피벗: {m}. 값 필드의 표에서 행·열·필터 필드의 표로 관계가 이어져야 합니다"
+                    )),
+                    other => other,
+                })?;
+                plans.push((plan, idx));
+            }
+        }
+        let text = |v: &str| format!("'{}'", v.replace('\'', "''"));
+        let mut out = Vec::new();
+        for (plan, idx) in plans {
+            let col = |f: &str| -> String {
+                let (t, c) = &columns[f];
+                plan.column_sql(t, c).expect("joined table")
+            };
+            let mut select: Vec<String> = Vec::new();
+            let mut seen: HashSet<&str> = HashSet::new();
+            let value_fields = idx.iter().map(|&i| &def.values[i].field);
+            for f in def.rows.iter().chain(def.columns.iter()).chain(value_fields) {
+                if !seen.insert(f.as_str()) {
+                    continue;
+                }
+                let raw = col(f);
+                let expr = match def.date_groups.iter().find(|g| g.field == *f) {
+                    Some(g) => date_group_sql(&raw, g.group),
+                    None => raw,
+                };
+                select.push(format!("{expr} AS {}", quote_ident(f)));
+            }
+            if select.is_empty() {
+                select.push("1 AS _one".into());
+            }
+            let mut conditions = Vec::new();
+            for filter in def.filters.iter().filter(|f| !f.values.is_empty()) {
+                let list = filter.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
+                conditions.push(format!("COALESCE(CAST({} AS VARCHAR), '') IN ({list})", col(&filter.field)));
+            }
+            let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
+            out.push((format!("(SELECT {} FROM {}{filtered}) AS _pivot_source", select.join(", "), plan.from_sql()), idx));
+        }
+        Ok(out)
+    }
+
+    /// The data sheet and column of a data model field (`table[column]`),
+    /// spelled as the data sheet spells them.
+    fn model_column(&mut self, field: &str) -> Result<(String, String)> {
+        let (table, column) = parse_model_field(field).ok_or_else(|| {
+            CellxError::Calc(format!("데이터 모델 피벗의 필드는 표[열] 모양이어야 합니다: {field}"))
+        })?;
+        let table = self.data().canonical_table(&table).ok_or(CellxError::UnknownTable(table))?;
+        let info = self.data().table_info(&table)?;
+        let column = info
+            .columns
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(&column))
+            .map(|c| c.name.clone())
+            .ok_or_else(|| CellxError::UnknownColumn(field.to_string()))?;
+        Ok((table, column))
+    }
+
+    /// Runs a pivot's queries (a source and the indexes of the values it
+    /// gives; one source unless it is a data model pivot over several base
+    /// tables) and lays out the cells. Row and column items are those of all
+    /// the queries together.
+    fn pivot_query(&mut self, def: &PivotDef, parts: &[(String, Vec<usize>)]) -> Result<PivotGrid> {
         let mut fields: Vec<String> = def.rows.clone();
         if let Some(c) = &def.columns {
             fields.push(c.clone());
@@ -1319,21 +1491,72 @@ impl Workbook {
         let nr = def.rows.len();
         let has_c = def.columns.is_some();
         let q: Vec<String> = fields.iter().map(|f| quote_ident(f)).collect();
-        let aggs: Vec<String> = def
-            .values
-            .iter()
-            .map(|v| {
-                let f = quote_ident(&v.field);
-                match v.agg {
-                    Aggregate::Count => format!("COUNT({f})"),
-                    Aggregate::Sum => format!("SUM(TRY_CAST({f} AS DOUBLE))"),
-                    Aggregate::Average => format!("AVG(TRY_CAST({f} AS DOUBLE))"),
-                    Aggregate::Max => format!("MAX(TRY_CAST({f} AS DOUBLE))"),
-                    Aggregate::Min => format!("MIN(TRY_CAST({f} AS DOUBLE))"),
+        let nf = fields.len();
+        let nv = def.values.len().max(1);
+        let bit = |i: usize| 1u64 << (nf - 1 - i);
+        let all_r: u64 = (0..nr).map(bit).sum();
+        let c_bit = if has_c { bit(nr) } else { 0 };
+
+        let mut row_keys: Vec<Vec<Scalar>> = Vec::new();
+        let mut col_keys: Vec<Scalar> = Vec::new();
+        let mut cells: HashMap<(String, String), Vec<Scalar>> = HashMap::new();
+        let mut row_totals: HashMap<String, Vec<Scalar>> = HashMap::new();
+        let mut col_totals: HashMap<String, Vec<Scalar>> = HashMap::new();
+        let mut grand = vec![Scalar::Empty; nv];
+        let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
+        let place = |slot: &mut Vec<Scalar>, slots: &[usize], vals: Vec<Scalar>| {
+            for (s, v) in slots.iter().zip(vals) {
+                slot[*s] = v;
+            }
+        };
+        for (table, idx) in parts {
+            let (aggs, slots): (Vec<String>, Vec<usize>) = if def.values.is_empty() {
+                (vec!["COUNT(*)".to_string()], vec![0])
+            } else {
+                (idx.iter().map(|&i| agg_sql(&def.values[i])).collect(), idx.clone())
+            };
+            let rows = self.pivot_rows(&q, nr, has_c, &aggs.join(", "), table)?;
+            for row in rows {
+                let g = match &row[nf] {
+                    Scalar::Number(n) => *n as u64,
+                    _ => 0,
+                };
+                let rk: Vec<Scalar> = row[..nr].to_vec();
+                let ck = if has_c { row[nr].clone() } else { Scalar::Empty };
+                let vals: Vec<Scalar> = row[nf + 1..].to_vec();
+                let r_grouped = g & all_r == 0;
+                let c_grouped = has_c && g & c_bit == 0;
+                match (nr > 0 && r_grouped, c_grouped) {
+                    (true, true) => {
+                        let slot = cells.entry((id(&rk), key_text(&ck))).or_insert_with(|| vec![Scalar::Empty; nv]);
+                        place(slot, &slots, vals);
+                    }
+                    (true, false) => {
+                        let slot = row_totals.entry(id(&rk)).or_insert_with(|| {
+                            row_keys.push(rk.clone());
+                            vec![Scalar::Empty; nv]
+                        });
+                        place(slot, &slots, vals);
+                    }
+                    (false, true) => {
+                        let slot = col_totals.entry(key_text(&ck)).or_insert_with(|| {
+                            col_keys.push(ck.clone());
+                            vec![Scalar::Empty; nv]
+                        });
+                        place(slot, &slots, vals);
+                    }
+                    (false, false) => place(&mut grand, &slots, vals),
                 }
-            })
-            .collect();
-        let aggs_sql = if aggs.is_empty() { "COUNT(*)".to_string() } else { aggs.join(", ") };
+            }
+        }
+        self.pivot_layout_grid(def, row_keys, col_keys, cells, row_totals, col_totals, grand)
+    }
+
+    /// One pivot query: GROUPING SETS give the cells, row and column totals
+    /// and the grand total. Each row is the fields, the grouping id, then the
+    /// aggregates.
+    fn pivot_rows(&mut self, q: &[String], nr: usize, has_c: bool, aggs_sql: &str, table: &str) -> Result<Vec<Vec<Scalar>>> {
+        let fields = q;
         let rset = q[..nr].join(", ");
         let mut sets = Vec::new();
         if has_c {
@@ -1353,44 +1576,24 @@ impl Workbook {
             sets.join(", ")
         );
         let (_, rows, _) = self.data().rows(&sql, &[], 5_000_000)?;
-        let nf = fields.len();
-        let nv = aggs.len().max(1);
-        let bit = |i: usize| 1u64 << (nf - 1 - i);
-        let all_r: u64 = (0..nr).map(bit).sum();
-        let c_bit = if has_c { bit(nr) } else { 0 };
+        Ok(rows)
+    }
 
-        let mut row_keys: Vec<Vec<Scalar>> = Vec::new();
-        let mut col_keys: Vec<Scalar> = Vec::new();
-        let mut cells: HashMap<(String, String), Vec<Scalar>> = HashMap::new();
-        let mut row_totals: HashMap<String, Vec<Scalar>> = HashMap::new();
-        let mut col_totals: HashMap<String, Vec<Scalar>> = HashMap::new();
-        let mut grand = vec![Scalar::Empty; nv];
+    #[allow(clippy::too_many_arguments)]
+    fn pivot_layout_grid(
+        &self,
+        def: &PivotDef,
+        mut row_keys: Vec<Vec<Scalar>>,
+        mut col_keys: Vec<Scalar>,
+        cells: HashMap<(String, String), Vec<Scalar>>,
+        row_totals: HashMap<String, Vec<Scalar>>,
+        col_totals: HashMap<String, Vec<Scalar>>,
+        grand: Vec<Scalar>,
+    ) -> Result<PivotGrid> {
+        let nr = def.rows.len();
+        let has_c = def.columns.is_some();
+        let nv = def.values.len().max(1);
         let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
-        for row in rows {
-            let g = match &row[nf] {
-                Scalar::Number(n) => *n as u64,
-                _ => 0,
-            };
-            let rk: Vec<Scalar> = row[..nr].to_vec();
-            let ck = if has_c { row[nr].clone() } else { Scalar::Empty };
-            let vals: Vec<Scalar> = row[nf + 1..].to_vec();
-            let r_grouped = g & all_r == 0;
-            let c_grouped = has_c && g & c_bit == 0;
-            match (nr > 0 && r_grouped, c_grouped) {
-                (true, true) => {
-                    cells.insert((id(&rk), key_text(&ck)), vals);
-                }
-                (true, false) => {
-                    row_keys.push(rk.clone());
-                    row_totals.insert(id(&rk), vals);
-                }
-                (false, true) => {
-                    col_keys.push(ck.clone());
-                    col_totals.insert(key_text(&ck), vals);
-                }
-                (false, false) => grand = vals,
-            }
-        }
         row_keys.sort_by(|a, b| {
             a.iter().zip(b.iter()).map(|(x, y)| compare_keys(x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         });
@@ -1413,7 +1616,7 @@ impl Workbook {
         let labels: Vec<String> = if def.values.is_empty() {
             vec!["개수".into()]
         } else {
-            def.values.iter().map(|v| format!("{} : {}", v.agg.label(), v.field)).collect()
+            def.values.iter().map(|v| def.value_label(v)).collect()
         };
         let label_cols = nr.max(1);
         let mut out: Vec<Vec<Scalar>> = Vec::new();
@@ -1426,7 +1629,7 @@ impl Workbook {
             cap.push(text("열 레이블"));
             out.push(cap);
             let mut head: Vec<Scalar> =
-                if nr > 0 { def.rows.iter().map(|r| text(r)).collect() } else { vec![Scalar::Empty] };
+                if nr > 0 { def.rows.iter().map(|r| text(&def.field_label(r))).collect() } else { vec![Scalar::Empty] };
             for ck in &col_keys {
                 for l in &labels {
                     head.push(if nv == 1 { Scalar::Text(key_text(ck)) } else { text(&format!("{} - {l}", key_text(ck))) });
@@ -1459,7 +1662,7 @@ impl Workbook {
             out.push(total);
         } else {
             let mut head: Vec<Scalar> =
-                if nr > 0 { def.rows.iter().map(|r| text(r)).collect() } else { vec![] };
+                if nr > 0 { def.rows.iter().map(|r| text(&def.field_label(r))).collect() } else { vec![] };
             head.extend(labels.iter().map(|l| text(l)));
             out.push(head);
             header_rows = 1;
@@ -1480,6 +1683,35 @@ impl Workbook {
 }
 
 const PIVOT_TABLE: &str = "_cellx_pivot_source";
+
+/// A date field's group (year, quarter, month) as SQL. Dates from a sheet
+/// range are Excel serial numbers; from a data sheet, dates.
+fn date_group_sql(f: &str, group: DateGroup) -> String {
+    let d = format!(
+        "(CASE WHEN TRY_CAST({f} AS DOUBLE) IS NOT NULL AND TRY_CAST(CAST({f} AS VARCHAR) AS DATE) IS NULL \
+         THEN DATE '1899-12-30' + CAST(floor(TRY_CAST({f} AS DOUBLE)) AS INTEGER) ELSE TRY_CAST({f} AS DATE) END)"
+    );
+    match group {
+        DateGroup::Year => format!("CAST(year({d}) AS VARCHAR)"),
+        DateGroup::Quarter => format!("CAST(year({d}) AS VARCHAR) || '-Q' || CAST(quarter({d}) AS VARCHAR)"),
+        DateGroup::Month => format!("printf('%02d', month({d}))"),
+        DateGroup::YearMonth => format!("strftime({d}, '%Y-%m')"),
+    }
+}
+
+/// A pivot value's aggregate over its field's column in the pivot source.
+fn agg_sql(v: &PivotValue) -> String {
+    let f = quote_ident(&v.field);
+    match v.agg {
+        Aggregate::Count => format!("COUNT({f})"),
+        Aggregate::Sum => format!("SUM(TRY_CAST({f} AS DOUBLE))"),
+        Aggregate::Average => format!("AVG(TRY_CAST({f} AS DOUBLE))"),
+        Aggregate::Max => format!("MAX(TRY_CAST({f} AS DOUBLE))"),
+        Aggregate::Min => format!("MIN(TRY_CAST({f} AS DOUBLE))"),
+        // DAX DISTINCTCOUNT: the blank value counts as one more.
+        Aggregate::CountDistinct => format!("(COUNT(DISTINCT {f}) + MAX(CASE WHEN {f} IS NULL THEN 1 ELSE 0 END))"),
+    }
+}
 
 struct PivotGrid {
     cells: Vec<Vec<Scalar>>,
@@ -1509,7 +1741,7 @@ fn header_names(wb: &Workbook, sheet: u32, row: i32, c0: i32, c1: i32) -> Vec<St
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1833,6 +2065,171 @@ mod tests {
 
         assert_eq!(wb.pivot_field_values(&top, "지역").unwrap(), vec!["대구", "부산", "서울", "제주"]);
         assert!(wb.data().table_names().unwrap().is_empty());
+    }
+
+    /// sales(sid, cid, pid, amount, day) → customers(cid, region), sales → products(pid, category).
+    /// Customer 99 is not in customers, one sale has no customer, customer 12 has no sales.
+    pub(crate) fn model_book() -> Workbook {
+        let mut wb = Workbook::new().unwrap();
+        let d = wb.data();
+        d.create_table_from_sql(
+            "sales",
+            "SELECT sid, cid, pid, amount, CAST(day AS DATE) AS day FROM (VALUES
+               (1, 10, 'p1', 5.0::DOUBLE, '2026-01-05'), (2, 10, 'p2', 7.0, '2026-02-10'),
+               (3, 11, 'p1', 1.0, '2026-04-01'), (4, 99, 'p1', 2.0, '2026-01-20'),
+               (5, NULL, 'p2', 4.0, '2026-05-01')) AS t(sid, cid, pid, amount, day)",
+        )
+        .unwrap();
+        d.create_table_from_sql("customers", "SELECT * FROM (VALUES (10, '서울'), (11, '부산'), (12, '서울')) AS t(cid, region)")
+            .unwrap();
+        d.create_table_from_sql("products", "SELECT * FROM (VALUES ('p1', 'A'), ('p2', 'B')) AS t(pid, category)").unwrap();
+        wb.add_relationship("sales", "cid", "customers", "cid").unwrap();
+        wb.add_relationship("sales", "pid", "products", "pid").unwrap();
+        wb
+    }
+
+    pub(crate) fn model_pivot(rows: &[&str], columns: Option<&str>, values: &[(&str, Aggregate)], col: i32) -> PivotDef {
+        PivotDef {
+            id: 0,
+            source: PivotSource::Model,
+            rows: rows.iter().map(|r| r.to_string()).collect(),
+            columns: columns.map(str::to_string),
+            values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg }).collect(),
+            sheet: 0,
+            row: 1,
+            col,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        }
+    }
+
+    fn cells(wb: &Workbook, p: &PivotDef) -> Vec<Vec<String>> {
+        (0..p.extent.0)
+            .map(|r| (0..p.extent.1).map(|c| wb.value(p.sheet, p.row + r, p.col + c).unwrap().display()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn model_fields_parse_and_print() {
+        use crate::extras::{model_field, parse_model_field};
+        let tc = |t: &str, c: &str| Some((t.to_string(), c.to_string()));
+        assert_eq!(parse_model_field("sales[amount]"), tc("sales", "amount"));
+        assert_eq!(parse_model_field(" '판매 표'[금액] "), tc("판매 표", "금액"));
+        assert_eq!(parse_model_field("'it''s'[a]]b]"), tc("it's", "a]b"));
+        for bad in ["amount", "sales[]", "[amount]", "sales[a]b]", "'sales[amount]", "sales[amount"] {
+            assert_eq!(parse_model_field(bad), None, "{bad}");
+        }
+        assert_eq!(model_field("sales", "amount"), "sales[amount]");
+        assert_eq!(model_field("판매_2", "금액"), "판매_2[금액]");
+        assert_eq!(model_field("it's x", "a]b"), "'it''s x'[a]]b]");
+        assert_eq!(parse_model_field(&model_field("it's x", "a]b")), tc("it's x", "a]b"));
+    }
+
+    #[test]
+    fn model_pivot_merges_queries_per_base_table() {
+        let mut wb = model_book();
+        let fields = wb.pivot_fields(&PivotSource::Model, 0).unwrap();
+        assert!(fields.contains(&"customers[region]".to_string()) && fields.contains(&"sales[amount]".to_string()));
+        // Sales values and a customers value side by side: two queries, one row per region of either.
+        let p = model_pivot(
+            &["customers[region]"],
+            None,
+            &[("sales[amount]", Aggregate::Sum), ("sales[cid]", Aggregate::CountDistinct), ("Customers[CID]", Aggregate::Count)],
+            1,
+        );
+        let p = wb.save_pivot(p, false).unwrap();
+        assert_eq!(
+            cells(&wb, &p),
+            vec![
+                // Two `cid` columns from different tables keep their table in the heading.
+                vec!["region", "합계 : amount", "고유 개수 : sales[cid]", "개수 : customers[cid]"],
+                vec!["부산", "1", "1", "1"],
+                vec!["서울", "12", "1", "2"],
+                // Sales whose customer is missing (99) or empty: their own item.
+                // Distinct customers there: 99 and the blank one (DISTINCTCOUNT counts the blank).
+                vec!["(비어 있음)", "6", "2", ""],
+                vec!["총합계", "19", "4", "3"],
+            ]
+        );
+        // GETPIVOTDATA finds fields by their column name.
+        wb.set_input(0, 30, 1, r#"=GETPIVOTDATA("amount",A1,"region","서울")"#).unwrap();
+        assert_eq!(wb.value(0, 30, 1).unwrap(), Scalar::Number(12.0));
+
+        // Rows and a column from two dimension tables, counted over the fact table that reaches both.
+        let p = model_pivot(&["customers[region]"], Some("products[category]"), &[], 10);
+        let p = wb.save_pivot(p, false).unwrap();
+        assert_eq!(
+            cells(&wb, &p),
+            vec![
+                vec!["개수", "열 레이블", "", ""],
+                vec!["region", "A", "B", "총합계"],
+                vec!["부산", "1", "", "1"],
+                vec!["서울", "1", "1", "2"],
+                vec!["(비어 있음)", "1", "1", "2"],
+                vec!["총합계", "3", "2", "5"],
+            ]
+        );
+    }
+
+    #[test]
+    fn model_pivot_refuses_fields_a_value_cannot_reach() {
+        let mut wb = model_book();
+        // customers cannot reach products (relationships lead from sales).
+        let p = model_pivot(&["products[category]"], None, &[("sales[amount]", Aggregate::Sum), ("customers[cid]", Aggregate::Count)], 1);
+        let e = wb.save_pivot(p, false).unwrap_err().to_string();
+        assert!(e.contains("닿지 않습니다") && e.contains("customers"), "{e}");
+        // A filter on an unreachable table fails too.
+        let mut p = model_pivot(&["customers[region]"], None, &[("customers[cid]", Aggregate::Count)], 1);
+        p.filters = vec![crate::extras::PivotFilter { field: "products[category]".into(), values: vec!["A".into()] }];
+        assert!(wb.save_pivot(p, false).unwrap_err().to_string().contains("닿지 않습니다"));
+        // Fields must be table[column] and exist.
+        let p = model_pivot(&["region"], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        assert!(wb.save_pivot(p, false).unwrap_err().to_string().contains("표[열]"));
+        let p = model_pivot(&["customers[nope]"], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        assert!(matches!(wb.save_pivot(p, false), Err(CellxError::UnknownColumn(_))));
+        let p = model_pivot(&["nope[x]"], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        assert!(matches!(wb.save_pivot(p, false), Err(CellxError::UnknownTable(_))));
+        assert!(wb.pivots().is_empty());
+        // Distinct count belongs to data model pivots.
+        wb.set_inputs(0, &[(1, 1, "k".into()), (2, 1, "a".into()), (3, 1, "a".into())]).unwrap();
+        let mut p = model_pivot(&[], None, &[("k", Aggregate::CountDistinct)], 1);
+        p.source = PivotSource::Range { range: "A1:A3".into() };
+        assert!(wb.save_pivot(p, false).unwrap_err().to_string().contains("데이터 모델"));
+    }
+
+    #[test]
+    fn model_pivot_keeps_filters_date_groups_sorting_and_top() {
+        let mut wb = model_book();
+        let mut p = model_pivot(&["sales[day]"], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        p.date_groups = vec![crate::extras::PivotDateGroup { field: "sales[day]".into(), group: DateGroup::YearMonth }];
+        p.filters = vec![crate::extras::PivotFilter { field: "products[category]".into(), values: vec!["A".into()] }];
+        let p = wb.save_pivot(p, false).unwrap();
+        assert_eq!(
+            cells(&wb, &p),
+            vec![vec!["day", "합계 : amount"], vec!["2026-01", "7"], vec!["2026-04", "1"], vec!["총합계", "8"]]
+        );
+        // Sorted by the total, smallest first, and the top one kept; the grand total covers the filtered rows.
+        let mut p2 = p.clone();
+        p2.sort = Some(crate::extras::PivotSort { value: 0, descending: false });
+        p2.top = Some(1);
+        let p2 = wb.save_pivot(p2, false).unwrap();
+        assert_eq!(cells(&wb, &p2), vec![vec!["day", "합계 : amount"], vec!["2026-04", "1"], vec!["총합계", "8"]]);
+        // An empty filter value picks the sales whose customer is missing.
+        let mut p3 = model_pivot(&["products[category]"], None, &[("sales[amount]", Aggregate::Sum)], 10);
+        p3.filters = vec![crate::extras::PivotFilter { field: "customers[region]".into(), values: vec!["".into()] }];
+        let p3 = wb.save_pivot(p3, false).unwrap();
+        assert_eq!(cells(&wb, &p3), vec![vec!["category", "합계 : amount"], vec!["A", "2"], vec!["B", "4"], vec!["총합계", "6"]]);
+        assert_eq!(wb.pivot_field_values(&p3, "customers[region]").unwrap(), vec!["부산", "서울"]);
+        // Refreshing after the dimension table changes reads it again.
+        wb.data().execute_internal("UPDATE customers SET region = '대구' WHERE cid = 11").unwrap();
+        wb.refresh_pivots().unwrap();
+        let p = wb.pivots().into_iter().find(|x| x.col == 10).unwrap();
+        assert_eq!(cells(&wb, &p)[3], vec!["총합계", "6"]);
     }
 
     #[test]

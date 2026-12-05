@@ -1,6 +1,6 @@
 # 설계: 데이터 모델 (Excel Power Pivot 대응)
 
-상태: 1단계(모델 코어, `crates/cellx-core/src/model.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 데이터 모델 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1단계(모델 코어, `crates/cellx-core/src/model.rs`), 2단계(관계 대화 상자), 3단계(모델 피벗 코어, `objects.rs` `model_pivot_sources`) 구현됨, 나머지는 설계. 백로그 '확장'의 데이터 모델 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 
@@ -156,6 +156,14 @@ pub struct PivotValue {
 - 행·열·필터·날짜 그룹 필드도 `"표[열]"` 문자열입니다(기존 `String` 필드 그대로, 해석만 다름).
 - `compute_pivot`의 Model 분기: 값(집계 항목)을 기준 표·CALCULATE 필터별로 묶어 질의마다 `FROM 기준표 LEFT JOIN …` + 필터 `WHERE` + 기존과 같은 `GROUPING SETS`. 결과를 기존 `PivotGrid` 조립 코드(키 문자열로 칸을 찾는 `HashMap`)에 합칩니다. 행 키는 모든 질의의 합집합.
 - GETPIVOTDATA는 기존 CellX 피벗 배치(`cellx_layout`)를 그대로 쓰며 필드 이름은 열 이름(겹치면 `표[열]`)으로 찾습니다.
+- 구현(3단계)에서 정한 것:
+  - 필드 문자열은 저장할 때 데이터 시트의 철자로 바꿉니다(`sales[AMOUNT]` → `sales[amount]`). 표 이름에 문자·숫자·`_` 밖의 글자가 있으면 `'표'[열]`로 씁니다(`extras.rs` `model_field`·`parse_model_field`, `''`·`]]` 이스케이프는 DAX와 같음).
+  - 기준 표마다 질의 하나: `(SELECT 필드 AS "표[열]" … FROM 기준표 LEFT JOIN … WHERE 필터) AS _pivot_source` 위에 기존 `GROUPING SETS` 질의를 그대로 돌리고, 결과를 값 위치별로 한 격자에 합칩니다. 행·열 항목은 모든 질의의 합집합이고, 한 기준 표에만 있는 항목의 다른 값 칸은 비웁니다.
+  - 값이 없는 피벗(행·열만, 개수)은 필드의 표, 그다음 관계의 다 쪽 표 순서로 모든 필드 표에 닿는 첫 표의 행 수를 셉니다.
+  - 행·열·필터·날짜 그룹 필드의 표는 **모든** 값의 기준 표에서 닿아야 하고, 아니면 피벗 전체가 오류입니다(관계 이름과 '닿지 않습니다' 안내).
+  - 필터는 키 불일치 행에서 빈 문자열 값으로 걸립니다(기존 피벗의 `(비어 있음)` 필터와 같음). 필터 목록(`pivot_field_values`)은 그 열의 표에 있는 값만 보여 주므로 불일치 항목 `''`는 목록에 없을 수 있습니다.
+  - 값 '고유 개수'(`Aggregate::CountDistinct`)는 `COUNT(DISTINCT x) + (빈 값이 있으면 1)`이고 데이터 모델 피벗에서만 받습니다(범위·데이터 시트 피벗은 오류, Excel도 데이터 모델 피벗에만 있음).
+  - 제목은 열 이름만 쓰고, 다른 표의 같은 이름 열이 피벗에 함께 있으면 `표[열]`(`PivotDef::field_label`). GETPIVOTDATA도 같은 이름으로 찾습니다.
 
 ### 6.3 지표 카드 (`dashboard.rs`)
 - `Widget::Card`에 `#[serde(default)] measure: Option<String>`을 더하고, `CardFilter.column`은 `"표[열]"`도 받습니다(관계로 이어진 표). 측정값이 있으면 `table`·`column`·`aggregate`는 무시합니다.
@@ -167,7 +175,7 @@ pub struct PivotValue {
 
 ### 6.5 프로젝트 파일 (`project.rs`)
 - `model.json`에 `DataModel`을 저장하고, 없으면 빈 모델로 엽니다(예전 프로젝트).
-- 예전 CellX(0.1.0)가 `PivotSource::Model`이나 새 필드를 만나면 `pivots.json`을 읽지 못해 프로젝트 전체가 열리지 않습니다. 그래서 **모델 피벗이나 측정값 카드가 있을 때만** `format_version`을 2로 쓰고(예전 앱은 '지원하지 않는 프로젝트 형식' 안내), 그 밖에는 1을 유지합니다. 새 앱은 1·2 모두 엽니다.
+- 예전 CellX(0.1.0)가 `PivotSource::Model`이나 새 필드를 만나면 `pivots.json`을 읽지 못해 프로젝트 전체가 열리지 않습니다. 그래서 **모델 피벗이나 측정값 카드가 있을 때만** `format_version`을 2로 쓰고(예전 앱은 '지원하지 않는 프로젝트 형식' 안내), 그 밖에는 1을 유지합니다. 새 앱은 1·2 모두 엽니다. 3단계에서 모델 피벗 규칙을 구현했습니다(`project.rs` `format_version_for`, 관계만 있는 프로젝트는 1 — 예전 앱은 `model.json`을 무시함). 측정값 카드는 5~6단계에서 같은 규칙에 더합니다.
 
 ### 6.6 화면 (`apps/desktop`)
 - 데이터 탭 '관계' 대화 상자: 관계 목록(표·열 → 관련 표·열, 상태), 추가·삭제, 같은 이름 열 추천(일 쪽 고유한 열만).
