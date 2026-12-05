@@ -1411,9 +1411,14 @@ impl Workbook {
             for call in calls {
                 let result = call.and_then(|call| {
                     let resolver = ModelCells { model: self.um.get_model(), sheet };
-                    let compiled = bridge::compile(&call, &mut self.data, &resolver)?;
+                    let mut joins = crate::model::ModelJoins {
+                        rels: &self.data_model.relationships,
+                        key_cache: &mut self.key_cache,
+                    };
+                    let compiled = bridge::compile_with_model(&call, &mut self.data, &resolver, &mut joins)?;
                     let versions: Vec<u64> = compiled.tables.iter().map(|t| self.data.version(t)).collect();
-                    let key = format!("{}\u{1e}{versions:?}", compiled.cache_key());
+                    // Joined calls depend on the relationships too.
+                    let key = format!("{}\u{1e}{versions:?}\u{1e}{}", compiled.cache_key(), self.model_version);
                     stats.bridge_calls += 1;
                     let value = match self.cache.get(&key) {
                         Some(v) => {

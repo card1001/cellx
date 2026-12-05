@@ -3639,7 +3639,7 @@ export default function App() {
         />
       )}
       {dialog?.kind === "relationships" && (
-        <RelationsDialog tables={info?.tables ?? []} onChanged={() => void refreshInfo()} onClose={() => setDialog(null)} />
+        <RelationsDialog tables={info?.tables ?? []} onChanged={() => { void refreshInfo(); void invalidateSheets(); }}onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === "measures" && (
         <MeasuresDialog tables={info?.tables ?? []} onChanged={() => void refreshInfo()} onClose={() => setDialog(null)} />
