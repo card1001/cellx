@@ -1324,10 +1324,11 @@ impl Workbook {
     /// filter list in the pivot dialog (at most 1,000).
     pub fn pivot_field_values(&mut self, def: &PivotDef, field: &str) -> Result<Vec<String>> {
         if matches!(def.source, PivotSource::Model) {
-            // The values in the column's own data sheet.
+            // The values in the column's own data sheet, plus the blank item
+            // when rows of a value's table find no match along the relationships.
             let (table, column) = self.model_column(field)?;
             let f = quote_ident(&column);
-            return self
+            let mut values: Vec<String> = self
                 .data()
                 .rows(
                     &format!(
@@ -1337,7 +1338,12 @@ impl Workbook {
                     &[],
                     1000,
                 )
-                .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect());
+                .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect())?;
+            if !values.iter().any(String::is_empty) && self.model_has_unmatched(def, &table, &column)? {
+                values.insert(0, String::new());
+                values.truncate(1000);
+            }
+            return Ok(values);
         }
         let (table, temp) = match &def.source {
             PivotSource::Table { name } => (quote_ident(name), false),
@@ -1356,6 +1362,28 @@ impl Workbook {
             let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
         }
         result
+    }
+
+    /// Whether joining a base table (the tables of the pivot's values, or every
+    /// many side while it has none) to `table` leaves `column` blank in some row.
+    fn model_has_unmatched(&mut self, def: &PivotDef, table: &str, column: &str) -> Result<bool> {
+        let mut bases: Vec<String> = def.values.iter().filter_map(|v| parse_model_field(&v.field)).map(|(t, _)| t).collect();
+        if bases.is_empty() {
+            bases = self.data_model().relationships.iter().map(|r| r.from_table.clone()).collect();
+        }
+        for base in bases {
+            if base.eq_ignore_ascii_case(table) {
+                continue;
+            }
+            // A table that does not reach the field's table adds no blanks.
+            let Ok(plan) = self.model_join(&base, &[table]) else { continue };
+            let col = plan.column_sql(table, column).expect("joined table");
+            let (_, rows, _) = self.data().rows(&format!("SELECT 1 FROM {} WHERE {col} IS NULL LIMIT 1", plan.from_sql()), &[], 1)?;
+            if !rows.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A data model pivot's queries: one source per base table (the table of a
@@ -2177,6 +2205,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn model_pivot_filter_values_include_unmatched_keys() {
+        let mut wb = model_book();
+        // sales has an unknown customer and a blank one: the list offers the blank item.
+        let p = model_pivot(&[], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        assert_eq!(wb.pivot_field_values(&p, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
+        let none = model_pivot(&[], None, &[], 1);
+        assert_eq!(wb.pivot_field_values(&none, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
+        // Every sale has a product, and a value of the field's own table adds nothing.
+        assert_eq!(wb.pivot_field_values(&p, "products[category]").unwrap(), vec!["A", "B"]);
+        let own = model_pivot(&[], None, &[("customers[cid]", Aggregate::Count)], 1);
+        assert_eq!(wb.pivot_field_values(&own, "customers[region]").unwrap(), vec!["부산", "서울"]);
+    }
+
+    #[test]
     fn model_pivot_refuses_fields_a_value_cannot_reach() {
         let mut wb = model_book();
         // customers cannot reach products (relationships lead from sales).
@@ -2224,7 +2266,7 @@ pub(crate) mod tests {
         p3.filters = vec![crate::extras::PivotFilter { field: "customers[region]".into(), values: vec!["".into()] }];
         let p3 = wb.save_pivot(p3, false).unwrap();
         assert_eq!(cells(&wb, &p3), vec![vec!["category", "합계 : amount"], vec!["A", "2"], vec!["B", "4"], vec!["총합계", "6"]]);
-        assert_eq!(wb.pivot_field_values(&p3, "customers[region]").unwrap(), vec!["부산", "서울"]);
+        assert_eq!(wb.pivot_field_values(&p3, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
         // Refreshing after the dimension table changes reads it again.
         wb.data().execute_internal("UPDATE customers SET region = '대구' WHERE cid = 11").unwrap();
         wb.refresh_pivots().unwrap();

@@ -219,8 +219,9 @@ export interface ChartData {
   hidden_points?: number[];
 }
 
-export type Aggregate = "Sum" | "Count" | "Average" | "Max" | "Min";
-export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; name: string };
+/** "CountDistinct" works only in data model pivots. */
+export type Aggregate = "Sum" | "Count" | "Average" | "Max" | "Min" | "CountDistinct";
+export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; name: string } | { kind: "Model" };
 
 export interface PivotDef {
   id: number;

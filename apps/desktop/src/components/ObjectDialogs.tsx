@@ -1,6 +1,7 @@
 // Dialogs for paste special, conditional formatting, pivot tables, charts and memos.
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
+import { groupModelFields, parseModelField } from "../pivotModel";
 import { type Aggregate, api, type CfView, type Chart, type ChartKind, type PasteSpecial, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS } from "./Chart";
@@ -218,7 +219,9 @@ export function PivotDialog(props: {
       return;
     }
     // Excel: numeric-looking fields go to 값, others to 행.
-    const numeric = /금액|수량|가격|합계|매출|비용|점수|amount|qty|price|total|sales|count|value/i.test(f);
+    // In the data model the table name (e.g. "sales") says nothing about the column.
+    const name = source.kind === "Model" ? (parseModelField(f)?.column ?? f) : f;
+    const numeric = /금액|수량|가격|합계|매출|비용|점수|amount|qty|price|total|sales|count|value/i.test(name);
     if (numeric) setDef({ ...def, values: [...def.values, { field: f, agg: "Sum" }] });
     else setDef({ ...def, rows: [...def.rows, f] });
   };
@@ -233,6 +236,20 @@ export function PivotDialog(props: {
     setDef(base);
   };
   const area = (f: string) => (def.rows.includes(f) ? "rows" : def.columns === f ? "columns" : def.values.some((v) => v.field === f) ? "values" : "");
+  const aggs: [Aggregate, string][] = source.kind === "Model" ? [...AGGS, ["CountDistinct", "고유 개수"]] : AGGS;
+  const fieldRow = (f: string, label: string) => (
+    <div key={f} className="pivot-field">
+      <label className="check">
+        <input type="checkbox" checked={used.has(f)} onChange={(e) => toggle(f, e.target.checked)} /> {label}
+      </label>
+      <select value={area(f)} onChange={(e) => e.target.value && move(f, e.target.value as "rows")}>
+        <option value="">—</option>
+        <option value="rows">{tr("행")}</option>
+        <option value="columns">{tr("열")}</option>
+        <option value="values">{tr("값")}</option>
+      </select>
+    </div>
+  );
 
   return (
     <Modal title={tr(props.initial.id ? "피벗 테이블 필드" : "피벗 테이블 만들기")} wide onClose={() => props.onDone(null, false)}>
@@ -241,14 +258,16 @@ export function PivotDialog(props: {
           {tr("표 또는 범위")}
           <div className="cf-row">
             <select
-              value={source.kind === "Table" ? `t:${source.name}` : "range"}
+              value={source.kind === "Table" ? `t:${source.name}` : source.kind === "Model" ? "model" : "range"}
               onChange={(e) => {
                 const v = e.target.value;
-                const s: PivotSource = v === "range" ? { kind: "Range", range: source.kind === "Range" ? source.range : "" } : { kind: "Table", name: v.slice(2) };
-                setDef({ ...def, source: s, rows: [], columns: null, values: [] });
+                const s: PivotSource = v === "model" ? { kind: "Model" } : v === "range" ? { kind: "Range", range: source.kind === "Range" ? source.range : "" } : { kind: "Table", name: v.slice(2) };
+                // Field names differ between sources, so field settings are dropped.
+                setDef({ ...def, source: s, rows: [], columns: null, values: [], filters: [], date_groups: [], sort: null });
               }}
             >
               <option value="range">{tr("시트 범위")}</option>
+              {(props.tables.length > 0 || source.kind === "Model") && <option value="model">{tr("데이터 모델")}</option>}
               {props.tables.map((t) => (
                 <option key={t} value={`t:${t}`}>
                   {tr("데이터 시트:")} {t}
@@ -279,19 +298,15 @@ export function PivotDialog(props: {
         <div className="pivot-grid">
           <div className="pivot-fields">
             <div className="pivot-head">{tr("보고서에 추가할 필드 선택:")}</div>
-            {fields.map((f) => (
-              <div key={f} className="pivot-field">
-                <label className="check">
-                  <input type="checkbox" checked={used.has(f)} onChange={(e) => toggle(f, e.target.checked)} /> {f}
-                </label>
-                <select value={area(f)} onChange={(e) => e.target.value && move(f, e.target.value as "rows")}>
-                  <option value="">—</option>
-                  <option value="rows">{tr("행")}</option>
-                  <option value="columns">{tr("열")}</option>
-                  <option value="values">{tr("값")}</option>
-                </select>
-              </div>
-            ))}
+            {source.kind === "Model"
+              ? groupModelFields(fields).map((g) => (
+                  <details key={g.table} open>
+                    <summary>{g.table}</summary>
+                    {g.fields.map((x) => fieldRow(x.field, x.label))}
+                  </details>
+                ))
+              : fields.map((f) => fieldRow(f, f))}
+            {source.kind === "Model" && <div className="muted">{tr("여러 표의 필드는 관계(데이터 탭 → 관계)로 이어져 있어야 합니다.")}</div>}
             {fields.length === 0 && !error && <div className="muted">{tr("머리글 행이 있는 범위를 지정하세요.")}</div>}
           </div>
           <div className="pivot-areas">
@@ -319,7 +334,7 @@ export function PivotDialog(props: {
                       setDef({ ...def, values });
                     }}
                   >
-                    {AGGS.map(([a, l]) => (
+                    {aggs.map(([a, l]) => (
                       <option key={a} value={a}>
                         {tr(l)}
                       </option>
