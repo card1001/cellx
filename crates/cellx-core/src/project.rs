@@ -111,7 +111,17 @@ pub struct SavedTransformRun {
     pub finished_at_ms: Option<u64>,
 }
 
-pub const FORMAT_VERSION: u32 = 1;
+/// The newest project format this version opens. Version 2 adds what an
+/// older CellX cannot read (data model pivots); a project without it is still
+/// saved as version 1 so that older versions keep opening it.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// The format version a workbook is saved with: 2 when it uses the data model
+/// in a way version 1 cannot read (a data model pivot), else 1.
+pub fn format_version_for(wb: &Workbook) -> u32 {
+    let model_pivot = wb.pivots().iter().any(|p| matches!(p.source, crate::extras::PivotSource::Model));
+    if model_pivot { 2 } else { 1 }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
@@ -184,7 +194,7 @@ pub fn save_project_with_execution_history(
 
         let manifest = Manifest {
             format: "cellx".into(),
-            format_version: FORMAT_VERSION,
+            format_version: format_version_for(wb),
             app_version: env!("CARGO_PKG_VERSION").into(),
         };
         zip_err(zip.start_file("manifest.json", opts))?;
@@ -498,6 +508,55 @@ mod tests {
     }
 
     /// A project saved before the data model (no model.json) opens with an empty model.
+    fn manifest_version(path: &Path) -> u32 {
+        let mut zip = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let m: Manifest = serde_json::from_slice(&read_entry(&mut zip, "manifest.json").unwrap()).unwrap();
+        m.format_version
+    }
+
+    /// Only a project with a data model pivot is saved as format 2 (older
+    /// CellX cannot read its pivots.json); relationships alone keep format 1.
+    #[test]
+    fn data_model_pivots_need_format_version_2() {
+        use crate::extras::{Aggregate, PivotSource};
+        let mut wb = crate::objects::tests::model_book();
+        let dir = new_work_dir().unwrap();
+        let path = dir.join("model.cellx");
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(manifest_version(&path), 1);
+
+        let p = crate::objects::tests::model_pivot(&["customers[region]"], None, &[("sales[cid]", Aggregate::CountDistinct)], 1);
+        wb.save_pivot(p, false).unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(manifest_version(&path), 2);
+        let mut back = open_project(&path).unwrap();
+        let p = back.pivots().pop().unwrap();
+        assert_eq!(p.source, PivotSource::Model);
+        assert_eq!(p.values[0].agg, Aggregate::CountDistinct);
+        assert_eq!(back.data_model().relationships.len(), 2);
+        back.refresh_pivots().unwrap();
+        assert_eq!(back.value(0, 2, 1).unwrap().display(), "부산");
+
+        // A newer format than this version knows is refused.
+        let newer = dir.join("newer.cellx");
+        {
+            let mut src = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut out = zip::ZipWriter::new(File::create(&newer).unwrap());
+            for i in 0..src.len() {
+                let entry = src.by_index_raw(i).unwrap();
+                if entry.name().is_ok_and(|n| n != "manifest.json") {
+                    out.raw_copy_file(entry).unwrap();
+                }
+            }
+            out.start_file("manifest.json", SimpleFileOptions::default()).unwrap();
+            let m = Manifest { format: "cellx".into(), format_version: FORMAT_VERSION + 1, app_version: "9".into() };
+            out.write_all(&serde_json::to_vec(&m).unwrap()).unwrap();
+            out.finish().unwrap();
+        }
+        let e = open_project(&newer).err().unwrap().to_string();
+        assert!(e.contains("지원하지 않는 프로젝트 형식"), "{e}");
+    }
+
     #[test]
     fn project_without_model_json_opens() {
         let mut wb = Workbook::new().unwrap();
