@@ -541,6 +541,20 @@ export interface SelectionStats {
 
 export type ColumnKind = "Number" | "Text" | "Bool" | "Date" | "Timestamp" | "Other";
 
+/** A many-side key column pointing at a unique key column of another data sheet. */
+export interface RelationshipKeys {
+  from_table: string;
+  from_column: string;
+  to_table: string;
+  to_column: string;
+}
+
+export interface RelationshipStatus extends RelationshipKeys {
+  id: number;
+  status: { state: string };
+  message: string;
+}
+
 export interface ColumnInfo {
   name: string;
   sql_type: string;
@@ -1017,6 +1031,16 @@ export const api = {
     filters: ColumnFilter[] = [],
   ) => invoke<void>("export_table", { table, path, locale, encoding, sort, filters }),
   dropTable: (table: string) => invoke<BookInfo>("drop_table", { table }),
+  relationships: () => invoke<RelationshipStatus[]>("relationships"),
+  suggestRelationships: () => invoke<RelationshipKeys[]>("suggest_relationships"),
+  addRelationship: (k: RelationshipKeys) =>
+    invoke<unknown>("add_relationship", {
+      fromTable: k.from_table,
+      fromColumn: k.from_column,
+      toTable: k.to_table,
+      toColumn: k.to_column,
+    }),
+  deleteRelationship: (id: number) => invoke<void>("delete_relationship", { id }),
   dataJobProgress: () => invoke<DataJobStatus | null>("data_job_progress"),
   cancelDataJob: () => invoke<boolean>("cancel_data_job"),
 };
