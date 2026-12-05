@@ -49,7 +49,7 @@
   - [x] (opus) 5. 측정값: DAX 부분집합 파서, 집계 항목·산술식 분리, DAX 빈 값 규칙, CALCULATE 필터 덮어쓰기·ALL, 피벗 값·카드에서 평가 (#157)
   - [x] 6. 측정값 대화 상자, 피벗·카드에서 측정값 고르기, 카드 조건에 관련 표 열, 기능 문서 (#158)
   - [x] (opus) 7. 수식: `SUMIFS` 등 데이터 시트 함수의 조건 열이 관계로 이어진 다른 데이터 시트에 있으면 조인해 계산(이전에는 '같은 데이터 시트' 오류), 캐시 키에 모델 버전 (#159)
-  - [ ] 8. 벤치마크: `cellx bench-scale`에 모델 피벗·관련 표 `SUMIFS` 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절)
+  - [ ] 8. 벤치마크: `cellx bench-scale`에 모델 피벗·관련 표 `SUMIFS` 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절) (진행 중)
 - [ ] (opus) 자동 보고서: 창 없이 `.cellx` 프로젝트 실행(명령줄 `cellx run`): DB·REST 새로 고침 → 데이터 정리 실행 → 재계산 → xlsx·CSV 내보내기. 앱 안 예약(매일·매주 시각)과 OS 작업 스케줄러 등록 안내, 실행 기록·실패 알림
 - [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함
 - [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함
