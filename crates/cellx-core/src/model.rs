@@ -601,9 +601,9 @@ mod tests {
         assert!(matches!(wb.add_relationship("nope", "k", "customers", "cid"), Err(CellxError::UnknownTable(_))));
         assert!(matches!(wb.add_relationship("sales", "nope", "customers", "cid"), Err(CellxError::UnknownColumn(_))));
         // Text to number.
-        let e = wb.add_relationship("sales", "pid", "customers", "cid").unwrap_err().to_string();
+        let e = wb.add_relationship("products", "pid", "customers", "cid").unwrap_err().to_string();
         assert!(e.contains("형식"), "{e}");
-        // The one side repeats (region_id 2 twice): refused with examples.
+        // The one side repeats (region_id 1 and 2 twice each): refused with examples.
         let e = wb.add_relationship("regions", "region_id", "customers", "region_id").unwrap_err().to_string();
         assert!(e.contains("고유하지") && e.contains("1, 2"), "{e}");
         // The same relationship again.
