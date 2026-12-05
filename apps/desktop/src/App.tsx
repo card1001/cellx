@@ -108,6 +108,7 @@ import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
 import { RelationsDialog } from "./components/RelationsDialog";
+import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
 import { AiPanel } from "./components/AiPanel";
 import { useDialogController } from "./hooks/useDialogController";
@@ -2650,6 +2651,7 @@ export default function App() {
     formulaGraph: () => setDialog({ kind: "formulaGraph" }),
     nameManager: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: false }),
     relationships: () => setDialog({ kind: "relationships" }),
+    measures: () => setDialog({ kind: "measures" }),
     defineName: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: true }),
     print: () => void openPrint(),
     group: async (rows) => {
@@ -3638,6 +3640,9 @@ export default function App() {
       )}
       {dialog?.kind === "relationships" && (
         <RelationsDialog tables={info?.tables ?? []} onChanged={() => void refreshInfo()} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === "measures" && (
+        <MeasuresDialog tables={info?.tables ?? []} onChanged={() => void refreshInfo()} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === "names" && (
         <NameManagerDialog

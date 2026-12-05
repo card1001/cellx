@@ -8,6 +8,7 @@ import {
   type Dashboard,
   type DashboardItem,
   type DashboardItemView,
+  type Measure,
   type PivotDef,
   type TableInfo,
 } from "../api";
@@ -68,6 +69,8 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
   const [views, setViews] = useState<DashboardItemView[]>([]);
   const [charts, setCharts] = useState<Chart[]>([]);
   const [pivots, setPivots] = useState<PivotDef[]>([]);
+  const [measures, setMeasures] = useState<Measure[]>([]);
+  const [modelFields, setModelFields] = useState<string[]>([]);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -78,6 +81,7 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
   const [kind, setKind] = useState<NewKind>("card");
   const [title, setTitle] = useState("");
   const [table, setTable] = useState("");
+  const [measureName, setMeasureName] = useState("");
   const [aggregate, setAggregate] = useState<CardAggregate>("sum");
   const [column, setColumn] = useState("");
   const [filterColumn, setFilterColumn] = useState("");
@@ -89,6 +93,7 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
   const [span, setSpan] = useState(1);
 
   const current = dashboards.find((d) => d.id === selected);
+  const measure = measures.find((m) => m.name === measureName);
   const tableInfo = props.tables.find((t) => t.name === (table || props.tables[0]?.name));
 
   const run = async (job: () => Promise<void>) => {
@@ -109,6 +114,10 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
       for (let sheet = 0; sheet < props.sheetCount; sheet += 1) all.push(...(await api.charts(sheet)));
       setCharts(all);
       setPivots(await api.listPivots());
+      const list2 = await api.measures();
+      setMeasures(list2);
+      // Condition columns of a measure card: any table the measure reaches.
+      setModelFields(list2.length ? await api.pivotFields({ kind: "Model" }, 0) : []);
     });
   }, [props.sheetCount, props.refresh]);
 
@@ -139,7 +148,18 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
       const values = filterValues.split(",").map((v) => v.trim()).filter(Boolean);
       item = {
         span,
-        widget: {
+        widget: measure ? {
+          type: "card",
+          title: title.trim() || measure.name,
+          table: measure.table,
+          column: null,
+          aggregate: "sum",
+          measure: measure.name,
+          filter: filterColumn && values.length ? { column: filterColumn, values } : null,
+          prefix,
+          suffix,
+          decimals,
+        } : {
           type: "card",
           title: title.trim() || `${tr(AGGREGATES.find((a) => a[0] === aggregate)?.[1] ?? "")} ${column}`.trim(),
           table: tableName,
@@ -212,26 +232,41 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
             </label>
             {kind === "card" && <>
               <label>{tr("제목")}<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-              <label>{tr("데이터 시트")}
-                <select value={table || props.tables[0]?.name || ""} onChange={(e) => { setTable(e.target.value); setColumn(""); setFilterColumn(""); }}>
-                  {props.tables.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+              {measures.length > 0 && <label>{tr("측정값")}
+                <select value={measure?.name ?? ""} onChange={(e) => {
+                  setMeasureName(e.target.value);
+                  setFilterColumn("");
+                  const digits = measures.find((m) => m.name === e.target.value)?.decimals;
+                  if (digits != null) setDecimals(digits);
+                }}>
+                  <option value="">—</option>
+                  {measures.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
                 </select>
-              </label>
-              <label>{tr("집계")}
-                <select value={aggregate} onChange={(e) => setAggregate(e.target.value as CardAggregate)}>
-                  {AGGREGATES.map(([a, l]) => <option key={a} value={a}>{tr(l)}</option>)}
-                </select>
-              </label>
-              <label>{tr("열")}
-                <select value={column} onChange={(e) => setColumn(e.target.value)}>
-                  {aggregate === "count" && <option value="">{tr("(행 수)")}</option>}
-                  {tableInfo?.columns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-                </select>
-              </label>
+              </label>}
+              {!measure && <>
+                <label>{tr("데이터 시트")}
+                  <select value={table || props.tables[0]?.name || ""} onChange={(e) => { setTable(e.target.value); setColumn(""); setFilterColumn(""); }}>
+                    {props.tables.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+                  </select>
+                </label>
+                <label>{tr("집계")}
+                  <select value={aggregate} onChange={(e) => setAggregate(e.target.value as CardAggregate)}>
+                    {AGGREGATES.map(([a, l]) => <option key={a} value={a}>{tr(l)}</option>)}
+                  </select>
+                </label>
+                <label>{tr("열")}
+                  <select value={column} onChange={(e) => setColumn(e.target.value)}>
+                    {aggregate === "count" && <option value="">{tr("(행 수)")}</option>}
+                    {tableInfo?.columns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                  </select>
+                </label>
+              </>}
               <label>{tr("조건 열 (선택)")}
                 <select value={filterColumn} onChange={(e) => setFilterColumn(e.target.value)}>
                   <option value="">—</option>
-                  {tableInfo?.columns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                  {measure
+                    ? modelFields.map((f) => <option key={f} value={f}>{f}</option>)
+                    : tableInfo?.columns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
                 </select>
               </label>
               {filterColumn && <label>{tr("조건 값 (쉼표 구분)")}<input value={filterValues} onChange={(e) => setFilterValues(e.target.value)} /></label>}

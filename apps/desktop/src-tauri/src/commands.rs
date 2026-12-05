@@ -620,7 +620,7 @@ pub async fn drop_table(state: State<'_, AppState>, table: String) -> CmdResult<
 
 // ---------------------------------------------------------------- data model
 
-use cellx_core::model::{Relationship, RelationshipStatus, RelationshipSuggestion};
+use cellx_core::model::{Measure, Relationship, RelationshipStatus, RelationshipSuggestion};
 
 #[tauri::command]
 pub async fn relationships(state: State<'_, AppState>) -> CmdResult<Vec<RelationshipStatus>> {
@@ -646,6 +646,33 @@ pub async fn add_relationship(
 #[tauri::command]
 pub async fn delete_relationship(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
     edit(&state, |wb| wb.delete_relationship(id))
+}
+
+#[tauri::command]
+pub async fn measures(state: State<'_, AppState>) -> CmdResult<Vec<Measure>> {
+    read(&state, |wb| Ok(wb.data_model().measures.clone()))
+}
+
+#[tauri::command]
+pub async fn save_measure(state: State<'_, AppState>, old_name: Option<String>, measure: Measure) -> CmdResult<Measure> {
+    edit(&state, |wb| wb.save_measure(old_name.as_deref(), measure))
+}
+
+#[tauri::command]
+pub async fn delete_measure(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    edit(&state, |wb| wb.delete_measure(&name))
+}
+
+/// The value of an expression over all rows, as the measure dialog shows it
+/// (empty when blank).
+#[tauri::command]
+pub async fn measure_preview(state: State<'_, AppState>, expression: String, decimals: Option<u8>) -> CmdResult<String> {
+    read(&state, |wb| {
+        Ok(match (wb.measure_preview(&expression)?, decimals) {
+            (cellx_core::Scalar::Number(n), Some(d)) => cellx_core::dashboard::format_number(n, d),
+            (value, _) => value.display(),
+        })
+    })
 }
 
 // ---------------------------------------------------------------- memos, charts, conditional formats, pivots

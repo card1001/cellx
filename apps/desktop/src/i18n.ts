@@ -1714,6 +1714,59 @@ Object.assign(traditionalChinese, {
   "데이터 모델":"資料模型",
   "여러 표의 필드는 관계(데이터 탭 → 관계)로 이어져 있어야 합니다.":"不同表格的欄位必須透過關聯(資料索引標籤 → 關聯)連接。",
 });
+// Data model measures.
+Object.assign(english, {
+  "측정값":"Measures",
+  "측정값 관리":"Manage Measures",
+  "새 측정값":"New Measure",
+  "측정값 편집":"Edit Measure",
+  "데이터 모델의 측정값을 관리합니다":"Manage the measures of the data model",
+  "홈 표":"Home table",
+  "식":"Expression",
+  "사용할 수 있는 함수:":"Available functions:",
+  "전체 값:":"Value over all rows:",
+  "측정값을 만들려면 데이터 시트가 필요합니다.":"You need a data sheet to create a measure.",
+  "정의된 측정값이 없습니다.":"No measures are defined.",
+});
+Object.assign(japanese, {
+  "측정값":"メジャー",
+  "측정값 관리":"メジャーの管理",
+  "새 측정값":"新しいメジャー",
+  "측정값 편집":"メジャーの編集",
+  "데이터 모델의 측정값을 관리합니다":"データ モデルのメジャーを管理します",
+  "홈 표":"ホーム テーブル",
+  "식":"式",
+  "사용할 수 있는 함수:":"使用できる関数:",
+  "전체 값:":"全体の値:",
+  "측정값을 만들려면 데이터 시트가 필요합니다.":"メジャーを作成するにはデータシートが必要です。",
+  "정의된 측정값이 없습니다.":"定義されたメジャーはありません。",
+});
+Object.assign(simplifiedChinese, {
+  "측정값":"度量值",
+  "측정값 관리":"管理度量值",
+  "새 측정값":"新建度量值",
+  "측정값 편집":"编辑度量值",
+  "데이터 모델의 측정값을 관리합니다":"管理数据模型的度量值",
+  "홈 표":"主表",
+  "식":"表达式",
+  "사용할 수 있는 함수:":"可用函数：",
+  "전체 값:":"全部行的值：",
+  "측정값을 만들려면 데이터 시트가 필요합니다.":"创建度量值需要数据表。",
+  "정의된 측정값이 없습니다.":"没有定义任何度量值。",
+});
+Object.assign(traditionalChinese, {
+  "측정값":"量值",
+  "측정값 관리":"管理量值",
+  "새 측정값":"新增量值",
+  "측정값 편집":"編輯量值",
+  "데이터 모델의 측정값을 관리합니다":"管理資料模型的量值",
+  "홈 표":"主資料表",
+  "식":"運算式",
+  "사용할 수 있는 함수:":"可用函數：",
+  "전체 값:":"全部列的值：",
+  "측정값을 만들려면 데이터 시트가 필요합니다.":"建立量值需要資料工作表。",
+  "정의된 측정값이 없습니다.":"沒有定義任何量值。",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });

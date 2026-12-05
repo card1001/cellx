@@ -228,7 +228,8 @@ export interface PivotDef {
   source: PivotSource;
   rows: string[];
   columns: string | null;
-  values: { field: string; agg: Aggregate }[];
+  /** `measure` shows a data model measure; `field` is then its name. */
+  values: { field: string; agg: Aggregate; measure?: string | null }[];
   sheet: number;
   row: number;
   col: number;
@@ -244,11 +245,16 @@ export interface PivotDef {
 }
 export type DateGroup = "Year" | "Quarter" | "Month" | "YearMonth";
 
+/** A named data model aggregate (a DAX subset). `table` is its home table. */
+export interface Measure { name: string; table: string; expression: string; decimals: number | null }
+
 export type CardAggregate = "sum" | "count" | "count_distinct" | "average" | "min" | "max";
 export type DashboardWidget =
   | {
       type: "card"; title: string; table: string; column: string | null; aggregate: CardAggregate;
       filter?: { column: string; values: string[] } | null; prefix?: string; suffix?: string; decimals?: number;
+      /** A data model measure shown instead of `aggregate` over `column`. */
+      measure?: string | null;
     }
   | { type: "chart"; chart_id: number }
   | { type: "pivot"; pivot_id: number };
@@ -1042,6 +1048,10 @@ export const api = {
       toColumn: k.to_column,
     }),
   deleteRelationship: (id: number) => invoke<void>("delete_relationship", { id }),
+  measures: () => invoke<Measure[]>("measures"),
+  saveMeasure: (oldName: string | null, measure: Measure) => invoke<Measure>("save_measure", { oldName, measure }),
+  deleteMeasure: (name: string) => invoke<void>("delete_measure", { name }),
+  measurePreview: (expression: string, decimals: number | null) => invoke<string>("measure_preview", { expression, decimals }),
   dataJobProgress: () => invoke<DataJobStatus | null>("data_job_progress"),
   cancelDataJob: () => invoke<boolean>("cancel_data_job"),
 };
