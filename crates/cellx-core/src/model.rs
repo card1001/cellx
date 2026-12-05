@@ -122,6 +122,15 @@ pub struct RelationshipStatus {
     pub message: String,
 }
 
+/// A relationship the data would allow, offered in the relationships dialog.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct RelationshipSuggestion {
+    pub from_table: String,
+    pub from_column: String,
+    pub to_table: String,
+    pub to_column: String,
+}
+
 /// The joins a query over several related tables needs: the base table
 /// first, then each one-side table once, every one joined to a table before it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -463,6 +472,59 @@ impl Workbook {
         Ok(out)
     }
 
+    /// Relationships that could be added now between columns of the same name:
+    /// compatible kinds, a unique one-side key, no cycle or second path. When
+    /// both sides are unique only one direction is offered (from the table
+    /// with more rows). Each suggestion is checked against the current model
+    /// alone, so adding one can rule out another.
+    pub fn suggest_relationships(&mut self) -> Result<Vec<RelationshipSuggestion>> {
+        let mut tables = Vec::new();
+        for name in self.data.table_names()? {
+            tables.push(self.data.table_info(&name)?);
+        }
+        // Larger tables first: the first direction tried is the likelier one.
+        tables.sort_by(|a, b| b.rows.cmp(&a.rows).then_with(|| a.name.cmp(&b.name)));
+        let rels = self.data_model.relationships.clone();
+        let mut out = Vec::new();
+        for (i, a) in tables.iter().enumerate() {
+            for b in &tables[i + 1..] {
+                for ac in &a.columns {
+                    let Some(bc) = b.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&ac.name)) else {
+                        continue;
+                    };
+                    for (from, fc, to, tc) in [(a, ac, b, bc), (b, bc, a, ac)] {
+                        // An empty table's key is trivially unique: no evidence.
+                        if to.rows == 0 {
+                            continue;
+                        }
+                        let candidate = Relationship {
+                            id: 0,
+                            from_table: from.name.clone(),
+                            from_column: fc.name.clone(),
+                            to_table: to.name.clone(),
+                            to_column: tc.name.clone(),
+                        };
+                        let mut all = rels.clone();
+                        all.push(candidate.clone());
+                        if structure(&all).1.last().is_some_and(Option::is_some) {
+                            continue;
+                        }
+                        if data_state(&mut self.data, &mut self.key_cache, &candidate)?.is_ok() {
+                            out.push(RelationshipSuggestion {
+                                from_table: candidate.from_table,
+                                from_column: candidate.from_column,
+                                to_table: candidate.to_table,
+                                to_column: candidate.to_column,
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The joins from `base` (a many-side table) to each of `tables` along the
     /// relationships. Fails when a table cannot be reached from `base`
     /// (relationships only lead from the many side to the one side) or a
@@ -622,6 +684,26 @@ mod tests {
         wb.delete_relationship(3).unwrap();
         assert!(wb.delete_relationship(3).is_err());
         assert_eq!(wb.data_model().relationships.len(), 2);
+    }
+
+    #[test]
+    fn suggests_same_named_columns_with_a_unique_side() {
+        let mut wb = book();
+        let list = |wb: &mut Workbook| -> Vec<String> {
+            wb.suggest_relationships()
+                .unwrap()
+                .into_iter()
+                .map(|s| format!("{}[{}]>{}[{}]", s.from_table, s.from_column, s.to_table, s.to_column))
+                .collect()
+        };
+        let mut found = list(&mut wb);
+        found.sort();
+        assert_eq!(
+            found,
+            ["customers[region_id]>regions[region_id]", "sales[cid]>customers[cid]", "sales[pid]>products[pid]"]
+        );
+        wb.add_relationship("sales", "cid", "customers", "cid").unwrap();
+        assert_eq!(list(&mut wb).len(), 2);
     }
 
     #[test]

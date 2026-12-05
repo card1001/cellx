@@ -1640,6 +1640,63 @@ Object.assign(english, { "찾기 및 선택":"Find & Select" });
 Object.assign(japanese, { "찾기 및 선택":"検索と選択" });
 Object.assign(simplifiedChinese, { "찾기 및 선택":"查找和选择" });
 Object.assign(traditionalChinese, { "찾기 및 선택":"尋找與選取" });
+// Data model relationships.
+Object.assign(english, {
+  "관계":"Relationships",
+  "관계 관리":"Manage Relationships",
+  "새 관계":"New Relationship",
+  "데이터 시트 사이의 관계를 관리합니다":"Manage relationships between data sheets",
+  "다 쪽 (외래 키)":"Many side (foreign key)",
+  "일 쪽 (고유 키)":"One side (unique key)",
+  "일 쪽 열의 값은 중복이 없어야 합니다. 두 열의 형식이 같아야 합니다.":"The one-side column must not repeat values. Both columns must hold the same type.",
+  "관계를 만들려면 데이터 시트가 두 개 이상 필요합니다.":"You need at least two data sheets to create a relationship.",
+  "정의된 관계가 없습니다.":"No relationships are defined.",
+  "추천 (이름이 같은 열)":"Suggested (columns with the same name)",
+  "사용 가능":"Ready",
+  "확인 중…":"Checking…",
+});
+Object.assign(japanese, {
+  "관계":"リレーションシップ",
+  "관계 관리":"リレーションシップの管理",
+  "새 관계":"新しいリレーションシップ",
+  "데이터 시트 사이의 관계를 관리합니다":"データシート間のリレーションシップを管理します",
+  "다 쪽 (외래 키)":"多側（外部キー）",
+  "일 쪽 (고유 키)":"一側（一意キー）",
+  "일 쪽 열의 값은 중복이 없어야 합니다. 두 열의 형식이 같아야 합니다.":"一側の列の値は重複できません。2 つの列の型は同じである必要があります。",
+  "관계를 만들려면 데이터 시트가 두 개 이상 필요합니다.":"リレーションシップを作成するにはデータシートが 2 つ以上必要です。",
+  "정의된 관계가 없습니다.":"定義されたリレーションシップはありません。",
+  "추천 (이름이 같은 열)":"おすすめ（同じ名前の列）",
+  "사용 가능":"使用可能",
+  "확인 중…":"確認中…",
+});
+Object.assign(simplifiedChinese, {
+  "관계":"关系",
+  "관계 관리":"管理关系",
+  "새 관계":"新建关系",
+  "데이터 시트 사이의 관계를 관리합니다":"管理数据表之间的关系",
+  "다 쪽 (외래 키)":"多端（外键）",
+  "일 쪽 (고유 키)":"一端（唯一键）",
+  "일 쪽 열의 값은 중복이 없어야 합니다. 두 열의 형식이 같아야 합니다.":"一端列的值不能重复。两列的类型必须相同。",
+  "관계를 만들려면 데이터 시트가 두 개 이상 필요합니다.":"创建关系需要至少两个数据表。",
+  "정의된 관계가 없습니다.":"没有定义任何关系。",
+  "추천 (이름이 같은 열)":"建议（同名列）",
+  "사용 가능":"可用",
+  "확인 중…":"正在检查…",
+});
+Object.assign(traditionalChinese, {
+  "관계":"關聯",
+  "관계 관리":"管理關聯",
+  "새 관계":"新增關聯",
+  "데이터 시트 사이의 관계를 관리합니다":"管理資料工作表之間的關聯",
+  "다 쪽 (외래 키)":"多端（外部索引鍵）",
+  "일 쪽 (고유 키)":"一端（唯一索引鍵）",
+  "일 쪽 열의 값은 중복이 없어야 합니다. 두 열의 형식이 같아야 합니다.":"一端欄的值不可重複。兩欄的類型必須相同。",
+  "관계를 만들려면 데이터 시트가 두 개 이상 필요합니다.":"建立關聯需要至少兩個資料工作表。",
+  "정의된 관계가 없습니다.":"沒有定義任何關聯。",
+  "추천 (이름이 같은 열)":"建議（同名欄）",
+  "사용 가능":"可用",
+  "확인 중…":"正在檢查…",
+});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });

@@ -23,6 +23,7 @@ export type Dialog =
   | { kind: "duplicates"; range: Range; header: boolean }
   | { kind: "validation"; current: import("./api").Validation | null }
   | { kind: "names"; list: NameView[]; startNew: boolean }
+  | { kind: "relationships" }
   | { kind: "hyperlink"; text: string; current: { target: string; internal: boolean } | null }
   | { kind: "goalSeek" }
   | { kind: "evaluate"; sheet: number; row: number; col: number }

@@ -97,6 +97,7 @@ export interface RibbonActions {
   goToDialog(): void;
   hyperlink(): void;
   nameManager(): void;
+  relationships(): void;
   tracePrecedents(): void;
   traceDependents(): void;
   removeArrows(): void;
@@ -894,6 +895,9 @@ export function Ribbon(props: Props) {
               </Btn>
               <Btn big title={tr("데이터 시트를 CSV·Excel·Parquet으로 (현재 필터·정렬 반영)")} disabled={!props.onDataSheet} onClick={a.exportTable}>
                 <span className="ic">⇪</span>{tr("내보내기")}
+              </Btn>
+              <Btn big title={tr("데이터 시트 사이의 관계를 관리합니다")} onClick={a.relationships}>
+                <span className="ic">⋈</span>{tr("관계")}
               </Btn>
             </Group>
             <Group label={tr("정렬 및 필터")}>

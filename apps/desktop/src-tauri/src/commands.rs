@@ -618,6 +618,36 @@ pub async fn drop_table(state: State<'_, AppState>, table: String) -> CmdResult<
     info(&mut book)
 }
 
+// ---------------------------------------------------------------- data model
+
+use cellx_core::model::{Relationship, RelationshipStatus, RelationshipSuggestion};
+
+#[tauri::command]
+pub async fn relationships(state: State<'_, AppState>) -> CmdResult<Vec<RelationshipStatus>> {
+    read(&state, |wb| wb.relationship_states())
+}
+
+#[tauri::command]
+pub async fn suggest_relationships(state: State<'_, AppState>) -> CmdResult<Vec<RelationshipSuggestion>> {
+    read(&state, |wb| wb.suggest_relationships())
+}
+
+#[tauri::command]
+pub async fn add_relationship(
+    state: State<'_, AppState>,
+    from_table: String,
+    from_column: String,
+    to_table: String,
+    to_column: String,
+) -> CmdResult<Relationship> {
+    edit(&state, |wb| wb.add_relationship(&from_table, &from_column, &to_table, &to_column))
+}
+
+#[tauri::command]
+pub async fn delete_relationship(state: State<'_, AppState>, id: u32) -> CmdResult<()> {
+    edit(&state, |wb| wb.delete_relationship(id))
+}
+
 // ---------------------------------------------------------------- memos, charts, conditional formats, pivots
 
 use cellx_core::extras::{Anchor, Chart, ChartData, ChartKind, PivotDef, PivotSource};
