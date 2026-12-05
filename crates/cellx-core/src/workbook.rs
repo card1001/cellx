@@ -355,7 +355,7 @@ impl CellResolver for ModelCells<'_, '_> {
 
 pub struct Workbook {
     pub(crate) um: UserModel<'static>,
-    data: DataStore,
+    pub(crate) data: DataStore,
     data_path: Option<PathBuf>,
     pub(crate) bridges: BridgeMap,
     cache: HashMap<String, BridgeValue>,
@@ -380,6 +380,12 @@ pub struct Workbook {
     pub(crate) dashboards: Vec<crate::dashboard::Dashboard>,
     /// Data quality rules per data sheet (saved in the project as quality.json).
     pub(crate) quality_rules: BTreeMap<String, Vec<crate::quality::QualityRule>>,
+    /// Relationships between data sheets and measures (saved as model.json).
+    pub(crate) data_model: crate::model::DataModel,
+    /// Bumped whenever `data_model` changes.
+    pub(crate) model_version: u64,
+    /// One-side key uniqueness, by table version.
+    pub(crate) key_cache: crate::model::KeyCache,
     pub(crate) filters: Vec<AutoFilter>,
     pub(crate) validations: Vec<Validation>,
     pub(crate) outline_rows: BTreeMap<(u32, i32), u8>,
@@ -451,6 +457,9 @@ impl Workbook {
             pivots: Vec::new(),
             dashboards: Vec::new(),
             quality_rules: BTreeMap::new(),
+            data_model: crate::model::DataModel::default(),
+            model_version: 0,
+            key_cache: HashMap::new(),
             filters: Vec::new(),
             validations: Vec::new(),
             outline_rows: BTreeMap::new(),

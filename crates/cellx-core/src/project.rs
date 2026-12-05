@@ -7,6 +7,7 @@
 //! pivots.json     pivot table definitions (the xlsx holds their output; memos and charts are in the xlsx)
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
+//! model.json      the data model: relationships between data sheets, measures
 //! data.duckdb     the data sheets
 //! ```
 
@@ -202,6 +203,9 @@ pub fn save_project_with_execution_history(
         zip_err(zip.start_file("quality.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.all_quality_rules()).map_err(json_err)?)?;
 
+        zip_err(zip.start_file("model.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(wb.data_model()).map_err(json_err)?)?;
+
         zip_err(zip.start_file("pipelines.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(pipelines).map_err(json_err)?)?;
 
@@ -291,6 +295,10 @@ pub fn open_project_with_execution_history(path: &Path) -> Result<(Workbook, Vec
     }
     if let Ok(bytes) = read_entry(&mut zip, "quality.json") {
         wb.set_all_quality_rules(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
+    // Projects before the data model have no model.json: an empty model.
+    if let Ok(bytes) = read_entry(&mut zip, "model.json") {
+        wb.set_data_model(serde_json::from_slice(&bytes).map_err(json_err)?);
     }
     // Older projects have no pivots.json.
     if let Ok(bytes) = read_entry(&mut zip, "pivots.json") {
@@ -461,6 +469,10 @@ mod tests {
         }).unwrap();
         let rules = vec![crate::quality::QualityRule::NotEmpty { column: "v".into() }];
         wb.set_quality_rules("sales", rules.clone());
+        wb.data()
+            .create_table_from_sql("keys", "SELECT * FROM (VALUES ('a', '가'), ('b', '나')) AS t(k, name)")
+            .unwrap();
+        let relationship = wb.add_relationship("sales", "k", "keys", "k").unwrap();
         save_project_with_execution_history(
             &mut wb,
             &path,
@@ -475,11 +487,38 @@ mod tests {
         assert_eq!(runs, vec![saved_run]);
         assert_eq!(reopened.dashboards(), vec![dashboard]);
         assert_eq!(reopened.quality_rules("SALES"), rules);
+        assert_eq!(reopened.data_model().relationships, vec![relationship]);
+        assert!(reopened.relationship_states().unwrap()[0].status.is_ok());
+        assert_eq!(reopened.model_join("sales", &["keys"]).unwrap().tables, vec!["sales", "keys"]);
         assert_eq!(reopened.value(0, 1, 2).unwrap(), Scalar::Number(40.0));
         assert_eq!(reopened.input(0, 1, 1).unwrap(), "=SUM(sales[v])");
         // The data sheet came back and the bridge still works against it.
         reopened.update_data_cell("sales", 1, "v", "10").unwrap();
         assert_eq!(reopened.value(0, 1, 1).unwrap(), Scalar::Number(12.5));
+    }
+
+    /// A project saved before the data model (no model.json) opens with an empty model.
+    #[test]
+    fn project_without_model_json_opens() {
+        let mut wb = Workbook::new().unwrap();
+        let dir = new_work_dir().unwrap();
+        let path = dir.join("old.cellx");
+        save_project(&mut wb, &path).unwrap();
+        // Copy the archive without model.json.
+        let old = dir.join("older.cellx");
+        {
+            let mut src = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut out = zip::ZipWriter::new(File::create(&old).unwrap());
+            for i in 0..src.len() {
+                let entry = src.by_index_raw(i).unwrap();
+                if entry.name().is_ok_and(|n| n != "model.json") {
+                    out.raw_copy_file(entry).unwrap();
+                }
+            }
+            out.finish().unwrap();
+        }
+        let reopened = open_project(&old).unwrap();
+        assert!(reopened.data_model().is_empty());
     }
 
     /// A large project opens without the data file passing through memory.
