@@ -112,15 +112,18 @@ pub struct SavedTransformRun {
 }
 
 /// The newest project format this version opens. Version 2 adds what an
-/// older CellX cannot read (data model pivots); a project without it is still
+/// older CellX cannot read (data model pivots, measure cards); a project without it is still
 /// saved as version 1 so that older versions keep opening it.
 pub const FORMAT_VERSION: u32 = 2;
 
 /// The format version a workbook is saved with: 2 when it uses the data model
-/// in a way version 1 cannot read (a data model pivot), else 1.
+/// in a way version 1 cannot read (a data model pivot or a measure card), else 1.
 pub fn format_version_for(wb: &Workbook) -> u32 {
     let model_pivot = wb.pivots().iter().any(|p| matches!(p.source, crate::extras::PivotSource::Model));
-    if model_pivot { 2 } else { 1 }
+    let measure_card = wb.dashboards().iter().flat_map(|d| d.items.iter()).any(|i| {
+        matches!(&i.widget, crate::dashboard::Widget::Card { measure: Some(_), .. })
+    });
+    if model_pivot || measure_card { 2 } else { 1 }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -473,6 +476,7 @@ mod tests {
                     prefix: String::new(),
                     suffix: String::new(),
                     decimals: 0,
+                    measure: None,
                 },
                 span: 2,
             }],

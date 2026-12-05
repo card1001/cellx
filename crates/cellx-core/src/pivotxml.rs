@@ -419,7 +419,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                 .filter(|n| n.has_tag_name("dataField"))
                 .filter_map(|d| {
                     let f = d.attribute("fld")?.parse::<usize>().ok()?;
-                    Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")) })
+                    Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")), measure: None })
                 })
                 .collect();
             // Items of each cache field, as text, for the filters.
@@ -869,7 +869,7 @@ mod tests {
             source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -925,7 +925,7 @@ mod tests {
             source: PivotSource::Range { range: "Sheet1!A1:C5".into() },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -998,7 +998,7 @@ mod tests {
                 source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
                 rows: vec!["날짜".into()],
                 columns: None,
-                values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+                values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
                 sheet: 0,
                 row: 1,
                 col: 5,
@@ -1077,7 +1077,7 @@ fn write_feature_sample() {
             source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 20,
             col: 1,

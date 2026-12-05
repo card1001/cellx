@@ -6,6 +6,7 @@
 //! * [`data::DataStore`] — the DuckDB side: imports, paging, safe user SQL.
 //! * [`transform`] — typed, validated data-transformation recipes and SQL plans.
 //! * [`model`] — relationships between data sheets (the data model) and their joins.
+//! * [`measure`] — measures (a DAX subset) evaluated over the data model.
 //! * [`project`] — the `.cellx` project file.
 
 pub mod bridge;
@@ -16,6 +17,7 @@ pub mod datatools;
 pub mod error;
 pub mod extras;
 pub mod job;
+pub mod measure;
 pub mod model;
 pub mod objects;
 pub mod outline;

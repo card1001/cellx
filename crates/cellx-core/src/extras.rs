@@ -264,8 +264,12 @@ impl Aggregate {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PivotValue {
+    /// The column (`table[column]` in a data model pivot); for a measure, its name.
     pub field: String,
     pub agg: Aggregate,
+    /// A data model measure shown instead of `agg` over `field`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -388,6 +392,9 @@ impl PivotDef {
 
     /// A value's heading: "합계 : 금액".
     pub fn value_label(&self, v: &PivotValue) -> String {
+        if let Some(m) = &v.measure {
+            return m.clone();
+        }
         format!("{} : {}", v.agg.label(), self.field_label(&v.field))
     }
 }

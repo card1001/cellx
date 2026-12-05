@@ -55,8 +55,8 @@ impl Relationship {
     }
 }
 
-/// A named aggregate expression (a small DAX subset). Kept as written and
-/// parsed again when used; evaluation comes with the measures step.
+/// A named aggregate expression (a small DAX subset, [`crate::measure`]).
+/// Kept as written and parsed again when used.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Measure {
     pub name: String,
@@ -444,6 +444,19 @@ impl Workbook {
         self.data_model.relationships.push(candidate.clone());
         self.model_version = self.model_version.wrapping_add(1);
         Ok(candidate)
+    }
+
+    /// Replaces the measures (after [`crate::measure`] checked them).
+    pub(crate) fn set_measures(&mut self, measures: Vec<Measure>) {
+        self.data_model.measures = measures;
+        self.model_version = self.model_version.wrapping_add(1);
+    }
+
+    /// The tables `table` reaches along usable-shaped relationships (itself
+    /// included), lower-cased: DAX's expanded table, which `ALL(table)` clears.
+    pub(crate) fn model_reach(&self, table: &str) -> HashSet<String> {
+        let (graph, _) = structure(&self.data_model.relationships);
+        graph.reach(&table.to_lowercase())
     }
 
     pub fn delete_relationship(&mut self, id: u32) -> Result<()> {
