@@ -2266,7 +2266,7 @@ pub(crate) mod tests {
         p3.filters = vec![crate::extras::PivotFilter { field: "customers[region]".into(), values: vec!["".into()] }];
         let p3 = wb.save_pivot(p3, false).unwrap();
         assert_eq!(cells(&wb, &p3), vec![vec!["category", "합계 : amount"], vec!["A", "2"], vec!["B", "4"], vec!["총합계", "6"]]);
-        assert_eq!(wb.pivot_field_values(&p3, "customers[region]").unwrap(), vec!["부산", "서울"]);
+        assert_eq!(wb.pivot_field_values(&p3, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
         // Refreshing after the dimension table changes reads it again.
         wb.data().execute_internal("UPDATE customers SET region = '대구' WHERE cid = 11").unwrap();
         wb.refresh_pivots().unwrap();
