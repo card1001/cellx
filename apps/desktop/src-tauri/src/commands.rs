@@ -27,6 +27,9 @@ pub struct Book {
     pub(crate) transform_runs: Vec<SavedTransformRun>,
     /// Automatic report definitions, kept as they were opened.
     pub(crate) reports: Vec<cellx_core::report::ReportSpec>,
+    /// The app's hold on the open project file (`~$이름.cellx`), so a headless
+    /// `run` knows the app has it open. Released when the project is closed.
+    pub(crate) hold: Option<cellx_run::lock::AppHold>,
 }
 
 impl Book {
@@ -41,7 +44,7 @@ impl Book {
     }
 
     pub fn new() -> cellx_core::Result<Self> {
-        Ok(Book { wb: Workbook::new()?, path: None, dirty: false, edits: 0, pipelines: Vec::new(), connectors: Vec::new(), transform_runs: Vec::new(), reports: Vec::new() })
+        Ok(Book { wb: Workbook::new()?, path: None, dirty: false, edits: 0, pipelines: Vec::new(), connectors: Vec::new(), transform_runs: Vec::new(), reports: Vec::new(), hold: None })
     }
 
     pub fn open(path: &Path) -> cellx_core::Result<Self> {
@@ -52,7 +55,16 @@ impl Book {
         };
         let project::ProjectAssets { pipelines, connectors, transform_runs, reports } = assets;
         wb.recalc()?;
-        Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs, reports })
+        Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs, reports, hold: None })
+    }
+
+    /// Marks the project at `path` as open in the app; other paths hold nothing.
+    /// Failing to (a read-only folder) only means a run cannot tell.
+    pub fn hold_project(&mut self) {
+        self.hold = match &self.path {
+            Some(p) if is_project(p) => cellx_run::lock::hold_for_app(p).ok().flatten(),
+            _ => None,
+        };
     }
 }
 
@@ -215,6 +227,7 @@ pub async fn open_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     let opened = Book::open(Path::new(&path)).map_err(err)?;
     let mut book = lock(&state)?;
     *book = opened;
+    book.hold_project();
     if let Ok(mut r) = recovery.0.lock() {
         r.clear();
     }
@@ -232,6 +245,7 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
         book.wb.save_xlsx(&p).map_err(err)?;
     }
     book.path = Some(p);
+    book.hold_project();
     book.dirty = false;
     if let Ok(mut r) = recovery.0.lock() {
         r.clear();

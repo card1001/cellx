@@ -8,6 +8,7 @@
 //! cellx bench-scale --rows 1000000,5000000   100만·500만 행 가져오기·정렬·필터·집계·내보내기
 //! cellx bench-calc --rows 25000           계산 엔진 성능 측정
 //! cellx bench-sheet --rows 100000         큰 시트 작업(저장·열기·정렬·필터…) 측정
+//! cellx run <프로젝트.cellx> [옵션]      창 없이 자동 보고서 실행(종료 코드 0~5)
 //! cellx eval <파일.xlsx> <셀>             파일을 열어 한 셀의 값 확인
 //! ```
 
@@ -112,12 +113,21 @@ enum Command {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// 창 없이 프로젝트의 자동 보고서를 실행합니다(앱 실행 파일의 `run`과 같은 인수).
+    #[command(disable_help_flag = true)]
+    Run {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// xlsx를 열고 다시 계산한 뒤 셀 값을 출력합니다. 예: Sheet1!B3
     Eval { file: PathBuf, cell: String },
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::Run { args } = cli.command {
+        std::process::exit(cellx_run::cli_main(args));
+    }
     match cli.command {
         Command::CompatOne { file } => compat::run_one(&file),
         Command::Compat { inputs, json, verbose, min_rate, timeout } => {
@@ -157,6 +167,7 @@ fn main() -> Result<()> {
         }
         Command::BenchCalc { rows } => bench::bench_calc(rows)?,
         Command::BenchSheet { rows, dir } => bench::bench_sheet(rows, &dir)?,
+        Command::Run { .. } => unreachable!(),
         Command::MakeDemo { csv, out } => bench::make_demo(&csv, &out)?,
         Command::Eval { file, cell } => {
             let mut wb = cellx_core::Workbook::open_xlsx(&file)?;

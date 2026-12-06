@@ -161,6 +161,7 @@ pub async fn recovery_open(state: State<'_, AppState>, recovery: State<'_, Recov
     drop(r);
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     *book = opened;
+    book.hold_project();
     crate::commands::info(&mut book)
 }
 

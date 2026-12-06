@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 cellx-core = { path = "../cellx-core" }
+cellx-run = { path = "../cellx-run" }
 ironcalc.workspace = true
 ironcalc_base.workspace = true
 anyhow.workspace = true
