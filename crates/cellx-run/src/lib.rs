@@ -2,17 +2,22 @@
 //!
 //! This crate holds what the desktop app and a headless run share: refreshing
 //! saved data connections (local files, REST APIs, databases) into a
-//! [`cellx_core::Workbook`], and finding the secrets those connections need.
+//! [`cellx_core::Workbook`], finding the secrets those connections need, and
+//! carrying out a project's automatic reports ([`runner::run`]).
 //! Nothing here knows about the app's state or windows; the app's commands
 //! only lock their workbook and call these functions.
 
 pub mod credentials;
+pub mod history;
+pub mod lock;
 pub mod refresh;
 mod rest;
+pub mod runner;
 
 use std::fmt;
 
 pub use credentials::Credentials;
+pub use runner::{run, RunOptions, RunRecord, RunStatus};
 
 /// Why a refresh failed. The kinds matter to a scheduled run: a missing or
 /// refused credential stops the schedule, a changed column layout is never

@@ -25,21 +25,34 @@ pub struct Book {
     pub(crate) pipelines: Vec<SavedPipeline>,
     pub(crate) connectors: Vec<SavedConnector>,
     pub(crate) transform_runs: Vec<SavedTransformRun>,
+    /// Automatic report definitions, kept as they were opened.
+    pub(crate) reports: Vec<cellx_core::report::ReportSpec>,
 }
 
 impl Book {
+    /// What the project file keeps beside the workbook.
+    pub fn assets(&self) -> project::ProjectAssets {
+        project::ProjectAssets {
+            pipelines: self.pipelines.clone(),
+            connectors: self.connectors.clone(),
+            transform_runs: self.transform_runs.clone(),
+            reports: self.reports.clone(),
+        }
+    }
+
     pub fn new() -> cellx_core::Result<Self> {
-        Ok(Book { wb: Workbook::new()?, path: None, dirty: false, edits: 0, pipelines: Vec::new(), connectors: Vec::new(), transform_runs: Vec::new() })
+        Ok(Book { wb: Workbook::new()?, path: None, dirty: false, edits: 0, pipelines: Vec::new(), connectors: Vec::new(), transform_runs: Vec::new(), reports: Vec::new() })
     }
 
     pub fn open(path: &Path) -> cellx_core::Result<Self> {
-        let (mut wb, pipelines, connectors, transform_runs) = if is_project(path) {
-            project::open_project_with_execution_history(path)?
+        let (mut wb, assets) = if is_project(path) {
+            project::open_project_assets(path)?
         } else {
-            (Workbook::open_xlsx(path)?, Vec::new(), Vec::new(), Vec::new())
+            (Workbook::open_xlsx(path)?, project::ProjectAssets::default())
         };
+        let project::ProjectAssets { pipelines, connectors, transform_runs, reports } = assets;
         wb.recalc()?;
-        Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs })
+        Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs, reports })
     }
 }
 
@@ -213,10 +226,8 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     let p = PathBuf::from(&path);
     let mut book = lock(&state)?;
     if is_project(&p) {
-        let pipelines = book.pipelines.clone();
-        let connectors = book.connectors.clone();
-        let transform_runs = book.transform_runs.clone();
-        project::save_project_with_execution_history(&mut book.wb, &p, &pipelines, &connectors, &transform_runs).map_err(err)?;
+        let assets = book.assets();
+        project::save_project_assets(&mut book.wb, &p, &assets).map_err(err)?;
     } else {
         book.wb.save_xlsx(&p).map_err(err)?;
     }

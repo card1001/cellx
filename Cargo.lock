@@ -911,6 +911,7 @@ version = "0.1.0"
 dependencies = [
  "cellx-connect",
  "cellx-core",
+ "chrono",
  "csv",
  "keyring",
  "reqwest 0.12.28",

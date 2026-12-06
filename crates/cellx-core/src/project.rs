@@ -8,6 +8,10 @@
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
 //! model.json      the data model: relationships between data sheets, measures
+//! pipelines.json  saved cleaning pipelines
+//! connectors.json saved data connections (no secrets)
+//! transform_runs.json  cleaning run history
+//! reports.json    automatic report definitions
 //! data.duckdb     the data sheets
 //! ```
 
@@ -23,6 +27,7 @@ use zip::write::SimpleFileOptions;
 use crate::data::DataStore;
 use crate::error::{CellxError, Result};
 use crate::extras::PivotDef;
+use crate::report::ReportSpec;
 use crate::workbook::{BridgeCell, Workbook};
 use crate::transform::TransformPipeline;
 
@@ -178,6 +183,26 @@ pub fn save_project_with_execution_history(
     connectors: &[SavedConnector],
     transform_runs: &[SavedTransformRun],
 ) -> Result<()> {
+    let assets = ProjectAssets {
+        pipelines: pipelines.to_vec(),
+        connectors: connectors.to_vec(),
+        transform_runs: transform_runs.to_vec(),
+        reports: Vec::new(),
+    };
+    save_project_assets(wb, path, &assets)
+}
+
+/// Everything a project keeps beside the workbook itself.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProjectAssets {
+    pub pipelines: Vec<SavedPipeline>,
+    pub connectors: Vec<SavedConnector>,
+    pub transform_runs: Vec<SavedTransformRun>,
+    pub reports: Vec<ReportSpec>,
+}
+
+pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAssets) -> Result<()> {
+    let ProjectAssets { pipelines, connectors, transform_runs, reports } = assets;
     if wb.data_path().is_none() {
         let dir = new_work_dir()?;
         wb.persist_data_to(&dir.join("data.duckdb"))?;
@@ -228,6 +253,9 @@ pub fn save_project_with_execution_history(
         zip_err(zip.start_file("transform_runs.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(transform_runs).map_err(json_err)?)?;
 
+        zip_err(zip.start_file("reports.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(reports).map_err(json_err)?)?;
+
         let bridges: Vec<StoredBridge> = wb
             .bridges()
             .iter()
@@ -265,6 +293,11 @@ pub fn open_project_with_assets(path: &Path) -> Result<(Workbook, Vec<SavedPipel
 }
 
 pub fn open_project_with_execution_history(path: &Path) -> Result<(Workbook, Vec<SavedPipeline>, Vec<SavedConnector>, Vec<SavedTransformRun>)> {
+    let (wb, assets) = open_project_assets(path)?;
+    Ok((wb, assets.pipelines, assets.connectors, assets.transform_runs))
+}
+
+pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     let file = File::open(path)?;
     let mut zip = zip_err(zip::ZipArchive::new(file))?;
 
@@ -335,7 +368,23 @@ pub fn open_project_with_execution_history(path: &Path) -> Result<(Workbook, Vec
     } else {
         Vec::new()
     };
-    Ok((wb, pipelines, connectors, transform_runs))
+    // Projects before automatic reports have no reports.json.
+    let reports = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "reports.json")) {
+        serde_json::from_slice(&read_entry(&mut zip, "reports.json")?).map_err(json_err)?
+    } else {
+        Vec::new()
+    };
+    Ok((wb, ProjectAssets { pipelines, connectors, transform_runs, reports }))
+}
+
+/// Only the report definitions of a project, without unpacking its data:
+/// for naming a run that could not take the project, and for schedules.
+pub fn read_reports(path: &Path) -> Result<Vec<ReportSpec>> {
+    let mut zip = zip_err(zip::ZipArchive::new(File::open(path)?))?;
+    if !zip.file_names().any(|name| name.is_ok_and(|entry| entry == "reports.json")) {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(&read_entry(&mut zip, "reports.json")?).map_err(json_err)
 }
 
 // Upper bounds for untrusted project archives. These limits are intentionally
@@ -582,6 +631,29 @@ mod tests {
         }
         let reopened = open_project(&old).unwrap();
         assert!(reopened.data_model().is_empty());
+        // Nor reports.json (older than automatic reports).
+        let (_, assets) = open_project_assets(&old).unwrap();
+        assert!(assets.reports.is_empty());
+    }
+
+    #[test]
+    fn reports_round_trip_with_the_other_assets() {
+        let mut wb = Workbook::new().unwrap();
+        let dir = new_work_dir().unwrap();
+        let path = dir.join("reports.cellx");
+        let report: ReportSpec = serde_json::from_str(
+            r#"{"id":"daily","name":"매일","outputs":[{"kind":"workbook","path":"out/{date}.xlsx"}]}"#,
+        )
+        .unwrap();
+        let assets = ProjectAssets { reports: vec![report], ..ProjectAssets::default() };
+        save_project_assets(&mut wb, &path, &assets).unwrap();
+        let (_, back) = open_project_assets(&path).unwrap();
+        assert_eq!(back, assets);
+        assert_eq!(read_reports(&path).unwrap(), assets.reports);
+        // The older entry points still open it (and drop the reports when they save).
+        let (mut wb, ..) = open_project_with_execution_history(&path).unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert!(open_project_assets(&path).unwrap().1.reports.is_empty());
     }
 
     /// A large project opens without the data file passing through memory.
