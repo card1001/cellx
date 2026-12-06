@@ -17,8 +17,6 @@ tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2"
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 reqwest.workspace = true
-csv.workspace = true
-keyring.workspace = true
 cellx-connect = { path = "../../../crates/cellx-connect" }
+cellx-run = { path = "../../../crates/cellx-run" }

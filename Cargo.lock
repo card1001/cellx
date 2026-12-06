@@ -894,17 +894,30 @@ version = "0.1.0"
 dependencies = [
  "cellx-connect",
  "cellx-core",
- "csv",
- "keyring",
+ "cellx-run",
  "parking_lot",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+]
+
+[[package]]
+name = "cellx-run"
+version = "0.1.0"
+dependencies = [
+ "cellx-connect",
+ "cellx-core",
+ "csv",
+ "keyring",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]

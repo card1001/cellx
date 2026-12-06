@@ -146,9 +146,19 @@ async fn run(
 
 fn connect_error(e: tokio_postgres::Error) -> crate::ConnectError {
     match e.as_db_error() {
+        Some(db) if is_auth_state(db.code()) => crate::auth_err(format!("PostgreSQL에 연결하지 못했습니다: {}", db.message())),
         Some(db) => err(format!("PostgreSQL에 연결하지 못했습니다: {}", db.message())),
+        // The server asked for a password and none was saved.
+        None if e.to_string().contains("password missing") => crate::auth_err(format!("PostgreSQL에 연결하지 못했습니다: {e}")),
         None => err(format!("PostgreSQL에 연결하지 못했습니다: {e}")),
     }
+}
+
+/// 28P01 invalid_password, 28000 invalid_authorization_specification
+/// (no `pg_hba.conf` entry, or the role may not log in).
+fn is_auth_state(code: &tokio_postgres::error::SqlState) -> bool {
+    *code == tokio_postgres::error::SqlState::INVALID_PASSWORD
+        || *code == tokio_postgres::error::SqlState::INVALID_AUTHORIZATION_SPECIFICATION
 }
 
 fn query_error(e: tokio_postgres::Error) -> crate::ConnectError {
@@ -167,6 +177,15 @@ fn query_error(e: tokio_postgres::Error) -> crate::ConnectError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_refusals_are_auth_errors() {
+        use tokio_postgres::error::SqlState;
+        assert!(is_auth_state(&SqlState::INVALID_PASSWORD));
+        assert!(is_auth_state(&SqlState::INVALID_AUTHORIZATION_SPECIFICATION));
+        assert!(!is_auth_state(&SqlState::INVALID_CATALOG_NAME));
+        assert!(crate::auth_err("x").is_auth() && !err("x").is_auth());
+    }
 
     /// Runs against a real server when CELLX_TEST_POSTGRES is set, e.g.
     /// `postgres://postgres@localhost/postgres?sslmode=disable` with the
