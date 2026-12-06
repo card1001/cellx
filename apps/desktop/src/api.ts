@@ -773,6 +773,9 @@ export const api = {
   bookInfo: () => invoke<BookInfo>("book_info"),
   newBook: () => invoke<BookInfo>("new_book"),
   openFile: (path: string) => invoke<BookInfo>("open_file", { path }),
+  /** Writes one sheet as shown (Excel "CSV UTF-8"); `encoding` null = UTF-8 with BOM. */
+  exportSheetCsv: (sheet: number, path: string, encoding: string | null = null) =>
+    invoke<void>("export_sheet_csv", { sheet, path, encoding }),
   saveFile: (path: string) => invoke<BookInfo>("save_file", { path }),
   functionNames: () => invoke<string[]>("function_names"),
 

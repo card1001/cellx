@@ -1142,9 +1142,17 @@ export default function App() {
       filters: [
         { name: tr("Excel 통합 문서"), extensions: ["xlsx"] },
         { name: tr("CellX 프로젝트 (데이터 시트 포함)"), extensions: ["cellx"] },
+        { name: tr("CSV UTF-8 (현재 시트)"), extensions: ["csv"] },
       ],
     });
     if (!path) return false;
+    if (path.toLowerCase().endsWith(".csv")) {
+      // One sheet as text: the workbook's own file and unsaved state stay as they are.
+      const sheet = tab.kind === "sheet" ? tab.index : 0;
+      const ok = await run("내보내는 중", () => api.exportSheetCsv(sheet, path));
+      if (ok !== undefined) say(`${tr("CSV로 내보냈습니다")}: ${path}`);
+      return false;
+    }
     const i = await run("저장 중", () => api.saveFile(path));
     if (!i) return false;
     setInfo(i);

@@ -119,6 +119,7 @@ fn main() {
             commands::data_page_after_sort,
             commands::update_data_cell,
             commands::export_table,
+            commands::export_sheet_csv,
             commands::drop_table,
             commands::memos,
             commands::set_memo,
