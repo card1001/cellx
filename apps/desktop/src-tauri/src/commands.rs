@@ -228,6 +228,12 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     info(&mut book)
 }
 
+/// 다른 이름으로 저장 → CSV UTF-8: 활성 시트 하나를 표시 값으로 씁니다(프로젝트 저장 경로는 바뀌지 않음).
+#[tauri::command]
+pub async fn export_sheet_csv(state: State<'_, AppState>, sheet: u32, path: String, encoding: Option<String>) -> CmdResult<()> {
+    read(&state, |wb| wb.export_sheet_csv(sheet, Path::new(&path), encoding.as_deref()))
+}
+
 #[tauri::command]
 pub async fn function_names() -> Vec<String> {
     Workbook::function_names()

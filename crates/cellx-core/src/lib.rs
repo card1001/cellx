@@ -30,6 +30,7 @@ pub mod quality;
 pub mod ooxml;
 pub mod project;
 pub mod refs;
+pub mod sheet_csv;
 pub mod sheetopts;
 pub mod shapes;
 pub mod sheets;
