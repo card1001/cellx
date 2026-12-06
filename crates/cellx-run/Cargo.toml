@@ -1,6 +1,6 @@
 [package]
 name = "cellx-run"
-description = "CellX runner: refreshes saved connections (files, REST, databases) without the app window"
+description = "CellX runner: refreshes saved connections and runs automatic reports without the app window"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,8 @@ sha2.workspace = true
 reqwest.workspace = true
 csv.workspace = true
 keyring.workspace = true
+tokio = { version = "1", features = ["rt"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

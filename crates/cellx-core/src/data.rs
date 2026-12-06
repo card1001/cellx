@@ -1696,7 +1696,7 @@ impl DataStore {
 
 /// Replaces an export destination only after the complete temporary file exists.
 /// On Windows, use a same-directory backup because rename does not overwrite files.
-pub(crate) fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
+pub fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
     #[cfg(not(windows))]
     {
         fs::rename(temp, destination)?;
