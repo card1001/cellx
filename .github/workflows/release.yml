@@ -29,6 +29,8 @@ jobs:
           fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: libdbus (cellx-cli가 cellx-run의 keyring을 씀)
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: 엔진 테스트
         run: cargo test --workspace --exclude cellx-desktop
 

@@ -52,6 +52,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: libdbus (cellx-cli가 cellx-run의 keyring을 씀)
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: 엔진 단위 테스트
         run: cargo test -p cellx-core -p cellx-cli
 
@@ -130,6 +132,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: libdbus (cellx-cli가 cellx-run의 keyring을 씀)
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: IronCalc 테스트 파일 받기 (Excel이 만든 xlsx)
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/ironcalc/IronCalc /tmp/ironcalc
