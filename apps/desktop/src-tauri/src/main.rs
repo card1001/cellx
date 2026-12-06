@@ -4,6 +4,7 @@
 mod commands;
 mod recovery;
 mod pipeline_commands;
+mod report_commands;
 mod connector_commands;
 mod ai_commands;
 mod transform_jobs;
@@ -51,6 +52,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState(Arc::new(commands::BookLock::new(book))))
         .manage(transform_jobs::JobState::default())
+        .manage(report_commands::ReportRunState::default())
         .manage(data_jobs::DataJobState::default())
         .setup(|app| {
             // 자동 복구 files live with the app's local data.
@@ -112,6 +114,12 @@ fn main() {
             commands::import_data,
             commands::query_to_table,
             pipeline_commands::profile_data_table,
+            report_commands::list_reports,
+            report_commands::save_reports,
+            report_commands::preview_report_path,
+            report_commands::report_history,
+            report_commands::run_report,
+            report_commands::cancel_report_run,
             pipeline_commands::check_data_quality,
             pipeline_commands::save_quality_failures,
             transform_jobs::start_transform_job,

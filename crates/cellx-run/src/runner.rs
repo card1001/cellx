@@ -252,6 +252,11 @@ fn stop(code: i32, message: impl Into<String>) -> Stop {
     Stop { code, status, message: message.into() }
 }
 
+/// The stamp for now, in local time.
+pub fn stamp_now() -> PathStamp {
+    local_stamp(chrono::Local::now())
+}
+
 /// The local moment of a run, for path templates.
 pub fn local_stamp(now: chrono::DateTime<chrono::Local>) -> PathStamp {
     PathStamp {

@@ -656,6 +656,39 @@ export interface SavedPipeline {
   last_incremental_source_rid?: number | null;
   incremental_output_table?: string | null;
 }
+// 자동 보고서 (docs/design/auto-report.md)
+export type ReportRefresh = { mode: "all" } | { mode: "none" } | { mode: "only"; connectors: string[] };
+export type ReportOverwrite = "replace" | "keep" | "number";
+export type ReportOutput =
+  | { kind: "workbook"; path: string; sheets?: string[] | null; overwrite?: ReportOverwrite }
+  | { kind: "data_sheet"; table: string; path: string; format: "csv" | "xlsx" | "parquet"; encoding?: string | null; overwrite?: ReportOverwrite }
+  | { kind: "sheet_csv"; sheet: string; path: string; encoding?: string | null; overwrite?: ReportOverwrite };
+export interface ReportPipelineRun { pipeline_id: string; output_table: string; incremental?: boolean }
+export interface ReportSpec {
+  id: string;
+  name: string;
+  refresh: ReportRefresh;
+  on_refresh_error: "fail" | "continue";
+  pipelines: ReportPipelineRun[];
+  quality: "ignore" | "warn" | "fail";
+  refresh_pivots: boolean;
+  outputs: ReportOutput[];
+  save_project: boolean;
+  /** Schedules and notices are edited in later steps; kept as they are. */
+  schedule?: unknown;
+  notify?: unknown;
+}
+export interface ReportProblem { field: string; message: string }
+export interface ReportsInfo { reports: ReportSpec[]; problems: ReportProblem[][]; has_project: boolean; dirty: boolean }
+export type RunStatusName = "succeeded" | "warning" | "failed" | "partial" | "skipped" | "missed";
+export interface RunStep { kind: string; target: string; status: "ok" | "warning" | "failed"; rows?: number | null; ms: number; message?: string | null }
+export interface RunOutput { path: string; target: string; bytes?: number | null; written: boolean; error?: string | null }
+export interface RunRecord {
+  run_id: string; report_id: string; report_name: string; trigger: string; dry_run: boolean;
+  started_at: string; status: RunStatusName; exit_code: number;
+  steps: RunStep[]; outputs: RunOutput[]; project_saved: boolean; error?: string | null; problems: ReportProblem[];
+}
+
 export interface SavedConnector {
   id: string; name: string; path: string; table_name: string; locale: string;
   schema: [string, string][];
@@ -1010,6 +1043,12 @@ export const api = {
   listTransformJobs: () => invoke<TransformJobSnapshot[]>("list_transform_jobs"),
   cancelTransformJob: (id: string) => invoke<TransformJobSnapshot>("cancel_transform_job", { id }),
   dataConnectors: () => invoke<SavedConnector[]>("data_connectors"),
+  listReports: () => invoke<ReportsInfo>("list_reports"),
+  saveReports: (reports: ReportSpec[]) => invoke<ReportsInfo>("save_reports", { reports }),
+  previewReportPath: (template: string, report: string) => invoke<string>("preview_report_path", { template, report }),
+  reportHistory: (reportId: string, limit?: number) => invoke<RunRecord[]>("report_history", { reportId, limit }),
+  runReport: (reportId: string, dryRun: boolean) => invoke<RunRecord>("run_report", { reportId, dryRun }),
+  cancelReportRun: () => invoke<void>("cancel_report_run"),
   saveDbConnector: (connector: SavedConnector, password: string | null) =>
     invoke<TableInfo>("save_db_connector", { connector, password }),
   saveApiConnector: (connector: SavedConnector, token: string | null) =>

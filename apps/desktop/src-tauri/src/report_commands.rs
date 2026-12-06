@@ -1,0 +1,124 @@
+//! Tauri commands for the automatic-report dialog: definitions, checks,
+//! 'run now' (from the saved project file, as `CellX run` would) and history.
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use cellx_core::report::{expand_path, ReportSpec, SpecProblem};
+use cellx_run::runner::{IfOpen, RunOptions, RunRecord, Trigger};
+use parking_lot::Mutex;
+use serde::Serialize;
+use tauri::State;
+
+use crate::commands::{is_project, lock, AppState, Book};
+
+type CmdResult<T> = Result<T, String>;
+
+/// The cancel flag of the run in progress, if any.
+#[derive(Default)]
+pub struct ReportRunState(Mutex<Option<Arc<AtomicBool>>>);
+
+#[derive(Serialize)]
+pub struct ReportsInfo {
+    pub reports: Vec<ReportSpec>,
+    /// Per report, in the same order: what keeps it from running.
+    pub problems: Vec<Vec<SpecProblem>>,
+    /// The project is saved to a `.cellx` file (a run needs one).
+    pub has_project: bool,
+    /// Unsaved changes: a run uses the saved file.
+    pub dirty: bool,
+}
+
+fn collect(book: &mut Book) -> ReportsInfo {
+    let path = book.path.clone().filter(|p| is_project(p));
+    let reports = book.reports.clone();
+    let pipelines = book.pipelines.clone();
+    let connectors = book.connectors.clone();
+    let problems = reports.iter().map(|r| r.validate(&mut book.wb, &pipelines, &connectors, path.as_deref())).collect();
+    ReportsInfo { reports, problems, has_project: path.is_some(), dirty: book.dirty }
+}
+
+#[tauri::command]
+pub async fn list_reports(state: State<'_, AppState>) -> CmdResult<ReportsInfo> {
+    let mut book = lock(&state)?;
+    Ok(collect(&mut book))
+}
+
+/// Replaces all definitions (the dialog edits the whole list).
+#[tauri::command]
+pub async fn save_reports(state: State<'_, AppState>, reports: Vec<ReportSpec>) -> CmdResult<ReportsInfo> {
+    let dup = cellx_core::report::duplicate_ids(&reports);
+    if !dup.is_empty() {
+        return Err(format!("같은 id의 보고서가 있습니다: {}", dup.join(", ")));
+    }
+    let mut book = lock(&state)?;
+    if book.reports != reports {
+        book.reports = reports;
+        book.dirty = true;
+        book.edits += 1;
+    }
+    Ok(collect(&mut book))
+}
+
+/// The path an output would be written to now (the dialog's preview).
+#[tauri::command]
+pub async fn preview_report_path(state: State<'_, AppState>, template: String, report: String) -> CmdResult<String> {
+    let book = lock(&state)?;
+    let project = book.path.clone();
+    let base = project.as_deref().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
+    let name = project.as_deref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stamp = cellx_run::runner::stamp_now();
+    expand_path(&template, &stamp, &report, &name, &base).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub async fn report_history(state: State<'_, AppState>, report_id: String, limit: Option<usize>) -> CmdResult<Vec<RunRecord>> {
+    let project = lock(&state)?.path.clone().ok_or("저장한 프로젝트가 아닙니다")?;
+    let Some(dir) = cellx_run::history::default_data_dir() else { return Ok(Vec::new()) };
+    Ok(cellx_run::history::read(&dir, &project, &report_id, limit.unwrap_or(20)))
+}
+
+/// Runs a report from the saved project file. The app holds the project, so
+/// the run does not save it (`IfOpen::ReadOnly`).
+#[tauri::command]
+pub async fn run_report(
+    state: State<'_, AppState>,
+    runs: State<'_, ReportRunState>,
+    report_id: String,
+    dry_run: bool,
+) -> CmdResult<RunRecord> {
+    let project = {
+        let book = lock(&state)?;
+        let path = book.path.clone().filter(|p| is_project(p));
+        let path = path.ok_or("프로젝트(.cellx)로 저장한 뒤 실행할 수 있습니다")?;
+        if book.dirty {
+            return Err("저장하지 않은 변경이 있습니다. 먼저 저장하세요 (실행은 저장된 파일을 씁니다)".to_string());
+        }
+        path
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = runs.0.lock();
+        if slot.is_some() {
+            return Err("이미 실행 중인 보고서가 있습니다".to_string());
+        }
+        *slot = Some(cancel.clone());
+    }
+    let mut options = RunOptions::new();
+    options.report = Some(report_id);
+    options.dry_run = dry_run;
+    options.trigger = Trigger::Manual;
+    options.if_open = IfOpen::ReadOnly;
+    options.save = Some(false);
+    options.cancel = cancel;
+    let record = tauri::async_runtime::spawn_blocking(move || cellx_run::runner::run(&project, &options)).await;
+    *runs.0.lock() = None;
+    record.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_report_run(runs: State<'_, ReportRunState>) -> CmdResult<()> {
+    if let Some(flag) = runs.0.lock().as_ref() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
