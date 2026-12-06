@@ -565,3 +565,6 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .transform-step-list li { display: flex; align-items: center; gap: 4px; padding: 1px 0; }
 .transform-step-list li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transform-step-list li button { padding: 0 6px; }
+
+.report-banner { display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: #fde7e9; color: #7a1f27; border-bottom: 1px solid #f1b0b7; font-size: 12px; }
+.report-banner span { flex: 1; }

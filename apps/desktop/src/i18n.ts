@@ -3417,3 +3417,7 @@ Object.assign(simplifiedChinese, {
 Object.assign(traditionalChinese, {
   "CSV UTF-8 (현재 시트)":"CSV UTF-8（目前工作表）","CSV로 내보냈습니다":"已匯出為 CSV",
 });
+Object.assign(english, { "마지막 자동 보고서 실행이 실패했습니다":"The last automatic report run failed" });
+Object.assign(japanese, { "마지막 자동 보고서 실행이 실패했습니다":"前回の自動レポートの実行に失敗しました" });
+Object.assign(simplifiedChinese, { "마지막 자동 보고서 실행이 실패했습니다":"上次自动报表运行失败" });
+Object.assign(traditionalChinese, { "마지막 자동 보고서 실행이 실패했습니다":"上次自動報表執行失敗" });
