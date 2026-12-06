@@ -50,7 +50,17 @@
   - [x] 6. 측정값 대화 상자, 피벗·카드에서 측정값 고르기, 카드 조건에 관련 표 열, 기능 문서 (#158)
   - [x] (opus) 7. 수식: `SUMIFS` 등 데이터 시트 함수의 조건 열이 관계로 이어진 다른 데이터 시트에 있으면 조인해 계산(이전에는 '같은 데이터 시트' 오류), 캐시 키에 모델 버전 (#159)
   - [x] 8. 벤치마크: `cellx bench-scale`에 모델 피벗·관련 표 `SUMIFS` 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절) (#160)
-- [ ] (opus) 자동 보고서: 창 없이 `.cellx` 프로젝트 실행(명령줄 `cellx run`): DB·REST 새로 고침 → 데이터 정리 실행 → 재계산 → xlsx·CSV 내보내기. 앱 안 예약(매일·매주 시각)과 OS 작업 스케줄러 등록 안내, 실행 기록·실패 알림 (진행 중)
+- [ ] (opus) 자동 보고서: 창 없이 `.cellx` 프로젝트 실행(명령줄 `cellx run`): DB·REST 새로 고침 → 데이터 정리 실행 → 재계산 → xlsx·CSV 내보내기. 앱 안 예약(매일·매주 시각)과 OS 작업 스케줄러 등록 안내, 실행 기록·실패 알림. 아래 단계로 진행(설계 `docs/design/auto-report.md`)
+  - [x] (opus) 설계: 보고서 정의는 프로젝트의 `reports.json`, 실행기는 새 크레이트 `cellx-run`(새로 고침·자격 증명 코드를 앱에서 옮김), 사용자용 명령은 앱 실행 파일의 `run` 인수(macOS 키체인 때문), 자격 증명은 OS 저장소 → 출처 고정 환경 변수 순서·대화형 입력 없음, 출력은 임시 파일에 다 쓴 뒤 한꺼번에 바꾸기, 열 구조 변경은 자동 수락 안 함, 소유자 파일 `~$이름.cellx`, 종료 코드 0~5, 공유받은 프로젝트의 예약은 이 PC에서 켜야 실행 (#161)
+  - [ ] (opus) 1. 새로 고침·자격 증명 코드를 `crates/cellx-run`으로 옮기기: `connector_commands.rs`의 파일·REST·DB 새로 고침, 증분, `SCHEMA_DRIFT`, `keyring` 접근·출처 고정을 앱 상태와 분리(Tauri 명령은 포장만, 동작 변화 없음), 환경 변수 자격 증명(`CELLX_SECRET_<키>`·`_ORIGIN`)과 인증 실패 분류 추가
+  - [ ] (opus) 2. 보고서 정의와 실행기: `report.rs`(정의·검증·경로 틀·파이프라인 의존 순서·해시), `reports.json`과 `ProjectAssets`, 실행 단계(새로 고침 → 정리 → 품질 → 피벗·재계산 → 임시 출력 → 저장 → 바꾸기), 소유자 파일 잠금, 실행 기록(`runs/<id>.jsonl`), 시간 제한·취소, 종료 코드. 실패 시 기존 출력이 그대로인지 테스트
+  - [ ] 3. `run` 명령: `cellx-cli`의 `run`, 앱 실행 파일의 `run` 인수(창 없음, Windows 부모 콘솔, `--log`), `--dry-run`·`--json`·`--if-open`, 앱이 프로젝트를 열 때 소유자 파일 잡기, CLI 통합 테스트, 기능 문서
+  - [ ] 4. 일반 시트 CSV 출력: 시트 하나를 표시 값으로(Excel 'CSV UTF-8'), UTF-8 BOM 기본·인코딩 선택, 화면 '내보내기'에 'CSV(현재 시트)'
+  - [ ] 5. 자동 보고서 대화 상자(데이터 탭): 목록·단계·출력(경로 틀 미리 보기·덮어쓰기)·실패 처리·'지금 실행'(앱 안 실행)·실행 기록, 프로젝트를 열 때 마지막 실패 배너, 기능 문서
+  - [ ] (opus) 6. 앱 안 예약: 매일·매주 시각 계산(서머타임·놓친 실행), 이 PC에서 켠 예약만(`schedules.json`, 정의 해시), 열린 프로젝트는 앱 안·다른 프로젝트는 자식 프로세스, 연속 인증 실패 2번이면 멈춤, OS 알림
+  - [ ] 7. OS 작업 스케줄러 등록 안내: `schtasks` 명령·작업 XML, launchd plist, systemd 사용자 타이머, crontab 문구 생성·복사·저장, '등록 점검'(`--dry-run`), OS별 자격 증명 주의 문서
+  - [ ] 8. 웹후크 실패 알림: Slack·Teams·일반 JSON, 주소는 OS 자격 증명 저장소(출처 고정), 실패만/항상, '시험 보내기'
+  - [ ] 9. 벤치마크: `cellx bench-scale`에 1천만 행 프로젝트 `run`(새로 고침 → 정리 → 피벗 → xlsx·CSV → 저장) 추가, 프로젝트 열기·저장 시간 기록, `docs/benchmarks.md`(목표는 설계 8절)
 - [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함
 - [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응
@@ -129,7 +139,12 @@
 - 데이터 모델이 있는 Excel 샘플 파일: Excel의 데이터 모델(관계 1개 이상, 측정값, 모델 피벗, 가능하면 `CUBEVALUE` 수식)이 든 xlsx를 주시면 관계 읽기('나중')를 진행할 수 있습니다. 호환성 코퍼스(POI 353개)에는 그런 파일이 없습니다.
 - VBA 사용자 함수(`xffvol`, `gencost`, `INDGENCOST` 등, Enron 표본 약 1,400셀과 그것을 읽는 셀): 지금은 Excel처럼 #NAME?. 열 때 저장된 값을 그대로 두고 그 칸만 다시 계산하지 않는 선택지(LibreOffice와 비슷)가 있으나, 입력을 바꿔도 값이 안 바뀌어 틀린 값을 믿게 될 수 있어 판단이 필요합니다.
 
+- 자동 보고서의 메일 알림(`docs/design/auto-report.md` 2절): SMTP 계정이나 외부 발송 서비스가 필요해 설계에서 뺐고 웹후크(Slack·Teams·일반 JSON)만 넣었습니다. 메일이 꼭 필요하면 쓸 계정·서비스를 정해 주세요.
+- 자동 보고서의 OS 작업 스케줄러 등록 방식(설계 5.2절): 앱이 등록 문구(Windows `schtasks`·XML, macOS launchd, Linux systemd·crontab)를 만들어 복사·저장하게만 하고, 앱이 직접 등록하지는 않기로 설계했습니다(관리자 권한·Windows 암호 입력·서명 문제). 직접 등록까지 원하시는지 확인이 필요합니다.
+- 서버(창 없는 Linux 등)에서 실행할 때 자격 증명을 환경 변수(`CELLX_SECRET_<키>`, 출처 고정)로 받기로 했습니다. crontab·서비스 파일에 평문으로 남게 되므로 이 방식이 괜찮은지 확인이 필요합니다.
+
 ## 나중
+- [ ] 자동 보고서의 통합 문서 출력에 데이터 시트를 탭으로 함께 넣기(요약 시트 + 원자료 한 파일): 일반 시트 xlsx(IronCalc 저장)와 데이터 시트 xlsx(스트림 쓰기)를 합치는 새 쓰기 코드가 필요(`docs/design/auto-report.md` 2절). 지금은 데이터 시트를 별도 xlsx로
 - [ ] (opus) xlsx 데이터 모델의 관계 읽기: `workbook.xml`의 `x15:dataModel`(`modelRelationships`)과 모델 표의 원본(시트 표)을 읽어 데이터 시트와 관계로 만들기. Excel이 만든 샘플 파일이 없어 연결 파트 구조를 확인할 수 없음('사용자 확인 필요' 참고). 측정값·모델 안 데이터(`item.data`)는 대상 아님(`docs/design/data-model.md` 4절)
 - [ ] (opus) `CUBEVALUE`·`CUBEMEMBER` 일부: 모델 읽기가 생기기 전에는 Excel 파일의 큐브 함수를 계산할 수 없어 효과가 적음. CellX 안에서는 관련 표 조건의 `SUMIFS`(데이터 모델 7단계)로 대신함
 - [ ] (opus) XIRR 수렴 정밀도: Excel 값과 1e-8 정도 차이 (IronCalc XIRR·XNPV 15개), IRR이 0 근처에서 다른 근 (IRR 2개). 조사 결과: CellX 값이 정확한 근(40자리 계산)에 더 가깝고 Excel 값은 근에서 최대 1e-8 떨어져 있음. 뉴턴(해석·수치 미분)·할선법 여러 종료 조건으로 Excel 값을 재현하지 못함 — Excel 알고리즘 근거를 찾기 전에는 보류
