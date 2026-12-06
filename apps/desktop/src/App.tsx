@@ -109,6 +109,7 @@ import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
 import { RelationsDialog } from "./components/RelationsDialog";
 import { ReportsDialog } from "./components/ReportsDialog";
+import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
 import { AiPanel } from "./components/AiPanel";
@@ -129,6 +130,8 @@ export default function App() {
   const { message, setMessage, busy, dataJob, say, fail, run, runDataJob } = useAppCommands(tr);
   const { dialog, setDialog, ask } = useDialogController(tr);
   const [info, setInfo] = useState<BookInfo | null>(null);
+  /** Names of reports whose last run failed, shown as a banner when a project opens. */
+  const [failedReports, setFailedReports] = useState<string[]>([]);
   const [functions, setFunctions] = useState<string[]>([]);
   const [tab, setTabState] = useState<Tab>({ kind: "sheet", index: 0 });
   const [selection, setSelectionState] = useState<Selection>(START);
@@ -222,6 +225,29 @@ export default function App() {
   // A page of a sorted or filtered data sheet can take seconds (saving the
   // row order of a very large table): the progress window follows it too.
   const [gridBusy, setGridBusy] = useState(false);
+  const projectPath = info?.path && /\.cellx$/i.test(info.path) ? info.path : null;
+  useEffect(() => {
+    setFailedReports([]);
+    if (!projectPath) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const list = await api.listReports();
+        const names: string[] = [];
+        for (const r of list.reports) {
+          const last = (await api.reportHistory(r.id, 1).catch(() => []))[0];
+          if (needsAttention(last)) names.push(r.name);
+        }
+        if (alive) setFailedReports(names);
+      } catch {
+        /* the banner is optional */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [projectPath]);
+
   useEffect(() => {
     if (!(source instanceof DataSource)) return;
     source.busyListener = setGridBusy;
@@ -2846,6 +2872,13 @@ export default function App() {
           </select>
         </label>
       </div>
+      {failedReports.length > 0 && (
+        <div className="report-banner" role="alert">
+          <span>{tr("마지막 자동 보고서 실행이 실패했습니다")}: {failedReports.join(", ")}</span>
+          <button onClick={() => setDialog({ kind: "reports" })}>{tr("자동 보고서")}</button>
+          <button onClick={() => setFailedReports([])} aria-label={tr("닫기")}>×</button>
+        </div>
+      )}
       <Ribbon
         actions={actions}
         style={onSheetTab ? (detail?.style ?? null) : null}
