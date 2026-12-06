@@ -56,7 +56,7 @@ async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path
     let connect = async {
         let tcp = TcpStream::connect(config.get_addr()).await.map_err(|e| err(format!("SQL Server에 연결하지 못했습니다: {e}")))?;
         tcp.set_nodelay(true).ok();
-        Client::connect(config, tcp.compat_write()).await.map_err(|e| err(format!("SQL Server에 연결하지 못했습니다: {}", message(&e))))
+        Client::connect(config, tcp.compat_write()).await.map_err(connect_error)
     };
     let mut client = tokio::time::timeout(limits.connect_timeout, connect)
         .await
@@ -164,6 +164,19 @@ fn message(e: &tiberius::error::Error) -> String {
     }
 }
 
+fn connect_error(e: tiberius::error::Error) -> crate::ConnectError {
+    let text = format!("SQL Server에 연결하지 못했습니다: {}", message(&e));
+    match &e {
+        tiberius::error::Error::Server(token) if is_auth_code(token.code()) => crate::auth_err(text),
+        _ => err(text),
+    }
+}
+
+/// 18456 login failed, 18486 account locked, 18487/18488 password expired or must be changed.
+fn is_auth_code(code: u32) -> bool {
+    matches!(code, 18456 | 18486 | 18487 | 18488)
+}
+
 fn query_error(e: tiberius::error::Error) -> crate::ConnectError {
     err(format!("SQL Server 쿼리 오류: {}", message(&e)))
 }
@@ -175,6 +188,12 @@ fn write_error(e: csv::Error) -> crate::ConnectError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_refusals_are_auth_errors() {
+        assert!(is_auth_code(18456) && is_auth_code(18488));
+        assert!(!is_auth_code(4060), "cannot open database is not a password problem");
+    }
 
     /// Runs against a real server when CELLX_TEST_SQLSERVER is set, e.g.
     /// `sqlserver://sa@127.0.0.1/master?sslmode=disable` with the password in

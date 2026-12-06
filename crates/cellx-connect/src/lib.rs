@@ -37,8 +37,26 @@ pub struct SqlSource {
     pub tls: TlsMode,
 }
 
+/// What went wrong, in words for the user, and what kind of failure it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectError(pub String);
+pub struct ConnectError(pub String, pub ErrorKind);
+
+/// Kinds of failure a caller treats differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    #[default]
+    Other,
+    /// The server refused the user name or password (wrong, missing or
+    /// expired). Trying again with the same password does not help and can
+    /// lock the account, so a scheduled run stops instead.
+    Auth,
+}
+
+impl ConnectError {
+    pub fn is_auth(&self) -> bool {
+        self.1 == ErrorKind::Auth
+    }
+}
 
 impl fmt::Display for ConnectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -50,14 +68,18 @@ impl std::error::Error for ConnectError {}
 
 impl From<ReadQueryError> for ConnectError {
     fn from(e: ReadQueryError) -> Self {
-        ConnectError(e.to_string())
+        ConnectError(e.to_string(), ErrorKind::Other)
     }
 }
 
 pub type Result<T> = std::result::Result<T, ConnectError>;
 
 fn err(message: impl Into<String>) -> ConnectError {
-    ConnectError(message.into())
+    ConnectError(message.into(), ErrorKind::Other)
+}
+
+fn auth_err(message: impl Into<String>) -> ConnectError {
+    ConnectError(message.into(), ErrorKind::Auth)
 }
 
 impl SqlSource {
@@ -158,7 +180,7 @@ impl Cancel {
 
 /// The error a cancelled query ends with.
 pub fn cancelled_error() -> ConnectError {
-    ConnectError("쿼리를 취소했습니다".into())
+    err("쿼리를 취소했습니다")
 }
 
 /// Limits for one query.

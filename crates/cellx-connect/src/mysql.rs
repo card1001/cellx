@@ -166,9 +166,18 @@ fn write_error(e: csv::Error) -> crate::ConnectError {
 
 fn connect_error(e: mysql_async::Error) -> crate::ConnectError {
     match e {
+        mysql_async::Error::Server(server) if is_auth_code(server.code) => {
+            crate::auth_err(format!("MySQL에 연결하지 못했습니다: {}", server.message))
+        }
         mysql_async::Error::Server(server) => err(format!("MySQL에 연결하지 못했습니다: {}", server.message)),
         other => err(format!("MySQL에 연결하지 못했습니다: {other}")),
     }
+}
+
+/// 1045 ER_ACCESS_DENIED_ERROR (wrong user or password), 1698
+/// ER_ACCESS_DENIED_NO_PASSWORD_ERROR, 1862 ER_MUST_CHANGE_PASSWORD_LOGIN.
+fn is_auth_code(code: u16) -> bool {
+    matches!(code, 1045 | 1698 | 1862)
 }
 
 fn query_error(e: mysql_async::Error) -> crate::ConnectError {
@@ -181,6 +190,16 @@ fn query_error(e: mysql_async::Error) -> crate::ConnectError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_refusals_are_auth_errors() {
+        assert!(is_auth_code(1045) && is_auth_code(1698) && is_auth_code(1862));
+        assert!(!is_auth_code(1049), "unknown database is not a password problem");
+        let server = |code| mysql_async::Error::Server(mysql_async::ServerError { code, message: "m".into(), state: "28000".into() });
+        assert!(connect_error(server(1045)).is_auth());
+        assert!(!connect_error(server(1049)).is_auth());
+        assert_eq!(connect_error(server(1045)).0, "MySQL에 연결하지 못했습니다: m");
+    }
 
     /// Runs against a real server when CELLX_TEST_MYSQL is set, e.g.
     /// `mysql://root@127.0.0.1/mysql?sslmode=disable` with the password in

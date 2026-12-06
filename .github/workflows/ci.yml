@@ -210,6 +210,9 @@ jobs:
             librsvg2-dev
       - name: 데스크톱 명령 크레이트 및 전체 타깃 컴파일
         run: cargo check -p cellx-desktop --all-targets
+      # cellx-run uses the OS credential store (keyring), which needs libdbus on Linux.
+      - name: 새로 고침·자격 증명(cellx-run) 테스트
+        run: cargo test -p cellx-run
 
   desktop:
     name: 데스크톱 패키지 빌드 (${{ matrix.platform }})
