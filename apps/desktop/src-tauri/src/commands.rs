@@ -198,7 +198,7 @@ pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
     })
 }
 
-fn is_project(path: &Path) -> bool {
+pub(crate) fn is_project(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("cellx"))
