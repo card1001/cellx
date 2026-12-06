@@ -7,6 +7,7 @@
 //! Nothing here knows about the app's state or windows; the app's commands
 //! only lock their workbook and call these functions.
 
+pub mod cli;
 pub mod credentials;
 pub mod history;
 pub mod lock;
@@ -16,6 +17,7 @@ pub mod runner;
 
 use std::fmt;
 
+pub use cli::cli_main;
 pub use credentials::Credentials;
 pub use runner::{run, RunOptions, RunRecord, RunStatus};
 

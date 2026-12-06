@@ -13,16 +13,39 @@ use std::sync::{Arc, Mutex};
 
 use tauri::Manager;
 
+/// With a console parent (a terminal or the Task Scheduler's cmd), a GUI-subsystem
+/// program has no stdout; attach to the parent's so `run` can print.
+#[cfg(all(windows, not(debug_assertions)))]
+fn attach_parent_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    unsafe {
+        AttachConsole(u32::MAX); // ATTACH_PARENT_PROCESS
+    }
+}
+#[cfg(not(all(windows, not(debug_assertions))))]
+fn attach_parent_console() {}
+
 fn main() {
+    // `CellX run <project> …` runs an automatic report without a window.
+    // (To open a file named `run`, pass `./run`.)
+    let mut argv = std::env::args();
+    if argv.nth(1).as_deref() == Some("run") {
+        attach_parent_console();
+        std::process::exit(cellx_run::cli_main(argv));
+    }
     // A file passed on the command line (double-click on a .cellx/.xlsx file) opens at start.
     let initial = std::env::args().nth(1).map(std::path::PathBuf::from);
-    let book = match initial.as_deref() {
+    let mut book = match initial.as_deref() {
         Some(path) => commands::Book::open(path).unwrap_or_else(|e| {
             eprintln!("{}: {e}", path.display());
             commands::Book::new().expect("CellX 엔진을 시작하지 못했습니다")
         }),
         None => commands::Book::new().expect("CellX 엔진을 시작하지 못했습니다"),
     };
+    book.hold_project();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
