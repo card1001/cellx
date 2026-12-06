@@ -11,6 +11,7 @@ pub mod cli;
 pub mod credentials;
 pub mod history;
 pub mod lock;
+pub mod os_task;
 pub mod refresh;
 mod rest;
 pub mod runner;
