@@ -96,7 +96,7 @@ pub enum QualityPolicy {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReportOutput {
     /// The sheets as xlsx, as 'Save as xlsx' writes them. `sheets`: only these
-    /// (not supported yet).
+    /// (see `sheet_pick`).
     Workbook {
         path: String,
         #[serde(default)]
@@ -523,10 +523,18 @@ impl ReportSpec {
         for (i, output) in self.outputs.iter().enumerate() {
             let field = format!("outputs[{i}]");
             match output {
-                ReportOutput::Workbook { sheets: Some(_), .. } => {
-                    out.push(problem(&field, "통합 문서 출력의 시트 고르기는 아직 지원하지 않습니다"));
+                ReportOutput::Workbook { sheets: picked, .. } => {
+                    if let Some(picked) = picked {
+                        if picked.is_empty() {
+                            out.push(problem(&field, "내보낼 시트를 하나 이상 고르세요"));
+                        }
+                        for sheet in picked {
+                            if !sheets.iter().any(|s| s.to_lowercase() == sheet.to_lowercase()) {
+                                out.push(problem(&field, format!("시트가 없습니다: {sheet}")));
+                            }
+                        }
+                    }
                 }
-                ReportOutput::Workbook { .. } => {}
                 ReportOutput::DataSheet { table, format, encoding, .. } => {
                     if !tables.contains(&table.to_lowercase()) {
                         out.push(problem(&field, format!("데이터 시트가 없습니다: {table}")));
@@ -773,7 +781,7 @@ mod tests {
         assert!(has("outputs[2].path", ".csv"));
         assert!(has("outputs[3]", "없는 시트"));
         assert!(has("outputs[3].path", "원본 파일"));
-        assert!(has("outputs[4]", "시트 고르기"));
+        assert!(has("outputs[4]", "시트가 없습니다: x"));
         assert!(has("outputs[4].path", "같은 파일"), "a.xlsx and ./A.xlsx are one file");
         assert!(has("outputs[5]", "인코딩"));
         assert!(has("schedule.times", "7:00") && has("schedule.times", "24:00"));

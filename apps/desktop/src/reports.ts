@@ -40,6 +40,14 @@ export function outputTarget(o: ReportOutput): string {
 }
 
 /** A new output of the given kind with a path template. */
+/** Adds or removes one sheet of a workbook output, keeping the workbook's sheet order. */
+export function togglePickedSheet(picked: string[], sheet: string, order: string[]): string[] {
+  if (picked.includes(sheet)) return picked.filter((s) => s !== sheet);
+  const next = [...picked, sheet];
+  // Names that no longer exist stay (validation reports them).
+  return [...order.filter((s) => next.includes(s)), ...next.filter((s) => !order.includes(s))];
+}
+
 export function newOutput(kind: ReportOutput["kind"], target: string): ReportOutput {
   switch (kind) {
     case "workbook":

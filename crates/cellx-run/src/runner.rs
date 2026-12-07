@@ -551,8 +551,11 @@ fn sheet_index(wb: &Workbook, name: &str) -> Option<u32> {
 
 fn write_output(wb: &mut Workbook, output: &ReportOutput, temp: &Path) -> cellx_core::Result<()> {
     match output {
-        ReportOutput::Workbook { .. } => {
-            let bytes = wb.xlsx_bytes()?;
+        ReportOutput::Workbook { sheets, .. } => {
+            let bytes = match sheets {
+                Some(names) => wb.xlsx_bytes_of_sheets(names)?,
+                None => wb.xlsx_bytes()?,
+            };
             fs::write(temp, bytes)?;
             Ok(())
         }
