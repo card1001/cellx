@@ -542,6 +542,21 @@ pub struct ScaleResult {
     /// The data model measurements. Missing in older reports.
     #[serde(default)]
     pub model: ModelResult,
+    /// Saving, opening and running a project on this table. Missing in older reports.
+    #[serde(default)]
+    pub project: ProjectResult,
+}
+
+/// A project with the `orders` data sheet and one report, measured end to end.
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectResult {
+    pub save_ms: f64,
+    pub open_ms: f64,
+    /// `cellx run`'s whole run (pipelines, outputs, saving), without opening.
+    pub run_ms: f64,
+    /// The part of the run spent saving the project again.
+    pub run_save_ms: f64,
+    pub project_mb: f64,
 }
 
 /// Data model work on a fact table of `rows` rows with two dimension tables of
@@ -564,6 +579,13 @@ pub struct ModelResult {
 
 const DIMENSION_ROWS: u64 = 100_000;
 
+const PROJECT_METRICS: [(&str, fn(&ScaleResult) -> f64); 4] = [
+    ("프로젝트 저장", |r| r.project.save_ms),
+    ("프로젝트 열기", |r| r.project.open_ms),
+    ("보고서 실행", |r| r.project.run_ms),
+    ("실행 중 저장", |r| r.project.run_save_ms),
+];
+
 const MODEL_METRICS: [(&str, fn(&ScaleResult) -> f64); 6] = [
     ("관계 만들기(10만)", |r| r.model.relate_ms),
     ("관계 만들기(전체 행)", |r| r.model.relate_big_ms),
@@ -577,6 +599,57 @@ fn elapsed_ms<T>(f: impl FnOnce() -> cellx_core::Result<T>) -> Result<(T, f64)> 
     let t = Instant::now();
     let value = f()?;
     Ok((value, t.elapsed().as_secs_f64() * 1000.0))
+}
+
+/// Saves the `orders` data sheet as a project with a report (two pipelines,
+/// xlsx and CSV outputs), opens it again and runs the report, as `cellx run` does.
+fn bench_project(wb: &mut Workbook, dir: &Path, rows: u64) -> Result<ProjectResult> {
+    use cellx_core::project::{self, ProjectAssets, SavedPipeline};
+    use cellx_core::report::ReportSpec;
+    let pipelines: Vec<SavedPipeline> = serde_json::from_value(serde_json::json!([
+        {"id": "clean", "name": "정상 주문", "pipeline": {"source_table": "orders", "steps": [
+            {"type": "filter", "predicate": {"op": "compare", "column": "status", "operator": "equal", "value": {"type": "text", "value": "정상"}}},
+            {"type": "select_columns", "columns": ["id", "order_date", "region", "category", "quantity", "amount"]}
+        ]}},
+        {"id": "summary", "name": "지역별 합계", "pipeline": {"source_table": "orders", "steps": [
+            {"type": "group_by", "columns": ["region", "category"], "aggregates": [
+                {"function": "count", "column": null, "as_name": "건수"},
+                {"function": "sum", "column": "amount", "as_name": "합계"}
+            ]}
+        ]}}
+    ]))?;
+    let report: ReportSpec = serde_json::from_value(serde_json::json!({
+        "id": "bench", "name": "벤치마크",
+        "refresh": {"mode": "none"},
+        "pipelines": [
+            {"pipeline_id": "clean", "output_table": "orders_clean"},
+            {"pipeline_id": "summary", "output_table": "orders_summary"}
+        ],
+        "outputs": [
+            {"kind": "data_sheet", "table": "orders_clean", "path": "out/clean.csv", "format": "csv"},
+            {"kind": "data_sheet", "table": "orders_summary", "path": "out/summary.xlsx", "format": "xlsx"},
+            {"kind": "workbook", "path": "out/book.xlsx"}
+        ],
+    }))?;
+    let proj_dir = dir.join(format!("project-{rows}"));
+    let _ = std::fs::remove_dir_all(&proj_dir);
+    std::fs::create_dir_all(&proj_dir)?;
+    let path = proj_dir.join("bench.cellx");
+    let assets = ProjectAssets { pipelines, reports: vec![report], ..Default::default() };
+    let (_, save_ms) = elapsed_ms(|| project::save_project_assets(wb, &path, &assets))?;
+    let project_mb = std::fs::metadata(&path)?.len() as f64 / 1e6;
+    let (opened, open_ms) = elapsed_ms(|| project::open_project_assets(&path))?;
+    drop(opened);
+    let mut options = cellx_run::runner::RunOptions::new();
+    options.data_dir = Some(proj_dir.join("appdata"));
+    options.timeout = std::time::Duration::from_secs(3 * 3600);
+    let t = Instant::now();
+    let record = cellx_run::runner::run(&path, &options);
+    let run_ms = ms(t);
+    anyhow::ensure!(record.exit_code == 0, "보고서 실행이 실패했습니다: {:?} {:?}", record.error, record.problems);
+    let run_save_ms = record.steps.iter().filter(|s| s.kind == "save").map(|s| s.ms as f64).sum();
+    let _ = std::fs::remove_dir_all(&proj_dir);
+    Ok(ProjectResult { save_ms, open_ms, run_ms, run_save_ms, project_mb })
 }
 
 /// Builds a star schema from the imported `orders` table and measures the data
@@ -694,8 +767,9 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
         let _ = std::fs::remove_file(&csv);
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_file(&xlsx);
+        let project = bench_project(&mut wb, dir, rows)?;
         let model = bench_model(&mut wb)?;
-        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms, model };
+        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms, model, project };
         println!(
             "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms · xlsx {:.0} ms",
             r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms, r.xlsx_ms
@@ -704,6 +778,12 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
             "{:>11}    데이터 모델: {}",
             "",
             MODEL_METRICS.iter().map(|(name, get)| format!("{name} {:.1}", get(&r))).collect::<Vec<_>>().join(" · ")
+        );
+        println!(
+            "{:>11}    프로젝트({:.0} MB): {}",
+            "",
+            r.project.project_mb,
+            PROJECT_METRICS.iter().map(|(name, get)| format!("{name} {:.0}", get(&r))).collect::<Vec<_>>().join(" · ")
         );
         results.push(r);
     }
@@ -715,7 +795,7 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
 pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tolerance: f64) -> (String, usize) {
     let mut md = format!("### 대용량 처리 벤치마크 (DuckDB {})\n", report.duckdb);
     let mut slower = 0;
-    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 2] = [&SCALE_METRICS, &MODEL_METRICS];
+    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 3] = [&SCALE_METRICS, &PROJECT_METRICS, &MODEL_METRICS];
     for metrics in groups {
         md.push_str("\n| 행 수 | CSV |");
         for (name, _) in metrics {
