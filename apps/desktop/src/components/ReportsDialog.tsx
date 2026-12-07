@@ -1,11 +1,12 @@
 // 데이터 탭 → 자동 보고서: report definitions, 'run now' and run history
-// (docs/design/auto-report.md). Failure notices (webhook) are set here; schedules come later.
+// (docs/design/auto-report.md). Failure notices (webhook) and schedules (turned on per
+// computer, run by the app while it is open) are set here.
 import { useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
-import type { ReportOutput, ReportWebhook, WebhookKind, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, TableInfo } from "../api";
+import type { ReportOutput, ReportSchedule, ReportWebhook, WebhookKind, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, ScheduleStatus, TableInfo } from "../api";
 import { tr } from "../i18n";
-import { defaultWebhook, emptyReport, newOutput, newReportId, outputTarget, runSummary, togglePickedSheet, togglePipeline, withFormat, withWebhook } from "../reports";
+import { WEEKDAYS, addTime, defaultSchedule, defaultWebhook, emptyReport, newOutput, newReportId, normalizeTimes, outputTarget, runSummary, scheduleState, toggleWeekday, togglePickedSheet, togglePipeline, withFormat, withRepeat, withWebhook } from "../reports";
 import { Modal } from "./Dialogs";
 
 export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; onChanged(): void; onClose(): void }) {
@@ -23,11 +24,14 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
   const [note, setNote] = useState("");
   const [address, setAddress] = useState("");
   const [hasAddress, setHasAddress] = useState(false);
+  const [schedules, setSchedules] = useState<ScheduleStatus[]>([]);
 
   const apply = (i: ReportsInfo) => {
     setInfo(i);
     setReports(i.reports);
     setChanged(false);
+    if (i.has_project) void api.reportSchedules().then(setSchedules, () => setSchedules([]));
+    else setSchedules([]);
   };
   useEffect(() => {
     void (async () => {
@@ -80,6 +84,13 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
     void api.hasWebhookAddress(webhookRef).then(setHasAddress, () => setHasAddress(false));
   }, [webhookRef]);
   const setWebhook = (patch: Partial<ReportWebhook>) => update(withWebhook(cur!, { ...webhook!, ...patch }));
+  const schedule = cur?.schedule ?? null;
+  const setSchedule = (next: ReportSchedule | null) => update({ schedule: next });
+  const status = schedules.find((x) => x.report_id === cur?.id);
+  const state = cur ? scheduleState(cur, status) : "none";
+  const weekdayNames: Record<string, string> = {
+    mon: tr("월요일"), tue: tr("화요일"), wed: tr("수요일"), thu: tr("목요일"), fri: tr("금요일"), sat: tr("토요일"), sun: tr("일요일"),
+  };
 
   const guard = async (work: () => Promise<void>) => {
     setError("");
@@ -128,6 +139,15 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
     guard(async () => {
       await api.sendWebhookTest(webhook!, cur!.name);
       setNote(tr("시험 메시지를 보냈습니다."));
+    });
+  const enableSchedule = () =>
+    guard(async () => {
+      setSchedules(await api.enableReportSchedule(cur!.id));
+      setNote(tr("이 PC에서 예약을 켰습니다. 앱이 켜져 있는 동안 정한 시각에 실행합니다."));
+    });
+  const disableSchedule = () =>
+    guard(async () => {
+      setSchedules(await api.disableReportSchedule(cur!.id));
     });
   const add = () => {
     const name = tr("새 보고서");
@@ -325,6 +345,71 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
                   </div>
                   <p className="muted">{tr("주소는 프로젝트 파일이 아니라 이 PC의 자격 증명 저장소에 저장됩니다. 예약 실행 환경에서는 환경 변수 CELLX_SECRET_<키>로 줄 수도 있습니다. HTTPS 주소만 쓸 수 있습니다.")}</p>
                 </>
+              )}
+            </fieldset>
+            <fieldset>
+              <legend>{tr("예약 (이 PC에서 켠 것만 실행)")}</legend>
+              <label>
+                <input type="checkbox" checked={!!schedule} onChange={(e) => setSchedule(e.target.checked ? defaultSchedule() : null)} />
+                {tr("정한 시각에 실행")}
+              </label>
+              {schedule && (
+                <>
+                  <div className="cf-row">
+                    <select value={schedule.repeat.kind} onChange={(e) => setSchedule(withRepeat(schedule, e.target.value as "daily" | "weekly"))} aria-label={tr("반복")}>
+                      <option value="daily">{tr("매일")}</option>
+                      <option value="weekly">{tr("매주")}</option>
+                    </select>
+                    {schedule.repeat.kind === "weekly" && WEEKDAYS.map((d) => (
+                      <label key={d}>
+                        <input type="checkbox" checked={schedule.repeat.kind === "weekly" && schedule.repeat.days.includes(d)} onChange={() => setSchedule(toggleWeekday(schedule, d))} />
+                        {weekdayNames[d]}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="cf-row">
+                    {schedule.times.map((t, i) => (
+                      <span key={i}>
+                        <input
+                          type="time"
+                          value={t}
+                          aria-label={tr("시각")}
+                          onChange={(e) => setSchedule({ ...schedule, times: schedule.times.map((x, j) => (j === i ? e.target.value : x)) })}
+                          onBlur={() => setSchedule({ ...schedule, times: normalizeTimes(schedule.times) })}
+                        />
+                        <button disabled={schedule.times.length <= 1} onClick={() => setSchedule({ ...schedule, times: schedule.times.filter((_, j) => j !== i) })} aria-label={tr("시각 삭제")}>×</button>
+                      </span>
+                    ))}
+                    <button disabled={schedule.times.length >= 24} onClick={() => setSchedule(addTime(schedule))}>+ {tr("시각")}</button>
+                  </div>
+                  <label>
+                    <input type="checkbox" checked={!!schedule.catch_up} onChange={(e) => setSchedule({ ...schedule, catch_up: e.target.checked })} />
+                    {tr("놓친 실행은 앱을 켤 때 그날 마지막 것 한 번만 실행")}
+                  </label>
+                </>
+              )}
+              {(schedule || status?.enabled) && (
+                <div className="cf-row">
+                  <span>
+                    {state === "on" && `${tr("이 PC에서 켜져 있습니다")}${status?.next_run ? ` · ${tr("다음 실행")}: ${status.next_run.slice(0, 16).replace("T", " ")}` : ""}`}
+                    {state === "off" && tr("이 PC에서는 꺼져 있습니다")}
+                    {state === "credentials" && `${tr("로그인이 연속 2번 실패해 예약을 멈췄습니다. 자격 증명을 확인한 뒤 다시 켜세요.")}${status?.paused?.kind === "credentials" && status.paused.message ? ` (${status.paused.message})` : ""}`}
+                    {state === "changed" && tr("이 PC에서 예약을 켠 뒤 보고서 정의가 바뀌었습니다. 확인한 뒤 다시 켜세요.")}
+                    {state === "removed" && tr("이 보고서에는 예약이 없습니다. 이 PC의 예약을 끄세요.")}
+                  </span>
+                  {state !== "on" && state !== "removed" && schedule && (
+                    <button disabled={changed || problems.length > 0 || !info?.has_project} onClick={() => void enableSchedule()}>
+                      {state === "off" ? tr("이 PC에서 켜기") : tr("다시 켜기")}
+                    </button>
+                  )}
+                  {status?.enabled && <button onClick={() => void disableSchedule()}>{tr("이 PC에서 끄기")}</button>}
+                </div>
+              )}
+              {schedule && (
+                <p className="muted">
+                  {tr("예약은 앱이 켜져 있는 동안만 이 PC의 시간으로 실행합니다. 열려 있는 프로젝트는 앱 안에서(저장하지 않음), 다른 프로젝트는 따로 실행해 저장합니다. 앱이 꺼져 있어도 돌리려면 OS 작업 스케줄러에 등록하세요.")}
+                  {status?.other_app ? ` ${tr("다른 CellX 창이 예약을 실행하고 있습니다.")}` : ""}
+                </p>
               )}
             </fieldset>
             <label>

@@ -15,6 +15,9 @@ cellx-core = { path = "../../../crates/cellx-core" }
 tauri = { version = "2.12", features = [] }
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2"
+# OS notices of failed in-app scheduled runs.
+tauri-plugin-notification = "2"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

@@ -95,7 +95,7 @@ pub(crate) type CmdResult<T> = Result<T, String>;
 
 static ACTIVE_LOCALE: OnceLock<RwLock<String>> = OnceLock::new();
 
-fn active_locale() -> String {
+pub(crate) fn active_locale() -> String {
     ACTIVE_LOCALE
         .get_or_init(|| RwLock::new("ko-KR".to_string()))
         .read()
