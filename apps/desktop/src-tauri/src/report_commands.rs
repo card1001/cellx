@@ -3,7 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use cellx_core::report::{expand_path, ReportSpec, SpecProblem};
+use cellx_core::report::{expand_path, ReportSpec, SpecProblem, Webhook};
+use cellx_run::credentials::{self, Credentials};
+use cellx_run::webhook;
 use cellx_run::runner::{IfOpen, RunOptions, RunRecord, Trigger};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -121,4 +123,45 @@ pub async fn cancel_report_run(runs: State<'_, ReportRunState>) -> CmdResult<()>
         flag.store(true, Ordering::SeqCst);
     }
     Ok(())
+}
+
+fn check_ref(key: &str) -> CmdResult<()> {
+    if key.trim().is_empty() {
+        return Err("웹후크 주소의 자격 증명 키가 비어 있습니다".to_string());
+    }
+    Ok(())
+}
+
+/// Keeps the webhook address in the OS credential store (never in the project).
+#[tauri::command]
+pub async fn set_webhook_address(credential_ref: String, address: String) -> CmdResult<()> {
+    check_ref(&credential_ref)?;
+    webhook::check_url(&address)?;
+    credentials::store_secret(&credential_ref, webhook::WEBHOOK_ORIGIN, address.trim()).map_err(|e| e.to_string())
+}
+
+/// Whether an address is saved (OS store, or the environment variable a
+/// scheduled run would use). The address itself is never sent to the screen.
+#[tauri::command]
+pub async fn has_webhook_address(credential_ref: String) -> CmdResult<bool> {
+    if credential_ref.trim().is_empty() {
+        return Ok(false);
+    }
+    let found = Credentials::os_store_then_env().secret_for(Some(&credential_ref), webhook::WEBHOOK_ORIGIN);
+    Ok(matches!(found, Ok(Some(a)) if !a.trim().is_empty()))
+}
+
+#[tauri::command]
+pub async fn delete_webhook_address(credential_ref: String) -> CmdResult<()> {
+    check_ref(&credential_ref)?;
+    credentials::delete_secret(&credential_ref).map_err(|e| e.to_string())
+}
+
+/// "시험 보내기": sends a test message with the saved address.
+#[tauri::command]
+pub async fn send_webhook_test(webhook: Webhook, report_name: String) -> CmdResult<()> {
+    check_ref(&webhook.credential_ref)?;
+    tauri::async_runtime::spawn_blocking(move || webhook::send_test(&webhook, &report_name, &Credentials::os_store_then_env()))
+        .await
+        .map_err(|e| e.to_string())?
 }

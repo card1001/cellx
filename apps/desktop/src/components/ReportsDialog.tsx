@@ -1,10 +1,10 @@
 // 데이터 탭 → 자동 보고서: report definitions, 'run now' and run history
-// (docs/design/auto-report.md). Schedules and failure notices come later.
+// (docs/design/auto-report.md). Failure notices (webhook) are set here; schedules come later.
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import type { ReportOutput, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, TableInfo } from "../api";
+import type { ReportOutput, ReportWebhook, WebhookKind, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, TableInfo } from "../api";
 import { tr } from "../i18n";
-import { emptyReport, newOutput, newReportId, outputTarget, runSummary, togglePipeline, withFormat } from "../reports";
+import { defaultWebhook, emptyReport, newOutput, newReportId, outputTarget, runSummary, togglePipeline, withFormat, withWebhook } from "../reports";
 import { Modal } from "./Dialogs";
 
 export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; onChanged(): void; onClose(): void }) {
@@ -18,6 +18,8 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [address, setAddress] = useState("");
+  const [hasAddress, setHasAddress] = useState(false);
 
   const apply = (i: ReportsInfo) => {
     setInfo(i);
@@ -54,6 +56,15 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
     void Promise.all(cur.outputs.map((o) => api.previewReportPath(o.path, cur.id).catch((e) => String(e)))).then(setPreviews);
   }, [cur?.outputs, cur?.id]);
 
+  const webhook = cur?.notify?.webhook ?? null;
+  const webhookRef = webhook?.credential_ref ?? "";
+  useEffect(() => {
+    setAddress("");
+    if (!webhookRef.trim()) return setHasAddress(false);
+    void api.hasWebhookAddress(webhookRef).then(setHasAddress, () => setHasAddress(false));
+  }, [webhookRef]);
+  const setWebhook = (patch: Partial<ReportWebhook>) => update(withWebhook(cur!, { ...webhook!, ...patch }));
+
   const guard = async (work: () => Promise<void>) => {
     setError("");
     setNote("");
@@ -81,6 +92,23 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
       } finally {
         setRunning(false);
       }
+    });
+  const saveAddress = () =>
+    guard(async () => {
+      await api.setWebhookAddress(webhookRef, address);
+      setAddress("");
+      setHasAddress(true);
+      setNote(tr("웹후크 주소를 이 PC의 자격 증명 저장소에 저장했습니다."));
+    });
+  const removeAddress = () =>
+    guard(async () => {
+      await api.deleteWebhookAddress(webhookRef);
+      setHasAddress(false);
+    });
+  const sendTest = () =>
+    guard(async () => {
+      await api.sendWebhookTest(webhook!, cur!.name);
+      setNote(tr("시험 메시지를 보냈습니다."));
     });
   const add = () => {
     const name = tr("새 보고서");
@@ -224,6 +252,47 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
                   </button>
                 ))}
               </div>
+            </fieldset>
+            <fieldset>
+              <legend>{tr("실패 알림 (웹후크)")}</legend>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!webhook}
+                  onChange={(e) => update(withWebhook(cur, e.target.checked ? defaultWebhook(cur.id) : null))}
+                />
+                {tr("실행 결과를 웹후크로 알림")}
+              </label>
+              {webhook && (
+                <>
+                  <div className="cf-row">
+                    <select value={webhook.kind} onChange={(e) => setWebhook({ kind: e.target.value as WebhookKind })} aria-label={tr("종류")}>
+                      <option value="slack">Slack</option>
+                      <option value="teams">Microsoft Teams</option>
+                      <option value="json">{tr("일반 JSON")}</option>
+                    </select>
+                    <select value={webhook.when} onChange={(e) => setWebhook({ when: e.target.value as ReportWebhook["when"] })} aria-label={tr("알릴 때")}>
+                      <option value="failure">{tr("실패했을 때만")}</option>
+                      <option value="always">{tr("매번")}</option>
+                    </select>
+                    <input value={webhook.credential_ref} onChange={(e) => setWebhook({ credential_ref: e.target.value })} aria-label={tr("자격 증명 키")} />
+                  </div>
+                  <div className="cf-row">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={address}
+                      placeholder={hasAddress ? tr("주소가 저장되어 있습니다") : "https://"}
+                      onChange={(e) => setAddress(e.target.value)}
+                      aria-label={tr("웹후크 주소")}
+                    />
+                    <button disabled={!address.trim() || !webhookRef.trim() || changed} onClick={() => void saveAddress()}>{tr("주소 저장")}</button>
+                    <button disabled={!hasAddress} onClick={() => void removeAddress()}>{tr("주소 삭제")}</button>
+                    <button disabled={!hasAddress || changed || !webhookRef.trim()} onClick={() => void sendTest()}>{tr("시험 보내기")}</button>
+                  </div>
+                  <p className="muted">{tr("주소는 프로젝트 파일이 아니라 이 PC의 자격 증명 저장소에 저장됩니다. 예약 실행 환경에서는 환경 변수 CELLX_SECRET_<키>로 줄 수도 있습니다. HTTPS 주소만 쓸 수 있습니다.")}</p>
+                </>
+              )}
             </fieldset>
             <label>
               <input type="checkbox" checked={cur.save_project} onChange={(e) => update({ save_project: e.target.checked })} />

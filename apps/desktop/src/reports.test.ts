@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunRecord } from "./api";
-import { emptyReport, needsAttention, newOutput, newReportId, togglePipeline, withFormat } from "./reports";
+import { defaultWebhook, emptyReport, needsAttention, newOutput, newReportId, togglePipeline, withFormat, withWebhook } from "./reports";
 
 const record = (status: RunRecord["status"], dry = false): RunRecord => ({
   run_id: "1", report_id: "a", report_name: "A", trigger: "manual", dry_run: dry, started_at: "2026-12-06 09:00", status, exit_code: 0,
@@ -32,5 +32,15 @@ describe("report helpers", () => {
     expect(needsAttention(record("failed", true))).toBe(false);
     expect(needsAttention(record("succeeded"))).toBe(false);
     expect(needsAttention(undefined)).toBe(false);
+  });
+
+  it("sets and clears the webhook without touching other settings", () => {
+    const base = emptyReport("daily", "매일");
+    const w = defaultWebhook("daily");
+    expect(w).toEqual({ kind: "slack", credential_ref: "webhook-daily", when: "failure" });
+    const on = withWebhook(base, { ...w, kind: "teams" });
+    expect(on.notify?.webhook).toMatchObject({ kind: "teams", when: "failure" });
+    expect(on.outputs).toBe(base.outputs);
+    expect(withWebhook(on, null).notify?.webhook).toBeNull();
   });
 });

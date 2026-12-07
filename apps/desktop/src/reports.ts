@@ -1,5 +1,5 @@
 // Helpers of the automatic-report dialog (docs/design/auto-report.md).
-import type { ReportOutput, ReportSpec, RunRecord, SavedPipeline } from "./api";
+import type { ReportOutput, ReportSpec, ReportWebhook, RunRecord, SavedPipeline } from "./api";
 
 /** An id for a new report: ASCII letters, digits, '-' and '_' only, not in `taken`. */
 export function newReportId(name: string, taken: string[]): string {
@@ -72,4 +72,16 @@ export function runSummary(r: RunRecord): string {
 /** The last run failed (or only partly finished): the banner shows it. */
 export function needsAttention(r: RunRecord | undefined): boolean {
   return !!r && !r.dry_run && (r.status === "failed" || r.status === "partial" || r.status === "missed");
+}
+
+/** A new failure-notice setting: Slack, failures only, the address kept
+ *  in the OS credential store under a key made from the report id. */
+export function defaultWebhook(reportId: string): ReportWebhook {
+  return { kind: "slack", credential_ref: `webhook-${reportId}`, when: "failure" };
+}
+
+/** `report` with its webhook set (or removed when `webhook` is null);
+ *  everything else in `notify` stays as it is. */
+export function withWebhook(report: ReportSpec, webhook: ReportWebhook | null): ReportSpec {
+  return { ...report, notify: { ...report.notify, webhook } };
 }
