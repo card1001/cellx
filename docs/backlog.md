@@ -62,7 +62,7 @@
   - [ ] 5-2. '지금 실행'을 저장 없이도(열린 `Workbook` 단계 함수) 돌리기, 실행 중 진행률·단계 표시
   - [ ] (opus) 6. 앱 안 예약: 매일·매주 시각 계산(서머타임·놓친 실행), 이 PC에서 켠 예약만(`schedules.json`, 정의 해시), 열린 프로젝트는 앱 안·다른 프로젝트는 자식 프로세스, 연속 인증 실패 2번이면 멈춤, OS 알림
   - [x] #166 7. (문구 생성·테스트 완료, 대화 상자 버튼은 5번에서) OS 작업 스케줄러 등록 안내: `schtasks` 명령·작업 XML, launchd plist, systemd 사용자 타이머, crontab 문구 생성·복사·저장, '등록 점검'(`--dry-run`), OS별 자격 증명 주의 문서
-  - [x] 8. 웹후크 실패 알림 실행기 쪽: `cellx-run`의 `webhook.rs`(Slack·Teams·일반 JSON 본문, 실패만/항상, HTTPS만·10초·1번 재시도, 주소는 OS 저장소·`CELLX_SECRET_<키>`, 실패는 기록의 `notify_error`에만) (PR 번호는 머지 때 확인)
+  - [x] 8. 웹후크 실패 알림 실행기 쪽: `cellx-run`의 `webhook.rs`(Slack·Teams·일반 JSON 본문, 실패만/항상, HTTPS만·10초·1번 재시도, 주소는 OS 저장소·`CELLX_SECRET_<키>`, 실패는 기록의 `notify_error`에만) (#169)
   - [ ] 8-1. 자동 보고서 대화 상자의 웹후크 설정(종류·조건·주소 저장)과 '시험 보내기' 버튼(`webhook::send_test`는 준비됨, Tauri 명령·화면 필요)
   - [ ] 9. 벤치마크: `cellx bench-scale`에 1천만 행 프로젝트 `run`(새로 고침 → 정리 → 피벗 → xlsx·CSV → 저장) 추가, 프로젝트 열기·저장 시간 기록, `docs/benchmarks.md`(목표는 설계 8절)
 - [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함
