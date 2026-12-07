@@ -6,6 +6,9 @@
 //! computer's paths and the report's schedule; the person copies or saves them.
 //! Everything here is pure text generation, so it is testable on any OS.
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
 use cellx_core::report::{Repeat, Schedule, Weekday};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,7 +249,8 @@ fn windows(spec: &TaskSpec, times: &[(u32, u32)]) -> TaskPlan {
         notes: vec![
             "'로그온한 때만 실행'으로 등록하면 자격 증명 관리자의 비밀번호를 읽을 수 있습니다. '로그온 여부와 관계없이 실행'(암호 저장)은 자격 증명 관리자를 못 읽을 수 있으므로 환경 변수(`CELLX_SECRET_<키>`) 방식을 쓰세요(직접 확인하지 못했습니다).".into(),
             "XML의 놓친 실행 설정(StartWhenAvailable)은 '놓친 작업 실행'을 켠 때만 켜집니다. 여러 시각은 XML로만 등록됩니다.".into(),
-            format!("마지막 실행 결과는 작업 스케줄러의 '마지막 실행 결과'에 종료 코드로 보입니다(0 성공). 점검: {check_command}"),
+            "마지막 실행 결과는 작업 스케줄러의 '마지막 실행 결과'에 종료 코드로 보입니다(0 성공).".into(),
+            "XML 파일은 '파일 저장'으로 만드세요(작업 스케줄러가 읽는 UTF-16으로 저장합니다).".into(),
         ],
         check_command,
     }
@@ -306,13 +310,12 @@ fn macos(spec: &TaskSpec, times: &[(u32, u32)]) -> TaskPlan {
         commands: vec![
             format!("cp {file_name} ~/Library/LaunchAgents/{file_name}"),
             format!("launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{file_name}"),
-            format!("# 해제: launchctl bootout gui/$(id -u)/{label}"),
+            format!("# uninstall: launchctl bootout gui/$(id -u)/{label}"),
         ],
         files: vec![TaskFile { name: file_name, content: plist }],
         notes: vec![
             "앱 실행 파일 자체(`CellX.app/Contents/MacOS/CellX`)를 부르세요: 키체인 접근이 앱에 묶여 있습니다. 서명하지 않은 빌드는 키체인 허용 창이 뜰 수 있습니다(직접 확인하지 못했습니다).".into(),
             "잠자기 중 놓친 실행은 깨어날 때 한 번 실행됩니다(launchd 동작). 로그인한 사용자 세션에서만 돕니다.".into(),
-            format!("점검: {check_command}"),
         ],
         check_command,
     }
@@ -385,12 +388,13 @@ fn linux(spec: &TaskSpec, times: &[(u32, u32)]) -> TaskPlan {
             format!("mkdir -p ~/.config/systemd/user && cp {name}.service {name}.timer ~/.config/systemd/user/"),
             "systemctl --user daemon-reload".into(),
             format!("systemctl --user enable --now {name}.timer"),
-            format!("# cron을 쓰려면: (crontab -l 2>/dev/null; cat {name}.crontab) | crontab -"),
+            format!("# cron: (crontab -l 2>/dev/null; cat {name}.crontab) | crontab -"),
+            format!("# status: systemctl --user status {name}.timer"),
+            format!("# log: journalctl --user -u {name}.service"),
         ],
         notes: vec![
             "저장된 비밀번호(Secret Service 키링)는 로그인 세션에서만 잠금 해제되어 cron에서는 보통 읽을 수 없습니다. systemd 사용자 타이머를 쓰거나 환경 변수(`CELLX_SECRET_<키>`)를 쓰세요. 환경 변수 파일은 권한 600으로 두세요.".into(),
             "로그아웃 후에도 돌리려면 `loginctl enable-linger $USER`가 필요합니다. systemd 타이머는 '놓친 작업 실행'을 켠 때만 놓친 실행을 따라잡고(Persistent), cron은 놓친 실행을 따라잡지 않습니다.".into(),
-            format!("상태: systemctl --user status {name}.timer, 로그: journalctl --user -u {name}.service. 점검: {check_command}"),
         ],
         check_command,
     }
@@ -405,6 +409,55 @@ pub fn plan(os: Os, spec: &TaskSpec) -> Result<TaskPlan, String> {
         Os::Macos => macos(spec, &times),
         Os::Linux => linux(spec, &times),
     })
+}
+
+/// The executable the scheduler should call. An AppImage runs from a mount
+/// that disappears with the app, so its own file is named instead.
+pub fn scheduler_exe(current: PathBuf, appimage: Option<std::ffi::OsString>) -> PathBuf {
+    match appimage {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => current,
+    }
+}
+
+/// The bytes to save for one file. The Windows task scheduler rejects task
+/// XML declared as UTF-8, so that file is written as UTF-16 with a BOM
+/// (the form it exports; not tried on Windows here).
+pub fn file_bytes(os: Os, file: &TaskFile) -> Vec<u8> {
+    if os != Os::Windows || !file.name.ends_with(".xml") {
+        return file.content.as_bytes().to_vec();
+    }
+    let text = file.content.replacen("encoding=\"UTF-8\"", "encoding=\"UTF-16\"", 1);
+    let mut out = vec![0xFF, 0xFE];
+    out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    out
+}
+
+/// Writes the plan's files into `dir` (replacing files of the same name) and
+/// returns their paths.
+pub fn write_files(plan: &TaskPlan, dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    plan.files
+        .iter()
+        .map(|f| {
+            let path = dir.join(&f.name);
+            std::fs::write(&path, file_bytes(plan.os, f))?;
+            Ok(path)
+        })
+        .collect()
+}
+
+/// 'Check registration': the registered command with `--dry-run`, printing
+/// its run record as JSON.
+pub fn check_process(spec: &TaskSpec) -> Command {
+    let mut c = Command::new(&spec.exe);
+    c.args(run_args(spec, true)).arg("--json");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
 }
 
 #[cfg(test)]
@@ -477,6 +530,33 @@ mod tests {
         assert_eq!(cron.lines().count(), 2);
         assert!(cron.starts_with("0 7 * * 1,2,3,4,5 '/opt/cell x/cellx' run '/home/a/100\\%/매출.cellx' --report daily"));
         assert!(p.notes.iter().any(|n| n.contains("Secret Service")));
+    }
+
+    #[test]
+    fn saved_windows_xml_is_utf16() {
+        let p = plan(Os::Windows, &spec(Repeat::Daily, &["07:00"], true)).unwrap();
+        let dir = std::env::temp_dir().join(format!("cellx-os-task-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = write_files(&p, &dir).unwrap();
+        let bytes = std::fs::read(&paths[0]).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(&bytes[..2], [0xFF, 0xFE]);
+        let units: Vec<u16> = bytes[2..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let text = String::from_utf16(&units).unwrap();
+        assert!(text.starts_with("<?xml version=\"1.0\" encoding=\"UTF-16\"?>"));
+        assert!(text.contains("매출 2026.cellx"));
+        // Other files keep UTF-8.
+        let linux = plan(Os::Linux, &spec(Repeat::Daily, &["07:00"], false)).unwrap();
+        assert_eq!(file_bytes(Os::Linux, &linux.files[0]), linux.files[0].content.as_bytes());
+    }
+
+    #[test]
+    fn check_process_is_a_dry_run() {
+        let c = check_process(&spec(Repeat::Daily, &["07:00"], false));
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["run", "D:\\보고서\\매출 2026.cellx", "--report", "daily", "--trigger", "os-schedule", "--dry-run", "--json"]);
+        assert_eq!(scheduler_exe("/tmp/.mount_x/cellx".into(), Some("/opt/CellX.AppImage".into())), PathBuf::from("/opt/CellX.AppImage"));
+        assert_eq!(scheduler_exe("/opt/cellx".into(), None), PathBuf::from("/opt/cellx"));
     }
 
     #[test]

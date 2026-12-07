@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use cellx_core::report::{expand_path, ReportSpec, SpecProblem, Webhook};
 use cellx_run::credentials::{self, Credentials};
+use cellx_run::os_task::{self, Os, TaskPlan, TaskSpec};
 use cellx_run::webhook;
 use cellx_run::runner::{IfOpen, RunOptions, RunRecord, StepHook, Trigger};
 use parking_lot::Mutex;
@@ -144,6 +145,76 @@ pub async fn cancel_report_run(runs: State<'_, ReportRunState>) -> CmdResult<()>
         flag.store(true, Ordering::SeqCst);
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+pub struct OsTaskFileInfo {
+    pub name: String,
+    pub content: String,
+}
+
+#[derive(Serialize)]
+pub struct OsTaskInfo {
+    pub files: Vec<OsTaskFileInfo>,
+    pub commands: Vec<String>,
+    pub notes: Vec<String>,
+    pub check_command: String,
+}
+
+/// What would be registered for the report on this computer.
+fn os_task_of(state: &State<'_, AppState>, report_id: &str) -> CmdResult<(TaskSpec, TaskPlan)> {
+    let book = lock(state)?;
+    let path = book.path.clone().filter(|p| is_project(p)).ok_or("프로젝트(.cellx)로 저장한 뒤 등록할 수 있습니다")?;
+    let report = book.reports.iter().find(|r| r.id == report_id).ok_or("보고서를 찾지 못했습니다")?;
+    let schedule = report.schedule.clone().ok_or("보고서에 예약이 없습니다")?;
+    let current = std::env::current_exe().map_err(|e| e.to_string())?;
+    let spec = TaskSpec {
+        id: report.id.clone(),
+        title: report.name.clone(),
+        exe: os_task::scheduler_exe(current, std::env::var_os("APPIMAGE")).display().to_string(),
+        project: path.display().to_string(),
+        schedule,
+    };
+    let plan = os_task::plan(Os::current(), &spec)?;
+    Ok((spec, plan))
+}
+
+/// The registration text of 'register with the task scheduler'. The app
+/// registers nothing itself.
+#[tauri::command]
+pub async fn report_os_task(state: State<'_, AppState>, report_id: String) -> CmdResult<OsTaskInfo> {
+    let (_, plan) = os_task_of(&state, &report_id)?;
+    Ok(OsTaskInfo {
+        files: plan.files.into_iter().map(|f| OsTaskFileInfo { name: f.name, content: f.content }).collect(),
+        commands: plan.commands,
+        notes: plan.notes,
+        check_command: plan.check_command,
+    })
+}
+
+/// Saves the registration files into a folder the person chose.
+#[tauri::command]
+pub async fn save_report_os_task(state: State<'_, AppState>, report_id: String, dir: String) -> CmdResult<Vec<String>> {
+    let (_, plan) = os_task_of(&state, &report_id)?;
+    let paths = os_task::write_files(&plan, std::path::Path::new(&dir)).map_err(|e| e.to_string())?;
+    Ok(paths.iter().map(|p| p.display().to_string()).collect())
+}
+
+/// 'Check registration': runs the registered command with `--dry-run` as its
+/// own process, on the saved project file.
+#[tauri::command]
+pub async fn check_report_os_task(state: State<'_, AppState>, report_id: String) -> CmdResult<RunRecord> {
+    let (spec, _) = os_task_of(&state, &report_id)?;
+    // The book is not locked while the child runs.
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = os_task::check_process(&spec).output().map_err(|e| e.to_string())?;
+        cellx_run::schedule::parse_child_output(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| {
+            let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "-".into());
+            format!("점검 실행이 결과 없이 끝났습니다 (종료 코드 {code}): {}", String::from_utf8_lossy(&out.stderr).trim())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn check_ref(key: &str) -> CmdResult<()> {

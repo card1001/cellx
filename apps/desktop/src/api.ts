@@ -697,6 +697,13 @@ export interface ScheduleStatus {
   /** Another CellX window runs the schedules. */
   other_app: boolean;
 }
+/** What to register with the OS task scheduler (the app registers nothing). */
+export interface OsTaskInfo {
+  files: { name: string; content: string }[];
+  commands: string[];
+  notes: string[];
+  check_command: string;
+}
 export interface ReportProblem { field: string; message: string }
 export interface ReportsInfo { reports: ReportSpec[]; problems: ReportProblem[][]; has_project: boolean; dirty: boolean }
 export type RunStatusName = "succeeded" | "warning" | "failed" | "partial" | "skipped" | "missed";
@@ -1068,6 +1075,9 @@ export const api = {
   reportHistory: (reportId: string, limit?: number) => invoke<RunRecord[]>("report_history", { reportId, limit }),
   runReport: (reportId: string, dryRun: boolean) => invoke<RunRecord>("run_report", { reportId, dryRun }),
   cancelReportRun: () => invoke<void>("cancel_report_run"),
+  reportOsTask: (reportId: string) => invoke<OsTaskInfo>("report_os_task", { reportId }),
+  saveReportOsTask: (reportId: string, dir: string) => invoke<string[]>("save_report_os_task", { reportId, dir }),
+  checkReportOsTask: (reportId: string) => invoke<RunRecord>("check_report_os_task", { reportId }),
   reportSchedules: () => invoke<ScheduleStatus[]>("report_schedules"),
   enableReportSchedule: (reportId: string) => invoke<ScheduleStatus[]>("enable_report_schedule", { reportId }),
   disableReportSchedule: (reportId: string) => invoke<ScheduleStatus[]>("disable_report_schedule", { reportId }),

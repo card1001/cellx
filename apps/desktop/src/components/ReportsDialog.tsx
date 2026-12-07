@@ -8,6 +8,7 @@ import type { ReportOutput, ReportSchedule, ReportWebhook, WebhookKind, ReportSp
 import { tr } from "../i18n";
 import { WEEKDAYS, addTime, defaultSchedule, defaultWebhook, emptyReport, newOutput, newReportId, normalizeTimes, outputTarget, runSummary, scheduleState, toggleWeekday, togglePickedSheet, togglePipeline, withFormat, withRepeat, withWebhook } from "../reports";
 import { Modal } from "./Dialogs";
+import { OsTaskPanel } from "./OsTaskPanel";
 
 export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; onChanged(): void; onClose(): void }) {
   const [info, setInfo] = useState<ReportsInfo | null>(null);
@@ -411,6 +412,7 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
                   {status?.other_app ? ` ${tr("다른 CellX 창이 예약을 실행하고 있습니다.")}` : ""}
                 </p>
               )}
+              {schedule && <OsTaskPanel key={cur.id} reportId={cur.id} disabled={changed || problems.length > 0 || !info?.has_project} unsaved={!!info?.dirty} />}
             </fieldset>
             <label>
               <input type="checkbox" checked={cur.save_project} onChange={(e) => update({ save_project: e.target.checked })} />
