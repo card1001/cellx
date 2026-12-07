@@ -1,6 +1,7 @@
 // 데이터 탭 → 자동 보고서: report definitions, 'run now' and run history
 // (docs/design/auto-report.md). Failure notices (webhook) are set here; schedules come later.
 import { useEffect, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import type { ReportOutput, ReportWebhook, WebhookKind, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, TableInfo } from "../api";
 import { tr } from "../i18n";
@@ -15,6 +16,8 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
   const [history, setHistory] = useState<RunRecord[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
+  // Steps finished so far in the run in progress.
+  const [live, setLive] = useState<{ kind: string; target: string; status: string; ms: number }[]>([]);
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -35,6 +38,19 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
         setError(String(e));
       }
     })();
+  }, []);
+
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    void listen<{ kind: string; target: string; status: string; ms: number }>("report-step", (e) => setLive((l) => [...l, e.payload])).then((f) => {
+      if (gone) f();
+      else off = f;
+    }, () => {});
+    return () => {
+      gone = true;
+      off?.();
+    };
   }, []);
 
   const cur = reports[sel] as ReportSpec | undefined;
@@ -85,12 +101,15 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
       if (changed) apply(await api.saveReports(reports));
       props.onChanged();
       setRunning(true);
+      setLive([]);
       try {
         const r = await api.runReport(cur!.id, dry);
         setNote(`${tr(r.status === "failed" ? "실패했습니다" : "끝났습니다")}: ${runSummary(r)}${r.error ? ` — ${r.error}` : ""}`);
         await loadHistory();
+        if (!dry) apply(await api.listReports());
       } finally {
         setRunning(false);
+        if (!dry) props.onChanged();
       }
     });
   const saveAddress = () =>
@@ -311,8 +330,16 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
               <button disabled={running || !info?.has_project} onClick={() => void run(true)}>{tr("점검만 실행")}</button>
               <button disabled={!running} onClick={() => void api.cancelReportRun()}>{tr("실행 취소")}</button>
             </div>
+            {running && (
+              <ol aria-live="polite">
+                {live.map((s, i) => (
+                  <li key={i}>{s.kind} {s.target} · {s.status} · {s.ms}ms</li>
+                ))}
+                <li className="muted">{tr("실행 중…")} ({live.length})</li>
+              </ol>
+            )}
             {info && !info.has_project && <p className="muted">{tr("실행하려면 프로젝트(.cellx)로 저장하세요.")}</p>}
-            {info?.has_project && info.dirty && <p className="muted">{tr("저장하지 않은 변경이 있으면 실행하기 전에 프로젝트를 저장하세요. 실행은 저장된 파일을 씁니다.")}</p>}
+            {info?.has_project && info.dirty && <p className="muted">{tr("저장하지 않은 변경도 함께 실행합니다. 실행은 프로젝트 파일을 저장하지 않으니, 끝난 뒤 저장하세요.")}</p>}
             <fieldset>
               <legend>{tr("실행 기록")}</legend>
               {history.length === 0 && <p className="muted">{tr("실행 기록이 없습니다.")}</p>}
