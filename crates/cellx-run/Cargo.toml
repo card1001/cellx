@@ -14,7 +14,7 @@ sha2.workspace = true
 reqwest.workspace = true
 csv.workspace = true
 keyring.workspace = true
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "time"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 [dev-dependencies]
