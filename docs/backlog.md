@@ -54,7 +54,7 @@
   - [x] (opus) 설계: 보고서 정의는 프로젝트의 `reports.json`, 실행기는 새 크레이트 `cellx-run`(새로 고침·자격 증명 코드를 앱에서 옮김), 사용자용 명령은 앱 실행 파일의 `run` 인수(macOS 키체인 때문), 자격 증명은 OS 저장소 → 출처 고정 환경 변수 순서·대화형 입력 없음, 출력은 임시 파일에 다 쓴 뒤 한꺼번에 바꾸기, 열 구조 변경은 자동 수락 안 함, 소유자 파일 `~$이름.cellx`, 종료 코드 0~5, 공유받은 프로젝트의 예약은 이 PC에서 켜야 실행 (#161)
   - [x] #163 (opus) 1. 새로 고침·자격 증명 코드를 `crates/cellx-run`으로 옮기기: `connector_commands.rs`의 파일·REST·DB 새로 고침, 증분, `SCHEMA_DRIFT`, `keyring` 접근·출처 고정을 앱 상태와 분리(Tauri 명령은 포장만, 동작 변화 없음), 환경 변수 자격 증명(`CELLX_SECRET_<키>`·`_ORIGIN`)과 인증 실패 분류 추가
   - [x] #164 (opus) 2. 보고서 정의와 실행기: `report.rs`(정의·검증·경로 틀·파이프라인 의존 순서·해시), `reports.json`과 `ProjectAssets`, 실행 단계(새로 고침 → 정리 → 품질 → 피벗·재계산 → 임시 출력 → 저장 → 바꾸기), 소유자 파일 잠금, 실행 기록(`runs/<id>.jsonl`), 시간 제한·취소, 종료 코드. 실패 시 기존 출력이 그대로인지 테스트
-  - [ ] 2-1. 통합 문서 출력의 시트 고르기(`ReportOutput::Workbook`의 `sheets`): 지금은 검증에서 '아직 지원하지 않음'으로 막음. 고른 시트만 남긴 xlsx를 쓰되 다른 시트를 참조하는 수식은 값으로 바꿀지 정해야 함 (진행 중)
+  - [x] 2-1. 통합 문서 출력의 시트 고르기(`ReportOutput::Workbook`의 `sheets`): 지금은 검증에서 '아직 지원하지 않음'으로 막음. 고른 시트만 남긴 xlsx를 쓰되 다른 시트를 참조하는 수식은 값으로 바꿀지 정해야 함 — 값으로 바꾸기로 함 (#PR)
   - [x] #165 3. `run` 명령: `cellx-cli`의 `run`, 앱 실행 파일의 `run` 인수(창 없음, Windows 부모 콘솔, `--log`), `--dry-run`·`--json`·`--if-open`, 앱이 프로젝트를 열 때 소유자 파일 잡기, CLI 통합 테스트, 기능 문서
   - [x] #162 4. 일반 시트 CSV 출력: 시트 하나를 표시 값으로(Excel 'CSV UTF-8'), UTF-8 BOM 기본·인코딩 선택, 화면 '내보내기'에 'CSV(현재 시트)'
   - [x] #167 5. 자동 보고서 대화 상자(데이터 탭): 목록·단계·출력(경로 틀 미리 보기·덮어쓰기)·실패 처리·'지금 실행'(저장된 파일로 실행기 호출, 앱이 열고 있으므로 저장 안 함)·점검 실행·실행 기록, 기능 문서
@@ -64,7 +64,7 @@
   - [x] #166 7. (문구 생성·테스트 완료, 대화 상자 버튼은 5번에서) OS 작업 스케줄러 등록 안내: `schtasks` 명령·작업 XML, launchd plist, systemd 사용자 타이머, crontab 문구 생성·복사·저장, '등록 점검'(`--dry-run`), OS별 자격 증명 주의 문서
   - [x] 8. 웹후크 실패 알림 실행기 쪽: `cellx-run`의 `webhook.rs`(Slack·Teams·일반 JSON 본문, 실패만/항상, HTTPS만·10초·1번 재시도, 주소는 OS 저장소·`CELLX_SECRET_<키>`, 실패는 기록의 `notify_error`에만) (#169)
   - [x] #170 8-1. 자동 보고서 대화 상자의 웹후크 설정(종류·조건·주소 저장)과 '시험 보내기' 버튼(`webhook::send_test`는 준비됨, Tauri 명령·화면 필요)
-  - [ ] 9. (측정 도구 완료, 1천만 행 결과는 `bench` 작업 수동 실행 후 `docs/benchmarks.md`에 기록하고 저장 비중 판단) 벤치마크:  (진행 중) `cellx bench-scale`에 1천만 행 프로젝트 `run`(새로 고침 → 정리 → 피벗 → xlsx·CSV → 저장) 추가, 프로젝트 열기·저장 시간 기록, `docs/benchmarks.md`(목표는 설계 8절)
+  - [x] 9. 벤치마크: `cellx bench-scale`에 프로젝트 저장·열기·보고서 실행 측정(#172), 1천만 행 릴리스 측정 기록(저장 비중 48%, 별도 항목 없음) (#PR)
 - [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함
 - [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응

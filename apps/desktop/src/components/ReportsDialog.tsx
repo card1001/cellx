@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import type { ReportOutput, ReportWebhook, WebhookKind, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, TableInfo } from "../api";
 import { tr } from "../i18n";
-import { defaultWebhook, emptyReport, newOutput, newReportId, outputTarget, runSummary, togglePipeline, withFormat, withWebhook } from "../reports";
+import { defaultWebhook, emptyReport, newOutput, newReportId, outputTarget, runSummary, togglePickedSheet, togglePipeline, withFormat, withWebhook } from "../reports";
 import { Modal } from "./Dialogs";
 
 export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; onChanged(): void; onClose(): void }) {
@@ -241,6 +241,20 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
                         <option value="xlsx">Excel</option>
                         <option value="parquet">Parquet</option>
                       </select>
+                    </>
+                  )}
+                  {o.kind === "workbook" && (
+                    <>
+                      <label>
+                        <input type="checkbox" checked={!o.sheets} onChange={(e) => setOutput(i, { ...o, sheets: e.target.checked ? null : [...props.sheets] })} />
+                        {tr("모든 시트")}
+                      </label>
+                      {o.sheets && [...new Set([...props.sheets, ...o.sheets])].map((s) => (
+                        <label key={s}>
+                          <input type="checkbox" checked={o.sheets!.includes(s)} onChange={() => setOutput(i, { ...o, sheets: togglePickedSheet(o.sheets!, s, props.sheets) })} />
+                          {s}
+                        </label>
+                      ))}
                     </>
                   )}
                   {o.kind === "sheet_csv" && (

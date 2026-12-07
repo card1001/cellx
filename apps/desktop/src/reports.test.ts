@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunRecord } from "./api";
-import { defaultWebhook, emptyReport, needsAttention, newOutput, newReportId, togglePipeline, withFormat, withWebhook } from "./reports";
+import { defaultWebhook, emptyReport, needsAttention, newOutput, newReportId, togglePickedSheet, togglePipeline, withFormat, withWebhook } from "./reports";
 
 const record = (status: RunRecord["status"], dry = false): RunRecord => ({
   run_id: "1", report_id: "a", report_name: "A", trigger: "manual", dry_run: dry, started_at: "2026-12-06 09:00", status, exit_code: 0,
@@ -42,5 +42,12 @@ describe("report helpers", () => {
     expect(on.notify?.webhook).toMatchObject({ kind: "teams", when: "failure" });
     expect(on.outputs).toBe(base.outputs);
     expect(withWebhook(on, null).notify?.webhook).toBeNull();
+  });
+});
+
+describe("togglePickedSheet", () => {
+  it("keeps the workbook's order and unknown names", () => {
+    expect(togglePickedSheet(["C", "옛 시트"], "A", ["A", "B", "C"])).toEqual(["A", "C", "옛 시트"]);
+    expect(togglePickedSheet(["A", "C"], "A", ["A", "B", "C"])).toEqual(["C"]);
   });
 });
