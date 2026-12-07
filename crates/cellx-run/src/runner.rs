@@ -197,6 +197,9 @@ pub struct RunRecord {
     pub error: Option<String>,
     #[serde(default)]
     pub problems: Vec<SpecProblem>,
+    /// Why the webhook notice was not delivered. It never changes `status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_error: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -225,6 +228,7 @@ impl RunRecord {
             save_note: None,
             error: None,
             problems: Vec::new(),
+            notify_error: None,
         }
     }
 
@@ -304,6 +308,9 @@ pub fn run(project: &Path, options: &RunOptions) -> RunRecord {
         }
     }
     record.finished_at_ms = now_ms();
+    if !options.dry_run {
+        send_notice(project, options, &mut record);
+    }
     if !options.dry_run && !record.report_id.is_empty() {
         if let Some(dir) = &options.data_dir {
             // A history that cannot be written does not change the result.
@@ -311,6 +318,17 @@ pub fn run(project: &Path, options: &RunOptions) -> RunRecord {
         }
     }
     record
+}
+
+/// The report's webhook notice, when its setting calls for one. A notice
+/// that fails is written in the history only.
+fn send_notice(project: &Path, options: &RunOptions, record: &mut RunRecord) {
+    let Ok(reports) = project::read_reports(project) else { return };
+    let Some(spec) = reports.iter().find(|r| r.id == record.report_id) else { return };
+    let Some(webhook) = &spec.notify.webhook else { return };
+    if let Err(e) = crate::webhook::notify(webhook, record, &options.credentials) {
+        record.notify_error = Some(e);
+    }
 }
 
 /// Lock, open, run, clean up. `Ok(true)`: succeeded with warnings.
