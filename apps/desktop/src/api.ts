@@ -664,6 +664,9 @@ export type ReportOutput =
   | { kind: "data_sheet"; table: string; path: string; format: "csv" | "xlsx" | "parquet"; encoding?: string | null; overwrite?: ReportOverwrite }
   | { kind: "sheet_csv"; sheet: string; path: string; encoding?: string | null; overwrite?: ReportOverwrite };
 export interface ReportPipelineRun { pipeline_id: string; output_table: string; incremental?: boolean }
+export type WebhookKind = "slack" | "teams" | "json";
+export interface ReportWebhook { kind: WebhookKind; credential_ref: string; when: "failure" | "always" }
+export interface ReportNotify { webhook?: ReportWebhook | null }
 export interface ReportSpec {
   id: string;
   name: string;
@@ -674,9 +677,9 @@ export interface ReportSpec {
   refresh_pivots: boolean;
   outputs: ReportOutput[];
   save_project: boolean;
-  /** Schedules and notices are edited in later steps; kept as they are. */
+  /** Schedules are edited in a later step; kept as they are. */
   schedule?: unknown;
-  notify?: unknown;
+  notify?: ReportNotify;
 }
 export interface ReportProblem { field: string; message: string }
 export interface ReportsInfo { reports: ReportSpec[]; problems: ReportProblem[][]; has_project: boolean; dirty: boolean }
@@ -1049,6 +1052,10 @@ export const api = {
   reportHistory: (reportId: string, limit?: number) => invoke<RunRecord[]>("report_history", { reportId, limit }),
   runReport: (reportId: string, dryRun: boolean) => invoke<RunRecord>("run_report", { reportId, dryRun }),
   cancelReportRun: () => invoke<void>("cancel_report_run"),
+  setWebhookAddress: (credentialRef: string, address: string) => invoke<void>("set_webhook_address", { credentialRef, address }),
+  hasWebhookAddress: (credentialRef: string) => invoke<boolean>("has_webhook_address", { credentialRef }),
+  deleteWebhookAddress: (credentialRef: string) => invoke<void>("delete_webhook_address", { credentialRef }),
+  sendWebhookTest: (webhook: ReportWebhook, reportName: string) => invoke<void>("send_webhook_test", { webhook, reportName }),
   saveDbConnector: (connector: SavedConnector, password: string | null) =>
     invoke<TableInfo>("save_db_connector", { connector, password }),
   saveApiConnector: (connector: SavedConnector, token: string | null) =>
