@@ -15,6 +15,7 @@ pub mod os_task;
 pub mod refresh;
 mod rest;
 pub mod runner;
+pub mod schedule;
 pub mod webhook;
 
 use std::fmt;

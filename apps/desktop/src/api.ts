@@ -677,9 +677,25 @@ export interface ReportSpec {
   refresh_pivots: boolean;
   outputs: ReportOutput[];
   save_project: boolean;
-  /** Schedules are edited in a later step; kept as they are. */
-  schedule?: unknown;
+  /** When the report runs on its own (only where it was turned on, see ScheduleStatus). */
+  schedule?: ReportSchedule | null;
   notify?: ReportNotify;
+}
+export type ReportWeekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export type ReportRepeat = { kind: "daily" } | { kind: "weekly"; days: ReportWeekday[] };
+/** Local "HH:MM" times, 1 to 24. `catch_up`: run the latest missed time of the day once. */
+export interface ReportSchedule { repeat: ReportRepeat; times: string[]; catch_up?: boolean }
+/** Why a schedule turned on on this computer does not run. */
+export type SchedulePaused = { kind: "credentials"; message: string } | { kind: "changed" } | { kind: "removed" };
+export interface ScheduleStatus {
+  report_id: string;
+  /** Turned on on this computer (schedules.json in the app data folder). */
+  enabled: boolean;
+  paused: SchedulePaused | null;
+  next_run: string | null;
+  auth_failures: number;
+  /** Another CellX window runs the schedules. */
+  other_app: boolean;
 }
 export interface ReportProblem { field: string; message: string }
 export interface ReportsInfo { reports: ReportSpec[]; problems: ReportProblem[][]; has_project: boolean; dirty: boolean }
@@ -1052,6 +1068,9 @@ export const api = {
   reportHistory: (reportId: string, limit?: number) => invoke<RunRecord[]>("report_history", { reportId, limit }),
   runReport: (reportId: string, dryRun: boolean) => invoke<RunRecord>("run_report", { reportId, dryRun }),
   cancelReportRun: () => invoke<void>("cancel_report_run"),
+  reportSchedules: () => invoke<ScheduleStatus[]>("report_schedules"),
+  enableReportSchedule: (reportId: string) => invoke<ScheduleStatus[]>("enable_report_schedule", { reportId }),
+  disableReportSchedule: (reportId: string) => invoke<ScheduleStatus[]>("disable_report_schedule", { reportId }),
   setWebhookAddress: (credentialRef: string, address: string) => invoke<void>("set_webhook_address", { credentialRef, address }),
   hasWebhookAddress: (credentialRef: string) => invoke<boolean>("has_webhook_address", { credentialRef }),
   deleteWebhookAddress: (credentialRef: string) => invoke<void>("delete_webhook_address", { credentialRef }),

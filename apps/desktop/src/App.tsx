@@ -7,6 +7,7 @@ import {
   SPREADSHEET_EXTENSIONS,
   type AutoFilter,
   type BookInfo,
+  type RunRecord,
   type NameView,
   type PageSetup,
   type ProtectionView,
@@ -67,6 +68,7 @@ import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } f
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
 import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import {
   type ColumnChoice,
   DuplicatesDialog,
@@ -415,6 +417,28 @@ export default function App() {
     const timer = window.setInterval(() => void tick(), 60_000);
     return () => window.clearInterval(timer);
   }, [info?.path]);
+
+  // 자동 보고서 예약: a scheduled run of the open project happened inside the
+  // app (unsaved changes): show the new data, and the banner if it failed.
+  const onScheduledRun = useRef<(r: RunRecord) => void>(() => {});
+  onScheduledRun.current = (r) => {
+    void refreshInfo().then(invalidateSheets).catch(() => {});
+    say(`${tr("예약 실행")}: ${r.report_name} · ${r.status}${r.error ? ` — ${r.error}` : ""}`, r.status === "failed" || r.status === "partial");
+    if (needsAttention(r)) setFailedReports((names) => (names.includes(r.report_name) ? names : [...names, r.report_name]));
+  };
+  useEffect(() => {
+    if (!isTauri()) return;
+    let off: (() => void) | undefined;
+    let gone = false;
+    void listen<RunRecord>("report-scheduled-run", (e) => onScheduledRun.current(e.payload)).then((f) => {
+      if (gone) f();
+      else off = f;
+    }, () => {});
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;

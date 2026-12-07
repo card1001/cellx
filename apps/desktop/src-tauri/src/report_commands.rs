@@ -47,13 +47,16 @@ pub async fn list_reports(state: State<'_, AppState>) -> CmdResult<ReportsInfo> 
 
 /// Replaces all definitions (the dialog edits the whole list).
 #[tauri::command]
-pub async fn save_reports(state: State<'_, AppState>, reports: Vec<ReportSpec>) -> CmdResult<ReportsInfo> {
+pub async fn save_reports(app: tauri::AppHandle, state: State<'_, AppState>, reports: Vec<ReportSpec>) -> CmdResult<ReportsInfo> {
     let dup = cellx_core::report::duplicate_ids(&reports);
     if !dup.is_empty() {
         return Err(format!("같은 id의 보고서가 있습니다: {}", dup.join(", ")));
     }
     let mut book = lock(&state)?;
     if book.reports != reports {
+        // Schedules turned on on this computer follow an edit made here.
+        let project = book.path.clone().filter(|p| is_project(p));
+        crate::schedule_commands::follow_edit(&app, project.as_deref(), &book.reports, &reports);
         book.reports = reports;
         book.dirty = true;
         book.edits += 1;

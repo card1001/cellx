@@ -5,6 +5,7 @@ mod commands;
 mod recovery;
 mod pipeline_commands;
 mod report_commands;
+mod schedule_commands;
 mod connector_commands;
 mod ai_commands;
 mod transform_jobs;
@@ -50,9 +51,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(commands::AppState(Arc::new(commands::BookLock::new(book))))
         .manage(transform_jobs::JobState::default())
         .manage(report_commands::ReportRunState::default())
+        .manage(schedule_commands::SchedulerState::default())
         .manage(data_jobs::DataJobState::default())
         .setup(|app| {
             // 자동 복구 files live with the app's local data.
@@ -62,6 +65,8 @@ fn main() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("CellX"))
                 .join("recovery");
             app.manage(recovery::RecoveryState(Mutex::new(recovery::Recovery::new(dir))));
+            // 자동 보고서: schedules turned on on this computer.
+            schedule_commands::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -124,6 +129,9 @@ fn main() {
             report_commands::has_webhook_address,
             report_commands::delete_webhook_address,
             report_commands::send_webhook_test,
+            schedule_commands::report_schedules,
+            schedule_commands::enable_report_schedule,
+            schedule_commands::disable_report_schedule,
             pipeline_commands::check_data_quality,
             pipeline_commands::save_quality_failures,
             transform_jobs::start_transform_job,
