@@ -75,7 +75,25 @@ impl Trigger {
     }
 }
 
+/// Called after each finished step (progress for the app's dialog).
+#[derive(Clone, Default)]
+pub struct StepHook(pub Option<Arc<dyn Fn(&StepRecord) + Send + Sync>>);
+
+impl std::fmt::Debug for StepHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StepHook")
+    }
+}
+
+impl PartialEq for StepHook {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 pub struct RunOptions {
+    /// Progress: told of each step as it finishes.
+    pub on_step: StepHook,
     /// The report's id or name; may be left out when the project has one report.
     pub report: Option<String>,
     /// `Some(false)`: do not save the project (`--no-save`); `None`: as the report says.
@@ -101,6 +119,7 @@ impl RunOptions {
     /// variables, history in the app's data folder.
     pub fn new() -> Self {
         RunOptions {
+            on_step: StepHook::default(),
             report: None,
             save: None,
             out_dir: None,
@@ -200,6 +219,8 @@ pub struct RunRecord {
     /// Why the webhook notice was not delivered. It never changes `status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify_error: Option<String>,
+    #[serde(skip)]
+    hook: StepHook,
 }
 
 fn now_ms() -> u64 {
@@ -229,18 +250,23 @@ impl RunRecord {
             error: None,
             problems: Vec::new(),
             notify_error: None,
+            hook: StepHook::default(),
         }
     }
 
     fn step(&mut self, kind: &str, target: &str, started: Instant, status: StepStatus, rows: Option<u64>, message: Option<String>) {
-        self.steps.push(StepRecord {
+        let step = StepRecord {
             kind: kind.into(),
             target: target.into(),
             status,
             rows,
             ms: started.elapsed().as_millis() as u64,
             message,
-        });
+        };
+        if let Some(hook) = &self.hook.0 {
+            hook(&step);
+        }
+        self.steps.push(step);
     }
 }
 
@@ -277,7 +303,20 @@ pub fn local_stamp(now: chrono::DateTime<chrono::Local>) -> PathStamp {
 /// project or report; everything ends up in the returned record, whose
 /// `exit_code` is the process's.
 pub fn run(project: &Path, options: &RunOptions) -> RunRecord {
+    run_with(project, options, None)
+}
+
+/// Runs a report on a workbook the app already holds open (unsaved changes
+/// included), as 'run now' does. The project file is not read or locked and
+/// never saved; `wb` and `assets` change as the run's steps do (refreshed
+/// tables, pipeline checkpoints), so the caller treats the book as edited.
+pub fn run_open(wb: &mut Workbook, assets: &mut ProjectAssets, project: &Path, options: &RunOptions) -> RunRecord {
+    run_with(project, options, Some((wb, assets)))
+}
+
+fn run_with(project: &Path, options: &RunOptions, mut open: Option<(&mut Workbook, &mut ProjectAssets)>) -> RunRecord {
     let mut record = RunRecord::new(project, options.trigger.as_str(), options.dry_run);
+    record.hook = options.on_step.clone();
     if let Some(r) = &options.report {
         // Until the project is read, the name given is the best id we have.
         if r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -285,7 +324,15 @@ pub fn run(project: &Path, options: &RunOptions) -> RunRecord {
         }
     }
     let stamp = local_stamp(chrono::Local::now());
-    let result = run_project(project, options, &mut record, &stamp);
+    let result = match open.as_mut() {
+        Some((wb, assets)) => {
+            // The app owns the project file: a save is never done from here.
+            // (An empty note: not saving is expected, no warning.)
+            let note = Some(String::new());
+            run_opened(wb, assets, project, options, &mut record, &stamp, note)
+        }
+        None => run_project(project, options, &mut record, &stamp),
+    };
     match result {
         Ok(warned) => {
             record.status = if warned { RunStatus::Warning } else { RunStatus::Succeeded };
@@ -778,8 +825,10 @@ fn run_opened(
     }
     if save {
         if let Some(note) = read_only {
-            record.save_note = Some(note);
-            warned = true;
+            if !note.is_empty() {
+                record.save_note = Some(note);
+                warned = true;
+            }
         } else {
             let started = Instant::now();
             if let Err(e) = project::save_project_assets(wb, project, assets) {

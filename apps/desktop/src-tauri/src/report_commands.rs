@@ -1,15 +1,15 @@
 //! Tauri commands for the automatic-report dialog: definitions, checks,
-//! 'run now' (from the saved project file, as `CellX run` would) and history.
+//! 'run now' (on the open workbook, unsaved changes included) and history.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use cellx_core::report::{expand_path, ReportSpec, SpecProblem, Webhook};
 use cellx_run::credentials::{self, Credentials};
 use cellx_run::webhook;
-use cellx_run::runner::{IfOpen, RunOptions, RunRecord, Trigger};
+use cellx_run::runner::{IfOpen, RunOptions, RunRecord, StepHook, Trigger};
 use parking_lot::Mutex;
 use serde::Serialize;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::commands::{is_project, lock, AppState, Book};
 
@@ -79,10 +79,13 @@ pub async fn report_history(state: State<'_, AppState>, report_id: String, limit
     Ok(cellx_run::history::read(&dir, &project, &report_id, limit.unwrap_or(20)))
 }
 
-/// Runs a report from the saved project file. The app holds the project, so
-/// the run does not save it (`IfOpen::ReadOnly`).
+/// Runs a report on the open workbook, unsaved changes included. The run
+/// never saves the project; the book is marked as changed (tables, pivots and
+/// pipeline checkpoints may be new). Each finished step is sent to the screen
+/// as a `report-step` event.
 #[tauri::command]
 pub async fn run_report(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     runs: State<'_, ReportRunState>,
     report_id: String,
@@ -91,11 +94,7 @@ pub async fn run_report(
     let project = {
         let book = lock(&state)?;
         let path = book.path.clone().filter(|p| is_project(p));
-        let path = path.ok_or("프로젝트(.cellx)로 저장한 뒤 실행할 수 있습니다")?;
-        if book.dirty {
-            return Err("저장하지 않은 변경이 있습니다. 먼저 저장하세요 (실행은 저장된 파일을 씁니다)".to_string());
-        }
-        path
+        path.ok_or("프로젝트(.cellx)로 저장한 뒤 실행할 수 있습니다")?
     };
     let cancel = Arc::new(AtomicBool::new(false));
     {
@@ -112,9 +111,28 @@ pub async fn run_report(
     options.if_open = IfOpen::ReadOnly;
     options.save = Some(false);
     options.cancel = cancel;
-    let record = tauri::async_runtime::spawn_blocking(move || cellx_run::runner::run(&project, &options)).await;
+    options.on_step = StepHook(Some(Arc::new(move |step| {
+        let _ = app.emit("report-step", step.clone());
+    })));
+    let record = {
+        let book = state.inner().0.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut guard = book.lock().map_err(|_| "프로젝트를 쓸 수 없습니다".to_string())?;
+            let mut assets = guard.assets();
+            let record = cellx_run::runner::run_open(&mut guard.wb, &mut assets, &project, &options);
+            if !options.dry_run {
+                guard.pipelines = assets.pipelines;
+                guard.connectors = assets.connectors;
+                guard.transform_runs = assets.transform_runs;
+                guard.dirty = true;
+                guard.edits += 1;
+            }
+            Ok::<_, String>(record)
+        })
+        .await
+    };
     *runs.0.lock() = None;
-    record.map_err(|e| e.to_string())
+    record.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

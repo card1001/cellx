@@ -134,6 +134,32 @@ fn a_whole_run_writes_every_output_and_saves_the_project() {
 }
 
 #[test]
+fn run_open_uses_the_open_workbook_without_saving_and_reports_steps() {
+    let f = fixture(vec![daily()]);
+    std::fs::write(&f.source, "id,amount,note\n1,10,a\n2,20,b\n3,30,c\n").unwrap();
+    let before = std::fs::read(&f.project).unwrap();
+    let (mut wb, mut assets) = project::open_project_assets(&f.project).unwrap();
+    // An edit that is not saved: the run must use it.
+    wb.set_input(0, 1, 2, "=10+20").unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let mut o = options(&f);
+    o.on_step = cellx_run::runner::StepHook(Some({
+        let seen = seen.clone();
+        std::sync::Arc::new(move |s: &cellx_run::runner::StepRecord| seen.lock().unwrap().push(s.kind.clone()))
+    }));
+    let r = cellx_run::runner::run_open(&mut wb, &mut assets, &f.project, &o);
+    assert_eq!((r.status, r.exit_code), (RunStatus::Succeeded, exit::OK), "{r:#?}");
+    assert!(!r.project_saved);
+    assert_eq!(std::fs::read(&f.project).unwrap(), before, "the project file is untouched");
+    assert_eq!(*seen.lock().unwrap(), ["refresh", "pipeline", "recalc", "output", "output", "output"]);
+    let sheet = std::fs::read_to_string(f.dir.join("out").join("sheet.csv")).unwrap();
+    assert!(sheet.contains("합계,30"), "{sheet}");
+    assert_eq!(wb.data().table_info("orders_clean").unwrap().rows, 3);
+    assert!(assets.pipelines[0].last_incremental_source_rid.is_some(), "checkpoint kept in the open assets");
+    assert!(leftovers(&f.dir).is_empty());
+}
+
+#[test]
 fn a_failed_step_leaves_old_outputs_and_the_project_alone() {
     let mut spec = daily();
     spec.outputs = vec![
