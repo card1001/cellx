@@ -67,9 +67,9 @@
   - [x] #170 8-1. 자동 보고서 대화 상자의 웹후크 설정(종류·조건·주소 저장)과 '시험 보내기' 버튼(`webhook::send_test`는 준비됨, Tauri 명령·화면 필요)
   - [x] 9. 벤치마크: `cellx bench-scale`에 프로젝트 저장·열기·보고서 실행 측정(#172), 1천만 행 릴리스 측정 기록(저장 비중 48%, 별도 항목 없음) (#173)
 - [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함 — 설계 `docs/design/power-query.md`
-  - [x] 1. DataMashup 읽기: `customXml`의 base64 이진 패키지에서 `Formulas/Section1.m`·로드 설정 읽기 (#PR)
-  - [x] 2. M 구문 읽기: section·let·each·if·호출·레코드·리스트·필드 접근 (#PR)
-  - [x] 3. M 단계 변환기: 설계 3절 함수 표를 `TransformStep`으로, 첫 번째로 바꾸지 못한 단계에서 멈추고 M 코드·이유 표시 (#PR)
+  - [x] 1. DataMashup 읽기: `customXml`의 base64 이진 패키지에서 `Formulas/Section1.m`·로드 설정 읽기 (#176)
+  - [x] 2. M 구문 읽기: section·let·each·if·호출·레코드·리스트·필드 접근 (#176)
+  - [x] 3. M 단계 변환기: 설계 3절 함수 표를 `TransformStep`으로, 첫 번째로 바꾸지 못한 단계에서 멈추고 M 코드·이유 표시 (#176)
   - [ ] (opus) 4. 코어 적용: 쿼리 참조 순서 정렬(순환은 오류), 원본(통합 문서 표·CSV·xlsx 파일)을 데이터 시트로 가져온 뒤 그 열 목록으로 다시 변환·실행해 쿼리 이름의 데이터 시트와 저장된 파이프라인 만들기 (설계 5·6절)
   - [ ] 5. 화면: xlsx에 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록, 로드 설정으로 기본 선택, 바뀐 단계·멈춘 단계의 M 코드와 이유), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 (4단계 다음)
   - [ ] 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 `xl/connections.xml`·`queryTable` 보존 여부 확인·구현
