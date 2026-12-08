@@ -1,0 +1,98 @@
+# 설계: Excel Power Query 가져오기
+
+상태: 1단계(DataMashup 읽기, `crates/cellx-core/src/powerquery/mashup.rs`), 2단계(M 구문 읽기, `powerquery/m.rs`), 3단계(M 단계 변환기, `powerquery/convert.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 Power Query 가져오기 항목과 그 하위 단계가 이 문서를 따릅니다.
+
+## 1. 목표
+
+- Excel 사용자가 쌓아 둔 Power Query(쿼리 편집기에서 만든 '데이터 가져오기 및 변환' 단계)를 CellX의 데이터 정리 단계로 옮겨, 같은 정리 작업을 1천만 행 규모 데이터에서 DuckDB로 다시 실행할 수 있게 합니다.
+- 대용량 흐름(가져오기 → 정리 → 집계 → Excel로 내보내기) 중 '정리'의 입구입니다. Excel에서 시작한 사용자가 레시피를 다시 만들지 않아도 됩니다.
+- 바꿀 수 없는 단계가 있어도 **조용히 틀린 결과를 내지 않습니다**. 어느 단계부터 옮기지 못했는지, 그 M 코드와 이유를 보여 줍니다.
+
+## 2. 범위와 제외
+
+### 범위
+- xlsx(xlsm)의 `customXml/itemN.xml` 안 `DataMashup`을 찾아 `Formulas/Section1.m`의 `shared` 쿼리를 모두 읽습니다.
+- 메타데이터에서 쿼리마다 '시트에 로드'(`FillEnabled`)·대상 표 이름(`FillTarget`)·'데이터 모델에 로드'(`FillToDataModelEnabled`)를 읽습니다. 가져오기 대화 상자에서 어떤 쿼리를 옮길지 기본 선택에 씁니다.
+- 원본: 같은 통합 문서의 표·이름 범위(`Excel.CurrentWorkbook`), CSV 파일(`Csv.Document(File.Contents(…))`), 다른 xlsx 파일(`Excel.Workbook(File.Contents(…))` + 시트·표 탐색), 다른 쿼리 참조. 데이터베이스 원본(`Sql.Database` 등)은 함수·서버·DB·탐색 레코드만 기록해 대화 상자에 보여 줍니다(연결은 사용자가 CellX DB 연결로 따로 만듦).
+- 3절 표의 M 함수를 CellX `TransformStep`으로 바꿉니다.
+- 바꾼 레시피를 `.cellx` 프로젝트의 저장된 파이프라인(`SavedPipeline`)으로 저장하고, 원래 M 코드를 함께 보관합니다(5단계).
+
+### 제외 (이유)
+- **M 언어 실행기**: M을 직접 실행하지 않습니다. 정해진 함수 모양만 알아보고 나머지는 '바꿀 수 없음'으로 표시합니다. M 전체(지연 평가, 레코드·리스트 함수 수백 개, 오류 값)를 구현하는 것은 범위가 너무 크고, 바꾼 단계가 DuckDB에서 빨리 도는 것이 이 기능의 목적입니다.
+- **xlsx로 Power Query 다시 쓰기**: CellX 레시피를 M으로 되돌려 `DataMashup`을 쓰는 일은 하지 않습니다. 가져온 xlsx를 다시 저장할 때 원래 `customXml` 부분을 그대로 보존할지는 6단계에서 확인합니다.
+- 웹·SharePoint·폴더·OData·JSON 원본: 원본 '바꿀 수 없음'으로 표시. CellX에 해당 커넥터가 없습니다.
+- 매개변수 쿼리, 사용자 정의 함수 쿼리(`(x) => …`), `Value.NativeQuery`: 바꿀 수 없음.
+- 데이터 모델(`FillToDataModelEnabled`) 쪽 관계·측정값: `docs/design/data-model.md` 4절대로 읽지 않습니다.
+
+## 3. M 함수 대응
+
+변환은 `let` 단계를 위에서부터 하나씩 봅니다. 각 단계는 **바로 앞 단계**를 첫 인수로 받는 `Table.*` 호출이어야 합니다(앞의 앞 단계를 쓰는 갈래는 바꿀 수 없음). 열 목록이 필요한 함수는 원본 열을 알 때만 바꾸며, 바꾼 뒤 지금까지의 레시피를 `TransformPipeline::compile_with_schemas`로 검사해 없는 열·중복 이름 같은 오류를 그 단계의 '바꿀 수 없음' 이유로 보여 줍니다.
+
+| M (쿼리 편집기 메뉴) | CellX 단계 | 차이·조건 |
+|---|---|---|
+| `Excel.CurrentWorkbook(){[Name=…]}[Content]` | 원본: 통합 문서 표 | |
+| `Csv.Document(File.Contents(p), [Delimiter, Encoding])` + `Table.PromoteHeaders` | 원본: CSV 파일, 첫 행 머리글 | `Columns`·`QuoteStyle`은 아직 쓰지 않음 |
+| `Excel.Workbook(File.Contents(p))` + `{[Item, Kind]}[Data]` | 원본: xlsx 파일의 시트·표 | |
+| 다른 쿼리 이름 | 원본: 그 쿼리가 된 데이터 시트 | 가져오기 순서는 참조 순서(4단계) |
+| `Table.SelectRows(t, each …)` (행 필터) | 필터 | 조건: 열과 텍스트·숫자·논리값 비교, `= null`·`<> null`, `and`·`or`·`not`, `Text.Contains`·`StartsWith`·`EndsWith`(기본 대소문자 구분, `Comparer.OrdinalIgnoreCase`면 무시). 날짜 값(`#date`) 비교는 아직 안 됨 |
+| 위 + `not List.IsEmpty(List.RemoveMatchingItems(Record.FieldValues(_), {"", null}))` (빈 행 제거) | 빈 행 제거 | CellX는 공백만 있는 텍스트도 빈 값으로 봄 |
+| `Table.TransformColumnTypes` (형식 변경) | 형식 바꾸기(바꿀 수 없는 값은 빈 값) | text·number(Decimal·Currency·Percentage 포함 → DOUBLE)·Int64 → BIGINT·Int32 → INTEGER·logical·date·datetime. `type any`는 아무것도 하지 않음. time·datetimezone·duration은 바꿀 수 없음. 문화권 인수는 무시. Power Query에서 변환 오류 칸은 오류 값이 되고 시트에 빈 칸으로 로드되므로 빈 값(NULL)으로 맞춤. Int64.Type이 소수를 반올림하는 방식(짝수 반올림으로 알려짐)과 DuckDB 형 변환(0.5는 멀어지는 쪽)은 다를 수 있음, 확인 못함 |
+| `Table.RenameColumns` | 열 이름 바꾸기 | |
+| `Table.SelectColumns` / `Table.RemoveColumns` / `Table.ReorderColumns` | 열 고르기 | 제거·순서는 열 목록 필요. 일부 열만 나열한 순서 바꾸기는 안 됨 |
+| `Table.Sort` | 정렬 | Power Query는 오름차순에서 null이 앞, CellX는 항상 뒤(NULLS LAST). 확인 못함 |
+| `Table.FirstN(t, n)` | 행 제한 | 조건을 쓴 FirstN은 안 됨 |
+| `Table.Distinct(t[, 열])` | 중복 제거 | 열 없으면 모든 열(열 목록 필요) |
+| `Table.Group(t, 키, {{이름, each 집계, 형식}})` | 그룹 집계 | `List.Sum`·`Average`·`Median`·`Min`·`Max`·`NonNullCount`, `Table.RowCount(_)`·`List.Count([열])` → 행 수, `List.Count(List.Distinct([열]))` → 고유 개수(Power Query는 null도 하나로 세고 CellX는 세지 않음). `GroupKind.Local`·'모든 행'은 안 됨 |
+| `Table.NestedJoin` + 바로 다음 `Table.ExpandTableColumn` (쿼리 병합) | 조인 + 열 고르기 + 이름 바꾸기 | 열 하나 키, 왼쪽 외부·내부만. 두 쪽 열 목록 필요. 조인 결과 중 확장한 열만 남기고 새 이름으로. Power Query는 null 키끼리도 맞추는 것으로 알려졌고 SQL 조인은 맞추지 않음, 확인 못함 |
+| `Table.Combine({앞 단계, 쿼리…})` (쿼리 추가) | 행 덧붙이기(UNION ALL) | CellX는 열 구조가 같아야 함. Power Query는 없는 열을 null로 채움 |
+| `Table.Unpivot` / `Table.UnpivotOtherColumns` | 열 피벗 해제 | null 값 행은 빠짐(Power Query와 같음). 다른 열 피벗 해제는 열 목록 필요 |
+| `Table.Pivot(t, {값…}, 열, 값 열[, 집계])` | 열 피벗 | 값이 고정 목록일 때만(쿼리 편집기는 보통 `List.Distinct(t[열])`를 씀 → 아직 안 됨, 7단계). 집계가 없으면 Power Query는 중복에서 오류, CellX는 최댓값 |
+| `Table.FillDown` / `Table.FillUp` | 아래로·위로 채우기 | |
+| `Table.ReplaceValue(…, Replacer.ReplaceText, 열)` | 텍스트 바꾸기 | |
+| `Table.ReplaceValue(t, null, 값, Replacer.ReplaceValue, 열)` | 빈 값 채우기 | 그 밖의 값 전체 바꾸기는 안 됨 |
+| `Table.TransformColumns` 의 `Text.Trim`·`Upper`·`Lower`·`Proper`·`Start`·`End`·`BeforeDelimiter`·`AfterDelimiter` | 공백 제거·대/소문자·텍스트 추출 | 구분자는 첫 번째·마지막(`{0, RelativePosition.FromEnd}`)만. `Text.Clean` 등은 안 됨 |
+| `Table.AddColumn(t, 이름, each [a] * [b])` (사용자 지정 열) | 계산 열 | 열·숫자 두 개의 사칙연산 하나. `Number.Round(…, n, RoundingMode.AwayFromZero)`만 반올림으로 바꿈(기본 `Number.Round`는 짝수 반올림이라 CellX와 다름) |
+| `Table.AddColumn(t, 이름, each if … then … else …)` (조건 열) | 조건 열 | 값은 텍스트·숫자·논리값, 마지막 `else null`은 기본값 없음 |
+| `Table.AddColumn(t, 이름, each Date.Year([d]))` 등 | 날짜 부분 | Year·QuarterOfYear·Month·Day, `Time.Hour`. `Date.DayOfWeek`는 0부터 세서 안 됨(Excel WEEKDAY와 다름) |
+| `Table.AddColumn(t, 이름, each Text.Start([c], n))` 등 | 텍스트 추출(새 열) | |
+| `Table.SplitColumn(t, c, Splitter.SplitTextByDelimiter(d), {이름…} 또는 n)` | 열 분할 | n이면 이름은 `c.1`…`c.n`(쿼리 편집기 기본). `QuoteStyle.Csv`는 안 됨 |
+| `Table.CombineColumns(t, 열, Combiner.CombineTextByDelimiter(d), 이름)` (열 병합) | 열 결합 + 열 고르기 | 원래 열을 빼고 첫 열 자리에 둠. null은 건너뜀(Power Query 동작은 확인 못함) |
+| `Table.Buffer` | (없음) | 결과에 영향 없음 |
+| 그 밖의 모든 함수(`Table.AddIndexColumn`, `Table.Skip`, `Table.RemoveRowsWithErrors`, `Table.TransformColumnNames`, `Table.DuplicateColumn`, `Table.ExpandRecordColumn`, …) | 바꿀 수 없음 | 일부는 8단계에서 추가 |
+
+### 바꿀 수 없는 단계의 표시
+- **첫 번째로 바꾸지 못한 단계에서 멈춥니다.** 뒤 단계는 그 단계의 결과에 기대므로, 건너뛰고 나머지를 적용하면 조용히 틀린 결과가 됩니다(예: 인덱스 열을 추가하지 못했는데 그 열로 필터).
+- `ConvertedQuery`는 바꾼 단계(`steps`, M 단계 이름·코드·CellX 단계), 멈춘 단계(`stopped`: 이름·M 코드·이유), 뒤에 남은 단계 이름(`skipped`)을 가집니다.
+- 가져오기 대화 상자(5단계)는 쿼리마다 '모두 바뀜 / n단계까지 바뀜 / 원본을 읽을 수 없음'을 보여 주고, 멈춘 단계의 M 코드와 이유를 펼쳐 볼 수 있게 합니다. 사용자는 바뀐 앞부분만 가져와 데이터 정리 화면에서 이어서 만들 수 있습니다.
+- 바뀐 레시피의 단계에는 원래 M 단계 이름을 메모로 남깁니다(5단계에서 `SavedPipeline`에 `source_m`·단계 이름 필드 추가).
+
+## 4. DataMashup 형식과 근거
+
+| 항목 | 내용 | 근거 |
+|---|---|---|
+| 위치 | `customXml/itemN.xml` 중 루트가 `DataMashup`(이름 공간 `http://schemas.microsoft.com/DataMashup`)인 부분, 본문은 base64 | MS-QDEFF 2.1(기억에 따름). 이번에 문서를 다시 열어 보지 못함 |
+| 문자 인코딩 | UTF-16 LE(BOM)로 저장되는 것으로 알려짐. UTF-8·UTF-16 BE도 읽음 | 알려진 동작, Excel 파일로 확인 못함 |
+| 이진 구조 | 버전(u32, 0) · 패키지 길이+OPC ZIP · 권한 길이+XML · 메타데이터 길이+(버전, XML 길이, XML, 내용 길이, 내용 ZIP) · 권한 바인딩 길이+바이트, 정수는 리틀 엔디언 | MS-QDEFF 2.2~2.5(기억에 따름), 확인 못함 |
+| 쿼리 코드 | 패키지 ZIP의 `Formulas/Section1.m`, `section Section1;` 뒤 `shared 이름 = 식;` | 같음 |
+| 로드 설정 | 메타데이터 XML의 `Item`(`ItemType` Formula, `ItemPath` `Section1/이름`, 공백은 `%20`) 아래 `Entry Type="FillEnabled" Value="l1"` 등. 값 앞 글자는 형식(`l` 숫자, `s` 텍스트) | 같음 |
+
+- **Excel이 만든 실제 파일로 확인하지 못했습니다.** 호환성 코퍼스(POI 353개)에서 `DataMashup`이 든 파일을 찾지 못했고, 테스트는 위 구조대로 직접 만든 파일입니다. 그래서 읽기는 관대하게 했습니다: 메타데이터가 없거나 깨져도 쿼리는 읽고, `customXml/item*.xml`을 모두 살펴 `DataMashup`이 든 것을 고릅니다. 실제 파일을 얻으면 테스트 자료로 넣어야 합니다(백로그 '사용자 확인 필요').
+- 쿼리 편집기가 만드는 M 코드 모양(`#"Changed Type" = Table.TransformColumnTypes(Source,{{"A", type text}})`, 빈 행 제거 식, `JoinKind.LeftOuter` 등)은 알려진 생성 코드를 기준으로 했고 이번에 Excel에서 직접 만들어 보지 못했습니다.
+
+## 5. 구조
+
+- `powerquery::mashup` — `read_mashup_from_xlsx(bytes) -> Option<Mashup>`: 쿼리 목록(이름·M 코드·구문 트리)과 로드 설정.
+- `powerquery::m` — M 구문 읽기. 쿼리 편집기가 쓰는 부분(`let`, `each`, `if`, 함수 호출, 레코드·리스트, `[열]`·`{[Name=…]}` 접근, `type`, 연산자, 주석, `#"…"` 이름, `#(lf)` 이스케이프)만 다룹니다. 구문을 읽지 못한 쿼리는 코드와 오류를 남기고, 다른 쿼리는 계속 읽습니다.
+- `powerquery::convert` — `convert_query(query, &ConvertContext) -> ConvertedQuery`. `ConvertContext`는 원본 열 목록과 다른 쿼리(데이터 시트)의 열 목록. 쿼리 이름 → 데이터 시트 이름은 `data_sheet_name`(문자·숫자·`_` 외는 `_`, 숫자로 시작하면 `q_`, 64바이트).
+- 적용(4단계, 예정): 쿼리 참조 순서대로 (1) 원본을 데이터 시트로 가져오고(통합 문서 표는 열린 시트 범위에서, CSV·xlsx 파일은 기존 가져오기로), (2) 그 열 목록으로 다시 변환하고, (3) 레시피를 실행해 쿼리 이름의 데이터 시트를 만들고, (4) 저장된 파이프라인으로 남깁니다.
+
+## 6. 단계
+
+1. DataMashup 읽기(쿼리 목록·로드 설정) — 구현됨
+2. M 구문 읽기 — 구현됨
+3. M 단계 변환기(3절 표, 멈춤 규칙) — 구현됨
+4. 코어 적용: 참조 순서 정렬, 원본 데이터 시트 만들기(통합 문서 표·CSV·xlsx), 열 목록으로 다시 변환, 실행, 저장된 파이프라인 저장. 순환 참조 쿼리는 오류
+5. 화면: xlsx를 열 때 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록·로드 설정 기본 선택·바뀐/멈춘 단계와 M 코드), 저장된 파이프라인에 원래 M 코드·단계 이름 보관
+6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 연결 정보(`xl/connections.xml`, 쿼리 표의 `queryTable`) 보존 여부 확인·구현
+7. 데이터에 기대는 단계: `Table.Pivot`의 `List.Distinct(t[열])` 값 목록을 적용할 때 데이터에서 계산
+8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교, `&` 텍스트 결합 열, `Table.TransformColumnNames`(`Text.Trim`·대소문자)

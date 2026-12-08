@@ -1,0 +1,12 @@
+//! Excel Power Query import: reading the queries an xlsx keeps in
+//! `customXml` (the DataMashup package), parsing their M code and turning
+//! their steps into CellX data-cleaning steps. Design: `docs/design/power-query.md`.
+
+pub mod convert;
+pub mod m;
+pub mod mashup;
+
+pub use convert::{
+    convert_query, data_sheet_name, ConvertContext, ConvertedQuery, ConvertedStep, QuerySource, UnconvertedStep,
+};
+pub use mashup::{read_data_mashup, read_mashup_from_xlsx, Mashup, QuerySettings};

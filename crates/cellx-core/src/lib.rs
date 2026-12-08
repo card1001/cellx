@@ -26,6 +26,7 @@ pub mod audit;
 pub mod book;
 pub mod pictures;
 pub mod pivotxml;
+pub mod powerquery;
 pub mod quality;
 pub mod ooxml;
 pub mod project;
