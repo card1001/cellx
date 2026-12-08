@@ -66,7 +66,15 @@
   - [x] 8. 웹후크 실패 알림 실행기 쪽: `cellx-run`의 `webhook.rs`(Slack·Teams·일반 JSON 본문, 실패만/항상, HTTPS만·10초·1번 재시도, 주소는 OS 저장소·`CELLX_SECRET_<키>`, 실패는 기록의 `notify_error`에만) (#169)
   - [x] #170 8-1. 자동 보고서 대화 상자의 웹후크 설정(종류·조건·주소 저장)과 '시험 보내기' 버튼(`webhook::send_test`는 준비됨, Tauri 명령·화면 필요)
   - [x] 9. 벤치마크: `cellx bench-scale`에 프로젝트 저장·열기·보고서 실행 측정(#172), 1천만 행 릴리스 측정 기록(저장 비중 48%, 별도 항목 없음) (#173)
-- [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함
+- [ ] (opus) Excel Power Query 가져오기: xlsx 안의 Power Query(`customXml`의 DataMashup, M 코드)를 읽어 CellX 데이터 정리 단계로 바꾸기. 대응하는 M 함수(Table.SelectRows·TransformColumnTypes·Group·NestedJoin·Unpivot 등) 목록과 바꿀 수 없는 단계의 표시 방법은 설계에서 정함 — 설계 `docs/design/power-query.md`
+  - [x] 1. DataMashup 읽기: `customXml`의 base64 이진 패키지에서 `Formulas/Section1.m`·로드 설정 읽기 (#176)
+  - [x] 2. M 구문 읽기: section·let·each·if·호출·레코드·리스트·필드 접근 (#176)
+  - [x] 3. M 단계 변환기: 설계 3절 함수 표를 `TransformStep`으로, 첫 번째로 바꾸지 못한 단계에서 멈추고 M 코드·이유 표시 (#176)
+  - [ ] (opus) 4. 코어 적용: 쿼리 참조 순서 정렬(순환은 오류), 원본(통합 문서 표·CSV·xlsx 파일)을 데이터 시트로 가져온 뒤 그 열 목록으로 다시 변환·실행해 쿼리 이름의 데이터 시트와 저장된 파이프라인 만들기 (설계 5·6절)
+  - [ ] 5. 화면: xlsx에 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록, 로드 설정으로 기본 선택, 바뀐 단계·멈춘 단계의 M 코드와 이유), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 (4단계 다음)
+  - [ ] 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 `xl/connections.xml`·`queryTable` 보존 여부 확인·구현
+  - [ ] 7. `Table.Pivot`의 값 목록이 `List.Distinct(t[열])`일 때 적용 시점에 데이터에서 계산 (4단계 다음)
+  - [ ] 8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교 값, `&` 텍스트 결합 열, `Table.TransformColumnNames`(설계 3절 끝)
 - [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응
 
@@ -140,6 +148,7 @@
 - [x] T에 범위를 주면(`T(H12:J12)`) 수식 행·열과 교차하지 않고 왼쪽 위 칸의 값으로 판단(T는 값이 아니라 참조를 받음, 이전에는 행이 안 맞으면 #VALUE!, 동적 수식에서는 늘 ""), 파일에서 읽은 SUMIF의 조건이 범위면(`SUMIF(AA7:AA13,C10:D10,C7)`) COUNTIF처럼 암시적 교집합(행이 안 맞으면 조건이 #VALUE!이고 #VALUE! 칸과 맞음, 이전에는 조건마다 펼친 첫 값). 다른 함수의 배열 인수 안(`SUMPRODUCT(SUMIF(...))`)과 직접 입력한 수식은 그대로 펼침 (POI FormulaEvalTestData_Copy 4개, T는 POI `T.java`의 왼쪽 위 칸 규칙 — 파일의 세 경우는 왼쪽 위 칸이 모두 텍스트가 아니라 이 규칙과 '늘 ""'을 구분하지 못함, Excel 365 동적 수식에서 직접 확인하지 못함) (#115)
 
 ## 사용자 확인 필요
+- Power Query가 든 Excel 샘플 파일: `docs/design/power-query.md` 4절의 DataMashup 이진 구조·UTF-16 인코딩·메타데이터 모양은 명세를 기억에 따라 구현했고 Excel이 만든 파일로 확인하지 못했습니다(호환성 코퍼스에 없음). 쿼리 몇 개(필터·형식 변경·그룹·병합·피벗 해제)가 든 xlsx를 주시면 테스트 자료로 넣어 확인하겠습니다.
 - 데이터 모델의 xlsx 저장(`docs/design/data-model.md` 4절): 관계·측정값·모델 피벗은 `.cellx`에만 저장하고 xlsx에는 결과 값만 씁니다. Excel이 여는 `xl/model/item.data`(MS-XLDM 이진 형식)를 쓰려면 큰 작업이 필요하고 1억 행을 xlsx에 넣는 것은 제품 방향과도 맞지 않아 하지 않기로 설계했습니다. 그래서 Excel에서는 모델 피벗을 새로 고칠 수 없습니다 — 이대로 괜찮은지 확인이 필요합니다.
 - 데이터 모델이 있는 Excel 샘플 파일: Excel의 데이터 모델(관계 1개 이상, 측정값, 모델 피벗, 가능하면 `CUBEVALUE` 수식)이 든 xlsx를 주시면 관계 읽기('나중')를 진행할 수 있습니다. 호환성 코퍼스(POI 353개)에는 그런 파일이 없습니다.
 - VBA 사용자 함수(`xffvol`, `gencost`, `INDGENCOST` 등, Enron 표본 약 1,400셀과 그것을 읽는 셀): 지금은 Excel처럼 #NAME?. 열 때 저장된 값을 그대로 두고 그 칸만 다시 계산하지 않는 선택지(LibreOffice와 비슷)가 있으나, 입력을 바꿔도 값이 안 바뀌어 틀린 값을 믿게 될 수 있어 판단이 필요합니다.
