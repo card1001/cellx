@@ -74,7 +74,7 @@
   - [ ] 5. 화면: xlsx에 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록, 로드 설정으로 기본 선택, 바뀐 단계·멈춘 단계의 M 코드와 이유), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 (4단계 다음)
   - [ ] 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 `xl/connections.xml`·`queryTable` 보존 여부 확인·구현
   - [ ] 7. `Table.Pivot`의 값 목록이 `List.Distinct(t[열])`일 때 적용 시점에 데이터에서 계산 (4단계 다음)
-  - [ ] 8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교 값, `&` 텍스트 결합 열, `Table.TransformColumnNames`(설계 3절 끝)
+  - [ ] 8. (진행 중) 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교 값, `&` 텍스트 결합 열, `Table.TransformColumnNames`(설계 3절 끝)
 - [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응
 
