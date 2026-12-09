@@ -22,8 +22,9 @@ use super::m::{BinaryOp, Expr, LetBinding, SharedQuery};
 #[derive(Debug, Clone, PartialEq)]
 pub enum QuerySource {
     /// `Excel.CurrentWorkbook(){[Name="Sales"]}[Content]`: a table or named
-    /// range of the same workbook.
-    WorkbookTable { name: String },
+    /// range of the same workbook. A named range has no header row; a
+    /// `Table.PromoteHeaders` step right after it sets `promote_headers`.
+    WorkbookTable { name: String, promote_headers: bool },
     /// `Csv.Document(File.Contents("C:\…\a.csv"), [Delimiter=",", Encoding=65001])`.
     CsvFile { path: String, delimiter: Option<String>, encoding: Option<u32>, promote_headers: bool },
     /// `Excel.Workbook(File.Contents("…"))` with `{[Item="Sheet1",Kind="Sheet"]}[Data]`.
@@ -193,7 +194,7 @@ fn read_source(bindings: &[LetBinding]) -> (QuerySource, usize) {
         None => return unsupported(),
     };
     // Navigation steps (`Source{[Item="Sheet1",Kind="Sheet"]}[Data]`) and a
-    // header promotion right after a file source belong to the source.
+    // header promotion right after a file or workbook source belong to the source.
     while let Some(binding) = bindings.get(used) {
         let previous = &bindings[used - 1].name;
         if let Some(navigated) = navigate(&binding.expr, previous, &source) {
@@ -204,7 +205,9 @@ fn read_source(bindings: &[LetBinding]) -> (QuerySource, usize) {
         if let Some(args) = table_call(&binding.expr, "Table.PromoteHeaders", previous) {
             if args.len() <= 1 {
                 match &mut source {
-                    QuerySource::CsvFile { promote_headers, .. } | QuerySource::ExcelFile { promote_headers, .. }
+                    QuerySource::CsvFile { promote_headers, .. }
+                    | QuerySource::ExcelFile { promote_headers, .. }
+                    | QuerySource::WorkbookTable { promote_headers, .. }
                         if !*promote_headers =>
                     {
                         *promote_headers = true;
@@ -268,7 +271,7 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
             }
             let fields = record_texts(key)?;
             let name = fields.iter().find(|(n, _)| n == "Name")?.1.clone();
-            Some(QuerySource::WorkbookTable { name })
+            Some(QuerySource::WorkbookTable { name, promote_headers: false })
         }
         Expr::Field(Some(base), _) | Expr::Item(base, _) => {
             // A source call navigated in the same expression.
@@ -1165,7 +1168,7 @@ in
     #"Sorted Rows";"#,
             Some(&["Region", "Amount", "Qty", "Note"]),
         );
-        assert_eq!(q.source, QuerySource::WorkbookTable { name: "Sales".into() });
+        assert_eq!(q.source, QuerySource::WorkbookTable { name: "Sales".into(), promote_headers: false });
         assert!(q.is_complete(), "{:?}", q.stopped);
         let t = q.transforms();
         assert_eq!(
