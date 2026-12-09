@@ -1,0 +1,725 @@
+//! Applying imported Power Query queries to a workbook (design 5절 '적용').
+//!
+//! Queries are applied in reference order (a query after the queries it
+//! uses; a cycle is an error). For each query the source becomes a data sheet
+//! (`<query>_src`: a table or named range of the open workbook, a CSV file or
+//! a sheet of another xlsx file); the query is converted again with that
+//! sheet's columns, and the converted recipe runs into the data sheet named
+//! after the query (`data_sheet_name`). The recipe is returned as a
+//! `SavedPipeline` for the project.
+//!
+//! A query that did not convert fully still gets its data sheet from the
+//! converted steps, but queries that use it are not applied: their steps
+//! would run on a result that differs from Power Query's.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use calamine::{Data, ExcelDateTime, ExcelDateTimeType, Range};
+use ironcalc_base::cell::CellValue;
+
+use crate::error::{CellxError, Result};
+use crate::project::SavedPipeline;
+use crate::transform::{TransformPipeline, TransformStep};
+use crate::workbook::Workbook;
+
+use super::convert::{convert_query, data_sheet_name, ConvertContext, ConvertedQuery, QuerySource};
+use super::m::{Expr, SharedQuery};
+use super::mashup::Mashup;
+
+/// Settings for applying queries.
+#[derive(Debug, Clone, Default)]
+pub struct ApplyOptions {
+    /// Where the file a query reads now is, by the path written in the M code
+    /// (a path such as `C:\Users\…\sales.csv` usually does not exist here).
+    /// Paths not listed are used as written.
+    pub file_paths: HashMap<String, PathBuf>,
+    /// Locale for guessing a CSV file's encoding (`ko-KR` when empty).
+    pub locale: String,
+}
+
+/// The outcome for one query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppliedQuery {
+    pub name: String,
+    /// Applied only because a selected query uses it.
+    pub dependency: bool,
+    /// The query converted with the source's columns (without columns when
+    /// the source could not be read).
+    pub converted: ConvertedQuery,
+    /// The data sheet holding the source rows, when one was made.
+    pub source_sheet: Option<String>,
+    /// The data sheet named after the query, when the recipe ran.
+    pub sheet: Option<String>,
+    pub rows: Option<u64>,
+    /// The recipe, when the recipe ran.
+    pub pipeline: Option<SavedPipeline>,
+    /// Why the source could not be read or the recipe did not run.
+    pub error: Option<String>,
+}
+
+impl AppliedQuery {
+    /// Every step converted and ran: queries that use this one can rely on it.
+    pub fn is_complete(&self) -> bool {
+        self.error.is_none() && self.sheet.is_some() && self.converted.is_complete()
+    }
+}
+
+/// The source data sheet of a query: `<data sheet>_src`, within 64 bytes.
+pub fn source_sheet_name(query: &str) -> String {
+    let mut base = data_sheet_name(query);
+    while base.len() > 60 {
+        base.pop();
+    }
+    format!("{base}_src")
+}
+
+/// The other queries a query refers to by name (sources, merges, appends).
+pub fn query_dependencies(query: &SharedQuery, names: &[&str]) -> Vec<String> {
+    let Ok(expr) = &query.expr else { return Vec::new() };
+    let mut bound = HashSet::new();
+    let mut used = Vec::new();
+    collect_idents(expr, &mut bound, &mut used);
+    let mut deps = Vec::new();
+    for name in used {
+        if name != query.name && names.contains(&name.as_str()) && !bound.contains(&name) && !deps.contains(&name) {
+            deps.push(name);
+        }
+    }
+    deps
+}
+
+fn collect_idents(expr: &Expr, bound: &mut HashSet<String>, out: &mut Vec<String>) {
+    match expr {
+        Expr::Ident(name) => out.push(name.clone()),
+        Expr::Text(_) | Expr::Number(_) | Expr::Logical(_) | Expr::Null | Expr::Type(_) => {}
+        Expr::List(items) => items.iter().for_each(|e| collect_idents(e, bound, out)),
+        Expr::Record(fields) => fields.iter().for_each(|(_, e)| collect_idents(e, bound, out)),
+        Expr::Call(callee, args) => {
+            collect_idents(callee, bound, out);
+            args.iter().for_each(|e| collect_idents(e, bound, out));
+        }
+        Expr::Field(base, _) => {
+            if let Some(base) = base {
+                collect_idents(base, bound, out);
+            }
+        }
+        Expr::Item(base, key) => {
+            collect_idents(base, bound, out);
+            collect_idents(key, bound, out);
+        }
+        Expr::Each(body) | Expr::Not(body) | Expr::Negate(body) => collect_idents(body, bound, out),
+        Expr::Function(params, body) => {
+            bound.extend(params.iter().cloned());
+            collect_idents(body, bound, out);
+        }
+        Expr::Binary(_, a, b) => {
+            collect_idents(a, bound, out);
+            collect_idents(b, bound, out);
+        }
+        Expr::If(c, a, b) => {
+            collect_idents(c, bound, out);
+            collect_idents(a, bound, out);
+            collect_idents(b, bound, out);
+        }
+        Expr::Let(bindings, body) => {
+            bound.extend(bindings.iter().map(|b| b.name.clone()));
+            bindings.iter().for_each(|b| collect_idents(&b.expr, bound, out));
+            collect_idents(body, bound, out);
+        }
+        Expr::Try(body, otherwise) => {
+            collect_idents(body, bound, out);
+            if let Some(otherwise) = otherwise {
+                collect_idents(otherwise, bound, out);
+            }
+        }
+    }
+}
+
+/// The selected queries and the queries they use, each after the queries it
+/// uses. A query that refers to itself through others is an error naming the
+/// cycle. Returns (query index, applied only as a dependency).
+pub fn query_order(queries: &[SharedQuery], selected: &[String]) -> Result<Vec<(usize, bool)>> {
+    let names: Vec<&str> = queries.iter().map(|q| q.name.as_str()).collect();
+    let deps: Vec<Vec<usize>> = queries
+        .iter()
+        .map(|q| {
+            query_dependencies(q, &names)
+                .iter()
+                .filter_map(|d| names.iter().position(|n| n == d))
+                .collect()
+        })
+        .collect();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        New,
+        Visiting,
+        Done,
+    }
+    fn visit(
+        i: usize,
+        deps: &[Vec<usize>],
+        names: &[&str],
+        marks: &mut [Mark],
+        path: &mut Vec<usize>,
+        order: &mut Vec<usize>,
+    ) -> Result<()> {
+        match marks[i] {
+            Mark::Done => return Ok(()),
+            Mark::Visiting => {
+                let start = path.iter().position(|&p| p == i).unwrap_or(0);
+                let mut cycle: Vec<&str> = path[start..].iter().map(|&p| names[p]).collect();
+                cycle.push(names[i]);
+                return Err(CellxError::Bridge(format!("쿼리가 서로 참조합니다(순환): {}", cycle.join(" → "))));
+            }
+            Mark::New => {}
+        }
+        marks[i] = Mark::Visiting;
+        path.push(i);
+        for &d in &deps[i] {
+            visit(d, deps, names, marks, path, order)?;
+        }
+        path.pop();
+        marks[i] = Mark::Done;
+        order.push(i);
+        Ok(())
+    }
+    let mut marks = vec![Mark::New; queries.len()];
+    let mut order = Vec::new();
+    let mut chosen = Vec::new();
+    for name in selected {
+        let i = names
+            .iter()
+            .position(|n| n == name)
+            .ok_or_else(|| CellxError::Bridge(format!("쿼리가 없습니다: {name}")))?;
+        chosen.push(i);
+        visit(i, &deps, &names, &mut marks, &mut Vec::new(), &mut order)?;
+    }
+    Ok(order.into_iter().map(|i| (i, !chosen.contains(&i))).collect())
+}
+
+/// Windows code page in `Csv.Document`'s `Encoding` → CellX encoding name.
+fn csv_encoding(code: Option<u32>) -> Option<&'static str> {
+    Some(match code? {
+        65001 => "utf-8",
+        1200 | 1201 => "utf-16",
+        949 | 51949 => "cp949",
+        932 => "shift-jis",
+        936 | 54936 => "gbk",
+        950 => "big5",
+        1252 | 28591 => "windows-1252",
+        _ => return None,
+    })
+}
+
+impl Workbook {
+    /// Applies the `selected` queries of `mashup` (and the queries they use)
+    /// in reference order. A cycle among them is an error and changes nothing;
+    /// otherwise each query's outcome, including failures, is in the list.
+    pub fn apply_power_queries(
+        &mut self,
+        mashup: &Mashup,
+        selected: &[String],
+        options: &ApplyOptions,
+    ) -> Result<Vec<AppliedQuery>> {
+        let order = query_order(&mashup.queries, selected)?;
+        let names: Vec<&str> = mashup.queries.iter().map(|q| q.name.as_str()).collect();
+        let mut results: Vec<AppliedQuery> = Vec::new();
+        let mut schemas: HashMap<String, Vec<String>> = HashMap::new();
+        for (index, dependency) in order {
+            let query = &mashup.queries[index];
+            let blocked = query_dependencies(query, &names).into_iter().find(|d| {
+                !results.iter().any(|r| r.name == *d && r.is_complete())
+            });
+            let result = match blocked {
+                Some(dep) => {
+                    let converted = convert_query(query, &ConvertContext::default());
+                    AppliedQuery {
+                        name: query.name.clone(),
+                        dependency,
+                        converted,
+                        source_sheet: None,
+                        sheet: None,
+                        rows: None,
+                        pipeline: None,
+                        error: Some(format!("참조하는 쿼리({dep})를 모두 가져오지 못해 적용하지 않았습니다")),
+                    }
+                }
+                None => self.apply_power_query(query, dependency, &schemas, options),
+            };
+            if let (Some(sheet), true) = (&result.sheet, result.is_complete()) {
+                if let Ok(info) = self.data.table_info(sheet) {
+                    schemas.insert(sheet.clone(), info.columns.into_iter().map(|c| c.name).collect());
+                }
+            }
+            results.push(result);
+        }
+        self.reclassify_bridges()?;
+        self.recalc()?;
+        Ok(results)
+    }
+
+    fn apply_power_query(
+        &mut self,
+        query: &SharedQuery,
+        dependency: bool,
+        schemas: &HashMap<String, Vec<String>>,
+        options: &ApplyOptions,
+    ) -> AppliedQuery {
+        let first = convert_query(query, &ConvertContext { source_columns: None, table_schemas: schemas.clone() });
+        let mut result = AppliedQuery {
+            name: query.name.clone(),
+            dependency,
+            converted: first.clone(),
+            source_sheet: None,
+            sheet: None,
+            rows: None,
+            pipeline: None,
+            error: None,
+        };
+        if matches!(first.source, QuerySource::Unsupported { .. }) && first.stopped.is_some() {
+            // The M code did not parse or has no usable result step.
+            result.error = first.stopped.as_ref().map(|s| s.reason.clone());
+            return result;
+        }
+        // (source table, columns of that table, renames to Power Query's names)
+        let source = match self.power_query_source(query, &first.source, schemas, options) {
+            Ok(source) => source,
+            Err(error) => {
+                result.error = Some(error);
+                return result;
+            }
+        };
+        let (table, actual, renames, made) = source;
+        if made {
+            result.source_sheet = Some(table.clone());
+        }
+        let columns: Vec<String> = actual
+            .iter()
+            .map(|c| renames.iter().find(|(from, _)| from == c).map_or(c.clone(), |(_, to)| to.clone()))
+            .collect();
+        let converted =
+            convert_query(query, &ConvertContext { source_columns: Some(columns), table_schemas: schemas.clone() });
+        let mut steps: Vec<TransformStep> = renames
+            .iter()
+            .map(|(from, to)| TransformStep::RenameColumn { from: from.clone(), to: to.clone() })
+            .collect();
+        steps.extend(converted.transforms());
+        result.converted = converted;
+        let pipeline = TransformPipeline { source_table: table, steps };
+        let output = data_sheet_name(&query.name);
+        match self.data.execute_transform(&output, &pipeline) {
+            Ok(info) => {
+                result.rows = Some(info.rows);
+                result.sheet = Some(output.clone());
+                result.pipeline = Some(SavedPipeline {
+                    id: format!("pq-{output}"),
+                    name: query.name.clone(),
+                    pipeline,
+                    last_incremental_source_rid: None,
+                    incremental_output_table: None,
+                    incremental_source_signature: None,
+                });
+            }
+            Err(error) => result.error = Some(format!("변환한 단계를 실행하지 못했습니다: {error}")),
+        }
+        result
+    }
+
+    /// Makes the source data sheet. Returns the table the recipe reads, its
+    /// columns, renames from those columns to the names Power Query gives,
+    /// and whether a new sheet was made (false for another query's sheet).
+    fn power_query_source(
+        &mut self,
+        query: &SharedQuery,
+        source: &QuerySource,
+        schemas: &HashMap<String, Vec<String>>,
+        options: &ApplyOptions,
+    ) -> std::result::Result<(String, Vec<String>, Vec<(String, String)>, bool), String> {
+        let target = source_sheet_name(&query.name);
+        let file = |path: &str| -> std::result::Result<PathBuf, String> {
+            let found = options.file_paths.get(path).cloned().unwrap_or_else(|| PathBuf::from(path));
+            if found.is_file() {
+                Ok(found)
+            } else {
+                Err(format!("원본 파일을 찾을 수 없습니다: {path} (지금 있는 위치를 지정하세요)"))
+            }
+        };
+        let locale = if options.locale.is_empty() { "ko-KR" } else { options.locale.as_str() };
+        let info = match source {
+            QuerySource::Query { name } => {
+                let table = data_sheet_name(name);
+                let columns = schemas
+                    .get(&table)
+                    .cloned()
+                    .ok_or_else(|| format!("참조하는 쿼리({name})의 데이터 시트가 없습니다"))?;
+                return Ok((table, columns, Vec::new(), false));
+            }
+            QuerySource::WorkbookTable { name, promote_headers } => {
+                let (range, generated) = self.workbook_source_range(name, *promote_headers)?;
+                let info = self.data.import_range(&range, &target, true).map_err(|e| e.to_string())?;
+                let columns: Vec<String> = info.columns.iter().map(|c| c.name.clone()).collect();
+                // Generated names (`Column1`, …) went in as written; CellX may
+                // still have changed a duplicate. Map back by position.
+                let renames = columns
+                    .iter()
+                    .zip(&generated)
+                    .filter(|(a, b)| a != b)
+                    .map(|(a, b)| (a.clone(), b.clone()))
+                    .collect();
+                return Ok((target, columns, renames, true));
+            }
+            QuerySource::CsvFile { path, promote_headers, encoding, .. } => {
+                if !promote_headers {
+                    return Err("머리글을 승격하지 않은 CSV 원본은 아직 가져올 수 없습니다(열 이름 Column1… 미지원)".into());
+                }
+                let path = file(path)?;
+                self.data
+                    .import_file_with_encoding(&path, &target, locale, csv_encoding(*encoding))
+                    .map_err(|e| e.to_string())?
+            }
+            QuerySource::ExcelFile { path, item, kind, promote_headers } => {
+                let Some(item) = item else { return Err("통합 문서에서 시트를 고르지 않은 원본입니다".into()) };
+                if kind.as_deref().is_some_and(|k| k != "Sheet") {
+                    return Err(format!("다른 파일의 {}({item})는 아직 가져올 수 없습니다. 시트만 됩니다", kind.as_deref().unwrap_or("")));
+                }
+                let path = file(path)?;
+                let info = self
+                    .data
+                    .import_spreadsheet(&path, &target, Some(item), *promote_headers)
+                    .map_err(|e| e.to_string())?;
+                let columns: Vec<String> = info.columns.iter().map(|c| c.name.clone()).collect();
+                let renames = if *promote_headers {
+                    Vec::new()
+                } else {
+                    columns.iter().enumerate().map(|(i, c)| (c.clone(), format!("Column{}", i + 1))).collect()
+                };
+                return Ok((target, columns, renames, true));
+            }
+            QuerySource::Database { function, .. } => {
+                return Err(format!("데이터베이스 원본({function})은 CellX DB 연결로 따로 가져와야 합니다"))
+            }
+            QuerySource::Unsupported { .. } => return Err("CellX가 읽을 수 없는 원본입니다".into()),
+        };
+        Ok((target, info.columns.into_iter().map(|c| c.name).collect(), Vec::new(), true))
+    }
+
+    /// The cells of a table or named range of this workbook as a range whose
+    /// first row holds the column names Power Query gives, and those names.
+    fn workbook_source_range(&self, name: &str, promote: bool) -> std::result::Result<(Range<Data>, Vec<String>), String> {
+        let model = self.model();
+        let book = &model.workbook;
+        let (sheet, r0, c0, r1, c1, header) = if let Some(table) = book
+            .tables
+            .values()
+            .find(|t| t.name.eq_ignore_ascii_case(name) || t.display_name.eq_ignore_ascii_case(name))
+        {
+            let sheet = book
+                .worksheets
+                .iter()
+                .position(|w| w.name == table.sheet_name)
+                .ok_or_else(|| format!("표({name})의 시트가 없습니다"))?;
+            let (_, r0, c0, r1, c1) =
+                crate::extras::parse_range(&table.reference).ok_or_else(|| format!("표({name})의 범위를 읽지 못했습니다"))?;
+            (sheet as u32, r0, c0, r1 - table.totals_row_count as i32, c1, table.header_row_count > 0)
+        } else if let Some(defined) = book.defined_names.iter().find(|d| d.name.eq_ignore_ascii_case(name)) {
+            let (sheet_name, r0, c0, r1, c1) = crate::extras::parse_range(&defined.formula)
+                .ok_or_else(|| format!("이름({name})이 셀 범위가 아닙니다"))?;
+            let sheet = match sheet_name {
+                Some(s) => book.worksheets.iter().position(|w| w.name.eq_ignore_ascii_case(&s)),
+                None => defined.sheet_id.and_then(|id| book.worksheets.iter().position(|w| w.sheet_id == id)),
+            }
+            .ok_or_else(|| format!("이름({name})의 시트가 없습니다"))?;
+            (sheet as u32, r0, c0, r1, c1, false)
+        } else {
+            return Err(format!("통합 문서에 표나 이름 범위가 없습니다: {name}"));
+        };
+
+        let cell = |row: i32, col: i32| -> Data {
+            match model.get_cell_value_by_index(sheet, row, col) {
+                Ok(CellValue::Number(n)) => {
+                    let date = model
+                        .get_style_for_cell(sheet, row, col)
+                        .is_ok_and(|s| ironcalc_base::formatter::lexer::is_likely_date_number_format(&s.num_fmt));
+                    if date {
+                        Data::DateTime(ExcelDateTime::new(n, ExcelDateTimeType::DateTime, false))
+                    } else {
+                        Data::Float(n)
+                    }
+                }
+                Ok(CellValue::String(s)) if !s.is_empty() => Data::String(s),
+                Ok(CellValue::Boolean(b)) => Data::Bool(b),
+                _ => Data::Empty,
+            }
+        };
+        let label = |row: i32, col: i32| -> String {
+            model.get_formatted_cell_value(sheet, row, col).unwrap_or_default().trim().to_string()
+        };
+        let width = (c1 - c0 + 1).max(0) as usize;
+        let mut first = r0;
+        let mut names: Vec<String> = (0..width).map(|i| format!("Column{}", i + 1)).collect();
+        // Power Query names a blank header `Column<n>` too.
+        let take_header = |row: i32, names: &mut Vec<String>| {
+            for (i, name) in names.iter_mut().enumerate() {
+                let text = label(row, c0 + i as i32);
+                if !text.is_empty() {
+                    *name = text;
+                }
+            }
+        };
+        if header {
+            take_header(first, &mut names);
+            first += 1;
+        }
+        if promote {
+            if first > r1 {
+                return Err(format!("머리글로 올릴 행이 없습니다: {name}"));
+            }
+            names = (0..width).map(|i| format!("Column{}", i + 1)).collect();
+            take_header(first, &mut names);
+            first += 1;
+        }
+        let height = (r1 - first + 1).max(0) as u32;
+        let mut range = Range::new((0, 0), (height, width.saturating_sub(1) as u32));
+        for (i, name) in names.iter().enumerate() {
+            range.set_value((0, i as u32), Data::String(name.clone()));
+        }
+        for row in first..=r1 {
+            for col in c0..=c1 {
+                let value = cell(row, col);
+                if value != Data::Empty {
+                    range.set_value(((row - first + 1) as u32, (col - c0) as u32), value);
+                }
+            }
+        }
+        Ok((range, names))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::m::parse_section;
+    use super::*;
+    use crate::value::Scalar;
+
+    fn mashup(section: &str) -> Mashup {
+        Mashup { part: String::new(), section: "Section1".into(), queries: parse_section(section).unwrap(), settings: HashMap::new() }
+    }
+
+    fn names(order: &[(usize, bool)], m: &Mashup) -> Vec<String> {
+        order.iter().map(|(i, dep)| format!("{}{}", m.queries[*i].name, if *dep { "*" } else { "" })).collect()
+    }
+
+    fn scalar(wb: &Workbook, sql: &str) -> Scalar {
+        wb.data_store().scalar(sql, &[]).unwrap()
+    }
+
+    /// Region / Amount / Day as an Excel table `Sales` on A1:C5 with a totals row.
+    fn workbook_with_table() -> Workbook {
+        let mut wb = Workbook::new().unwrap();
+        let rows = [
+            ["Region", "Amount", "Day"],
+            ["East", "120", "2024-01-15"],
+            ["West", "80", "2024-01-16"],
+            ["East", "300", "2024-02-01"],
+            ["Total", "500", ""],
+        ];
+        for (r, row) in rows.iter().enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                if !v.is_empty() {
+                    wb.set_input(0, r as i32 + 1, c as i32 + 1, v).unwrap();
+                }
+            }
+        }
+        let sheet_name = wb.sheet_names()[0].clone();
+        wb.model_mut().workbook.tables.insert(
+            "Sales".into(),
+            ironcalc_base::types::Table {
+                name: "Sales".into(),
+                display_name: "Sales".into(),
+                sheet_name,
+                reference: "A1:C5".into(),
+                totals_row_count: 1,
+                header_row_count: 1,
+                header_row_dxf_id: None,
+                data_dxf_id: None,
+                totals_row_dxf_id: None,
+                columns: Vec::new(),
+                style_info: ironcalc_base::types::TableStyleInfo {
+                    name: None,
+                    show_first_column: false,
+                    show_last_column: false,
+                    show_row_stripes: true,
+                    show_column_stripes: false,
+                },
+                has_filters: false,
+            },
+        );
+        wb
+    }
+
+    #[test]
+    fn orders_queries_by_reference_and_reports_cycles() {
+        let m = mashup(
+            r#"section Section1;
+shared Final = let Source = Table.NestedJoin(Clean, {"K"}, Lookup, {"K"}, "L", JoinKind.LeftOuter) in Source;
+shared Clean = let Source = Raw, Kept = Table.FirstN(Source, 3) in Kept;
+shared Raw = Excel.CurrentWorkbook(){[Name="T"]}[Content];
+shared Lookup = let Raw = Excel.CurrentWorkbook(){[Name="L"]}[Content] in Raw;
+shared Other = Excel.CurrentWorkbook(){[Name="O"]}[Content];"#,
+        );
+        assert_eq!(query_dependencies(&m.queries[0], &["Final", "Clean", "Raw", "Lookup", "Other"]), vec!["Clean", "Lookup"]);
+        // `Lookup` binds a step named `Raw`, which is not the query `Raw`.
+        assert!(query_dependencies(&m.queries[3], &["Raw", "Lookup"]).is_empty());
+        let order = query_order(&m.queries, &["Final".into()]).unwrap();
+        assert_eq!(names(&order, &m), vec!["Raw*", "Clean*", "Lookup*", "Final"]);
+        let order = query_order(&m.queries, &["Raw".into(), "Clean".into()]).unwrap();
+        assert_eq!(names(&order, &m), vec!["Raw", "Clean"]);
+        assert!(query_order(&m.queries, &["Nope".into()]).is_err());
+
+        let cyclic = mashup(
+            "section Section1; shared A = let S = B in S; shared B = let S = Table.Combine({C, A}) in S; shared C = 1; shared D = 2;",
+        );
+        let error = query_order(&cyclic.queries, &["D".into(), "A".into()]).unwrap_err().to_string();
+        assert!(error.contains("A → B → A"), "{error}");
+    }
+
+    #[test]
+    fn applies_workbook_table_queries_in_reference_order() {
+        let mut wb = workbook_with_table();
+        let m = mashup(
+            r#"section Section1;
+shared Summary = let
+    Source = Big,
+    Grouped = Table.Group(Source, {"Area"}, {{"Total", each List.Sum([Amount]), type number}})
+in
+    Grouped;
+shared Big = let
+    Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+    #"Changed Type" = Table.TransformColumnTypes(Source, {{"Amount", type number}, {"Day", type date}}),
+    Filtered = Table.SelectRows(#"Changed Type", each [Amount] > 100),
+    Renamed = Table.RenameColumns(Filtered, {{"Region", "Area"}})
+in
+    Renamed;"#,
+        );
+        let results = wb.apply_power_queries(&m, &["Summary".into()], &ApplyOptions::default()).unwrap();
+        assert_eq!(results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["Big", "Summary"]);
+        let big = &results[0];
+        assert!(big.is_complete(), "{big:?}");
+        assert!(big.dependency);
+        assert_eq!(big.source_sheet.as_deref(), Some("Big_src"));
+        assert_eq!(big.rows, Some(2));
+        // The totals row is not data; the header row named the columns.
+        assert_eq!(scalar(&wb, "SELECT count(*) FROM Big_src"), Scalar::Number(3.0));
+        assert_eq!(scalar(&wb, "SELECT data_type FROM information_schema.columns WHERE table_name = 'Big_src' AND column_name = 'Day'"), Scalar::Text("DATE".into()));
+        let pipeline = big.pipeline.as_ref().unwrap();
+        assert_eq!(pipeline.name, "Big");
+        assert_eq!(pipeline.pipeline.source_table, "Big_src");
+
+        let summary = &results[1];
+        assert!(summary.is_complete(), "{summary:?}");
+        assert!(!summary.dependency);
+        assert_eq!(summary.source_sheet, None);
+        assert_eq!(summary.pipeline.as_ref().unwrap().pipeline.source_table, "Big");
+        assert_eq!(scalar(&wb, "SELECT \"Total\" FROM Summary WHERE \"Area\" = 'East'"), Scalar::Number(420.0));
+    }
+
+    #[test]
+    fn named_range_without_headers_and_promoted_headers() {
+        let mut wb = Workbook::new().unwrap();
+        for (r, (a, b)) in [("Name", "Qty"), ("pen", "3"), ("ink", "5")].iter().enumerate() {
+            wb.set_input(0, r as i32 + 1, 1, a).unwrap();
+            wb.set_input(0, r as i32 + 1, 2, b).unwrap();
+        }
+        let sheet = wb.sheet_names()[0].clone();
+        wb.model_mut().new_defined_name("Items", None, &format!("{sheet}!$A$1:$B$3")).unwrap();
+        let m = mashup(
+            r#"section Section1;
+shared Raw = let Source = Excel.CurrentWorkbook(){[Name="Items"]}[Content], Kept = Table.SelectColumns(Source, {"Column2"}) in Kept;
+shared Promoted = let Source = Excel.CurrentWorkbook(){[Name="Items"]}[Content], #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]), Typed = Table.TransformColumnTypes(#"Promoted Headers", {{"Qty", Int64.Type}}) in Typed;"#,
+        );
+        let results = wb.apply_power_queries(&m, &["Raw".into(), "Promoted".into()], &ApplyOptions::default()).unwrap();
+        assert!(results.iter().all(|r| r.is_complete()), "{results:?}");
+        assert_eq!(results[0].rows, Some(3));
+        assert_eq!(scalar(&wb, "SELECT count(*) FROM Raw WHERE \"Column2\" = 'Qty'"), Scalar::Number(1.0));
+        assert_eq!(results[1].converted.source_steps, vec!["Source", "Promoted Headers"]);
+        assert_eq!(scalar(&wb, "SELECT sum(\"Qty\") FROM Promoted"), Scalar::Number(8.0));
+    }
+
+    #[test]
+    fn csv_file_source_missing_files_and_blocked_dependents() {
+        let dir = std::env::temp_dir().join(format!("cellx-pq-apply-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let csv = dir.join("orders.csv");
+        std::fs::write(&csv, "Item,Qty\npen,3\nink,5\ncap,1\n").unwrap();
+        let m = mashup(
+            r#"section Section1;
+shared Orders = let
+    Source = Csv.Document(File.Contents("C:\Data\orders.csv"), [Delimiter=",", Columns=2, Encoding=65001, QuoteStyle=QuoteStyle.None]),
+    #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+    Big = Table.SelectRows(#"Promoted Headers", each [Qty] >= 3)
+in
+    Big;
+shared Gone = let Source = Csv.Document(File.Contents("C:\Data\gone.csv")), P = Table.PromoteHeaders(Source) in P;
+shared UsesGone = let Source = Gone in Source;
+shared Partial = let Source = Orders, Odd = Table.RemoveRowsWithErrors(Source) in Odd;
+shared AfterPartial = let Source = Partial in Source;"#,
+        );
+        let options = ApplyOptions {
+            file_paths: HashMap::from([("C:\\Data\\orders.csv".to_string(), csv.clone())]),
+            locale: String::new(),
+        };
+        let mut wb = Workbook::new().unwrap();
+        let selected: Vec<String> = ["Orders", "UsesGone", "AfterPartial"].iter().map(|s| s.to_string()).collect();
+        let results = wb.apply_power_queries(&m, &selected, &options).unwrap();
+        let by = |name: &str| results.iter().find(|r| r.name == name).unwrap();
+
+        assert!(by("Orders").is_complete(), "{:?}", by("Orders"));
+        assert_eq!(by("Orders").rows, Some(2));
+        assert!(by("Gone").error.as_deref().unwrap().contains("찾을 수 없습니다"));
+        assert!(by("Gone").dependency);
+        assert!(by("UsesGone").error.as_deref().unwrap().contains("Gone"));
+        assert!(by("UsesGone").sheet.is_none());
+        // A query that stopped still gets the converted part, but queries
+        // that use it are not applied.
+        let partial = by("Partial");
+        assert_eq!(partial.sheet.as_deref(), Some("Partial"));
+        assert!(!partial.is_complete());
+        assert_eq!(partial.converted.stopped.as_ref().unwrap().name, "Odd");
+        assert!(by("AfterPartial").error.is_some());
+        assert!(!wb.data_store().has_table("AfterPartial"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn excel_file_sheet_source_without_headers_uses_column_numbers() {
+        let dir = std::env::temp_dir().join(format!("cellx-pq-apply-x-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("src.xlsx");
+        let mut other = Workbook::new().unwrap();
+        for (r, (a, b)) in [("a", "1"), ("b", "2")].iter().enumerate() {
+            other.set_input(0, r as i32 + 1, 1, a).unwrap();
+            other.set_input(0, r as i32 + 1, 2, b).unwrap();
+        }
+        other.save_xlsx(&path).unwrap();
+        let sheet = other.sheet_names()[0].clone();
+        let m = mashup(&format!(
+            r#"section Section1;
+shared X = let
+    Source = Excel.Workbook(File.Contents("{}"), null, true),
+    Sheet = Source{{[Item="{sheet}",Kind="Sheet"]}}[Data],
+    Renamed = Table.RenameColumns(Sheet, {{{{"Column2", "N"}}}})
+in
+    Renamed;
+shared T = let Source = Excel.Workbook(File.Contents("{}")), Tbl = Source{{[Item="Tbl",Kind="Table"]}}[Data] in Tbl;"#,
+            path.display(),
+            path.display()
+        ));
+        let mut wb = Workbook::new().unwrap();
+        let results = wb.apply_power_queries(&m, &["X".into(), "T".into()], &ApplyOptions::default()).unwrap();
+        assert!(results[0].is_complete(), "{:?}", results[0]);
+        assert_eq!(scalar(&wb, "SELECT sum(\"N\") FROM X"), Scalar::Number(3.0));
+        assert!(results[1].error.as_deref().unwrap().contains("시트만"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -338,12 +338,24 @@ impl DataStore {
         self.monitor.set_phase(JobPhase::Converting);
         let range = read_sheet(path, sheet)?;
         self.monitor.check()?;
+        self.import_range_inner(&range, table, header)
+    }
 
+    /// Imports cells already in memory (a table of the open workbook) the way
+    /// a worksheet is imported. With `header`, the first row holds the names.
+    pub(crate) fn import_range(&mut self, range: &Range<Data>, table: &str, header: bool) -> Result<TableInfo> {
+        if !is_valid_table_name(table) {
+            return Err(CellxError::InvalidName(table.to_string()));
+        }
+        self.monitored(|store| store.import_range_inner(range, table, header))
+    }
+
+    fn import_range_inner(&mut self, range: &Range<Data>, table: &str, header: bool) -> Result<TableInfo> {
         static ID: AtomicU64 = AtomicU64::new(1);
         let id = ID.fetch_add(1, Ordering::Relaxed);
         let temp = std::env::temp_dir().join(format!("cellx-sheet-{}-{id}.csv", std::process::id()));
         let result = (|| -> Result<TableInfo> {
-            let columns = self.write_range_csv(&range, header, &temp)?;
+            let columns = self.write_range_csv(range, header, &temp)?;
             let spec = columns
                 .iter()
                 .map(|(name, kind)| format!("'{}': '{}'", name.replace('\'', "''"), kind.sql()))

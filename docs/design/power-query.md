@@ -1,6 +1,6 @@
 # 설계: Excel Power Query 가져오기
 
-상태: 1단계(DataMashup 읽기, `crates/cellx-core/src/powerquery/mashup.rs`), 2단계(M 구문 읽기, `powerquery/m.rs`), 3단계(M 단계 변환기, `powerquery/convert.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 Power Query 가져오기 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1단계(DataMashup 읽기, `crates/cellx-core/src/powerquery/mashup.rs`), 2단계(M 구문 읽기, `powerquery/m.rs`), 3단계(M 단계 변환기, `powerquery/convert.rs`), 4단계(코어 적용, `powerquery/apply.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 Power Query 가져오기 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 
@@ -88,14 +88,20 @@
 - `powerquery::mashup` — `read_mashup_from_xlsx(bytes) -> Option<Mashup>`: 쿼리 목록(이름·M 코드·구문 트리)과 로드 설정.
 - `powerquery::m` — M 구문 읽기. 쿼리 편집기가 쓰는 부분(`let`, `each`, `if`, 함수 호출, 레코드·리스트, `[열]`·`{[Name=…]}` 접근, `type`, 연산자, 주석, `#"…"` 이름, `#(lf)` 이스케이프)만 다룹니다. 구문을 읽지 못한 쿼리는 코드와 오류를 남기고, 다른 쿼리는 계속 읽습니다.
 - `powerquery::convert` — `convert_query(query, &ConvertContext) -> ConvertedQuery`. `ConvertContext`는 원본 열 목록과 다른 쿼리(데이터 시트)의 열 목록. 쿼리 이름 → 데이터 시트 이름은 `data_sheet_name`(문자·숫자·`_` 외는 `_`, 숫자로 시작하면 `q_`, 64바이트).
-- 적용(4단계, 예정): 쿼리 참조 순서대로 (1) 원본을 데이터 시트로 가져오고(통합 문서 표는 열린 시트 범위에서, CSV·xlsx 파일은 기존 가져오기로), (2) 그 열 목록으로 다시 변환하고, (3) 레시피를 실행해 쿼리 이름의 데이터 시트를 만들고, (4) 저장된 파이프라인으로 남깁니다.
+- `powerquery::apply` — `Workbook::apply_power_queries(mashup, 선택한 쿼리, &ApplyOptions) -> Vec<AppliedQuery>`(4단계).
+  - 순서: `query_order`가 선택한 쿼리와 그 쿼리가 쓰는 쿼리(원본·병합·덧붙이기의 이름, 쿼리 안 `let` 단계 이름은 제외)를 참조 순서로 늘어놓습니다. 선택하지 않았지만 필요해서 들어간 쿼리는 `dependency`로 표시합니다. 순환이면 무엇도 바꾸지 않고 `A → B → A` 오류.
+  - 원본 데이터 시트 `<쿼리 시트>_src`(`source_sheet_name`): 통합 문서 표(머리글 행으로 열 이름, 요약 행 제외)·이름 범위(머리글 없음, 열 이름 `Column1…`, 바로 뒤 `Table.PromoteHeaders`는 원본에 합침)는 열린 시트의 값을 읽어 가져옵니다(날짜 서식 숫자는 날짜). CSV는 기존 가져오기(인코딩은 `Encoding` 코드 페이지로, 구분자는 자동 감지), 다른 xlsx는 시트 가져오기(머리글을 올리지 않으면 열 이름을 `Column1…`로 바꾸는 단계를 레시피 앞에 붙임). 다른 쿼리를 원본으로 쓰면 그 쿼리의 데이터 시트를 그대로 읽습니다.
+  - 파일 경로: M 코드의 경로(보통 다른 PC의 `C:\…`)는 `ApplyOptions::file_paths`로 지금 위치를 줄 수 있고, 없으면 적힌 경로를 씁니다. 파일이 없으면 그 쿼리만 오류.
+  - 원본 열 목록으로 다시 변환한 레시피를 실행해 쿼리 이름의 데이터 시트(`data_sheet_name`, 있으면 바꿈)를 만들고 `SavedPipeline`(id `pq-<시트>`, 이름은 쿼리 이름)을 돌려줍니다. 프로젝트에 넣는 일은 화면(5단계)이 합니다.
+  - 일부만 바뀐 쿼리도 바뀐 앞부분으로 데이터 시트를 만들지만, 그 쿼리(또는 실패한 쿼리)를 쓰는 쿼리는 적용하지 않고 이유를 남깁니다. 다른 결과 위에서 뒤 단계를 돌리면 조용히 틀린 결과가 되기 때문입니다.
+  - 아직 안 됨: 머리글을 올리지 않은 CSV(`Column1…` 이름), 다른 xlsx의 표·이름 범위(`Kind="Table"`·`"DefinedName"`), `Csv.Document`의 구분자 지정(자동 감지에 맡김). 데이터베이스 원본은 설계대로 오류로 알려 줍니다.
 
 ## 6. 단계
 
 1. DataMashup 읽기(쿼리 목록·로드 설정) — 구현됨
 2. M 구문 읽기 — 구현됨
 3. M 단계 변환기(3절 표, 멈춤 규칙) — 구현됨
-4. 코어 적용: 참조 순서 정렬, 원본 데이터 시트 만들기(통합 문서 표·CSV·xlsx), 열 목록으로 다시 변환, 실행, 저장된 파이프라인 저장. 순환 참조 쿼리는 오류
+4. 코어 적용: 참조 순서 정렬, 원본 데이터 시트 만들기(통합 문서 표·CSV·xlsx), 열 목록으로 다시 변환, 실행, 저장된 파이프라인 저장. 순환 참조 쿼리는 오류 — 구현됨
 5. 화면: xlsx를 열 때 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록·로드 설정 기본 선택·바뀐/멈춘 단계와 M 코드), 저장된 파이프라인에 원래 M 코드·단계 이름 보관
 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 연결 정보(`xl/connections.xml`, 쿼리 표의 `queryTable`) 보존 여부 확인·구현
 7. 데이터에 기대는 단계: `Table.Pivot`의 `List.Distinct(t[열])` 값 목록을 적용할 때 데이터에서 계산

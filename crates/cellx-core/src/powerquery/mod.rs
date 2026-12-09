@@ -2,10 +2,12 @@
 //! `customXml` (the DataMashup package), parsing their M code and turning
 //! their steps into CellX data-cleaning steps. Design: `docs/design/power-query.md`.
 
+pub mod apply;
 pub mod convert;
 pub mod m;
 pub mod mashup;
 
+pub use apply::{query_dependencies, query_order, source_sheet_name, AppliedQuery, ApplyOptions};
 pub use convert::{
     convert_query, data_sheet_name, ConvertContext, ConvertedQuery, ConvertedStep, QuerySource, UnconvertedStep,
 };
