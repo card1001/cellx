@@ -459,7 +459,7 @@ impl Workbook {
         let mut first = r0;
         let mut names: Vec<String> = (0..width).map(|i| format!("Column{}", i + 1)).collect();
         // Power Query names a blank header `Column<n>` too.
-        let mut take_header = |row: i32, names: &mut Vec<String>| {
+        let take_header = |row: i32, names: &mut Vec<String>| {
             for (i, name) in names.iter_mut().enumerate() {
                 let text = label(row, c0 + i as i32);
                 if !text.is_empty() {

@@ -1823,7 +1823,7 @@ impl Workbook {
     }
 
     /// After a table appears, formulas typed earlier may now be bridge formulas.
-    fn reclassify_bridges(&mut self) -> Result<()> {
+    pub(crate) fn reclassify_bridges(&mut self) -> Result<()> {
         let cells: Vec<Key> = self.model().get_all_cells().into_iter().map(|c| (c.index, c.row, c.column)).collect();
         for (sheet, row, col) in cells {
             if self.bridges.contains_key(&(sheet, row, col)) {
