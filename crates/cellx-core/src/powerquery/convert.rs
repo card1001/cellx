@@ -414,6 +414,36 @@ impl Converter<'_> {
                 Expr::Number(n) if *n >= 0.0 && n.fract() == 0.0 => vec![TransformStep::Limit { rows: *n as u64 }],
                 _ => return Err("행 수 대신 조건을 쓴 FirstN은 바꿀 수 없습니다".into()),
             },
+            "Table.Skip" => match arg(rest, 0)? {
+                Expr::Number(n) if *n >= 0.0 && n.fract() == 0.0 => vec![TransformStep::Skip { rows: *n as u64 }],
+                _ => return Err("행 수 대신 조건을 쓴 Skip은 바꿀 수 없습니다".into()),
+            },
+            "Table.AddIndexColumn" => {
+                let number = |index: usize, default: f64| -> StepResult<i64> {
+                    match rest.get(index) {
+                        None => Ok(default as i64),
+                        Some(Expr::Number(n)) if n.fract() == 0.0 && n.abs() < 9e15 => Ok(*n as i64),
+                        Some(_) => Err("인덱스의 시작·증가 값은 정수여야 합니다".into()),
+                    }
+                };
+                vec![TransformStep::AddIndex { as_name: text(arg(rest, 0)?)?, start: number(1, 0.0)?, increment: number(2, 1.0)? }]
+            }
+            "Table.DuplicateColumn" => {
+                vec![TransformStep::DuplicateColumn { column: text(arg(rest, 0)?)?, as_name: text(arg(rest, 1)?)? }]
+            }
+            "Table.TransformColumnNames" => {
+                let convert: fn(&str) -> String = match arg(rest, 0)? {
+                    Expr::Ident(f) if f == "Text.Upper" => |s| s.to_uppercase(),
+                    Expr::Ident(f) if f == "Text.Lower" => |s| s.to_lowercase(),
+                    Expr::Ident(f) if f == "Text.Trim" => |s| s.trim().to_string(),
+                    _ => return Err("열 이름 변환은 Text.Upper·Text.Lower·Text.Trim만 바꿀 수 있습니다".into()),
+                };
+                self.columns()?
+                    .iter()
+                    .filter(|c| convert(c) != **c)
+                    .map(|c| TransformStep::RenameColumn { from: c.clone(), to: convert(c) })
+                    .collect()
+            }
             "Table.Distinct" => {
                 let columns = match rest.first() {
                     Some(expr) => text_list(expr)?,
@@ -1095,6 +1125,29 @@ mod tests {
     }
 
     #[test]
+    fn converts_skip_index_duplicate_and_column_name_case() {
+        let q = convert(
+            r#"section Section1;
+shared Q = let
+    Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+    A = Table.Skip(Source, 3),
+    B = Table.AddIndexColumn(A, "Index", 1, 2, Int64.Type),
+    C = Table.DuplicateColumn(B, "Region", "Region - Copy"),
+    D = Table.TransformColumnNames(C, Text.Upper)
+in
+    D;"#,
+            Some(&["Region", "Amount"]),
+        );
+        assert!(q.is_complete(), "{:?}", q.stopped);
+        let t = q.transforms();
+        assert_eq!(t[0], TransformStep::Skip { rows: 3 });
+        assert_eq!(t[1], TransformStep::AddIndex { as_name: "Index".into(), start: 1, increment: 2 });
+        assert_eq!(t[2], TransformStep::DuplicateColumn { column: "Region".into(), as_name: "Region - Copy".into() });
+        assert_eq!(t.len(), 7, "{t:?}");
+        assert_eq!(t[3], TransformStep::RenameColumn { from: "Region".into(), to: "REGION".into() });
+    }
+
+    #[test]
     fn converts_a_typical_query() {
         let q = convert(
             r#"section Section1;
@@ -1171,8 +1224,8 @@ shared Q = let
     Source = Csv.Document(File.Contents("C:\data\sales.csv"),[Delimiter=";", Columns=3, Encoding=65001, QuoteStyle=QuoteStyle.None]),
     #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
     #"Upper" = Table.TransformColumns(#"Promoted Headers",{{"Region", Text.Upper, type text}}),
-    #"Added Index" = Table.AddIndexColumn(Upper, "Index", 0, 1, Int64.Type),
-    #"Filtered" = Table.SelectRows(#"Added Index", each [Index] > 2)
+    #"Added Index" = Table.RemoveRowsWithErrors(Upper, {"Region"}),
+    #"Filtered" = Table.SelectRows(#"Added Index", each [Region] = "A")
 in
     #"Filtered";"#,
             None,
@@ -1190,8 +1243,8 @@ in
         assert_eq!(q.transforms(), [TransformStep::ChangeCase { column: "Region".into(), case: LetterCase::Upper }]);
         let stopped = q.stopped.as_ref().unwrap();
         assert_eq!(stopped.name, "Added Index");
-        assert!(stopped.reason.contains("Table.AddIndexColumn"));
-        assert!(stopped.code.starts_with("#\"Added Index\" = Table.AddIndexColumn"));
+        assert!(stopped.reason.contains("Table.RemoveRowsWithErrors"));
+        assert!(stopped.code.starts_with("#\"Added Index\" = Table.RemoveRowsWithErrors"));
         assert_eq!(q.skipped, ["Filtered"]);
         assert!(!q.is_complete());
     }

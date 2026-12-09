@@ -155,6 +155,9 @@ export function stepKindLabel(kind: StepKind): string {
     case "cast_column": return tr("형식 바꾸기");
     case "sort": return tr("정렬");
     case "limit": return tr("행 제한");
+    case "skip": return tr("행 건너뛰기");
+    case "add_index": return tr("인덱스 열");
+    case "duplicate_column": return tr("열 복제");
     case "join": return tr("테이블 조인");
     case "union": return tr("UNION 데이터 결합");
     case "window": return tr("윈도 함수");
@@ -198,6 +201,9 @@ export function describeStep(step: TransformStep): string {
       case "cast_column": return `${step.column} → ${castTypeLabel(step.target)}`;
       case "sort": return list(step.keys.map((k) => k.column + (k.descending ? " ↓" : "")));
       case "limit": return String(step.rows);
+      case "skip": return String(step.rows);
+      case "add_index": return `${step.as_name} (${step.start}, +${step.increment})`;
+      case "duplicate_column": return `${step.column} → ${step.as_name}`;
       case "join": return `${step.table} (${step.left_column} = ${step.right_column})`;
       case "union": return step.table + (step.all ? " (ALL)" : "");
       case "window": return step.function === "percent_of_total"

@@ -1025,7 +1025,7 @@ impl DataStore {
         if pipeline.steps.iter().any(|step| matches!(
             step,
             TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
-            TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. } |
+            TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. } | TransformStep::Skip { .. } | TransformStep::AddIndex { .. } |
             TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. } | TransformStep::PivotColumn { .. }
         )) {
             return Err(CellxError::Bridge(
