@@ -58,7 +58,11 @@
 | `Table.SplitColumn(t, c, Splitter.SplitTextByDelimiter(d), {이름…} 또는 n)` | 열 분할 | n이면 이름은 `c.1`…`c.n`(쿼리 편집기 기본). `QuoteStyle.Csv`는 안 됨 |
 | `Table.CombineColumns(t, 열, Combiner.CombineTextByDelimiter(d), 이름)` (열 병합) | 열 결합 + 열 고르기 | 원래 열을 빼고 첫 열 자리에 둠. null은 건너뜀(Power Query 동작은 확인 못함) |
 | `Table.Buffer` | (없음) | 결과에 영향 없음 |
-| 그 밖의 모든 함수(`Table.AddIndexColumn`, `Table.Skip`, `Table.RemoveRowsWithErrors`, `Table.TransformColumnNames`, `Table.DuplicateColumn`, `Table.ExpandRecordColumn`, …) | 바꿀 수 없음 | 일부는 8단계에서 추가 |
+| `Table.AddIndexColumn(t, 이름[, 시작, 증가])` | 인덱스 열 | 원본 행 순서(`_rid`) 기준 번호. 정렬 뒤에 두면 Power Query는 정렬된 순서로 매기지만 CellX는 원본 순서(윈도 단계와 같음) — 확인 못함 |
+| `Table.Skip(t, n)` | 행 건너뛰기 | 조건을 쓴 Skip은 안 됨 |
+| `Table.DuplicateColumn(t, 열, 새 이름)` | 열 복제 | |
+| `Table.TransformColumnNames(t, Text.Upper/Lower/Trim)` | 열 이름 바꾸기(열마다) | 열 목록 필요. 다른 변환 함수는 안 됨 |
+| 그 밖의 모든 함수(`Table.RemoveRowsWithErrors`, `Table.ExpandRecordColumn`, …) | 바꿀 수 없음 | |
 
 ### 바꿀 수 없는 단계의 표시
 - **첫 번째로 바꾸지 못한 단계에서 멈춥니다.** 뒤 단계는 그 단계의 결과에 기대므로, 건너뛰고 나머지를 적용하면 조용히 틀린 결과가 됩니다(예: 인덱스 열을 추가하지 못했는데 그 열로 필터).

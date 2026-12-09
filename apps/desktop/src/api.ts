@@ -636,6 +636,9 @@ export type TransformStep =
   | { type: "fill_nulls"; column: string; value: TransformValue }
   | { type: "trim_column"; column: string }
   | { type: "change_case"; column: string; case: LetterCase }
+  | { type: "skip"; rows: number }
+  | { type: "add_index"; as_name: string; start: number; increment: number }
+  | { type: "duplicate_column"; column: string; as_name: string }
   | { type: "fill_down"; columns: string[]; up: boolean }
   | { type: "remove_blank_rows"; columns: string[] }
   | { type: "extract_text"; column: string; extract: TextExtract; as_name: string | null }

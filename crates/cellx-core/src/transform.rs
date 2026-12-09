@@ -35,6 +35,13 @@ pub enum TransformStep {
     },
     Sort { keys: Vec<SortKey> },
     Limit { rows: u64 },
+    /// Drop the first `rows` rows (Power Query `Table.Skip`).
+    Skip { rows: u64 },
+    /// Add a running number column in source row order (Power Query "Add index
+    /// column"): the first row gets `start`, each next row adds `increment`.
+    AddIndex { as_name: String, start: i64, increment: i64 },
+    /// Copy one column under a new name (Power Query "Duplicate column").
+    DuplicateColumn { column: String, as_name: String },
     Join { table: String, left_column: String, right_column: String, kind: JoinKind, suffix: String },
     /// Append rows from another table with the same visible schema.
     Union { table: String, all: bool },
@@ -613,6 +620,38 @@ impl TransformPipeline {
                         "SELECT * FROM ({sql}) AS {} LIMIT {rows}",
                         quote_ident("_cellx_step")
                     );
+                }
+                TransformStep::Skip { rows } => {
+                    if *rows > MAX_PIPELINE_LIMIT {
+                        return Err(CellxError::Bridge(format!(
+                            "건너뛸 행은 {MAX_PIPELINE_LIMIT} 이하여야 합니다"
+                        )));
+                    }
+                    sql = format!(
+                        "SELECT * FROM ({sql}) AS {} LIMIT ALL OFFSET {rows}",
+                        quote_ident("_cellx_step")
+                    );
+                }
+                TransformStep::AddIndex { as_name, start, increment } => {
+                    check_new_column(&columns, as_name)?;
+                    let expression = format!(
+                        "CAST({start} AS BIGINT) + (row_number() OVER (ORDER BY {}) - 1) * CAST({increment} AS BIGINT)",
+                        quote_ident("_rid")
+                    );
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{expression} AS {}", quote_ident(as_name)));
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
+                }
+                TransformStep::DuplicateColumn { column, as_name } => {
+                    let index = find_column(&columns, column)?;
+                    check_new_column(&columns, as_name)?;
+                    let mut projection = vec![quote_ident("_rid")];
+                    projection.extend(columns.iter().map(|name| quote_ident(name)));
+                    projection.push(format!("{} AS {}", quote_ident(&columns[index]), quote_ident(as_name)));
+                    sql = wrap_select(&sql, &projection);
+                    columns.push(as_name.clone());
                 }
                 TransformStep::Join { table, left_column, right_column, kind, suffix } => {
                     if !is_valid_table_name(table) {
@@ -1262,6 +1301,15 @@ impl TransformPipeline {
     }
 }
 
+fn check_new_column(columns: &[String], name: &str) -> Result<()> {
+    if name.trim().is_empty() || name.eq_ignore_ascii_case("_rid")
+        || columns.iter().any(|existing| existing.eq_ignore_ascii_case(name))
+    {
+        return Err(CellxError::InvalidName(name.to_string()));
+    }
+    Ok(())
+}
+
 fn wrap_select(sql: &str, projection: &[String]) -> String {
     format!(
         "SELECT {} FROM ({sql}) AS {}",
@@ -1493,6 +1541,30 @@ mod tests {
         assert!(plan.sql.contains("\"_rid\" ASC"));
         assert_eq!(plan.parameters, vec![TransformValue::Text("Seoul' OR 1=1 --".into())]);
         assert_eq!(plan.output_columns, vec!["region", "amount"]);
+    }
+
+    #[test]
+    fn skip_index_and_duplicate_steps_extend_the_schema() {
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Skip { rows: 2 },
+                TransformStep::AddIndex { as_name: "Index".into(), start: 1, increment: 1 },
+                TransformStep::DuplicateColumn { column: "Region".into(), as_name: "region copy".into() },
+            ],
+        };
+        let plan = pipeline.compile(&schema()).unwrap();
+        assert!(plan.sql.contains("OFFSET 2"));
+        assert!(plan.sql.contains("row_number() OVER (ORDER BY \"_rid\")"));
+        assert_eq!(plan.output_columns, ["region", "amount", "order date", "Index", "region copy"]);
+        for bad in [
+            TransformStep::AddIndex { as_name: "AMOUNT".into(), start: 0, increment: 1 },
+            TransformStep::DuplicateColumn { column: "missing".into(), as_name: "x".into() },
+            TransformStep::DuplicateColumn { column: "region".into(), as_name: "_rid".into() },
+        ] {
+            let pipeline = TransformPipeline { source_table: "orders".into(), steps: vec![bad] };
+            assert!(pipeline.compile(&schema()).is_err());
+        }
     }
 
     #[test]
