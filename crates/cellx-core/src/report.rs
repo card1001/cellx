@@ -657,6 +657,7 @@ mod tests {
             last_incremental_source_rid: None,
             incremental_output_table: None,
             incremental_source_signature: None,
+            power_query: None,
         }
     }
 

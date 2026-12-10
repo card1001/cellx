@@ -21,7 +21,7 @@ use ironcalc_base::Model;
 
 use crate::data::CsvOptions;
 use crate::error::{CellxError, Result};
-use crate::project::SavedPipeline;
+use crate::project::{PowerQueryOrigin, SavedPipeline};
 use crate::transform::{TransformPipeline, TransformStep};
 use crate::workbook::Workbook;
 
@@ -307,6 +307,16 @@ impl Workbook {
             .map(|(from, to)| TransformStep::RenameColumn { from: from.clone(), to: to.clone() })
             .collect();
         steps.extend(converted.transforms());
+        let origin = PowerQueryOrigin {
+            query: query.name.clone(),
+            m_code: query.code.clone(),
+            step_names: renames
+                .iter()
+                .map(|_| String::new())
+                .chain(converted.steps.iter().flat_map(|s| s.transforms.iter().map(move |_| s.names.join(", "))))
+                .collect(),
+            stopped_at: converted.stopped.as_ref().map(|s| s.name.clone()),
+        };
         result.converted = converted;
         let pipeline = TransformPipeline { source_table: table, steps };
         let output = data_sheet_name(&query.name);
@@ -321,6 +331,7 @@ impl Workbook {
                     last_incremental_source_rid: None,
                     incremental_output_table: None,
                     incremental_source_signature: None,
+                    power_query: Some(origin),
                 });
             }
             Err(error) => result.error = Some(format!("변환한 단계를 실행하지 못했습니다: {error}")),
@@ -662,6 +673,25 @@ in
         let pipeline = big.pipeline.as_ref().unwrap();
         assert_eq!(pipeline.name, "Big");
         assert_eq!(pipeline.pipeline.source_table, "Big_src");
+        // The original M code and, per recipe step, the M step it came from.
+        let origin = pipeline.power_query.as_ref().unwrap();
+        assert_eq!(origin.query, "Big");
+        assert!(origin.m_code.contains("Table.SelectRows(#\"Changed Type\""), "{}", origin.m_code);
+        assert_eq!(origin.step_names.len(), pipeline.pipeline.steps.len());
+        assert_eq!(origin.step_names.last().map(String::as_str), Some("Renamed"));
+        assert!(origin.step_names.iter().any(|n| n == "Filtered"), "{:?}", origin.step_names);
+        assert_eq!(origin.stopped_at, None);
+        // Kept in the project file; recipes made in CellX have no origin.
+        let json = serde_json::to_value(pipeline).unwrap();
+        assert_eq!(json["power_query"]["query"], "Big");
+        let back: SavedPipeline = serde_json::from_value(json).unwrap();
+        assert_eq!(&back, pipeline);
+        let plain: SavedPipeline = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "p", "pipeline": {"source_table": "t", "steps": []}
+        }))
+        .unwrap();
+        assert_eq!(plain.power_query, None);
+        assert!(serde_json::to_value(&plain).unwrap().get("power_query").is_none());
 
         let summary = &results[1];
         assert!(summary.is_complete(), "{summary:?}");
@@ -733,6 +763,9 @@ shared AfterPartial = let Source = Partial in Source;"#,
         assert_eq!(partial.sheet.as_deref(), Some("Partial"));
         assert!(!partial.is_complete());
         assert_eq!(partial.converted.stopped.as_ref().unwrap().name, "Odd");
+        let origin = partial.pipeline.as_ref().unwrap().power_query.as_ref().unwrap();
+        assert_eq!(origin.stopped_at.as_deref(), Some("Odd"));
+        assert!(origin.m_code.contains("Odd"));
         assert!(by("AfterPartial").error.is_some());
         assert!(!wb.data_store().has_table("AfterPartial"));
         let _ = std::fs::remove_dir_all(dir);
@@ -805,6 +838,12 @@ in
         assert!(results.iter().all(|r| r.is_complete()), "{results:?}");
         assert_eq!(results[0].rows, Some(3));
         assert_eq!(scalar(&wb, "SELECT \"Column1\" FROM Raw WHERE \"Column2\" = 20"), Scalar::Text("b,2".into()));
+        // Renames CellX added before the converted steps have no M step name.
+        let raw = results[0].pipeline.as_ref().unwrap();
+        let origin = raw.power_query.as_ref().unwrap();
+        assert_eq!(origin.step_names.len(), raw.pipeline.steps.len());
+        assert_eq!(origin.step_names.first().map(String::as_str), Some(""));
+        assert_eq!(origin.step_names.last().map(String::as_str), Some("Typed"));
         assert_eq!(scalar(&wb, "SELECT sum(\"Qty\") FROM Tab"), Scalar::Number(8.0));
         let _ = std::fs::remove_dir_all(dir);
     }

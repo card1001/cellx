@@ -47,6 +47,27 @@ pub struct SavedPipeline {
     /// source was replaced or edited and the next run rebuilds the output.
     #[serde(default)]
     pub incremental_source_signature: Option<String>,
+    /// The Excel Power Query query this recipe was imported from, kept so the
+    /// original M code and step names stay with the recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_query: Option<PowerQueryOrigin>,
+}
+
+/// Where an imported recipe came from (design `power-query.md` 5단계).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct PowerQueryOrigin {
+    /// The query's name in the workbook.
+    pub query: String,
+    /// The query's M code as written.
+    pub m_code: String,
+    /// For each step of the recipe, the M step name(s) it came from (joined
+    /// with ", "); empty for steps CellX added (renaming source columns).
+    #[serde(default)]
+    pub step_names: Vec<String>,
+    /// The first M step that could not be converted; it and the steps after
+    /// it are only in `m_code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<String>,
 }
 
 /// A reusable local file source. Paths are intentionally local to the machine
@@ -482,6 +503,7 @@ mod tests {
             last_incremental_source_rid: Some(2),
             incremental_output_table: Some("clean_sales".into()),
             incremental_source_signature: None,
+            power_query: None,
         };
         let saved_connector = SavedConnector {
             id: "connector-1".into(),

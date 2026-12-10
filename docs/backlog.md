@@ -72,7 +72,8 @@
   - [x] 3. M 단계 변환기: 설계 3절 함수 표를 `TransformStep`으로, 첫 번째로 바꾸지 못한 단계에서 멈추고 M 코드·이유 표시 (#176)
   - [x] 4. 코어 적용: 쿼리 참조 순서 정렬(순환은 오류), 원본(통합 문서 표·CSV·xlsx 파일)을 데이터 시트로 가져온 뒤 그 열 목록으로 다시 변환·실행해 쿼리 이름의 데이터 시트와 저장된 파이프라인 만들기 (설계 5·6절) (#178)
     - [x] 4-1. 남은 원본: 머리글을 올리지 않은 CSV(`Column1…` 이름), 다른 xlsx의 표·이름 범위(`Kind="Table"`·`"DefinedName"`), `Csv.Document`의 구분자 지정(지금은 자동 감지) (#179)
-  - [ ] 5. 화면: xlsx에 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록, 로드 설정으로 기본 선택, 바뀐 단계·멈춘 단계의 M 코드와 이유), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 (4단계 다음)
+  - [x] 5. 화면: xlsx에 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록, 로드 설정으로 기본 선택, 바뀐 단계·멈춘 단계의 M 코드와 이유), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 (4단계 다음) (#180)
+    - [ ] 5-1. `.cellx` 프로젝트로 저장한 뒤 다시 열어도 Power Query 쿼리 목록을 가져올 수 있게 보관(지금은 xlsx를 열 때만 읽음)
   - [ ] 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 `xl/connections.xml`·`queryTable` 보존 여부 확인·구현
   - [ ] 7. `Table.Pivot`의 값 목록이 `List.Distinct(t[열])`일 때 적용 시점에 데이터에서 계산 (4단계 다음)
   - [ ] 8. 변환 함수 추가: `Table.AddIndexColumn`·`Table.Skip`·`Table.DuplicateColumn`·`Table.TransformColumnNames`(Upper·Lower·Trim) 완료. 남음: `#date` 비교 값, `&` 텍스트 결합 열(설계 3절 끝)

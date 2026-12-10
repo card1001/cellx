@@ -99,6 +99,7 @@ export interface RibbonActions {
   nameManager(): void;
   relationships(): void;
   reports(): void;
+  powerQuery(): void;
   measures(): void;
   tracePrecedents(): void;
   traceDependents(): void;
@@ -891,6 +892,9 @@ export function Ribbon(props: Props) {
             <Group label={tr("데이터 가져오기")}>
               <Btn big title={tr("CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다")} onClick={a.importData}>
                 <span className="ic">🗄</span>{tr("데이터 가져오기")}
+              </Btn>
+              <Btn big title={tr("xlsx에 들어 있는 Excel Power Query 쿼리를 데이터 시트와 저장된 파이프라인으로 가져옵니다")} onClick={a.powerQuery}>
+                <span className="ic">⤓</span>{tr("Power Query 가져오기")}
               </Btn>
               <Btn big title={tr("SELECT 결과를 새 데이터 시트로")} on={props.sqlOpen} onClick={a.toggleSql}>
                 <span className="ic">⌘</span>SQL
