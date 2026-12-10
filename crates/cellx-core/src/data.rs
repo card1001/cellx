@@ -927,6 +927,34 @@ impl DataStore {
         pipeline.compile_with_options(&columns, &joined_schemas, &text_unpivots)
     }
 
+    /// The distinct non-null values of `column` in the pipeline's output, as
+    /// text in first-appearance (row) order, at most `limit` of them: Power
+    /// Query's `List.Distinct(t[열])` for a pivot's value list.
+    pub fn distinct_values(&mut self, pipeline: &TransformPipeline, column: &str, limit: usize) -> Result<Vec<String>> {
+        let plan = self.plan_transform(pipeline)?;
+        let actual = plan
+            .output_columns
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(column))
+            .ok_or_else(|| CellxError::UnknownColumn(column.to_string()))?;
+        let sql = format!(
+            "SELECT v FROM (SELECT CAST({} AS VARCHAR) AS v, {} AS r FROM ({}) AS {}) WHERE v IS NOT NULL GROUP BY v ORDER BY min(r) LIMIT {}",
+            quote_ident(actual),
+            quote_ident("_rid"),
+            plan.sql,
+            quote_ident("_cellx_distinct"),
+            limit
+        );
+        let (_, rows, _) = self.rows(&sql, &duckdb_parameters(&plan.parameters), limit)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| match row.into_iter().next() {
+                Some(Scalar::Text(text)) => Some(text),
+                _ => None,
+            })
+            .collect())
+    }
+
     /// Returns a bounded preview without materializing or modifying a table.
     pub fn preview_transform(
         &mut self,

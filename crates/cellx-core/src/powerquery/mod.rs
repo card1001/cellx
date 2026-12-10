@@ -10,8 +10,8 @@ pub mod preserve;
 
 pub use apply::{query_dependencies, query_order, source_sheet_name, AppliedQuery, ApplyOptions};
 pub use convert::{
-    convert_query, data_sheet_name, ConvertContext, ConvertedQuery, ConvertedStep, QuerySource, UnconvertedStep,
-    NEEDS_COLUMNS,
+    convert_query, data_sheet_name, ConvertContext, ConvertedQuery, ConvertedStep, PendingPivot, QuerySource,
+    UnconvertedStep, NEEDS_COLUMNS, NEEDS_DATA,
 };
 pub use preserve::{read_power_query_parts, PowerQueryParts};
 pub use mashup::{read_data_mashup, read_mashup_from_xlsx, Mashup, QuerySettings, SavedMashup};
