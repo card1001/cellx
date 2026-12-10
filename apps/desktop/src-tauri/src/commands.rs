@@ -577,15 +577,39 @@ pub async fn preview_data_file(
     cellx_core::data::DataStore::preview_file(Path::new(&path), &locale, encoding.as_deref(), 12).map_err(err)
 }
 
+/// The first rows of a user SELECT (SQL editor preview), as a data job so it
+/// shows progress and can be cancelled. Makes no data sheet.
 #[tauri::command]
-pub async fn query_to_table(
+pub async fn sql_preview(
+    state: State<'_, AppState>,
+    jobs: State<'_, DataJobState>,
+    sql: String,
+) -> CmdResult<cellx_core::data::SqlPreview> {
+    data_jobs::run(&state, &jobs, "query", String::new(), false, |wb| wb.preview_sql(&sql, SQL_PREVIEW_ROWS))
+}
+
+/// Rows the SQL editor previews (`docs/design/sql-editor.md` 2).
+const SQL_PREVIEW_ROWS: usize = 200;
+
+/// Stores a user SELECT as data sheet `name`; an existing sheet is replaced
+/// only with `replace` (`docs/design/sql-editor.md` 4.2).
+#[tauri::command]
+pub async fn sql_to_table(
     state: State<'_, AppState>,
     jobs: State<'_, DataJobState>,
     sql: String,
     name: String,
-) -> CmdResult<TableInfo> {
+    replace: bool,
+) -> CmdResult<cellx_core::workbook::SqlRun> {
     let label = name.clone();
-    data_jobs::run(&state, &jobs, "query", label, true, |wb| wb.create_table_from_query(&name, &sql))
+    data_jobs::run(&state, &jobs, "query", label, true, |wb| wb.run_sql_to_table(&sql, &name, replace))
+}
+
+/// DuckDB function names for SQL editor completion.
+#[tauri::command]
+pub async fn sql_functions(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    let book = lock(&state)?;
+    book.wb.sql_function_names().map_err(err)
 }
 
 #[tauri::command]

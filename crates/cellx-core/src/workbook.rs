@@ -1787,6 +1787,11 @@ impl Workbook {
         self.data.preview_user_select(sql, limit)
     }
 
+    /// Function names for SQL editor completion.
+    pub fn sql_function_names(&self) -> Result<Vec<String>> {
+        self.data.sql_function_names()
+    }
+
     /// Stores the result of a user SELECT as data sheet `table`
     /// (`docs/design/sql-editor.md` 4.2). The result may not replace a sheet
     /// the query reads, and replaces another existing sheet only with
