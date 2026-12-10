@@ -236,9 +236,18 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
                         _ => Vec::new(),
                     };
                     let field = |name: &str| options.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+                    // Column names given as a list or a table type name the
+                    // columns instead of `Column1`, …; only a count is read here.
+                    if matches!(args.get(1), Some(Expr::List(_)))
+                        || matches!(field("Columns"), Some(e) if !matches!(e, Expr::Number(_) | Expr::Null))
+                    {
+                        return None;
+                    }
                     let delimiter = match field("Delimiter").or(args.get(2)) {
                         Some(Expr::Text(d)) => Some(d.clone()),
-                        _ => None,
+                        None | Some(Expr::Null) => None,
+                        // A list of field widths (fixed-width text) or a computed value.
+                        Some(_) => return None,
                     };
                     let encoding = match field("Encoding").or(args.get(4)) {
                         Some(Expr::Number(n)) => Some(*n as u32),

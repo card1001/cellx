@@ -31,7 +31,7 @@
 | M (쿼리 편집기 메뉴) | CellX 단계 | 차이·조건 |
 |---|---|---|
 | `Excel.CurrentWorkbook(){[Name=…]}[Content]` | 원본: 통합 문서 표 | |
-| `Csv.Document(File.Contents(p), [Delimiter, Encoding])` + `Table.PromoteHeaders` | 원본: CSV 파일, 첫 행 머리글 | `Columns`·`QuoteStyle`은 아직 쓰지 않음 |
+| `Csv.Document(File.Contents(p), [Delimiter, Encoding])` (+ `Table.PromoteHeaders`) | 원본: CSV 파일. 머리글을 올리면 첫 행이 열 이름, 아니면 모든 행이 데이터이고 열 이름 `Column1…` | `Delimiter`가 텍스트면 그 구분자로 고정, 없으면 자동 감지. 열 너비 목록(고정 너비)·열 이름 목록·표 형식 `Columns`는 원본으로 읽지 않음. 열 개수 `Columns`·`QuoteStyle`은 아직 쓰지 않음 |
 | `Excel.Workbook(File.Contents(p))` + `{[Item, Kind]}[Data]` | 원본: xlsx 파일의 시트·표 | |
 | 다른 쿼리 이름 | 원본: 그 쿼리가 된 데이터 시트 | 가져오기 순서는 참조 순서(4단계) |
 | `Table.SelectRows(t, each …)` (행 필터) | 필터 | 조건: 열과 텍스트·숫자·논리값 비교, `= null`·`<> null`, `and`·`or`·`not`, `Text.Contains`·`StartsWith`·`EndsWith`(기본 대소문자 구분, `Comparer.OrdinalIgnoreCase`면 무시). 날짜 값(`#date`) 비교는 아직 안 됨 |
@@ -90,11 +90,12 @@
 - `powerquery::convert` — `convert_query(query, &ConvertContext) -> ConvertedQuery`. `ConvertContext`는 원본 열 목록과 다른 쿼리(데이터 시트)의 열 목록. 쿼리 이름 → 데이터 시트 이름은 `data_sheet_name`(문자·숫자·`_` 외는 `_`, 숫자로 시작하면 `q_`, 64바이트).
 - `powerquery::apply` — `Workbook::apply_power_queries(mashup, 선택한 쿼리, &ApplyOptions) -> Vec<AppliedQuery>`(4단계).
   - 순서: `query_order`가 선택한 쿼리와 그 쿼리가 쓰는 쿼리(원본·병합·덧붙이기의 이름, 쿼리 안 `let` 단계 이름은 제외)를 참조 순서로 늘어놓습니다. 선택하지 않았지만 필요해서 들어간 쿼리는 `dependency`로 표시합니다. 순환이면 무엇도 바꾸지 않고 `A → B → A` 오류.
-  - 원본 데이터 시트 `<쿼리 시트>_src`(`source_sheet_name`): 통합 문서 표(머리글 행으로 열 이름, 요약 행 제외)·이름 범위(머리글 없음, 열 이름 `Column1…`, 바로 뒤 `Table.PromoteHeaders`는 원본에 합침)는 열린 시트의 값을 읽어 가져옵니다(날짜 서식 숫자는 날짜). CSV는 기존 가져오기(인코딩은 `Encoding` 코드 페이지로, 구분자는 자동 감지), 다른 xlsx는 시트 가져오기(머리글을 올리지 않으면 열 이름을 `Column1…`로 바꾸는 단계를 레시피 앞에 붙임). 다른 쿼리를 원본으로 쓰면 그 쿼리의 데이터 시트를 그대로 읽습니다.
+  - 원본 데이터 시트 `<쿼리 시트>_src`(`source_sheet_name`): 통합 문서 표(머리글 행으로 열 이름, 요약 행 제외)·이름 범위(머리글 없음, 열 이름 `Column1…`, 바로 뒤 `Table.PromoteHeaders`는 원본에 합침)는 열린 시트의 값을 읽어 가져옵니다(날짜 서식 숫자는 날짜). CSV는 기존 가져오기(인코딩은 `Encoding` 코드 페이지로, 구분자는 `Delimiter`가 있으면 그것으로 고정하고 없으면 자동 감지, 머리글 행은 `Table.PromoteHeaders`가 있을 때만). 머리글을 올리지 않은 CSV는 DuckDB 이름(`column0…`)을 `Column1…`로 바꾸는 단계를 마지막 열부터 레시피 앞에 붙입니다(이름은 대소문자를 구분하지 않아 앞에서부터 바꾸면 겹침). 다른 xlsx의 시트는 시트 가져오기(머리글을 올리지 않으면 열 이름을 `Column1…`로 바꾸는 단계를 레시피 앞에 붙임), 표(`Kind="Table"`)·이름 범위(`Kind="DefinedName"`)는 그 파일을 IronCalc로 열어 `Excel.CurrentWorkbook`과 같은 규칙으로 읽습니다(표는 표 머리글, 이름 범위는 `Column1…`; `Kind`에 맞는 것만 찾음). xlsx가 아닌 파일(xls·ods)의 표·이름 범위는 IronCalc가 열지 못해 오류입니다. 다른 쿼리를 원본으로 쓰면 그 쿼리의 데이터 시트를 그대로 읽습니다.
   - 파일 경로: M 코드의 경로(보통 다른 PC의 `C:\…`)는 `ApplyOptions::file_paths`로 지금 위치를 줄 수 있고, 없으면 적힌 경로를 씁니다. 파일이 없으면 그 쿼리만 오류.
   - 원본 열 목록으로 다시 변환한 레시피를 실행해 쿼리 이름의 데이터 시트(`data_sheet_name`, 있으면 바꿈)를 만들고 `SavedPipeline`(id `pq-<시트>`, 이름은 쿼리 이름)을 돌려줍니다. 프로젝트에 넣는 일은 화면(5단계)이 합니다.
   - 일부만 바뀐 쿼리도 바뀐 앞부분으로 데이터 시트를 만들지만, 그 쿼리(또는 실패한 쿼리)를 쓰는 쿼리는 적용하지 않고 이유를 남깁니다. 다른 결과 위에서 뒤 단계를 돌리면 조용히 틀린 결과가 되기 때문입니다.
-  - 아직 안 됨: 머리글을 올리지 않은 CSV(`Column1…` 이름), 다른 xlsx의 표·이름 범위(`Kind="Table"`·`"DefinedName"`), `Csv.Document`의 구분자 지정(자동 감지에 맡김). 데이터베이스 원본은 설계대로 오류로 알려 줍니다.
+  - 4-1에서 머리글을 올리지 않은 CSV, 다른 xlsx의 표·이름 범위, `Csv.Document`의 구분자 지정을 더했습니다. 데이터베이스 원본은 설계대로 오류로 알려 줍니다.
+  - 근거와 확인하지 못한 것: `Column1…` 이름과 표 [Data]가 표 머리글을 쓴다는 것은 Excel이 만든 M 코드(바로 뒤 `Table.PromoteHeaders`·`Table.RenameColumns`의 열 이름)에서 읽은 규칙입니다. `Delimiter`가 없을 때 Power Query 기본값(문서상 쉼표로 기억)은 확인하지 못해 기존 자동 감지를 그대로 둡니다. 시트 범위 이름(sheet-scoped)이 `Excel.Workbook` 목록에 어떤 `Item`으로 나오는지, `Columns` 개수보다 열이 많거나 적은 줄의 처리, `QuoteStyle.None`(따옴표 안 줄바꿈을 행 끝으로 봄)은 Excel에서 확인하지 못했습니다.
 
 ## 6. 단계
 

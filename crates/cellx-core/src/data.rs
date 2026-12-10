@@ -74,6 +74,15 @@ pub struct ColumnInfo {
     pub kind: ColumnKind,
 }
 
+/// How a CSV file is read when the caller knows better than detection.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CsvOptions {
+    /// Field delimiter; `None` detects it (`\t` for `.tsv`).
+    pub delimiter: Option<String>,
+    /// Whether the first line holds column names; `None` detects it.
+    pub header: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TableInfo {
     pub name: String,
@@ -422,7 +431,21 @@ impl DataStore {
         locale: &str,
         encoding: Option<&str>,
     ) -> Result<TableInfo> {
-        self.monitored(|store| store.import_inner(path, table, locale, encoding))
+        self.monitored(|store| store.import_inner(path, table, locale, encoding, &CsvOptions::default()))
+    }
+
+    /// Imports a CSV file with a fixed delimiter (`None`: detected) and, when
+    /// `header` is false, every line as data (DuckDB names the columns
+    /// `column0`, `column1`, …).
+    pub fn import_csv_with_options(
+        &mut self,
+        path: &Path,
+        table: &str,
+        locale: &str,
+        encoding: Option<&str>,
+        options: &CsvOptions,
+    ) -> Result<TableInfo> {
+        self.monitored(|store| store.import_inner(path, table, locale, encoding, options))
     }
 
     fn import_inner(
@@ -431,6 +454,7 @@ impl DataStore {
         table: &str,
         locale: &str,
         encoding: Option<&str>,
+        csv: &CsvOptions,
     ) -> Result<TableInfo> {
         if !is_valid_table_name(table) {
             return Err(CellxError::InvalidName(table.to_string()));
@@ -440,7 +464,14 @@ impl DataStore {
             return self.import_with_reader(path, table, "read_parquet(?)".to_string());
         }
         let csv_reader = |encoding: &str| {
-            let delimiter = if ext == "tsv" { ", delim = '\\t'" } else { "" };
+            let mut delimiter = match &csv.delimiter {
+                Some(d) => format!(", delim = '{}'", d.replace('\'', "''")),
+                None if ext == "tsv" => ", delim = '\\t'".to_string(),
+                None => String::new(),
+            };
+            if let Some(header) = csv.header {
+                delimiter.push_str(if header { ", header = true" } else { ", header = false" });
+            }
             format!(
                 "read_csv(?, auto_detect = true, sample_size = {CSV_TYPE_SAMPLE_ROWS}, ignore_errors = false, encoding = '{encoding}', decimal_separator = '.'{delimiter})"
             )
@@ -500,7 +531,7 @@ impl DataStore {
                     let info = if spreadsheet::is_spreadsheet(path) {
                         store.import_spreadsheet_inner(path, part, source.sheet.as_deref(), source.header)?
                     } else {
-                        store.import_inner(path, part, locale, source.encoding.as_deref())?
+                        store.import_inner(path, part, locale, source.encoding.as_deref(), &CsvOptions::default())?
                     };
                     for column in info.columns {
                         if !columns.iter().any(|c| c.eq_ignore_ascii_case(&column.name)) {
@@ -728,7 +759,7 @@ impl DataStore {
             return Err(CellxError::InvalidName(table.to_string()));
         }
         const STAGING: &str = "_cellx_append_staging";
-        self.import_inner(path, STAGING, locale, None)?;
+        self.import_inner(path, STAGING, locale, None, &CsvOptions::default())?;
         let t = quote_ident(table);
         let result = self.conn.execute_batch(&format!(
             "INSERT INTO {t} BY NAME SELECT * EXCLUDE (_rid), (SELECT coalesce(max(_rid), 0) FROM {t}) + _rid AS _rid FROM {}",
