@@ -1,6 +1,6 @@
 # 설계: Excel Power Query 가져오기
 
-상태: 1단계(DataMashup 읽기, `crates/cellx-core/src/powerquery/mashup.rs`), 2단계(M 구문 읽기, `powerquery/m.rs`), 3단계(M 단계 변환기, `powerquery/convert.rs`), 4단계(코어 적용, `powerquery/apply.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 Power Query 가져오기 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1단계(DataMashup 읽기, `crates/cellx-core/src/powerquery/mashup.rs`), 2단계(M 구문 읽기, `powerquery/m.rs`), 3단계(M 단계 변환기, `powerquery/convert.rs`), 4단계(코어 적용, `powerquery/apply.rs`), 5단계(화면), 6단계(xlsx 다시 저장 시 보존, `powerquery/preserve.rs`) 구현됨, 나머지는 설계. 백로그 '확장'의 Power Query 가져오기 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 
@@ -19,7 +19,7 @@
 
 ### 제외 (이유)
 - **M 언어 실행기**: M을 직접 실행하지 않습니다. 정해진 함수 모양만 알아보고 나머지는 '바꿀 수 없음'으로 표시합니다. M 전체(지연 평가, 레코드·리스트 함수 수백 개, 오류 값)를 구현하는 것은 범위가 너무 크고, 바꾼 단계가 DuckDB에서 빨리 도는 것이 이 기능의 목적입니다.
-- **xlsx로 Power Query 다시 쓰기**: CellX 레시피를 M으로 되돌려 `DataMashup`을 쓰는 일은 하지 않습니다. 가져온 xlsx를 다시 저장할 때 원래 `customXml` 부분을 그대로 보존할지는 6단계에서 확인합니다.
+- **xlsx로 Power Query 다시 쓰기**: CellX 레시피를 M으로 되돌려 `DataMashup`을 쓰는 일은 하지 않습니다. 가져온 xlsx를 다시 저장할 때는 원래 부분을 그대로 보존합니다(6단계, 5절 '다시 저장').
 - 웹·SharePoint·폴더·OData·JSON 원본: 원본 '바꿀 수 없음'으로 표시. CellX에 해당 커넥터가 없습니다.
 - 매개변수 쿼리, 사용자 정의 함수 쿼리(`(x) => …`), `Value.NativeQuery`: 바꿀 수 없음.
 - 데이터 모델(`FillToDataModelEnabled`) 쪽 관계·측정값: `docs/design/data-model.md` 4절대로 읽지 않습니다.
@@ -104,6 +104,17 @@
   - 목록의 변환 상태는 원본 열 없이 바꾼 결과입니다. 열 목록이 필요해서 멈춘 단계는 '가져올 때 원본 열로 확인'으로 표시하고, 가져온 뒤 결과 화면에서 실제 상태(모두 바뀜 / n단계까지 / 가져오지 못함)와 멈춘 단계의 M 코드·이유를 보여 줍니다.
   - 가져온 레시피는 프로젝트의 저장된 파이프라인에 넣고(같은 id는 바꿈), `SavedPipeline::power_query`(`PowerQueryOrigin`: 쿼리 이름, 원래 M 코드, 레시피 단계마다 M 단계 이름, 멈춘 단계)를 함께 저장합니다. 데이터 정리 화면에서 레시피를 고쳐 저장해도 이 정보는 남습니다.
 
+- `powerquery::preserve` — xlsx 다시 저장 시 보존(6단계).
+  - 확인: IronCalc의 xlsx 쓰기(`vendor/ironcalc/src/export`)는 `customXml`·`xl/connections.xml`·`queryTable`을 쓰지 않아, 고치기 전에는 Power Query가 든 xlsx를 CellX로 열었다 저장하면 쿼리·연결·쿼리 표 연결이 모두 사라졌습니다.
+  - 열 때 `read_power_query_parts`가 `DataMashup`이 든 `customXml/item*.xml`(관계로 이어진 `itemProps`와 함께), `xl/connections.xml`(통합 문서 관계로 찾고 없으면 기본 위치), 표 관계로 이어진 `queryTable`(그 표의 이름·`connectionId`·열마다 `id`·`name`·`uniqueName`·`queryTableFieldId`)을 바이트 그대로 읽어 `Workbook`에 둡니다.
+  - 저장할 때 `ooxml::add_extras_with`가 이 부분들을 다시 넣습니다: `customXml/itemN.xml`(+`itemPropsN.xml`과 그 관계, 이미 있는 이름은 피함)·`xl/connections.xml`과 통합 문서 관계·`[Content_Types]` 항목. 표는 이름이 같고 CellX가 쓰는 열(`id`·이름)이 읽은 때와 모두 같을 때만 `tableType="queryTable"`·`connectionId`·열의 `uniqueName`·`queryTableFieldId`를 붙이고 `xl/queryTables/queryTableN.xml`을 표 관계로 잇습니다.
+  - `.cellx` 프로젝트는 통합 문서를 xlsx로 담고 열 때 같은 읽기를 거치므로, 프로젝트로 저장했다 다시 xlsx로 저장해도 남습니다.
+  - 제한:
+    - CellX에서 쿼리를 적용·수정해도 `DataMashup`은 원래 M 코드 그대로입니다(위 '제외'). Excel에서 새로 고치면 원래 쿼리가 다시 실행됩니다.
+    - 표 이름을 바꾸거나 열을 더하거나 빼거나 표의 열 이름이 바뀐 표, 지운 표는 쿼리 표 연결을 잃고 보통 표로 저장됩니다(쿼리 표 필드가 열 `id`를 가리켜 맞지 않으면 Excel이 파일을 고치려 하기 때문). 쿼리와 연결은 남아 Excel에서는 '연결만' 쿼리처럼 보입니다. 시트 구조가 바뀌어 표 위치가 달라지는 것은 표의 `ref`를 CellX가 새로 쓰므로 문제가 없습니다.
+    - 표가 아닌 옛 외부 데이터 범위(시트에 바로 붙은 `queryTable`, 이름 `ExternalData_n`만 있는 것), 데이터 모델(`xl/model/item.data`), 연결을 쓰는 피벗 캐시, `xl/connections.xml` 안 연결의 다른 참조는 따로 보존하지 않습니다.
+    - Excel이 만든 실제 파일과 Excel에서 다시 열어 보기는 확인하지 못했습니다. 테스트는 CellX가 저장한 파일에 Excel 모양대로 부분을 넣어 만든 파일입니다.
+
 ## 6. 단계
 
 1. DataMashup 읽기(쿼리 목록·로드 설정) — 구현됨
@@ -111,6 +122,6 @@
 3. M 단계 변환기(3절 표, 멈춤 규칙) — 구현됨
 4. 코어 적용: 참조 순서 정렬, 원본 데이터 시트 만들기(통합 문서 표·CSV·xlsx), 열 목록으로 다시 변환, 실행, 저장된 파이프라인 저장. 순환 참조 쿼리는 오류 — 구현됨
 5. 화면: xlsx를 열 때 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록·로드 설정 기본 선택·바뀐/멈춘 단계와 M 코드), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 — 구현됨
-6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 연결 정보(`xl/connections.xml`, 쿼리 표의 `queryTable`) 보존 여부 확인·구현
+6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 연결 정보(`xl/connections.xml`, 쿼리 표의 `queryTable`) 보존 여부 확인·구현 — 구현됨
 7. 데이터에 기대는 단계: `Table.Pivot`의 `List.Distinct(t[열])` 값 목록을 적용할 때 데이터에서 계산
 8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교, `&` 텍스트 결합 열, `Table.TransformColumnNames`(`Text.Trim`·대소문자)

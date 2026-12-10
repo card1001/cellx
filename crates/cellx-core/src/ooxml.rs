@@ -447,7 +447,7 @@ pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
     out
 }
 
-fn table_xml(id: usize, t: &TableXml) -> String {
+fn table_xml(id: usize, t: &TableXml, qt: Option<&crate::powerquery::preserve::QueryTablePart>) -> String {
     let tb = &t.table;
     let filter_ref = crate::extras::parse_range(&tb.reference).map(|(_, r0, c0, r1, c1)| CellRange {
         r0,
@@ -469,8 +469,9 @@ fn table_xml(id: usize, t: &TableXml) -> String {
         .iter()
         .map(|c| {
             format!(
-                r#"<tableColumn id="{}" name="{}"{}{}/>"#,
+                r#"<tableColumn id="{}"{} name="{}"{}{}/>"#,
                 c.id,
+                qt.map(|q| crate::powerquery::preserve::column_attrs(q, c.id)).unwrap_or_default(),
                 esc(&c.name),
                 c.totals_row_label.as_ref().map(|l| format!(r#" totalsRowLabel="{}""#, esc(l))).unwrap_or_default(),
                 c.totals_row_function.as_ref().map(|f| format!(r#" totalsRowFunction="{}""#, esc(f))).unwrap_or_default(),
@@ -479,10 +480,11 @@ fn table_xml(id: usize, t: &TableXml) -> String {
         .collect();
     let si = &tb.style_info;
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="{id}" name="{}" displayName="{}" ref="{}"{}{}<tableColumns count="{}">{cols}</tableColumns><tableStyleInfo name="{}" showFirstColumn="{}" showLastColumn="{}" showRowStripes="{}" showColumnStripes="{}"/></table>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="{id}" name="{}" displayName="{}" ref="{}"{}{}{}<tableColumns count="{}">{cols}</tableColumns><tableStyleInfo name="{}" showFirstColumn="{}" showLastColumn="{}" showRowStripes="{}" showColumnStripes="{}"/></table>"#,
         esc(&tb.name),
         esc(&tb.display_name),
         esc(&tb.reference),
+        qt.map(crate::powerquery::preserve::table_attrs).unwrap_or_default(),
         if tb.totals_row_count > 0 { format!(r#" totalsRowCount="{}""#, tb.totals_row_count) } else { String::new() },
         format!(">{auto}"),
         tb.columns.len(),
@@ -663,6 +665,8 @@ pub struct BookParts {
     pub pivot_caches: Vec<String>,
     /// Links to other workbooks (`[1]Sheet1!A1`), as read: the part and its relationships.
     pub external_links: Vec<ExternalLinkPart>,
+    /// Power Query parts kept from the opened file (DataMashup, connections, query tables).
+    pub power_query: crate::powerquery::PowerQueryParts,
 }
 
 /// An `xl/externalLinks/externalLinkN.xml` part kept from the opened file.
@@ -796,6 +800,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         && book.views.is_empty()
         && book.pivot_caches.is_empty()
         && book.external_links.is_empty()
+        && book.power_query.is_empty()
     {
         return Ok(xlsx.to_vec());
     }
@@ -842,6 +847,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let mut drawing_no = 0;
     let mut memo_no = 0;
     let mut table_no = 0;
+    let mut query_table_no = 0;
     let mut image_no = 0;
     let mut media_types: Vec<&'static str> = Vec::new();
     // Table ids as written, for slicer caches; and the caches to write.
@@ -1110,10 +1116,29 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         for (k, t) in p.tables.iter().enumerate() {
             table_no += 1;
             table_ids.insert(t.table.name.to_lowercase(), table_no);
-            put(&mut map, &mut order, format!("xl/tables/table{table_no}.xml"), table_xml(table_no, t).into_bytes());
+            let cols: Vec<(u32, &str)> = t.table.columns.iter().map(|c| (c.id, c.name.as_str())).collect();
+            let qt = book.power_query.query_table_for(&t.table.name, &cols);
+            put(&mut map, &mut order, format!("xl/tables/table{table_no}.xml"), table_xml(table_no, t, qt).into_bytes());
             overrides.push_str(&format!(
                 r#"<Override PartName="/xl/tables/table{table_no}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>"#
             ));
+            if let Some(qt) = qt {
+                query_table_no += 1;
+                let q = query_table_no;
+                put(&mut map, &mut order, format!("xl/queryTables/queryTable{q}.xml"), qt.xml.clone());
+                put(
+                    &mut map,
+                    &mut order,
+                    format!("xl/tables/_rels/table{table_no}.xml.rels"),
+                    relationships(&[format!(
+                        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable" Target="../queryTables/queryTable{q}.xml"/>"#
+                    )])
+                    .into_bytes(),
+                );
+                overrides.push_str(&format!(
+                    r#"<Override PartName="/xl/queryTables/queryTable{q}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.queryTable+xml"/>"#
+                ));
+            }
             rels.push(format!(
                 r#"<Relationship Id="rIdCxTable{k}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table{table_no}.xml"/>"#
             ));
@@ -1284,6 +1309,14 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             r#"<Relationship Id="rIdCxExt{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="externalLinks/externalLink{n}.xml"/>"#
         ));
         external_refs.push_str(&format!(r#"<externalReference r:id="rIdCxExt{n}"/>"#));
+    }
+    if !book.power_query.is_empty() {
+        let pq = crate::powerquery::preserve::book_output(&book.power_query, &order);
+        for (name, data) in pq.parts {
+            put(&mut map, &mut order, name, data);
+        }
+        overrides.push_str(&pq.overrides);
+        wb_rels_new.push_str(&pq.workbook_rels);
     }
     if !external_refs.is_empty() {
         if let Some(wb) = map.get("xl/workbook.xml") {
