@@ -17,7 +17,9 @@ use std::path::PathBuf;
 
 use calamine::{Data, ExcelDateTime, ExcelDateTimeType, Range};
 use ironcalc_base::cell::CellValue;
+use ironcalc_base::Model;
 
+use crate::data::CsvOptions;
 use crate::error::{CellxError, Result};
 use crate::project::SavedPipeline;
 use crate::transform::{TransformPipeline, TransformStep};
@@ -346,7 +348,7 @@ impl Workbook {
             }
         };
         let locale = if options.locale.is_empty() { "ko-KR" } else { options.locale.as_str() };
-        let info = match source {
+        match source {
             QuerySource::Query { name } => {
                 let table = data_sheet_name(name);
                 let columns = schemas
@@ -369,131 +371,176 @@ impl Workbook {
                     .collect();
                 return Ok((target, columns, renames, true));
             }
-            QuerySource::CsvFile { path, promote_headers, encoding, .. } => {
-                if !promote_headers {
-                    return Err("머리글을 승격하지 않은 CSV 원본은 아직 가져올 수 없습니다(열 이름 Column1… 미지원)".into());
-                }
+            QuerySource::CsvFile { path, delimiter, promote_headers, encoding } => {
                 let path = file(path)?;
-                self.data
-                    .import_file_with_encoding(&path, &target, locale, csv_encoding(*encoding))
-                    .map_err(|e| e.to_string())?
+                // Power Query reads every line as data and names the columns
+                // `Column1`, …; `Table.PromoteHeaders` (folded into the
+                // source) takes the first line instead.
+                let options = CsvOptions { delimiter: delimiter.clone(), header: Some(*promote_headers) };
+                let info = self
+                    .data
+                    .import_csv_with_options(&path, &target, locale, csv_encoding(*encoding), &options)
+                    .map_err(|e| e.to_string())?;
+                let columns: Vec<String> = info.columns.iter().map(|c| c.name.clone()).collect();
+                let renames = if *promote_headers { Vec::new() } else { generated_renames(&columns) };
+                return Ok((target, columns, renames, true));
             }
             QuerySource::ExcelFile { path, item, kind, promote_headers } => {
                 let Some(item) = item else { return Err("통합 문서에서 시트를 고르지 않은 원본입니다".into()) };
-                if kind.as_deref().is_some_and(|k| k != "Sheet") {
-                    return Err(format!("다른 파일의 {}({item})는 아직 가져올 수 없습니다. 시트만 됩니다", kind.as_deref().unwrap_or("")));
-                }
                 let path = file(path)?;
+                match kind.as_deref() {
+                    None | Some("Sheet") => {}
+                    Some(kind @ ("Table" | "DefinedName")) => {
+                        // Read the other workbook the way the open one is read
+                        // for `Excel.CurrentWorkbook`: a table's [Data] has its
+                        // header names, a defined name's has `Column1`, ….
+                        let model = crate::workbook::load_xlsx(&path).map_err(|e| e.to_string())?;
+                        let (range, generated) = source_range(&model, item, *promote_headers, Some(kind))?;
+                        let info = self.data.import_range(&range, &target, true).map_err(|e| e.to_string())?;
+                        let columns: Vec<String> = info.columns.iter().map(|c| c.name.clone()).collect();
+                        let renames = columns
+                            .iter()
+                            .zip(&generated)
+                            .filter(|(a, b)| a != b)
+                            .map(|(a, b)| (a.clone(), b.clone()))
+                            .collect();
+                        return Ok((target, columns, renames, true));
+                    }
+                    Some(other) => return Err(format!("다른 파일의 {other}({item})는 가져올 수 없습니다. 시트·표·이름 범위만 됩니다")),
+                }
                 let info = self
                     .data
                     .import_spreadsheet(&path, &target, Some(item), *promote_headers)
                     .map_err(|e| e.to_string())?;
                 let columns: Vec<String> = info.columns.iter().map(|c| c.name.clone()).collect();
-                let renames = if *promote_headers {
-                    Vec::new()
-                } else {
-                    columns.iter().enumerate().map(|(i, c)| (c.clone(), format!("Column{}", i + 1))).collect()
-                };
+                let renames = if *promote_headers { Vec::new() } else { generated_renames(&columns) };
                 return Ok((target, columns, renames, true));
             }
             QuerySource::Database { function, .. } => {
                 return Err(format!("데이터베이스 원본({function})은 CellX DB 연결로 따로 가져와야 합니다"))
             }
-            QuerySource::Unsupported { .. } => return Err("CellX가 읽을 수 없는 원본입니다".into()),
-        };
-        Ok((target, info.columns.into_iter().map(|c| c.name).collect(), Vec::new(), true))
+            QuerySource::Unsupported { .. } => Err("CellX가 읽을 수 없는 원본입니다".into()),
+        }
     }
 
     /// The cells of a table or named range of this workbook as a range whose
     /// first row holds the column names Power Query gives, and those names.
     fn workbook_source_range(&self, name: &str, promote: bool) -> std::result::Result<(Range<Data>, Vec<String>), String> {
-        let model = self.model();
-        let book = &model.workbook;
-        let (sheet, r0, c0, r1, c1, header) = if let Some(table) = book
-            .tables
-            .values()
-            .find(|t| t.name.eq_ignore_ascii_case(name) || t.display_name.eq_ignore_ascii_case(name))
-        {
-            let sheet = book
-                .worksheets
-                .iter()
-                .position(|w| w.name == table.sheet_name)
-                .ok_or_else(|| format!("표({name})의 시트가 없습니다"))?;
-            let (_, r0, c0, r1, c1) =
-                crate::extras::parse_range(&table.reference).ok_or_else(|| format!("표({name})의 범위를 읽지 못했습니다"))?;
-            (sheet as u32, r0, c0, r1 - table.totals_row_count as i32, c1, table.header_row_count > 0)
-        } else if let Some(defined) = book.defined_names.iter().find(|d| d.name.eq_ignore_ascii_case(name)) {
-            let (sheet_name, r0, c0, r1, c1) = crate::extras::parse_range(&defined.formula)
-                .ok_or_else(|| format!("이름({name})이 셀 범위가 아닙니다"))?;
-            let sheet = match sheet_name {
-                Some(s) => book.worksheets.iter().position(|w| w.name.eq_ignore_ascii_case(&s)),
-                None => defined.sheet_id.and_then(|id| book.worksheets.iter().position(|w| w.sheet_id == id)),
-            }
-            .ok_or_else(|| format!("이름({name})의 시트가 없습니다"))?;
-            (sheet as u32, r0, c0, r1, c1, false)
-        } else {
-            return Err(format!("통합 문서에 표나 이름 범위가 없습니다: {name}"));
-        };
-
-        let cell = |row: i32, col: i32| -> Data {
-            match model.get_cell_value_by_index(sheet, row, col) {
-                Ok(CellValue::Number(n)) => {
-                    let date = model
-                        .get_style_for_cell(sheet, row, col)
-                        .is_ok_and(|s| ironcalc_base::formatter::lexer::is_likely_date_number_format(&s.num_fmt));
-                    if date {
-                        Data::DateTime(ExcelDateTime::new(n, ExcelDateTimeType::DateTime, false))
-                    } else {
-                        Data::Float(n)
-                    }
-                }
-                Ok(CellValue::String(s)) if !s.is_empty() => Data::String(s),
-                Ok(CellValue::Boolean(b)) => Data::Bool(b),
-                _ => Data::Empty,
-            }
-        };
-        let label = |row: i32, col: i32| -> String {
-            model.get_formatted_cell_value(sheet, row, col).unwrap_or_default().trim().to_string()
-        };
-        let width = (c1 - c0 + 1).max(0) as usize;
-        let mut first = r0;
-        let mut names: Vec<String> = (0..width).map(|i| format!("Column{}", i + 1)).collect();
-        // Power Query names a blank header `Column<n>` too.
-        let take_header = |row: i32, names: &mut Vec<String>| {
-            for (i, name) in names.iter_mut().enumerate() {
-                let text = label(row, c0 + i as i32);
-                if !text.is_empty() {
-                    *name = text;
-                }
-            }
-        };
-        if header {
-            take_header(first, &mut names);
-            first += 1;
-        }
-        if promote {
-            if first > r1 {
-                return Err(format!("머리글로 올릴 행이 없습니다: {name}"));
-            }
-            names = (0..width).map(|i| format!("Column{}", i + 1)).collect();
-            take_header(first, &mut names);
-            first += 1;
-        }
-        let height = (r1 - first + 1).max(0) as u32;
-        let mut range = Range::new((0, 0), (height, width.saturating_sub(1) as u32));
-        for (i, name) in names.iter().enumerate() {
-            range.set_value((0, i as u32), Data::String(name.clone()));
-        }
-        for row in first..=r1 {
-            for col in c0..=c1 {
-                let value = cell(row, col);
-                if value != Data::Empty {
-                    range.set_value(((row - first + 1) as u32, (col - c0) as u32), value);
-                }
-            }
-        }
-        Ok((range, names))
+        source_range(self.model(), name, promote, None)
     }
+}
+
+/// Renames from the columns of a source read without a header row to the
+/// names Power Query gives them (`Column1`, …), by position. Last column
+/// first, so a name is free before another column takes it (`column0` →
+/// `Column1` while `column1` still exists would clash: names ignore case).
+fn generated_renames(columns: &[String]) -> Vec<(String, String)> {
+    columns
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, c)| (c.clone(), format!("Column{}", i + 1)))
+        .filter(|(a, b)| a != b)
+        .collect()
+}
+
+/// The cells of a table (`kind` "Table") or defined name ("DefinedName") of
+/// `model` (`None`: either, a table first) as a range whose first row holds
+/// the column names Power Query gives, and those names.
+fn source_range(
+    model: &Model<'_>,
+    name: &str,
+    promote: bool,
+    kind: Option<&str>,
+) -> std::result::Result<(Range<Data>, Vec<String>), String> {
+    let book = &model.workbook;
+    let (sheet, r0, c0, r1, c1, header) = if let Some(table) = book
+        .tables
+        .values()
+        .filter(|_| kind != Some("DefinedName"))
+        .find(|t| t.name.eq_ignore_ascii_case(name) || t.display_name.eq_ignore_ascii_case(name))
+    {
+        let sheet = book
+            .worksheets
+            .iter()
+            .position(|w| w.name == table.sheet_name)
+            .ok_or_else(|| format!("표({name})의 시트가 없습니다"))?;
+        let (_, r0, c0, r1, c1) =
+            crate::extras::parse_range(&table.reference).ok_or_else(|| format!("표({name})의 범위를 읽지 못했습니다"))?;
+        (sheet as u32, r0, c0, r1 - table.totals_row_count as i32, c1, table.header_row_count > 0)
+    } else if let Some(defined) =
+        book.defined_names.iter().filter(|_| kind != Some("Table")).find(|d| d.name.eq_ignore_ascii_case(name))
+    {
+        let (sheet_name, r0, c0, r1, c1) = crate::extras::parse_range(&defined.formula)
+            .ok_or_else(|| format!("이름({name})이 셀 범위가 아닙니다"))?;
+        let sheet = match sheet_name {
+            Some(s) => book.worksheets.iter().position(|w| w.name.eq_ignore_ascii_case(&s)),
+            None => defined.sheet_id.and_then(|id| book.worksheets.iter().position(|w| w.sheet_id == id)),
+        }
+        .ok_or_else(|| format!("이름({name})의 시트가 없습니다"))?;
+        (sheet as u32, r0, c0, r1, c1, false)
+    } else {
+        return Err(format!("통합 문서에 표나 이름 범위가 없습니다: {name}"));
+    };
+
+    let cell = |row: i32, col: i32| -> Data {
+        match model.get_cell_value_by_index(sheet, row, col) {
+            Ok(CellValue::Number(n)) => {
+                let date = model
+                    .get_style_for_cell(sheet, row, col)
+                    .is_ok_and(|s| ironcalc_base::formatter::lexer::is_likely_date_number_format(&s.num_fmt));
+                if date {
+                    Data::DateTime(ExcelDateTime::new(n, ExcelDateTimeType::DateTime, false))
+                } else {
+                    Data::Float(n)
+                }
+            }
+            Ok(CellValue::String(s)) if !s.is_empty() => Data::String(s),
+            Ok(CellValue::Boolean(b)) => Data::Bool(b),
+            _ => Data::Empty,
+        }
+    };
+    let label = |row: i32, col: i32| -> String {
+        model.get_formatted_cell_value(sheet, row, col).unwrap_or_default().trim().to_string()
+    };
+    let width = (c1 - c0 + 1).max(0) as usize;
+    let mut first = r0;
+    let mut names: Vec<String> = (0..width).map(|i| format!("Column{}", i + 1)).collect();
+    // Power Query names a blank header `Column<n>` too.
+    let take_header = |row: i32, names: &mut Vec<String>| {
+        for (i, name) in names.iter_mut().enumerate() {
+            let text = label(row, c0 + i as i32);
+            if !text.is_empty() {
+                *name = text;
+            }
+        }
+    };
+    if header {
+        take_header(first, &mut names);
+        first += 1;
+    }
+    if promote {
+        if first > r1 {
+            return Err(format!("머리글로 올릴 행이 없습니다: {name}"));
+        }
+        names = (0..width).map(|i| format!("Column{}", i + 1)).collect();
+        take_header(first, &mut names);
+        first += 1;
+    }
+    let height = (r1 - first + 1).max(0) as u32;
+    let mut range = Range::new((0, 0), (height, width.saturating_sub(1) as u32));
+    for (i, name) in names.iter().enumerate() {
+        range.set_value((0, i as u32), Data::String(name.clone()));
+    }
+    for row in first..=r1 {
+        for col in c0..=c1 {
+            let value = cell(row, col);
+            if value != Data::Empty {
+                range.set_value(((row - first + 1) as u32, (col - c0) as u32), value);
+            }
+        }
+    }
+    Ok((range, names))
 }
 
 #[cfg(test)]
@@ -719,7 +766,99 @@ shared T = let Source = Excel.Workbook(File.Contents("{}")), Tbl = Source{{[Item
         let results = wb.apply_power_queries(&m, &["X".into(), "T".into()], &ApplyOptions::default()).unwrap();
         assert!(results[0].is_complete(), "{:?}", results[0]);
         assert_eq!(scalar(&wb, "SELECT sum(\"N\") FROM X"), Scalar::Number(3.0));
-        assert!(results[1].error.as_deref().unwrap().contains("시트만"));
+        assert!(results[1].error.as_deref().unwrap().contains("Tbl"), "{:?}", results[1]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn csv_without_promoted_headers_and_fixed_delimiter() {
+        let dir = std::env::temp_dir().join(format!("cellx-pq-apply-csv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let csv = dir.join("semi.csv");
+        // Detection alone could take `,` (it appears on every line too).
+        std::fs::write(&csv, "a,1;10;x\nb,2;20;y\nc,3;30;z\n").unwrap();
+        let tab = dir.join("tab.txt");
+        std::fs::write(&tab, "Item\tQty\npen\t3\nink\t5\n").unwrap();
+        let m = mashup(
+            r##"section Section1;
+shared Raw = let
+    Source = Csv.Document(File.Contents("C:\Data\semi.csv"), [Delimiter=";", Columns=3, Encoding=65001, QuoteStyle=QuoteStyle.None]),
+    Kept = Table.SelectColumns(Source, {"Column1", "Column2"}),
+    Typed = Table.TransformColumnTypes(Kept, {{"Column2", Int64.Type}})
+in
+    Typed;
+shared Tab = let
+    Source = Csv.Document(File.Contents("C:\Data\tab.txt"), [Delimiter="#(tab)", Columns=2, Encoding=65001]),
+    #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true])
+in
+    #"Promoted Headers";"##,
+        );
+        let options = ApplyOptions {
+            file_paths: HashMap::from([
+                ("C:\\Data\\semi.csv".to_string(), csv.clone()),
+                ("C:\\Data\\tab.txt".to_string(), tab.clone()),
+            ]),
+            locale: String::new(),
+        };
+        let mut wb = Workbook::new().unwrap();
+        let results = wb.apply_power_queries(&m, &["Raw".into(), "Tab".into()], &options).unwrap();
+        assert!(results.iter().all(|r| r.is_complete()), "{results:?}");
+        assert_eq!(results[0].rows, Some(3));
+        assert_eq!(scalar(&wb, "SELECT \"Column1\" FROM Raw WHERE \"Column2\" = 20"), Scalar::Text("b,2".into()));
+        assert_eq!(scalar(&wb, "SELECT sum(\"Qty\") FROM Tab"), Scalar::Number(8.0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn csv_fixed_width_delimiter_is_not_a_csv_source() {
+        let m = mashup(
+            r#"section Section1;
+shared W = let Source = Csv.Document(File.Contents("C:\a.txt"), 2, {0, 5}, ExtraValues.Ignore, 65001) in Source;
+shared R = let Source = Csv.Document(File.Contents("C:\a.txt"), [Delimiter={0, 5}]) in Source;
+shared N = let Source = Csv.Document(File.Contents("C:\a.txt"), {"Item", "Qty"}) in Source;
+shared C = let Source = Csv.Document(File.Contents("C:\a.txt"), [Delimiter="|", Columns=2]) in Source;"#,
+        );
+        let source = |i: usize| convert_query(&m.queries[i], &ConvertContext::default()).source;
+        for i in 0..3 {
+            assert!(!matches!(source(i), QuerySource::CsvFile { .. }), "{:?}", source(i));
+        }
+        assert!(matches!(source(3), QuerySource::CsvFile { delimiter: Some(d), .. } if d == "|"));
+    }
+
+    #[test]
+    fn excel_file_table_and_defined_name_sources() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pq_sources.xlsx");
+        let m = mashup(&format!(
+            r#"section Section1;
+shared Stock = let
+    Source = Excel.Workbook(File.Contents("{p}"), null, true),
+    Stock_Table = Source{{[Item="Stock",Kind="Table"]}}[Data],
+    Big = Table.SelectRows(Stock_Table, each [Qty] >= 3)
+in
+    Big;
+shared Pairs = let
+    Source = Excel.Workbook(File.Contents("{p}"), null, true),
+    Pairs_DefinedName = Source{{[Item="Pairs",Kind="DefinedName"]}}[Data],
+    Renamed = Table.RenameColumns(Pairs_DefinedName, {{{{"Column2", "N"}}}})
+in
+    Renamed;
+shared WrongKind = let
+    Source = Excel.Workbook(File.Contents("{p}")),
+    T = Source{{[Item="Pairs",Kind="Table"]}}[Data]
+in
+    T;"#,
+            p = path.display()
+        ));
+        let mut wb = Workbook::new().unwrap();
+        let selected: Vec<String> = ["Stock", "Pairs", "WrongKind"].iter().map(|s| s.to_string()).collect();
+        let results = wb.apply_power_queries(&m, &selected, &ApplyOptions::default()).unwrap();
+        assert!(results[0].is_complete(), "{:?}", results[0]);
+        assert_eq!(results[0].rows, Some(2));
+        assert_eq!(scalar(&wb, "SELECT sum(\"Qty\") FROM Stock"), Scalar::Number(8.0));
+        assert!(results[1].is_complete(), "{:?}", results[1]);
+        assert_eq!(scalar(&wb, "SELECT sum(\"N\") FROM Pairs"), Scalar::Number(30.0));
+        assert_eq!(scalar(&wb, "SELECT \"Column1\" FROM Pairs WHERE \"N\" = 10"), Scalar::Text("x".into()));
+        // A defined name is not found as a table.
+        assert!(results[2].error.as_deref().unwrap().contains("Pairs"), "{:?}", results[2]);
     }
 }
