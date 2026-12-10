@@ -6,10 +6,12 @@ pub mod apply;
 pub mod convert;
 pub mod m;
 pub mod mashup;
+pub mod preserve;
 
 pub use apply::{query_dependencies, query_order, source_sheet_name, AppliedQuery, ApplyOptions};
 pub use convert::{
     convert_query, data_sheet_name, ConvertContext, ConvertedQuery, ConvertedStep, QuerySource, UnconvertedStep,
     NEEDS_COLUMNS,
 };
+pub use preserve::{read_power_query_parts, PowerQueryParts};
 pub use mashup::{read_data_mashup, read_mashup_from_xlsx, Mashup, QuerySettings, SavedMashup};

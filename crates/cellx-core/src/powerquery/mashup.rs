@@ -117,7 +117,7 @@ fn entry_names<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R
 
 /// XML parts are UTF-8 or (Excel's DataMashup part, as far as we know) UTF-16
 /// with a byte-order mark.
-fn decode_xml_text(raw: &[u8]) -> String {
+pub(crate) fn decode_xml_text(raw: &[u8]) -> String {
     let (text, _, _) = match raw {
         [0xFF, 0xFE, ..] => encoding_rs::UTF_16LE.decode(raw),
         [0xFE, 0xFF, ..] => encoding_rs::UTF_16BE.decode(raw),

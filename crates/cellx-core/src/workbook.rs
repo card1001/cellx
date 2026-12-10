@@ -375,6 +375,8 @@ pub struct Workbook {
     pub(crate) custom_views: Vec<crate::book::CustomView>,
     /// Links to other workbooks, kept from the opened file and written back.
     pub(crate) external_links: Vec<crate::ooxml::ExternalLinkPart>,
+    /// Power Query parts of the opened xlsx, put back on save.
+    pub(crate) power_query_parts: crate::powerquery::PowerQueryParts,
     pub(crate) pivots: Vec<PivotDef>,
     /// Dashboards (saved in the project as dashboards.json).
     pub(crate) dashboards: Vec<crate::dashboard::Dashboard>,
@@ -454,6 +456,7 @@ impl Workbook {
             book_protection: None,
             custom_views: Vec::new(),
             external_links: Vec::new(),
+            power_query_parts: Default::default(),
             pivots: Vec::new(),
             dashboards: Vec::new(),
             quality_rules: BTreeMap::new(),
@@ -1859,6 +1862,7 @@ impl Workbook {
             names: self.custom_view_names_xml(),
             pivot_caches: self.pivot_parts().into_iter().map(|p| p.cache).collect(),
             external_links: self.external_links.clone(),
+            power_query: self.power_query_parts.clone(),
         };
         crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
     }
