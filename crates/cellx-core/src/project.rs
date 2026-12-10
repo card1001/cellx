@@ -209,6 +209,7 @@ pub fn save_project_with_execution_history(
         connectors: connectors.to_vec(),
         transform_runs: transform_runs.to_vec(),
         reports: Vec::new(),
+        power_query: None,
     };
     save_project_assets(wb, path, &assets)
 }
@@ -735,7 +736,7 @@ mod tests {
                 out.raw_copy_file(src.by_index_raw(i).unwrap()).unwrap();
             }
             out.start_file("power_query.json", SimpleFileOptions::default()).unwrap();
-            out.write_all(br#"{"section":"section Section1; shared A = ;"}"#).unwrap();
+            out.write_all(br#"{"section":"section Section1; shared A = let in"}"#).unwrap();
             out.finish().unwrap();
         }
         assert!(open_project_assets(&broken).unwrap().1.power_query.is_none());
