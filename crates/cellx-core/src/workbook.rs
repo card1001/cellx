@@ -52,6 +52,14 @@ const MAX_BRIDGE_PASSES: usize = 8;
 type Key = (u32, i32, i32);
 type BridgeMap = BTreeMap<Key, BridgeCell>;
 
+/// A user SELECT saved as a data sheet (`Workbook::run_sql_to_table`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SqlRun {
+    pub table: TableInfo,
+    pub rows: u64,
+    pub elapsed_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BridgeCell {
     /// What the user typed, e.g. `=SUMIFS(sales[amount], sales[region], B1)`.
@@ -1768,13 +1776,44 @@ impl Workbook {
         Ok(info)
     }
 
-    /// Runs a user SELECT and stores its result as a new data sheet.
+    /// Runs a user SELECT and stores its result as a data sheet, replacing one
+    /// of the same name.
     pub fn create_table_from_query(&mut self, table: &str, sql: &str) -> Result<TableInfo> {
-        self.data.validate_user_select(sql)?;
-        let info = self.data.create_table_from_sql(table, sql.trim().trim_end_matches(';'))?;
+        self.run_sql_to_table(sql, table, true).map(|run| run.table)
+    }
+
+    /// The first `limit` rows of a user SELECT (SQL editor preview).
+    pub fn preview_sql(&mut self, sql: &str, limit: usize) -> Result<crate::data::SqlPreview> {
+        self.data.preview_user_select(sql, limit)
+    }
+
+    /// Stores the result of a user SELECT as data sheet `table`
+    /// (`docs/design/sql-editor.md` 4.2). The result may not replace a sheet
+    /// the query reads, and replaces another existing sheet only with
+    /// `replace`. A cancelled run leaves an existing sheet as it was.
+    pub fn run_sql_to_table(&mut self, sql: &str, table: &str, replace: bool) -> Result<SqlRun> {
+        if !crate::data::is_valid_table_name(table) {
+            return Err(CellxError::InvalidName(table.to_string()));
+        }
+        let (analysis, query, _) = self.data.prepare_user_select(sql)?;
+        if let Some(source) = analysis.tables.iter().find(|t| t.eq_ignore_ascii_case(table)) {
+            return Err(CellxError::Bridge(format!(
+                "쿼리가 읽는 데이터 시트 '{source}'에는 결과를 저장할 수 없습니다. 다른 이름을 쓰세요"
+            )));
+        }
+        let target = match self.data.canonical_table(table) {
+            Some(existing) if !replace => {
+                return Err(CellxError::Bridge(format!("데이터 시트 '{existing}'가 이미 있습니다")));
+            }
+            Some(existing) => existing,
+            None => table.to_string(),
+        };
+        let started = Instant::now();
+        let info = self.data.create_table_from_sql(&target, &query)?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         self.reclassify_bridges()?;
         self.recalc()?;
-        Ok(info)
+        Ok(SqlRun { rows: info.rows, table: info, elapsed_ms })
     }
 
     pub fn drop_table(&mut self, table: &str) -> Result<()> {
@@ -2302,6 +2341,68 @@ mod tests {
         assert_eq!(reopened.value(0, 2, 1).unwrap(), Scalar::Number(325.0));
         std::fs::remove_dir_all(&dir).ok();
     }
+    #[test]
+    fn saving_sql_results_follows_the_overwrite_rules() {
+        let mut wb = book();
+        wb.set_input(0, 1, 1, "=SUM(top[amount])").unwrap();
+        let run = wb.run_sql_to_table("SELECT region, amount FROM sales WHERE amount > 150 -- 큰 주문", "top", false).unwrap();
+        assert_eq!(run.rows, 2);
+        assert_eq!(run.table.rows, 2);
+        assert_eq!(run.table.name, "top");
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(550.0));
+
+        // An existing sheet is replaced only when asked; formulas follow the new rows.
+        let err = wb.run_sql_to_table("SELECT 1.0::DOUBLE AS amount", "TOP", false).unwrap_err();
+        assert!(err.to_string().contains("이미 있습니다"), "{err}");
+        let run = wb.run_sql_to_table("SELECT 1.0::DOUBLE AS amount", "TOP", true).unwrap();
+        assert_eq!(run.table.name, "top");
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(1.0));
+
+        // Never onto a sheet the query reads, even with replace.
+        let err = wb.run_sql_to_table("SELECT * FROM sales WHERE amount > 0", "Sales", true).unwrap_err();
+        assert!(err.to_string().contains("읽는 데이터 시트"), "{err}");
+        assert_eq!(wb.data().table_info("sales").unwrap().rows, 3);
+        assert!(matches!(wb.run_sql_to_table("SELECT 1 AS a", "bad name", true), Err(CellxError::InvalidName(_))));
+        assert!(matches!(wb.run_sql_to_table("SELECT * FROM 'a.csv'", "x", true), Err(CellxError::UnsafeSql(_))));
+
+        // `SELECT *` over a data sheet does not carry its row ids twice.
+        let run = wb.run_sql_to_table("SELECT * FROM sales", "copy", false).unwrap();
+        assert_eq!(run.table.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["region", "amount"]);
+
+        let p = wb.preview_sql("SELECT region FROM sales", 1).unwrap();
+        assert_eq!((p.rows.len(), p.truncated), (1, true));
+    }
+
+    #[test]
+    fn a_cancelled_sql_run_keeps_the_existing_sheet() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql("big", "SELECT i AS id, hash(i) % 1000003 AS v FROM range(3000000) r(i)")
+            .unwrap();
+        wb.data().create_table_from_sql("out", "SELECT 42 AS answer").unwrap();
+        let monitor = wb.data().monitor();
+        let canceller = std::thread::spawn(move || {
+            let deadline = Instant::now() + std::time::Duration::from_secs(60);
+            while Instant::now() < deadline {
+                if monitor.snapshot().phase == crate::job::JobPhase::Querying {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    monitor.cancel();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let result = wb.run_sql_to_table(
+            "SELECT a.id, b.v FROM big a JOIN big b ON a.v = b.v % 7 ORDER BY b.v",
+            "out",
+            true,
+        );
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(CellxError::Cancelled)), "{:?}", result.map(|r| r.rows));
+        let info = wb.data().table_info("out").unwrap();
+        assert_eq!((info.rows, info.columns[0].name.as_str()), (1, "answer"));
+    }
+
     #[test]
     fn bridge_cache_does_not_survive_table_drop_and_recreation() {
         let mut wb = book();

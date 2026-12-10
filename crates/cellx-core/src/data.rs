@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CellxError, Result};
 use crate::value::{from_duckdb, Scalar};
 use crate::job::{JobMonitor, JobPhase};
+use crate::sql_guard;
 use crate::transform::{TransformPipeline, TransformPlan, TransformStep, TransformValue};
 
 fn duckdb_parameters(values: &[TransformValue]) -> Vec<duckdb::types::Value> {
@@ -72,6 +73,16 @@ pub struct ColumnInfo {
     pub name: String,
     pub sql_type: String,
     pub kind: ColumnKind,
+}
+
+/// The first rows of a user SELECT (`DataStore::preview_user_select`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SqlPreview {
+    pub columns: Vec<ColumnInfo>,
+    pub rows: Vec<Vec<Scalar>>,
+    /// More rows than the limit (the total is not counted).
+    pub truncated: bool,
+    pub elapsed_ms: u64,
 }
 
 /// How a CSV file is read when the caller knows better than detection.
@@ -723,7 +734,7 @@ impl DataStore {
             return Err(CellxError::InvalidName(table.to_string()));
         }
         let sql = format!(
-            "CREATE OR REPLACE TABLE {t} AS SELECT row_number() OVER () AS _rid, * FROM ({select_sql})",
+            "CREATE OR REPLACE TABLE {t} AS SELECT row_number() OVER () AS _rid, * FROM (\n{select_sql}\n)",
             t = quote_ident(table)
         );
         self.monitored(|store| {
@@ -1195,36 +1206,69 @@ impl DataStore {
         Ok((names, out, truncated))
     }
 
-    /// Rejects anything that is not a single read-only SELECT over CellX tables.
-    ///
-    /// DuckDB's own parser does the work: `json_serialize_sql` only accepts SELECT
-    /// statements, and its output lets us refuse table functions such as
-    /// `read_csv` or `glob`, which could read arbitrary files.
+    /// Rejects anything that is not a single read-only SELECT over CellX tables
+    /// (`sql_guard`, design 4.1). Used by `DQUERY`, the SQL panel and AI answers.
     pub fn validate_user_select(&self, sql: &str) -> Result<()> {
-        let trimmed = sql.trim().trim_end_matches(';');
-        if trimmed.contains(';') {
-            return Err(CellxError::UnsafeSql("여러 문장은 실행할 수 없습니다".into()));
-        }
+        self.analyze_user_select(sql).map(|_| ())
+    }
+
+    /// The read-only check of a user SELECT and the data sheets it reads.
+    ///
+    /// DuckDB's own parser does the work: `json_serialize_sql` only accepts
+    /// SELECT statements, and `sql_guard` walks its output.
+    pub fn analyze_user_select(&self, sql: &str) -> Result<sql_guard::SqlAnalysis> {
+        let statement = sql_guard::trim_statement(sql)?;
         let json: String = self.conn.query_row(
             "SELECT json_serialize_sql(?::VARCHAR)",
-            [trimmed],
+            [statement],
             |r| r.get(0),
         )?;
-        let parsed: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|e| CellxError::UnsafeSql(e.to_string()))?;
-        if parsed.get("error").and_then(|v| v.as_bool()) == Some(true) {
-            let message = parsed
-                .get("error_message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("SELECT 문만 실행할 수 있습니다");
-            return Err(CellxError::UnsafeSql(message.to_string()));
+        sql_guard::analyze_json(&json, |name| self.canonical_table(name))
+    }
+
+    /// A checked user SELECT ready to run: its analysis, the query that runs
+    /// it (the statement wrapped unchanged, without a data sheet's internal
+    /// row id `_rid` that `SELECT *` carries) and its result columns.
+    pub fn prepare_user_select(&self, sql: &str) -> Result<(sql_guard::SqlAnalysis, String, Vec<ColumnInfo>)> {
+        let analysis = self.analyze_user_select(sql)?;
+        let statement = sql_guard::trim_statement(sql)?;
+        let inner = format!("SELECT * FROM (\n{statement}\n) AS _q");
+        let mut stmt = self.conn.prepare(&format!("DESCRIBE {inner}"))?;
+        let mut columns = stmt
+            .query_map([], |r| {
+                let name: String = r.get(0)?;
+                let sql_type: String = r.get(1)?;
+                Ok(ColumnInfo { kind: ColumnKind::from_duckdb_type(&sql_type), name, sql_type })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let had_rid = columns.iter().any(|c| c.name.eq_ignore_ascii_case("_rid"));
+        columns.retain(|c| !c.name.eq_ignore_ascii_case("_rid"));
+        if columns.is_empty() {
+            return Err(CellxError::UnsafeSql("결과 열이 없습니다".into()));
         }
-        if json_contains_table_function(&parsed) {
-            return Err(CellxError::UnsafeSql(
-                "파일을 읽는 테이블 함수(read_csv 등)는 사용할 수 없습니다".into(),
-            ));
-        }
-        Ok(())
+        let query = if had_rid {
+            format!("SELECT * EXCLUDE (_rid) FROM (\n{statement}\n) AS _q")
+        } else {
+            inner
+        };
+        Ok((analysis, query, columns))
+    }
+
+    /// The first `limit` rows of a user SELECT, without making a data sheet.
+    /// A monitored job (progress, cancel); it runs inside a `READ ONLY`
+    /// transaction as a second line of defence after the check.
+    pub fn preview_user_select(&mut self, sql: &str, limit: usize) -> Result<SqlPreview> {
+        let started = std::time::Instant::now();
+        let (_, query, columns) = self.prepare_user_select(sql)?;
+        let limited = format!("{query} LIMIT {}", limit.saturating_add(1));
+        self.monitored(|store| {
+            store.monitor.set_phase(JobPhase::Querying);
+            store.conn.execute_batch("BEGIN TRANSACTION READ ONLY")?;
+            let result = store.rows(&limited, &[], limit);
+            let _ = store.conn.execute_batch("ROLLBACK");
+            let (_, rows, truncated) = result?;
+            Ok(SqlPreview { columns, rows, truncated, elapsed_ms: started.elapsed().as_millis() as u64 })
+        })
     }
 
     /// One page of a data sheet for the grid, with optional sort and filters.
@@ -2199,19 +2243,6 @@ fn transcode_to_utf8(
     }
     output.flush()?;
     Ok(())
-}
-
-fn json_contains_table_function(v: &serde_json::Value) -> bool {
-    match v {
-        serde_json::Value::Object(map) => {
-            if map.get("type").and_then(|t| t.as_str()) == Some("TABLE_FUNCTION") {
-                return true;
-            }
-            map.values().any(json_contains_table_function)
-        }
-        serde_json::Value::Array(items) => items.iter().any(json_contains_table_function),
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -3841,8 +3872,125 @@ mod tests {
         assert!(s.validate_user_select("SELECT region, sum(amount) FROM sales GROUP BY 1").is_ok());
         assert!(s.validate_user_select("DROP TABLE sales").is_err());
         assert!(s.validate_user_select("SELECT 1; DROP TABLE sales").is_err());
+        assert!(s.validate_user_select("SELECT 1; SELECT 2").is_err());
         assert!(s.validate_user_select("SELECT * FROM read_csv('/etc/passwd')").is_err());
         assert!(s.validate_user_select("COPY sales TO 'x.csv'").is_err());
+        assert!(s.validate_user_select("  ;  ").is_err());
+    }
+
+    #[test]
+    fn user_sql_reads_only_data_sheets() {
+        let s = store_with_sales();
+        let unsafe_sql = [
+            // Replacement scans: a quoted file name reads the file.
+            "SELECT * FROM '/etc/passwd'",
+            "SELECT * FROM 'a.csv'",
+            "SELECT * FROM \"a.parquet\"",
+            "SELECT * FROM 'https://example.com/x.parquet'",
+            "SELECT * FROM sales WHERE region IN (SELECT region FROM 'x.parquet')",
+            // Other catalogs and schemas, missing and internal tables.
+            "SELECT * FROM db.main.t",
+            "SELECT * FROM information_schema.tables",
+            "SELECT * FROM nowhere",
+            "SELECT * FROM _cellx_append_staging",
+            // A CTE is visible only in its own query.
+            "SELECT * FROM (WITH x AS (SELECT 1) SELECT * FROM x), x",
+            // Parameters and functions reaching the environment or settings.
+            "SELECT ?",
+            "SELECT $1",
+            "SELECT getenv('HOME')",
+            "SELECT current_setting('threads')",
+            "SELECT * FROM sales WHERE region = getenv('USER')",
+            "SELECT * FROM query('SELECT 1')",
+            "SELECT * FROM glob('*')",
+            "DESCRIBE sales",
+            "SUMMARIZE sales",
+            "SHOW TABLES",
+            // DuckDB 2.0 cannot serialize the PIVOT statement form.
+            "PIVOT sales ON region USING sum(amount)",
+        ];
+        for sql in unsafe_sql {
+            assert!(matches!(s.validate_user_select(sql), Err(CellxError::UnsafeSql(_))), "{sql}");
+        }
+        let path = s.validate_user_select("SELECT * FROM 'a.csv'").unwrap_err().to_string();
+        assert!(path.contains("가져오기"), "{path}");
+
+        // A `;` inside a string, CTEs, set operations and other SELECT forms pass.
+        let a = s.analyze_user_select("SELECT * FROM sales WHERE status = 'a;b';").unwrap();
+        assert_eq!(a.tables, vec!["sales".to_string()]);
+        let a = s
+            .analyze_user_select("WITH big AS (SELECT * FROM SALES WHERE amount > 100), r AS (SELECT region FROM big) SELECT * FROM r JOIN main.sales USING (region)")
+            .unwrap();
+        assert_eq!(a.tables, vec!["sales".to_string()]);
+        assert_eq!(a.ctes, vec!["big".to_string(), "r".to_string()]);
+        for sql in [
+            "VALUES (1), (2)",
+            "FROM sales",
+            "SELECT region FROM sales UNION ALL SELECT region FROM sales",
+            "SELECT * FROM sales QUALIFY row_number() OVER (PARTITION BY region ORDER BY amount) = 1",
+            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+            "SELECT * FROM sales PIVOT (sum(amount) FOR region IN ('서울', '부산'))",
+            "SELECT 1 -- 끝 주석",
+        ] {
+            assert!(s.validate_user_select(sql).is_ok(), "{sql}: {:?}", s.validate_user_select(sql));
+        }
+    }
+
+    /// Fails when DuckDB gains a function whose name suggests it reads files,
+    /// the environment or settings, so the guard's list is looked at again.
+    #[test]
+    fn forbidden_function_watch() {
+        let s = DataStore::open_in_memory().unwrap();
+        let mut stmt = s
+            .conn
+            .prepare(
+                "SELECT DISTINCT function_name FROM duckdb_functions()
+                 WHERE function_type IN ('scalar', 'macro')
+                   AND regexp_matches(function_name, 'read|file|env|setting|glob|query')
+                 ORDER BY 1",
+            )
+            .unwrap();
+        let found: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(|n| n.unwrap()).collect();
+        // Reviewed names that are harmless (they touch no file, environment or setting).
+        // `current_query*` return the running statement's text or id,
+        // `parse_filename` only cuts a path string.
+        const REVIEWED_SAFE: &[&str] = &["current_query", "current_query_id", "parse_filename"];
+        let unreviewed: Vec<&String> = found
+            .iter()
+            .filter(|n| !crate::sql_guard::is_forbidden_function(n) && !REVIEWED_SAFE.contains(&n.as_str()))
+            .collect();
+        assert!(unreviewed.is_empty(), "review these functions for sql_guard: {unreviewed:?}");
+    }
+
+    #[test]
+    fn previewing_a_user_select() {
+        let mut s = store_with_sales();
+        let p = s.preview_user_select("SELECT region, amount FROM sales ORDER BY amount DESC NULLS LAST -- 주석", 2).unwrap();
+        assert_eq!(p.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["region", "amount"]);
+        assert_eq!(p.columns[1].kind, ColumnKind::Number);
+        assert_eq!(p.rows.len(), 2);
+        assert!(p.truncated);
+        assert_eq!(p.rows[0][1], Scalar::Number(300.0));
+        let all = s.preview_user_select("SELECT * FROM sales", 10).unwrap();
+        assert_eq!(all.rows.len(), 4);
+        assert!(!all.truncated);
+        assert!(s.preview_user_select("SELECT * FROM 'a.csv'", 10).is_err());
+        // The preview made no sheet and left the store usable.
+        assert_eq!(s.table_names().unwrap(), vec!["sales".to_string()]);
+        assert_eq!(s.table_info("sales").unwrap().rows, 4);
+    }
+
+    /// The preview's second line of defence: DuckDB refuses writes inside a
+    /// `READ ONLY` transaction.
+    #[test]
+    fn read_only_transactions_refuse_writes() {
+        let s = store_with_sales();
+        s.conn.execute_batch("BEGIN TRANSACTION READ ONLY").unwrap();
+        assert!(s.conn.execute_batch("SELECT count(*) FROM sales").is_ok());
+        assert!(s.conn.execute_batch("INSERT INTO sales (region) VALUES ('x')").is_err());
+        s.conn.execute_batch("ROLLBACK").unwrap();
+        let n: i64 = s.conn.query_row("SELECT count(*) FROM sales", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 4);
     }
 
     #[test]

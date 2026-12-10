@@ -53,7 +53,7 @@ Excel에는 통합 문서 안 데이터에 SQL을 직접 쓰는 기능이 없습
 | 자동 완성 | Power Query 고급 편집기의 IntelliSense(함수·단계 이름) | 표·열·별칭·DuckDB 함수·키워드 | 알려진 동작, 직접 확인 못함 |
 | 실행 시간·취소 | Power Query 새로 고침의 '취소'와 진행 표시(행 수) | 경과 시간·진행률·취소(DuckDB `interrupt`), 끝난 뒤 걸린 시간·행 수 | 기존 데이터 작업(`data_jobs.rs`) |
 
-### 현재 코드에서 확인한 것
+### 현재 코드에서 확인한 것 (설계 당시, 1단계에서 `sql_guard`로 고침)
 - `DataStore::validate_user_select`(`data.rs`): `;`로 여러 문장 거부 → `json_serialize_sql`로 SELECT만 통과 → JSON에 `TABLE_FUNCTION`이 있으면 거부. `DQUERY`(`bridge.rs`), SQL 패널(`Workbook::create_table_from_query`), AI의 SQL 미리 보기(`ai_commands.rs`)가 씁니다.
   - 빈틈: `FROM '/경로/a.csv'`·`FROM 'a.parquet'`처럼 따옴표 이름을 쓰면 DuckDB의 replacement scan이 파일을 읽는데, JSON에서는 `BASE_TABLE`로 보여 지금 검사를 통과할 수 있습니다(4.1에서 막음. 실제 직렬화 모양은 1단계 테스트로 확인 — 이번 설계 중 DuckDB를 직접 돌려 보지 못함).
   - `;` 검사가 문자열 안의 `;`(`WHERE note = 'a;b'`)까지 거부합니다. 파서의 문장 수로 바꿉니다.
@@ -68,18 +68,19 @@ Excel에는 통합 문서 안 데이터에 SQL을 직접 쓰는 기능이 없습
 ### 4.1 검사 (`crates/cellx-core/src/sql_guard.rs`, 새 모듈)
 순서대로, 하나라도 걸리면 `CellxError::UnsafeSql(이유)`.
 1. 끝의 `;`와 공백을 뗌. 빈 문장이면 오류.
-2. 문장 수: DuckDB `extract_statements`(Rust `duckdb` 크레이트에서 쓸 수 없으면 `json_serialize_sql` 결과의 `statements` 배열 길이)가 1이어야 함. 문자열 안의 `;`는 허용.
-3. `json_serialize_sql(?)`: `error: true`면 그 메시지(SELECT가 아닌 문장은 여기서 걸림). `WITH`·`VALUES`·`UNION`·`QUALIFY`·`PIVOT`(SELECT로 바뀌는 문법)은 통과.
+2. 문장 수: `json_serialize_sql` 결과의 `statements` 배열 길이가 1이어야 함(1단계 확인: `SELECT 1; SELECT 2`는 두 원소로 나옴. `extract_statements`는 쓰지 않음). 문자열 안의 `;`는 허용.
+3. `json_serialize_sql(?)`: `error: true`면 그 메시지(SELECT가 아닌 문장은 여기서 걸림). `WITH`·`WITH RECURSIVE`·`VALUES`·`FROM t`·`UNION`·`QUALIFY`·`SELECT … PIVOT (…)`은 통과. `PIVOT t ON …` 문장 꼴은 DuckDB 2.0.1이 직렬화하지 못해("Only SELECT statements can be serialized") 거부됩니다.
 4. JSON 전체를 돌며
-   - `TABLE_FUNCTION` → 거부(지금과 같음).
-   - `BASE_TABLE`: `catalog_name`이 비어 있고 `schema_name`이 비었거나 `main`이며, `table_name`이 **같은 문장의 CTE 이름**이거나 **존재하는 데이터 시트**(대소문자 무시, `canonical_table`)여야 함. 아니면 "데이터 시트 '…'가 없습니다"(파일 경로처럼 보이면 "파일은 데이터 → 가져오기로 여세요"). 이것이 replacement scan을 막습니다.
+   - `TABLE_FUNCTION` → 거부(지금과 같음). `SHOW_REF`(`DESCRIBE`·`SUMMARIZE`·`SHOW`) → 거부.
+   - `BASE_TABLE`: `catalog_name`이 비어 있고 `schema_name`이 비었거나 `main`이며(`qualified_name.path`도 두 단계 이하), `table_name`이 **보이는 CTE 이름**(그 CTE를 정의한 쿼리 안, CTE 본문에서는 자기와 앞의 CTE만)이거나 **존재하는 데이터 시트**(대소문자 무시, `canonical_table`, `_cellx_` 내부 표 제외)여야 함. 아니면 "데이터 시트 '…'가 없습니다"(파일 경로처럼 보이면 "파일은 데이터 → 가져오기로 여세요"). 이것이 replacement scan을 막습니다.
    - `PARAMETER` 식 → 거부("매개변수는 쓸 수 없습니다", `DQUERY`는 셀 참조로 값을 넣음).
    - `FUNCTION`의 `function_name`이 금지 목록에 있으면 거부: `getenv`, `current_setting`, `read_*`로 시작하는 이름, `query`, `query_table`. 목록은 DuckDB를 올릴 때 다시 봅니다(1단계에 `duckdb_functions()`에서 이름에 `read`·`file`·`env`·`setting`이 들어가는 스칼라 함수를 찾는 테스트를 두어, 새 함수가 생기면 테스트가 깨지게 함).
 5. 결과: `SqlAnalysis { tables: Vec<String> /* 실제 데이터 시트 이름, CTE 제외, 나온 순서 */, ctes: Vec<String> }`.
 
 - 검사 비용은 파싱 한 번(수 ms)이라 `DQUERY` 캐시 앞에서도 그대로 둡니다.
 - 실행은 검사한 문장을 그대로 감싸기만 합니다: 미리 보기 `SELECT * FROM (sql) AS _q LIMIT 200`, 저장 `create_table_from_sql`. 검사와 실행 사이에 문장을 바꾸지 않으므로 검사가 본 것이 실행됩니다.
-- 2차 방어(1단계에서 가능 여부 확인): DuckDB가 `BEGIN TRANSACTION READ ONLY`를 지원하면 미리 보기를 그 안에서 실행합니다. 지원하지 않으면 검사만으로 보장하고 문서에 적습니다(이번 설계 중 확인하지 못함).
+- 실행할 때는 `SELECT * FROM (\n<sql>\n) AS _q`로 감쌉니다(줄바꿈은 끝 `--` 주석이 닫는 괄호를 먹지 않게). 결과에 데이터 시트의 내부 행 번호 `_rid`가 섞이면(`SELECT * FROM sales`) `EXCLUDE (_rid)`로 뺍니다(`DataStore::prepare_user_select`).
+- 2차 방어(1단계 확인): DuckDB 2.0.1은 `BEGIN TRANSACTION READ ONLY`를 지원하고, 그 안의 `INSERT`는 "Cannot write to database … read-only mode"로 거부됩니다(`read_only_transactions_refuse_writes` 테스트). 미리 보기(`preview_user_select`, AI SQL 미리 보기 포함)는 그 안에서 실행하고 끝나면 `ROLLBACK`합니다. 결과 시트 저장은 쓰기이므로 검사만으로 보장합니다.
 
 ### 4.2 결과 시트 쓰기 규칙 (`Workbook::run_sql_to_table`)
 - 이름은 `is_valid_table_name`. 쿼리가 읽는 데이터 시트(`SqlAnalysis::tables`)와 같은 이름이면 거부(실행 중 원본을 바꾸는 일과, 실패하면 원본을 잃는 일을 막음 — 파이프라인 규칙과 같음).
@@ -191,11 +192,21 @@ pub enum TransformStep {
 - 측정은 5단계에서 `cellx bench-scale`로 하고, CI VM 기준 2배 넘게 벗어나면 원인을 백로그에 적습니다.
 - 미리 보기는 `LIMIT 200`을 바깥에 씌울 뿐이라 `ORDER BY`가 있는 쿼리는 정렬 전체 비용이 듭니다(DuckDB top-N 최적화가 적용되면 빠름). 목표는 정렬 없는 쿼리 기준입니다.
 
-## 9. 확인하지 못한 것
-- `json_serialize_sql`이 `FROM 'a.csv'`(replacement scan)·`FROM db.main.t`·CTE·`PIVOT`을 어떤 JSON으로 내는지(`BASE_TABLE`의 `catalog_name`·`schema_name`·`table_name`, `cte_map` 구조): 이 설계 중 DuckDB를 직접 돌려 보지 못했습니다. 1단계 테스트에서 확인하고 이 문서를 고칩니다.
-- DuckDB(크레이트 1.20001.0)의 `BEGIN TRANSACTION READ ONLY` 지원 여부와 `extract_statements`를 Rust에서 부를 수 있는지.
-- 스칼라 함수 중 파일·환경에 닿는 것이 `getenv`·`current_setting` 말고 더 있는지(bundled `json`·`parquet` 확장 포함). 1단계의 감시 테스트로 확인합니다.
+## 9. 확인한 것과 확인하지 못한 것
+
+### 1단계에서 DuckDB 2.0.1(`duckdb` 크레이트, bundled)로 확인
+- `json_serialize_sql` 모양: `{"error": false, "statements": [{"node": {…}}]}`. 질의 노드는 `type`이 `SELECT_NODE`·`SET_OPERATION_NODE`(`children`)·`RECURSIVE_CTE_NODE`(`left`·`right`)이고, 모든 노드에 `cte_map: {"map": [{"key": 이름, "value": {"query_node": …, "aliases": […], "materialized": …}}]}`가 있습니다(없으면 `{"map": []}`).
+- 표 참조(`class` 없음, `type`으로 구분): `BASE_TABLE`(`catalog_name`·`schema_name`·`table_name`, 빈 값은 `""`, 그리고 `qualified_name: {"path": […]}`), `JOIN`(`left`·`right`), `SUBQUERY`(`subquery.node`), `EXPRESSION_LIST`(`VALUES`), `EMPTY`(FROM 없음), `TABLE_FUNCTION`, `SHOW_REF`(`DESCRIBE`·`SUMMARIZE`는 안에 `query`, `SHOW TABLES`는 `table_name: "\"tables\""`).
+- replacement scan: `FROM 'a.csv'`·`FROM "a.csv"`·`FROM 'https://…'`는 모두 `BASE_TABLE`이고 `table_name`이 그 문자열입니다(그래서 4.1이 데이터 시트 이름만 허용).
+- `FROM db.main.t`는 `catalog_name: "db"`, `schema_name: "main"`, `path: ["db","main","t"]`. `FROM main.sales`는 `schema_name: "main"`.
+- 식(`class`가 있음): 매개변수 `?`·`$1`은 `class: "PARAMETER"`, `type: "VALUE_PARAMETER"`(문장에 `named_param_map`도 붙음). 함수는 `class: "FUNCTION"`, `function_name`, `arguments: [{"expression": …}]`. 하위 질의는 `class: "SUBQUERY"`, `subquery.node`.
+- `PIVOT t ON …` 문장은 직렬화 오류(위 4.1 3). `TABLESAMPLE`은 `BASE_TABLE`의 `sample`.
+- `BEGIN TRANSACTION READ ONLY` 지원(4.1).
+- 함수 감시(`forbidden_function_watch`): 이름에 `read`·`file`·`env`·`setting`·`glob`·`query`가 든 스칼라·매크로 함수는 `current_setting`(금지), `current_query`·`current_query_id`·`parse_filename`(무해로 검토)뿐입니다. `getenv`는 이 빌드에 없지만(CLI 전용) 금지 목록에 둡니다. `read_*`·`glob`·`query`·`query_table`·`parquet_file_metadata`·`duckdb_settings` 등은 테이블 함수라 `TABLE_FUNCTION`으로 걸립니다.
+
+### 확인하지 못한 것
 - Excel·Power Query 쪽 동작(네이티브 쿼리 승인, 고급 편집기 자동 완성): 이 환경에 Excel이 없어 알려진 동작으로만 적었습니다.
+- 결과 시트 저장의 성능(8절 목표)은 5단계 벤치마크에서 잽니다.
 
 ## 참고
 - DuckDB 문서: `json_serialize_sql`, Replacement Scans, `enable_external_access`, `duckdb_functions()`, `preserve_insertion_order`

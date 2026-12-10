@@ -119,15 +119,11 @@ pub async fn ai_ask(
             None => out.sql_error = Some("답변에서 SELECT 문을 찾지 못했습니다".into()),
             Some(sql) => {
                 let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
-                let preview = book
-                    .wb
-                    .data()
-                    .validate_user_select(&sql)
-                    .and_then(|_| book.wb.data().rows(&sql, &[], PREVIEW_ROWS));
-                match preview {
-                    Ok((columns, rows, _)) => {
-                        out.columns = columns;
-                        out.rows = rows
+                match book.wb.preview_sql(&sql, PREVIEW_ROWS) {
+                    Ok(preview) => {
+                        out.columns = preview.columns.into_iter().map(|c| c.name).collect();
+                        out.rows = preview
+                            .rows
                             .into_iter()
                             .map(|r| r.into_iter().map(|v| match v {
                                 cellx_core::Scalar::Text(t) => t,

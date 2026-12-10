@@ -38,6 +38,7 @@ pub mod sheetopts;
 pub mod shapes;
 pub mod sheets;
 pub mod slicers;
+pub mod sql_guard;
 pub mod strict;
 pub mod sparklines;
 pub mod transform;
