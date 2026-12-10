@@ -728,7 +728,7 @@ pub fn compile_with_model(
         store.validate_user_select(&sql)?;
         let tables = store.table_names()?;
         return Ok(CompiledCall {
-            sql: format!("SELECT * FROM ({}) AS _q", sql.trim().trim_end_matches(';')),
+            sql: format!("SELECT * FROM (\n{}\n) AS _q", crate::sql_guard::trim_statement(&sql)?),
             params: vec![],
             tables,
             kind: CallKind::Table,

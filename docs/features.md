@@ -182,7 +182,7 @@ xlsx를 그대로 열고 저장합니다. 기능마다 xlsx에 어떻게 저장�
 
 - 데이터는 PC 밖으로 나가지 않습니다. 네트워크를 쓰는 것은 사용자가 직접 설정한 데이터베이스 연결·REST API 커넥터뿐이고, AI 분석은 이 PC의 AI 서버에만 연결합니다.
 - DuckDB 확장 자동 설치·로드를 끕니다.
-- 사용자 SQL(`DQUERY`, SQL 패널)은 DuckDB 파서로 검사해 **단일 SELECT만** 허용하고, 파일을 읽는 테이블 함수(`read_csv` 등)는 거부합니다.
+- 사용자 SQL(`DQUERY`, SQL 패널, AI의 SQL 답)은 DuckDB 파서로 검사해 **단일 SELECT만** 허용합니다. 읽을 수 있는 것은 데이터 시트와 그 문장의 CTE뿐이라, 파일을 읽는 테이블 함수(`read_csv` 등)와 따옴표 파일 이름(`FROM 'a.csv'`), 다른 데이터베이스·스키마, 매개변수, 설정을 읽는 함수(`current_setting` 등), `DESCRIBE`·`SHOW`는 거부합니다. 문자열 안의 `;`는 됩니다. 미리 보기는 `READ ONLY` 트랜잭션 안에서 실행합니다. SQL 결과를 데이터 시트로 저장할 때 그 쿼리가 읽는 시트에는 덮어쓸 수 없습니다.
 - 앱 권한은 기본 API와 파일 열기·저장 대화상자로 제한합니다(`apps/desktop/src-tauri/capabilities`).
 
 ## 알려진 한계
