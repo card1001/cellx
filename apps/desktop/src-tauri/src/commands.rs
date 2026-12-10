@@ -43,6 +43,7 @@ impl Book {
             connectors: self.connectors.clone(),
             transform_runs: self.transform_runs.clone(),
             reports: self.reports.clone(),
+            power_query: self.mashup.clone(),
         }
     }
 
@@ -51,9 +52,8 @@ impl Book {
     }
 
     pub fn open(path: &Path) -> cellx_core::Result<Self> {
-        let (mut wb, assets, mashup) = if is_project(path) {
-            let (wb, assets) = project::open_project_assets(path)?;
-            (wb, assets, None)
+        let (mut wb, assets) = if is_project(path) {
+            project::open_project_assets(path)?
         } else {
             let wb = Workbook::open_xlsx(path)?;
             // A package that cannot be read only means no import is offered.
@@ -61,9 +61,9 @@ impl Book {
                 .ok()
                 .and_then(|bytes| cellx_core::powerquery::read_mashup_from_xlsx(&bytes).ok().flatten())
                 .filter(|m| !m.queries.is_empty());
-            (wb, project::ProjectAssets::default(), mashup)
+            (wb, project::ProjectAssets { power_query: mashup, ..Default::default() })
         };
-        let project::ProjectAssets { pipelines, connectors, transform_runs, reports } = assets;
+        let project::ProjectAssets { pipelines, connectors, transform_runs, reports, power_query: mashup } = assets;
         wb.recalc()?;
         Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs, reports, hold: None, mashup })
     }

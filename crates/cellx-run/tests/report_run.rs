@@ -53,7 +53,7 @@ fn fixture(reports: Vec<ReportSpec>) -> Fixture {
     wb.set_input(0, 1, 1, "합계").unwrap();
     wb.set_input(0, 1, 2, "=1+2").unwrap();
     let project = dir.join("매출.cellx");
-    let assets = ProjectAssets { pipelines: vec![pipeline()], connectors: vec![c], transform_runs: Vec::new(), reports };
+    let assets = ProjectAssets { pipelines: vec![pipeline()], connectors: vec![c], transform_runs: Vec::new(), reports, power_query: None };
     project::save_project_assets(&mut wb, &project, &assets).unwrap();
     let data_dir = dir.join("appdata");
     Fixture { dir, project, source, data_dir }

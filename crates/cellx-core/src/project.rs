@@ -209,6 +209,7 @@ pub fn save_project_with_execution_history(
         connectors: connectors.to_vec(),
         transform_runs: transform_runs.to_vec(),
         reports: Vec::new(),
+        power_query: None,
     };
     save_project_assets(wb, path, &assets)
 }
@@ -220,10 +221,14 @@ pub struct ProjectAssets {
     pub connectors: Vec<SavedConnector>,
     pub transform_runs: Vec<SavedTransformRun>,
     pub reports: Vec<ReportSpec>,
+    /// The Power Query queries of the xlsx the project came from
+    /// (`power_query.json`), so 데이터 → Power Query 가져오기 still works
+    /// after saving as a project.
+    pub power_query: Option<crate::powerquery::Mashup>,
 }
 
 pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAssets) -> Result<()> {
-    let ProjectAssets { pipelines, connectors, transform_runs, reports } = assets;
+    let ProjectAssets { pipelines, connectors, transform_runs, reports, power_query } = assets;
     if wb.data_path().is_none() {
         let dir = new_work_dir()?;
         wb.persist_data_to(&dir.join("data.duckdb"))?;
@@ -276,6 +281,12 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
 
         zip_err(zip.start_file("reports.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(reports).map_err(json_err)?)?;
+
+        if let Some(mashup) = power_query {
+            let saved = crate::powerquery::SavedMashup::from(mashup);
+            zip_err(zip.start_file("power_query.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&saved).map_err(json_err)?)?;
+        }
 
         let bridges: Vec<StoredBridge> = wb
             .bridges()
@@ -395,7 +406,18 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     } else {
         Vec::new()
     };
-    Ok((wb, ProjectAssets { pipelines, connectors, transform_runs, reports }))
+    // Only projects saved from an xlsx with queries have power_query.json; one
+    // that cannot be read only means no import is offered.
+    let power_query = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "power_query.json")) {
+        read_entry(&mut zip, "power_query.json")
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<crate::powerquery::SavedMashup>(&bytes).ok())
+            .and_then(|saved| saved.into_mashup().ok())
+            .filter(|m| !m.queries.is_empty())
+    } else {
+        None
+    };
+    Ok((wb, ProjectAssets { pipelines, connectors, transform_runs, reports, power_query }))
 }
 
 /// Only the report definitions of a project, without unpacking its data:
@@ -676,6 +698,48 @@ mod tests {
         let (mut wb, ..) = open_project_with_execution_history(&path).unwrap();
         save_project(&mut wb, &path).unwrap();
         assert!(open_project_assets(&path).unwrap().1.reports.is_empty());
+    }
+
+    #[test]
+    fn power_queries_round_trip() {
+        use crate::powerquery::{Mashup, QuerySettings};
+        let section = "section Section1;\r\nshared 매출 = let\r\n    원본 = Excel.CurrentWorkbook(){[Name=\"표1\"]}[Content]\r\nin\r\n    원본;\r\nshared 연결 = 매출;";
+        let mut settings = std::collections::HashMap::new();
+        settings.insert(
+            "매출".to_string(),
+            QuerySettings { load_to_sheet: true, target_table: Some("매출".into()), load_to_data_model: false },
+        );
+        let mashup = Mashup {
+            part: "customXml/item1.xml".into(),
+            section: section.into(),
+            queries: crate::powerquery::m::parse_section(section).unwrap(),
+            settings,
+        };
+        let mut wb = Workbook::new().unwrap();
+        let dir = new_work_dir().unwrap();
+        let path = dir.join("pq.cellx");
+        let assets = ProjectAssets { power_query: Some(mashup.clone()), ..ProjectAssets::default() };
+        save_project_assets(&mut wb, &path, &assets).unwrap();
+        let (mut wb, back) = open_project_assets(&path).unwrap();
+        assert_eq!(back.power_query.as_ref(), Some(&mashup));
+        assert_eq!(back.power_query.unwrap().queries.len(), 2);
+        // Without queries nothing is written, and a broken entry only means none.
+        save_project_assets(&mut wb, &path, &ProjectAssets::default()).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        assert!(zip.by_name("power_query.json").is_err());
+        drop(zip);
+        let broken = dir.join("broken.cellx");
+        {
+            let mut src = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut out = zip::ZipWriter::new(File::create(&broken).unwrap());
+            for i in 0..src.len() {
+                out.raw_copy_file(src.by_index_raw(i).unwrap()).unwrap();
+            }
+            out.start_file("power_query.json", SimpleFileOptions::default()).unwrap();
+            out.write_all(br#"{"section":"section Section1; shared A = let in"}"#).unwrap();
+            out.finish().unwrap();
+        }
+        assert!(open_project_assets(&broken).unwrap().1.power_query.is_none());
     }
 
     /// A large project opens without the data file passing through memory.
