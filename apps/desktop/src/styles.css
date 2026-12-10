@@ -568,3 +568,17 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 
 .report-banner { display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: #fde7e9; color: #7a1f27; border-bottom: 1px solid #f1b0b7; font-size: 12px; }
 .report-banner span { flex: 1; }
+/* 데이터 → Power Query 가져오기 */
+.pq-body { max-height: 75vh; overflow: auto; min-width: min(860px, 88vw); }
+.pq-split { display: flex; gap: 12px; align-items: flex-start; }
+.pq-list { width: auto; flex: 1 1 50%; }
+.pq-list tr { cursor: default; }
+.pq-detail { flex: 1 1 50%; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pq-detail h4 { margin: 0; }
+.pq-code { margin: 2px 0; padding: 4px 6px; background: #f4f4f5; border: 1px solid var(--border-soft); white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 180px; overflow: auto; }
+.pq-steps { margin: 4px 0; padding-left: 18px; }
+.pq-stopped { border-left: 3px solid var(--danger); padding-left: 6px; }
+.pq-files .cf-row { display: flex; gap: 6px; align-items: center; }
+.pq-path { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pq-files input { flex: 1; }
+.pq-origin ol { margin: 4px 0; padding-left: 20px; }

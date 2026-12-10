@@ -111,6 +111,7 @@ import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
 import { RelationsDialog } from "./components/RelationsDialog";
 import { ReportsDialog } from "./components/ReportsDialog";
+import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
@@ -134,6 +135,8 @@ export default function App() {
   const [info, setInfo] = useState<BookInfo | null>(null);
   /** Names of reports whose last run failed, shown as a banner when a project opens. */
   const [failedReports, setFailedReports] = useState<string[]>([]);
+  /** Power Query queries in the opened xlsx, until the notice is closed. */
+  const [pqNotice, setPqNotice] = useState(0);
   const [functions, setFunctions] = useState<string[]>([]);
   const [tab, setTabState] = useState<Tab>({ kind: "sheet", index: 0 });
   const [selection, setSelectionState] = useState<Selection>(START);
@@ -442,7 +445,10 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    void refreshInfo().catch(fail);
+    void api.bookInfo().then((i) => {
+      setInfo(i);
+      setPqNotice(i.power_queries ?? 0);
+    }).catch(fail);
     void api.functionNames().then(setFunctions).catch(() => {});
     // 문서 복구: files an earlier CellX saved before it stopped.
     void api.recoveryList().then(setRecovered).catch(() => {});
@@ -1122,6 +1128,8 @@ export default function App() {
     setInfo(i);
     switchTab({ kind: "sheet", index: 0 });
     setSelection(START);
+    // An xlsx with Power Query queries: offer 데이터 → Power Query 가져오기.
+    setPqNotice(i.power_queries ?? 0);
   };
 
   /** 「변경 내용을 저장하시겠습니까?」 before the open workbook goes away. False: stay. */
@@ -2711,6 +2719,10 @@ export default function App() {
     nameManager: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: false }),
     relationships: () => setDialog({ kind: "relationships" }),
     reports: () => setDialog({ kind: "reports" }),
+    powerQuery: () => {
+      setPqNotice(0);
+      setDialog({ kind: "powerQuery" });
+    },
     measures: () => setDialog({ kind: "measures" }),
     defineName: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: true }),
     print: () => void openPrint(),
@@ -2896,6 +2908,13 @@ export default function App() {
           </select>
         </label>
       </div>
+      {pqNotice > 0 && (
+        <div className="report-banner" role="status">
+          <span>{tr("이 통합 문서에 Power Query 쿼리가 있습니다")}: {pqNotice}</span>
+          <button onClick={() => { setPqNotice(0); setDialog({ kind: "powerQuery" }); }}>{tr("Power Query 가져오기")}</button>
+          <button onClick={() => setPqNotice(0)} aria-label={tr("닫기")}>×</button>
+        </div>
+      )}
       {failedReports.length > 0 && (
         <div className="report-banner" role="alert">
           <span>{tr("마지막 자동 보고서 실행이 실패했습니다")}: {failedReports.join(", ")}</span>
@@ -3703,6 +3722,15 @@ export default function App() {
                 : await onSheetOnly("유효성 검사", (s) => api.setValidation(s, range(), v));
             if (st) await afterChange(st);
           }}
+        />
+      )}
+      {dialog?.kind === "powerQuery" && (
+        <PowerQueryDialog
+          onApplied={(sheet) => {
+            void refreshInfo().then(invalidateSheets);
+            if (sheet) switchTab({ kind: "data", name: sheet });
+          }}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog?.kind === "reports" && (
@@ -5049,6 +5077,22 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
           {saved.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
+      {(() => {
+        const origin = saved.find((item) => item.id === selectedId)?.power_query;
+        if (!origin) return null;
+        return (
+          <details className="pq-origin">
+            <summary>{tr("Power Query에서 가져옴")}: {origin.query}</summary>
+            {origin.step_names.some((n) => n) && (
+              <ol>
+                {origin.step_names.map((n, i) => <li key={i}>{n || tr("(원본 열 이름 맞춤)")}</li>)}
+              </ol>
+            )}
+            {origin.stopped_at && <div className="err-text">{tr("멈춘 단계")}: {origin.stopped_at}</div>}
+            <pre className="pq-code">{origin.m_code}</pre>
+          </details>
+        );
+      })()}
       <label>{tr("파이프라인 이름")}
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </label>

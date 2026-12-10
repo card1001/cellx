@@ -30,6 +30,9 @@ pub struct Book {
     /// The app's hold on the open project file (`~$이름.cellx`), so a headless
     /// `run` knows the app has it open. Released when the project is closed.
     pub(crate) hold: Option<cellx_run::lock::AppHold>,
+    /// The Power Query queries of the opened xlsx (`customXml` DataMashup),
+    /// for 데이터 → Power Query 가져오기.
+    pub(crate) mashup: Option<cellx_core::powerquery::Mashup>,
 }
 
 impl Book {
@@ -44,18 +47,25 @@ impl Book {
     }
 
     pub fn new() -> cellx_core::Result<Self> {
-        Ok(Book { wb: Workbook::new()?, path: None, dirty: false, edits: 0, pipelines: Vec::new(), connectors: Vec::new(), transform_runs: Vec::new(), reports: Vec::new(), hold: None })
+        Ok(Book { wb: Workbook::new()?, path: None, dirty: false, edits: 0, pipelines: Vec::new(), connectors: Vec::new(), transform_runs: Vec::new(), reports: Vec::new(), hold: None, mashup: None })
     }
 
     pub fn open(path: &Path) -> cellx_core::Result<Self> {
-        let (mut wb, assets) = if is_project(path) {
-            project::open_project_assets(path)?
+        let (mut wb, assets, mashup) = if is_project(path) {
+            let (wb, assets) = project::open_project_assets(path)?;
+            (wb, assets, None)
         } else {
-            (Workbook::open_xlsx(path)?, project::ProjectAssets::default())
+            let wb = Workbook::open_xlsx(path)?;
+            // A package that cannot be read only means no import is offered.
+            let mashup = std::fs::read(path)
+                .ok()
+                .and_then(|bytes| cellx_core::powerquery::read_mashup_from_xlsx(&bytes).ok().flatten())
+                .filter(|m| !m.queries.is_empty());
+            (wb, project::ProjectAssets::default(), mashup)
         };
         let project::ProjectAssets { pipelines, connectors, transform_runs, reports } = assets;
         wb.recalc()?;
-        Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs, reports, hold: None })
+        Ok(Book { wb, path: Some(path.to_path_buf()), dirty: false, edits: 0, pipelines, connectors, transform_runs, reports, hold: None, mashup })
     }
 
     /// Marks the project at `path` as open in the app; other paths hold nothing.
@@ -176,6 +186,8 @@ pub struct BookInfo {
     /// 반복 계산의 최대 반복 횟수와 최대 변화(꺼져 있으면 Excel 기본값).
     iterate_count: i32,
     iterate_delta: f64,
+    /// Power Query queries in the opened xlsx (0 when none).
+    power_queries: usize,
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
@@ -195,6 +207,7 @@ pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
         iterate: book.wb.iteration().is_some(),
         iterate_count: book.wb.iteration().unwrap_or_default().count,
         iterate_delta: book.wb.iteration().unwrap_or_default().delta,
+        power_queries: book.mashup.as_ref().map_or(0, |m| m.queries.len()),
     })
 }
 

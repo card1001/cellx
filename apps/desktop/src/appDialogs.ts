@@ -25,6 +25,7 @@ export type Dialog =
   | { kind: "names"; list: NameView[]; startNew: boolean }
   | { kind: "relationships" }
   | { kind: "reports" }
+  | { kind: "powerQuery" }
   | { kind: "measures" }
   | { kind: "hyperlink"; text: string; current: { target: string; internal: boolean } | null }
   | { kind: "goalSeek" }

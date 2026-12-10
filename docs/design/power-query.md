@@ -97,13 +97,19 @@
   - 4-1에서 머리글을 올리지 않은 CSV, 다른 xlsx의 표·이름 범위, `Csv.Document`의 구분자 지정을 더했습니다. 데이터베이스 원본은 설계대로 오류로 알려 줍니다.
   - 근거와 확인하지 못한 것: `Column1…` 이름과 표 [Data]가 표 머리글을 쓴다는 것은 Excel이 만든 M 코드(바로 뒤 `Table.PromoteHeaders`·`Table.RenameColumns`의 열 이름)에서 읽은 규칙입니다. `Delimiter`가 없을 때 Power Query 기본값(문서상 쉼표로 기억)은 확인하지 못해 기존 자동 감지를 그대로 둡니다. 시트 범위 이름(sheet-scoped)이 `Excel.Workbook` 목록에 어떤 `Item`으로 나오는지, `Columns` 개수보다 열이 많거나 적은 줄의 처리, `QuoteStyle.None`(따옴표 안 줄바꿈을 행 끝으로 봄)은 Excel에서 확인하지 못했습니다.
 
+- 화면(5단계) — `apps/desktop`의 `powerquery_commands.rs`(`power_queries`·`apply_power_queries`)와 `PowerQueryDialog.tsx`.
+  - xlsx를 열 때 `read_mashup_from_xlsx`로 쿼리를 읽어 두고(`.cellx` 프로젝트는 읽지 않음), 쿼리가 있으면 알림 띠에서 대화 상자를 엽니다.
+  - 대화 상자는 쿼리마다 Excel 로드 설정(시트 표·데이터 모델·연결만)을 보이고, 시트나 데이터 모델에 로드되는 쿼리를 기본으로 고릅니다(로드 설정이 없으면 모두). 참조되어 함께 들어가는 쿼리, 쿼리가 읽는 파일 경로(지금 위치로 바꿀 수 있음)를 보여 줍니다.
+  - 목록의 변환 상태는 원본 열 없이 바꾼 결과입니다. 열 목록이 필요해서 멈춘 단계는 '가져올 때 원본 열로 확인'으로 표시하고, 가져온 뒤 결과 화면에서 실제 상태(모두 바뀜 / n단계까지 / 가져오지 못함)와 멈춘 단계의 M 코드·이유를 보여 줍니다.
+  - 가져온 레시피는 프로젝트의 저장된 파이프라인에 넣고(같은 id는 바꿈), `SavedPipeline::power_query`(`PowerQueryOrigin`: 쿼리 이름, 원래 M 코드, 레시피 단계마다 M 단계 이름, 멈춘 단계)를 함께 저장합니다. 데이터 정리 화면에서 레시피를 고쳐 저장해도 이 정보는 남습니다.
+
 ## 6. 단계
 
 1. DataMashup 읽기(쿼리 목록·로드 설정) — 구현됨
 2. M 구문 읽기 — 구현됨
 3. M 단계 변환기(3절 표, 멈춤 규칙) — 구현됨
 4. 코어 적용: 참조 순서 정렬, 원본 데이터 시트 만들기(통합 문서 표·CSV·xlsx), 열 목록으로 다시 변환, 실행, 저장된 파이프라인 저장. 순환 참조 쿼리는 오류 — 구현됨
-5. 화면: xlsx를 열 때 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록·로드 설정 기본 선택·바뀐/멈춘 단계와 M 코드), 저장된 파이프라인에 원래 M 코드·단계 이름 보관
+5. 화면: xlsx를 열 때 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록·로드 설정 기본 선택·바뀐/멈춘 단계와 M 코드), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 — 구현됨
 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 연결 정보(`xl/connections.xml`, 쿼리 표의 `queryTable`) 보존 여부 확인·구현
 7. 데이터에 기대는 단계: `Table.Pivot`의 `List.Distinct(t[열])` 값 목록을 적용할 때 데이터에서 계산
 8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교, `&` 텍스트 결합 열, `Table.TransformColumnNames`(`Text.Trim`·대소문자)

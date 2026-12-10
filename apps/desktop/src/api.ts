@@ -658,6 +658,60 @@ export interface SavedPipeline {
   pipeline: TransformPipeline;
   last_incremental_source_rid?: number | null;
   incremental_output_table?: string | null;
+  /** The Excel Power Query query this recipe was imported from. */
+  power_query?: PowerQueryOrigin | null;
+}
+export interface PowerQueryOrigin {
+  query: string;
+  m_code: string;
+  /** Per recipe step, the M step name(s) it came from ("" for steps CellX added). */
+  step_names: string[];
+  stopped_at?: string | null;
+}
+// 데이터 → Power Query 가져오기 (docs/design/power-query.md)
+export interface PqStepView {
+  names: string[];
+  code: string;
+  transforms: number;
+}
+export interface PqStoppedView {
+  name: string;
+  code: string;
+  reason: string;
+  /** Only the source's columns were missing: applying converts it again. */
+  needs_columns: boolean;
+}
+export interface PqSourceView {
+  kind: "workbook_table" | "csv" | "excel" | "database" | "query" | "unsupported";
+  detail: string;
+  file: string | null;
+}
+export interface PqQueryView {
+  name: string;
+  code: string;
+  load_to_sheet: boolean;
+  target_table: string | null;
+  load_to_data_model: boolean;
+  selected: boolean;
+  sheet: string;
+  uses: string[];
+  source: PqSourceView;
+  steps: PqStepView[];
+  stopped: PqStoppedView | null;
+  skipped: string[];
+}
+export interface PqAppliedView {
+  name: string;
+  dependency: boolean;
+  complete: boolean;
+  sheet: string | null;
+  source_sheet: string | null;
+  rows: number | null;
+  pipeline_id: string | null;
+  error: string | null;
+  steps: PqStepView[];
+  stopped: PqStoppedView | null;
+  skipped: string[];
 }
 // 자동 보고서 (docs/design/auto-report.md)
 export type ReportRefresh = { mode: "all" } | { mode: "none" } | { mode: "only"; connectors: string[] };
@@ -818,6 +872,8 @@ export interface BookInfo {
   /** 반복 계산의 최대 변화 */
   iterate_delta: number;
   book_password: boolean;
+  /** Power Query queries in the opened xlsx. */
+  power_queries?: number;
 }
 
 export interface Range {
@@ -1056,6 +1112,9 @@ export const api = {
   checkDataQuality: (table: string, rules: QualityRule[]) => invoke<QualityReport>("check_data_quality", { table, rules }),
   saveQualityFailures: (table: string, rules: QualityRule[], output: string) =>
     invoke<TableInfo>("save_quality_failures", { table, rules, output }),
+  powerQueries: () => invoke<PqQueryView[]>("power_queries"),
+  applyPowerQueries: (selected: string[], filePaths: Record<string, string>) =>
+    invoke<PqAppliedView[]>("apply_power_queries", { selected, filePaths }),
   transformPipelines: () => invoke<SavedPipeline[]>("transform_pipelines"),
   saveTransformPipeline: (saved: SavedPipeline) => invoke<SavedPipeline[]>("save_transform_pipeline", { saved }),
   deleteTransformPipeline: (id: string) => invoke<SavedPipeline[]>("delete_transform_pipeline", { id }),

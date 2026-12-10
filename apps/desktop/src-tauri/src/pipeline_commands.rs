@@ -69,6 +69,10 @@ pub async fn save_transform_pipeline(state: State<'_, AppState>, saved: SavedPip
     book.wb.data().plan_transform(&saved.pipeline).map_err(|e| e.to_string())?;
     if let Some(existing) = book.pipelines.iter_mut().find(|item| item.id == saved.id) {
         let mut replacement = saved;
+        // The recipe screen does not send the imported query's M code back.
+        if replacement.power_query.is_none() {
+            replacement.power_query = existing.power_query.clone();
+        }
         if existing.pipeline == replacement.pipeline {
             replacement.last_incremental_source_rid = existing.last_incremental_source_rid;
             replacement.incremental_source_signature = existing.incremental_source_signature.clone();

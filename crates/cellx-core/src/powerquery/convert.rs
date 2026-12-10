@@ -380,7 +380,8 @@ struct Converter<'c> {
     transforms: Vec<TransformStep>,
 }
 
-const NEEDS_COLUMNS: &str = "원본 열 목록을 알아야 바꿀 수 있습니다";
+/// The reason given for a step that needs the source's column list.
+pub const NEEDS_COLUMNS: &str = "원본 열 목록을 알아야 바꿀 수 있습니다";
 
 impl Converter<'_> {
     /// Converts the step; returns its transforms and how many bindings it used.

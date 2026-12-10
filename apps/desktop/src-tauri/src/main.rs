@@ -4,6 +4,7 @@
 mod commands;
 mod recovery;
 mod pipeline_commands;
+mod powerquery_commands;
 mod report_commands;
 mod schedule_commands;
 mod connector_commands;
@@ -119,6 +120,8 @@ fn main() {
             commands::import_data,
             commands::query_to_table,
             pipeline_commands::profile_data_table,
+            powerquery_commands::power_queries,
+            powerquery_commands::apply_power_queries,
             report_commands::list_reports,
             report_commands::save_reports,
             report_commands::preview_report_path,
