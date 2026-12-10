@@ -116,6 +116,7 @@ import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
 import { AiPanel } from "./components/AiPanel";
+import { SqlEditor } from "./components/SqlEditor";
 import { useDialogController } from "./hooks/useDialogController";
 
 const ARROWS: Record<string, Direction> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
@@ -3362,8 +3363,9 @@ export default function App() {
               say(`${table.name}: ${formatCount(table.rows)}행`);
             }}
             onCreate={async (sql, name) => {
-              const table = await runDataJob("쿼리 실행 중", () => api.queryToTable(sql, name));
-              if (!table) return;
+              const run = await runDataJob("쿼리 실행 중", () => api.sqlToTable(sql, name, true));
+              if (!run) return;
+              const table = run.table;
               await refreshInfo();
               sources.current.delete(tabKey({ kind: "data", name: table.name }));
               switchTab({ kind: "data", name: table.name });
@@ -4271,25 +4273,12 @@ function DataBar(props: { source: DataSource; onChange(): void }) {
 }
 
 function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: string): Promise<void>; onExecuted(table: TableInfo): Promise<void>; onOpenDashboard(): void }) {
-  const first = props.tables[0];
-  const groupCol = first?.columns.find((c) => c.kind === "Text") ?? first?.columns[0];
-  const [sql, setSql] = useState(
-    first ? `SELECT ${groupCol?.name ?? "*"}, COUNT(*) AS cnt\nFROM ${first.name}\nGROUP BY 1\nORDER BY 2 DESC` : "SELECT 1 AS x",
-  );
-  const [name, setName] = useState("result");
   return (
     <aside className="side">
       <button onClick={props.onOpenDashboard}>{tr("대시보드 열기")}</button>
       <h3>SQL</h3>
       <p className="muted">{tr("SELECT 문만 실행합니다. 결과는 새 데이터 시트가 됩니다.")}</p>
-      <textarea value={sql} onChange={(e) => setSql(e.target.value)} spellCheck={false} />
-      <label>
-        {tr("결과 시트 이름")}
-        <input value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <button className="primary" onClick={() => props.onCreate(sql, name)}>
-        {tr("실행")}
-      </button>
+      <SqlEditor tables={props.tables} onSaved={props.onExecuted} />
       <h4>{tr("데이터 시트")}</h4>
       {props.tables.length === 0 && <p className="muted">{tr("아직 없습니다. 데이터 탭의 「데이터 가져오기」로 CSV를 여세요.")}</p>}
       {props.tables.map((t) => (

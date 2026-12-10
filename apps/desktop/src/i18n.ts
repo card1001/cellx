@@ -3867,3 +3867,9 @@ Object.assign(traditionalChinese, {
   "저장된 비밀번호(Secret Service 키링)는 로그인 세션에서만 잠금 해제되어 cron에서는 보통 읽을 수 없습니다. systemd 사용자 타이머를 쓰거나 환경 변수(`CELLX_SECRET_<키>`)를 쓰세요. 환경 변수 파일은 권한 600으로 두세요.":"儲存的密碼（Secret Service 鑰匙圈）只在登入工作階段中解鎖，因此 cron 通常無法讀取。請使用 systemd 使用者計時器或環境變數（`CELLX_SECRET_<키>`）。環境變數檔案權限設為 600。",
   "로그아웃 후에도 돌리려면 `loginctl enable-linger $USER`가 필요합니다. systemd 타이머는 '놓친 작업 실행'을 켠 때만 놓친 실행을 따라잡고(Persistent), cron은 놓친 실행을 따라잡지 않습니다.":"登出後繼續執行需要 `loginctl enable-linger $USER`。systemd 計時器僅在開啟「執行錯過的工作」時補跑（Persistent），cron 不會補跑。",
 });
+
+// SQL editor (components/SqlEditor.tsx)
+Object.assign(english, {"초": "s", "같은 이름의 데이터 시트를 결과로 바꿉니다. 계속할까요?": "The data sheet with this name will be replaced by the result. Continue?", "SQL 문": "SQL statement", "최근 실행": "Recent", "행 미리 보기": "rows previewed", "취소했습니다": "Cancelled", "줄": "Line"});
+Object.assign(japanese, {"초": "秒", "같은 이름의 데이터 시트를 결과로 바꿉니다. 계속할까요?": "同じ名前のデータシートを結果で置き換えます。続行しますか?", "SQL 문": "SQL ステートメント", "최근 실행": "最近の実行", "행 미리 보기": "行をプレビュー", "취소했습니다": "キャンセルしました", "줄": "行"});
+Object.assign(simplifiedChinese, {"초": "秒", "같은 이름의 데이터 시트를 결과로 바꿉니다. 계속할까요?": "将用结果替换同名数据工作表。是否继续?", "SQL 문": "SQL 语句", "최근 실행": "最近运行", "행 미리 보기": "行预览", "취소했습니다": "已取消", "줄": "行"});
+Object.assign(traditionalChinese, {"초": "秒", "같은 이름의 데이터 시트를 결과로 바꿉니다. 계속할까요?": "將以結果取代同名資料工作表。是否繼續?", "SQL 문": "SQL 陳述式", "최근 실행": "最近執行", "행 미리 보기": "列預覽", "취소했습니다": "已取消", "줄": "行"});

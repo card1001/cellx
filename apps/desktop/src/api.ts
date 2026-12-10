@@ -591,6 +591,22 @@ export interface TableInfo {
   columns: ColumnInfo[];
 }
 
+/** The first rows of a user SELECT (SQL editor preview). */
+export interface SqlPreview {
+  columns: ColumnInfo[];
+  rows: Scalar[][];
+  /** More rows than were previewed (the total is not counted). */
+  truncated: boolean;
+  elapsed_ms: number;
+}
+
+/** A user SELECT saved as a data sheet. */
+export interface SqlRun {
+  table: TableInfo;
+  rows: number;
+  elapsed_ms: number;
+}
+
 export type TransformValue =
   | { type: "text"; value: string }
   | { type: "number"; value: number }
@@ -1104,7 +1120,9 @@ export const api = {
   spreadsheetSheets: (path: string) => invoke<string[]>("spreadsheet_sheets", { path }),
   previewDataFile: (path: string, locale: string, encoding: string | null) =>
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
-  queryToTable: (sql: string, name: string) => invoke<TableInfo>("query_to_table", { sql, name }),
+  sqlPreview: (sql: string) => invoke<SqlPreview>("sql_preview", { sql }),
+  sqlToTable: (sql: string, name: string, replace: boolean) => invoke<SqlRun>("sql_to_table", { sql, name, replace }),
+  sqlFunctions: () => invoke<string[]>("sql_functions"),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
   aiAsk: (endpoint: string, model: string, table: string, question: string, mode: "explain" | "sql") =>
     invoke<AiAnswer>("ai_ask", { endpoint, model, table, question, mode }),

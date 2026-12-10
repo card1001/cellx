@@ -1271,6 +1271,21 @@ impl DataStore {
         })
     }
 
+    /// DuckDB function names for SQL completion: scalar, aggregate and macro
+    /// functions the guard allows (`sql_guard::is_forbidden_function`),
+    /// internal ones (`__…`) left out, sorted.
+    pub fn sql_function_names(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT function_name FROM duckdb_functions()
+             WHERE function_type IN ('scalar', 'aggregate', 'macro')
+               AND NOT starts_with(function_name, '__')
+               AND regexp_matches(function_name, '^[A-Za-z_][A-Za-z0-9_]*$')
+             ORDER BY 1",
+        )?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(names.into_iter().filter(|n| !crate::sql_guard::is_forbidden_function(n)).collect())
+    }
+
     /// One page of a data sheet for the grid, with optional sort and filters.
     /// A sorted or filtered page is a monitored job: its count, its top-N sort
     /// or the saved row order (seconds on a very large table) report progress
@@ -3960,6 +3975,18 @@ mod tests {
             .filter(|n| !crate::sql_guard::is_forbidden_function(n) && !REVIEWED_SAFE.contains(&n.as_str()))
             .collect();
         assert!(unreviewed.is_empty(), "review these functions for sql_guard: {unreviewed:?}");
+    }
+
+    #[test]
+    fn sql_function_names_for_completion() {
+        let s = DataStore::open_in_memory().unwrap();
+        let names = s.sql_function_names().unwrap();
+        for wanted in ["sum", "strftime", "upper", "round"] {
+            assert!(names.iter().any(|n| n == wanted), "missing {wanted}");
+        }
+        assert!(names.iter().all(|n| !crate::sql_guard::is_forbidden_function(n)));
+        assert!(!names.iter().any(|n| n.starts_with("__") || n == "getenv" || n.starts_with("read_")));
+        assert!(names.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]

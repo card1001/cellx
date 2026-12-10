@@ -582,3 +582,25 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .pq-path { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pq-files input { flex: 1; }
 .pq-origin ol { margin: 4px 0; padding-left: 20px; }
+
+/* SQL editor (components/SqlEditor.tsx) */
+.sql-editor { display: flex; flex-direction: column; gap: 6px; }
+.sql-input { position: relative; display: flex; flex-direction: column; }
+.sql-input textarea { height: 160px; }
+.sql-complete { position: absolute; top: 100%; left: 0; right: 0; z-index: 20; max-height: 180px; overflow-y: auto; margin: 0; padding: 2px 0; list-style: none; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); font-family: Consolas, "D2Coding", monospace; font-size: 12px; }
+.side .sql-complete { padding-left: 0; }
+.sql-complete li { padding: 1px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sql-complete li.selected { background: var(--accent, #2b6cb0); color: #fff; }
+.sql-complete li.selected .muted { color: inherit; }
+.sql-kind { display: inline-block; width: 14px; margin-right: 4px; text-align: center; opacity: 0.7; }
+.sql-actions { display: flex; gap: 6px; align-items: center; }
+.sql-actions select { flex: 1; min-width: 0; }
+.sql-status { display: flex; gap: 6px; align-items: center; min-height: 20px; font-size: 12px; }
+.sql-error pre { margin: 0; white-space: pre-wrap; color: #c53030; font-size: 11px; }
+.sql-error button.link { background: none; border: none; padding: 0; text-align: left; cursor: pointer; text-decoration: underline; font-size: 11px; }
+.sql-preview { overflow: auto; max-height: 320px; border: 1px solid var(--border); }
+.sql-preview table { border-collapse: collapse; font-size: 11px; }
+.sql-preview th, .sql-preview td { border: 1px solid var(--border); padding: 1px 4px; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.sql-preview th { position: sticky; top: 0; background: var(--panel); }
+.sql-preview td.num { text-align: right; }
+.sql-preview td.err { color: #c53030; }
