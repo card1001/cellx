@@ -268,7 +268,7 @@ impl Workbook {
         schemas: &HashMap<String, Vec<String>>,
         options: &ApplyOptions,
     ) -> AppliedQuery {
-        let first = convert_query(query, &ConvertContext { source_columns: None, table_schemas: schemas.clone() });
+        let first = convert_query(query, &ConvertContext { table_schemas: schemas.clone(), ..Default::default() });
         let mut result = AppliedQuery {
             name: query.name.clone(),
             dependency,
@@ -300,12 +300,37 @@ impl Workbook {
             .iter()
             .map(|c| renames.iter().find(|(from, _)| from == c).map_or(c.clone(), |(_, to)| to.clone()))
             .collect();
-        let converted =
-            convert_query(query, &ConvertContext { source_columns: Some(columns), table_schemas: schemas.clone() });
-        let mut steps: Vec<TransformStep> = renames
+        let mut context =
+            ConvertContext { source_columns: Some(columns), table_schemas: schemas.clone(), pivot_values: HashMap::new() };
+        let renamed: Vec<TransformStep> = renames
             .iter()
             .map(|(from, to)| TransformStep::RenameColumn { from: from.clone(), to: to.clone() })
             .collect();
+        let mut converted = convert_query(query, &context);
+        // Pivots on `List.Distinct(t[열])`: compute each value list from the
+        // steps before it, then convert again.
+        while let Some(pending) = converted.pending_pivot.take() {
+            if context.pivot_values.contains_key(&pending.step) {
+                break;
+            }
+            let mut prefix = renamed.clone();
+            prefix.extend(converted.transforms());
+            let pipeline = TransformPipeline { source_table: table.clone(), steps: prefix };
+            // One more than a pivot allows, so too many values is reported.
+            match self.data.distinct_values(&pipeline, &pending.column, 1025) {
+                Ok(values) => {
+                    context.pivot_values.insert(pending.step, values);
+                    converted = convert_query(query, &context);
+                }
+                Err(error) => {
+                    if let Some(stopped) = converted.stopped.as_mut() {
+                        stopped.reason = format!("피벗 값 목록을 데이터에서 계산하지 못했습니다: {error}");
+                    }
+                    break;
+                }
+            }
+        }
+        let mut steps = renamed;
         steps.extend(converted.transforms());
         let origin = PowerQueryOrigin {
             query: query.name.clone(),
@@ -699,6 +724,48 @@ in
         assert_eq!(summary.source_sheet, None);
         assert_eq!(summary.pipeline.as_ref().unwrap().pipeline.source_table, "Big");
         assert_eq!(scalar(&wb, "SELECT \"Total\" FROM Summary WHERE \"Area\" = 'East'"), Scalar::Number(420.0));
+    }
+
+    #[test]
+    fn date_filters_concatenation_and_pivots_on_distinct_values() {
+        let mut wb = workbook_with_table();
+        let m = mashup(
+            r#"section Section1;
+shared Recent = let
+    Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+    Typed = Table.TransformColumnTypes(Source, {{"Amount", type number}, {"Day", type date}}),
+    Filtered = Table.SelectRows(Typed, each [Day] >= #date(2024, 1, 16)),
+    Copy = Table.DuplicateColumn(Filtered, "Region", "Copy"),
+    Label = Table.AddColumn(Copy, "Label", each [Region] & "/" & [Copy])
+in
+    Label;
+shared Pivots = let
+    Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+    Typed = Table.TransformColumnTypes(Source, {{"Amount", type number}, {"Day", type date}}),
+    Month = Table.AddColumn(Typed, "Month", each Date.Month([Day]), Int64.Type),
+    Kept = Table.SelectColumns(Month, {"Region", "Month", "Amount"}),
+    ByMonth = Table.Pivot(Table.TransformColumnTypes(Kept, {{"Month", type text}}, "ko-KR"), List.Distinct(Table.TransformColumnTypes(Kept, {{"Month", type text}}, "ko-KR")[Month]), "Month", "Amount", List.Sum),
+    ByRegion = Table.Pivot(ByMonth, List.Distinct(ByMonth[Region]), "Region", "1", List.Sum)
+in
+    ByRegion;"#,
+        );
+        let results = wb.apply_power_queries(&m, &["Recent".into(), "Pivots".into()], &ApplyOptions::default()).unwrap();
+        assert!(results.iter().all(|r| r.is_complete()), "{results:?}");
+        assert_eq!(results[0].rows, Some(2));
+        assert_eq!(scalar(&wb, "SELECT \"Label\" FROM Recent WHERE \"Amount\" = 80"), Scalar::Text("West/West".into()));
+        // Month values 1, 2 (first appearance order) became columns, then East, West.
+        let pivots = results[1].pipeline.as_ref().unwrap();
+        let values: Vec<&Vec<String>> = pivots
+            .pipeline
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                TransformStep::PivotColumn { values, .. } => Some(values),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(values, vec![&vec!["1".to_string(), "2".to_string()], &vec!["East".to_string(), "West".to_string()]]);
+        assert_eq!(scalar(&wb, "SELECT sum(\"East\") + sum(\"West\") * 1000 FROM Pivots"), Scalar::Number(80120.0));
     }
 
     #[test]

@@ -34,7 +34,7 @@
 | `Csv.Document(File.Contents(p), [Delimiter, Encoding])` (+ `Table.PromoteHeaders`) | 원본: CSV 파일. 머리글을 올리면 첫 행이 열 이름, 아니면 모든 행이 데이터이고 열 이름 `Column1…` | `Delimiter`가 텍스트면 그 구분자로 고정, 없으면 자동 감지. 열 너비 목록(고정 너비)·열 이름 목록·표 형식 `Columns`는 원본으로 읽지 않음. 열 개수 `Columns`·`QuoteStyle`은 아직 쓰지 않음 |
 | `Excel.Workbook(File.Contents(p))` + `{[Item, Kind]}[Data]` | 원본: xlsx 파일의 시트·표 | |
 | 다른 쿼리 이름 | 원본: 그 쿼리가 된 데이터 시트 | 가져오기 순서는 참조 순서(4단계) |
-| `Table.SelectRows(t, each …)` (행 필터) | 필터 | 조건: 열과 텍스트·숫자·논리값 비교, `= null`·`<> null`, `and`·`or`·`not`, `Text.Contains`·`StartsWith`·`EndsWith`(기본 대소문자 구분, `Comparer.OrdinalIgnoreCase`면 무시). 날짜 값(`#date`) 비교는 아직 안 됨 |
+| `Table.SelectRows(t, each …)` (행 필터) | 필터 | 조건: 열과 텍스트·숫자·논리값 비교, `= null`·`<> null`, `and`·`or`·`not`, `Text.Contains`·`StartsWith`·`EndsWith`(기본 대소문자 구분, `Comparer.OrdinalIgnoreCase`면 무시). 날짜 값 `#date(y, m, d)`·`#datetime(y, m, d, h, mi, s)`는 ISO 텍스트(`2024-01-15`)로 넘겨 DuckDB가 날짜 열과 비교할 때 날짜로 읽음. 열이 아직 텍스트면 CellX는 텍스트 순서로 비교하고 Power Query는 오류(형식을 바꾼 뒤 비교하는 쿼리 편집기 기본 흐름에서는 같음). `#duration`·`#time`은 안 됨 |
 | 위 + `not List.IsEmpty(List.RemoveMatchingItems(Record.FieldValues(_), {"", null}))` (빈 행 제거) | 빈 행 제거 | CellX는 공백만 있는 텍스트도 빈 값으로 봄 |
 | `Table.TransformColumnTypes` (형식 변경) | 형식 바꾸기(바꿀 수 없는 값은 빈 값) | text·number(Decimal·Currency·Percentage 포함 → DOUBLE)·Int64 → BIGINT·Int32 → INTEGER·logical·date·datetime. `type any`는 아무것도 하지 않음. time·datetimezone·duration은 바꿀 수 없음. 문화권 인수는 무시. Power Query에서 변환 오류 칸은 오류 값이 되고 시트에 빈 칸으로 로드되므로 빈 값(NULL)으로 맞춤. Int64.Type이 소수를 반올림하는 방식(짝수 반올림으로 알려짐)과 DuckDB 형 변환(0.5는 멀어지는 쪽)은 다를 수 있음, 확인 못함 |
 | `Table.RenameColumns` | 열 이름 바꾸기 | |
@@ -46,12 +46,13 @@
 | `Table.NestedJoin` + 바로 다음 `Table.ExpandTableColumn` (쿼리 병합) | 조인 + 열 고르기 + 이름 바꾸기 | 열 하나 키, 왼쪽 외부·내부만. 두 쪽 열 목록 필요. 조인 결과 중 확장한 열만 남기고 새 이름으로. Power Query는 null 키끼리도 맞추는 것으로 알려졌고 SQL 조인은 맞추지 않음, 확인 못함 |
 | `Table.Combine({앞 단계, 쿼리…})` (쿼리 추가) | 행 덧붙이기(UNION ALL) | CellX는 열 구조가 같아야 함. Power Query는 없는 열을 null로 채움 |
 | `Table.Unpivot` / `Table.UnpivotOtherColumns` | 열 피벗 해제 | null 값 행은 빠짐(Power Query와 같음). 다른 열 피벗 해제는 열 목록 필요 |
-| `Table.Pivot(t, {값…}, 열, 값 열[, 집계])` | 열 피벗 | 값이 고정 목록일 때만(쿼리 편집기는 보통 `List.Distinct(t[열])`를 씀 → 아직 안 됨, 7단계). 집계가 없으면 Power Query는 중복에서 오류, CellX는 최댓값 |
+| `Table.Pivot(t, {값…}, 열, 값 열[, 집계])` | 열 피벗 | 값은 고정 목록이나 `List.Distinct(표[피벗 열])`. `List.Distinct`는 적용할 때 앞 단계까지의 결과에서 텍스트로 바꾼 고유 값(처음 나온 순서, null 제외)을 계산해 고정 목록으로 저장(7단계). 그래서 저장된 파이프라인을 새로 고쳐도 새 값의 열은 생기지 않음(다시 가져와야 함). 미리 보기(가져오기 대화 상자)에서는 '적용할 때 확인'. 숫자 열을 피벗할 때 쿼리 편집기가 만드는 `Table.Pivot(Table.TransformColumnTypes(앞 단계, {{열, type text}}, 문화권), List.Distinct(같은 식[열]), …)`도 형식 바꾸기 + 피벗으로 바꿈. null 피벗 값의 Power Query 동작은 확인 못함. 집계가 없으면 Power Query는 중복에서 오류, CellX는 최댓값 |
 | `Table.FillDown` / `Table.FillUp` | 아래로·위로 채우기 | |
 | `Table.ReplaceValue(…, Replacer.ReplaceText, 열)` | 텍스트 바꾸기 | |
 | `Table.ReplaceValue(t, null, 값, Replacer.ReplaceValue, 열)` | 빈 값 채우기 | 그 밖의 값 전체 바꾸기는 안 됨 |
 | `Table.TransformColumns` 의 `Text.Trim`·`Upper`·`Lower`·`Proper`·`Start`·`End`·`BeforeDelimiter`·`AfterDelimiter` | 공백 제거·대/소문자·텍스트 추출 | 구분자는 첫 번째·마지막(`{0, RelativePosition.FromEnd}`)만. `Text.Clean` 등은 안 됨 |
 | `Table.AddColumn(t, 이름, each [a] * [b])` (사용자 지정 열) | 계산 열 | 열·숫자 두 개의 사칙연산 하나. `Number.Round(…, n, RoundingMode.AwayFromZero)`만 반올림으로 바꿈(기본 `Number.Round`는 짝수 반올림이라 CellX와 다름) |
+| `Table.AddColumn(t, 이름, each [a] & " " & [b])` (텍스트 결합) | 열 결합(null 건너뛰지 않음) | 서로 다른 열 두 개 이상, 열 사이마다 같은 텍스트(없어도 됨). 앞뒤에 붙는 텍스트·`Text.From` 같은 함수는 안 됨. Power Query처럼 하나라도 null이면 null. 숫자 열은 Power Query는 오류, CellX는 텍스트로 바꿔 이음 |
 | `Table.AddColumn(t, 이름, each if … then … else …)` (조건 열) | 조건 열 | 값은 텍스트·숫자·논리값, 마지막 `else null`은 기본값 없음 |
 | `Table.AddColumn(t, 이름, each Date.Year([d]))` 등 | 날짜 부분 | Year·QuarterOfYear·Month·Day, `Time.Hour`. `Date.DayOfWeek`는 0부터 세서 안 됨(Excel WEEKDAY와 다름) |
 | `Table.AddColumn(t, 이름, each Text.Start([c], n))` 등 | 텍스트 추출(새 열) | |
@@ -123,5 +124,5 @@
 4. 코어 적용: 참조 순서 정렬, 원본 데이터 시트 만들기(통합 문서 표·CSV·xlsx), 열 목록으로 다시 변환, 실행, 저장된 파이프라인 저장. 순환 참조 쿼리는 오류 — 구현됨
 5. 화면: xlsx를 열 때 쿼리가 있으면 알림, '데이터 → Power Query 가져오기' 대화 상자(쿼리 목록·로드 설정 기본 선택·바뀐/멈춘 단계와 M 코드), 저장된 파이프라인에 원래 M 코드·단계 이름 보관 — 구현됨
 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 연결 정보(`xl/connections.xml`, 쿼리 표의 `queryTable`) 보존 여부 확인·구현 — 구현됨
-7. 데이터에 기대는 단계: `Table.Pivot`의 `List.Distinct(t[열])` 값 목록을 적용할 때 데이터에서 계산
-8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교, `&` 텍스트 결합 열, `Table.TransformColumnNames`(`Text.Trim`·대소문자)
+7. 데이터에 기대는 단계: `Table.Pivot`의 `List.Distinct(t[열])` 값 목록을 적용할 때 데이터에서 계산 — 구현됨. 변환기는 값이 없으면 `NEEDS_DATA`로 멈추고 `pending_pivot`(단계 이름·열)을 남기며, 적용(`apply_power_query`)이 앞 단계까지의 레시피로 `DataEngine::distinct_values`를 계산해 `ConvertContext::pivot_values`에 넣고 다시 변환
+8. 변환 함수 추가: `Table.AddIndexColumn`(행 번호), `Table.Skip`, `Table.DuplicateColumn`, `#date` 비교, `&` 텍스트 결합 열, `Table.TransformColumnNames`(`Text.Trim`·대소문자) — 구현됨

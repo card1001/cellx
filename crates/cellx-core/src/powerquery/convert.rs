@@ -66,6 +66,21 @@ pub struct ConvertedQuery {
     pub stopped: Option<UnconvertedStep>,
     /// Names of the steps after `stopped`, which were not converted.
     pub skipped: Vec<String>,
+    /// Set when `stopped` is a pivot whose values come from the data
+    /// (`List.Distinct(t[열])`, reason `NEEDS_DATA`): the caller computes them
+    /// from the transforms converted so far and converts again with them in
+    /// `ConvertContext::pivot_values`.
+    pub pending_pivot: Option<PendingPivot>,
+}
+
+/// A pivot step waiting for its value list from the data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingPivot {
+    /// The M step name (the key for `ConvertContext::pivot_values`).
+    pub step: String,
+    /// The column whose distinct values (as text, in first-appearance order)
+    /// become the new columns, as named after `ConvertedQuery::transforms`.
+    pub column: String,
 }
 
 impl ConvertedQuery {
@@ -89,6 +104,9 @@ pub struct ConvertContext {
     /// Columns of the data sheets other queries become, by data-sheet name
     /// (`data_sheet_name`), for merges and appends.
     pub table_schemas: HashMap<String, Vec<String>>,
+    /// Value lists of `Table.Pivot(t, List.Distinct(t[열]), …)` steps, by M
+    /// step name, computed from the data when the query is applied.
+    pub pivot_values: HashMap<String, Vec<String>>,
 }
 
 /// The data-sheet name a query becomes: characters other than letters, digits
@@ -113,6 +131,7 @@ pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> Converted
         steps: Vec::new(),
         stopped: None,
         skipped: Vec::new(),
+        pending_pivot: None,
     };
     let expr = match &query.expr {
         Ok(expr) => expr,
@@ -158,7 +177,8 @@ pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> Converted
     index += used;
     result.source_steps = bindings[..used].iter().map(|b| b.name.clone()).collect();
 
-    let mut converter = Converter { columns: context.source_columns.clone(), context, transforms: Vec::new() };
+    let mut converter =
+        Converter { columns: context.source_columns.clone(), context, transforms: Vec::new(), pending_pivot: None };
     while index < bindings.len() {
         let binding = &bindings[index];
         let previous = &bindings[index - 1].name;
@@ -175,6 +195,7 @@ pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> Converted
             }
             Err(reason) => {
                 result.stopped = Some(UnconvertedStep { name: binding.name.clone(), code: binding.code.clone(), reason });
+                result.pending_pivot = converter.pending_pivot.take();
                 result.skipped = bindings[index + 1..].iter().map(|b| b.name.clone()).collect();
                 break;
             }
@@ -378,10 +399,15 @@ struct Converter<'c> {
     context: &'c ConvertContext,
     /// Transforms converted so far, to check each new step against the schema.
     transforms: Vec<TransformStep>,
+    pending_pivot: Option<PendingPivot>,
 }
 
 /// The reason given for a step that needs the source's column list.
 pub const NEEDS_COLUMNS: &str = "원본 열 목록을 알아야 바꿀 수 있습니다";
+
+/// The reason given for a pivot whose value list comes from the data
+/// (`List.Distinct`); applying the query computes it.
+pub const NEEDS_DATA: &str = "피벗 값 목록(List.Distinct)은 적용할 때 데이터에서 계산합니다";
 
 impl Converter<'_> {
     /// Converts the step; returns its transforms and how many bindings it used.
@@ -392,9 +418,16 @@ impl Converter<'_> {
         let Expr::Ident(function) = callee.as_ref() else {
             return Err("Table 함수 호출이 아닙니다".into());
         };
+        // The editor's pivot on a non-text column first changes it to text in
+        // place: `Table.Pivot(Table.TransformColumnTypes(prev, {{c, type text}}, "ko-KR"), …)`.
+        let mut prefix = Vec::new();
         let rest = match args.first() {
             Some(Expr::Ident(name)) if name == previous => &args[1..],
             _ if function == "Table.Combine" => &args[..],
+            Some(first) if function == "Table.Pivot" && table_call(first, "Table.TransformColumnTypes", previous).is_some() => {
+                prefix = self.transform_types(table_call(first, "Table.TransformColumnTypes", previous).unwrap_or_default())?;
+                &args[1..]
+            }
             _ => return Err(format!("바로 앞 단계({previous})가 아닌 값을 씁니다")),
         };
         let mut consumed = 1;
@@ -486,7 +519,11 @@ impl Converter<'_> {
                     keep_nulls: false,
                 }]
             }
-            "Table.Pivot" => vec![pivot(rest)?],
+            "Table.Pivot" => {
+                let mut steps = std::mem::take(&mut prefix);
+                steps.push(self.pivot(rest, &binding.name, &args[0])?);
+                steps
+            }
             "Table.FillDown" | "Table.FillUp" => vec![TransformStep::FillDown {
                 columns: text_list(arg(rest, 0)?)?,
                 up: function == "Table.FillUp",
@@ -544,6 +581,37 @@ impl Converter<'_> {
             return Ok(TransformStep::RemoveBlankRows { columns: Vec::new() });
         }
         Ok(TransformStep::Filter { predicate: condition(body)? })
+    }
+
+    /// `Table.Pivot(table, 값, 열, 값 열[, 집계])`; `table` is the pivot's
+    /// first argument, which `List.Distinct(table[열])` must name.
+    fn pivot(&mut self, rest: &[Expr], step: &str, table: &Expr) -> StepResult<TransformStep> {
+        let column = text(arg(rest, 1)?)?;
+        let values = match arg(rest, 0)? {
+            Expr::List(_) => text_list(arg(rest, 0)?)?,
+            Expr::Call(callee, inner) if **callee == Expr::Ident("List.Distinct".into()) => {
+                let [Expr::Field(Some(base), distinct)] = inner.as_slice() else {
+                    return Err("피벗 값의 List.Distinct는 표의 열 하나여야 합니다".into());
+                };
+                if **base != *table || !distinct.eq_ignore_ascii_case(&column) {
+                    return Err("피벗 값의 List.Distinct는 피벗하는 표의 같은 열이어야 합니다".into());
+                }
+                match self.context.pivot_values.get(step) {
+                    Some(values) => values.clone(),
+                    None => {
+                        self.pending_pivot = Some(PendingPivot { step: step.to_string(), column });
+                        return Err(NEEDS_DATA.into());
+                    }
+                }
+            }
+            _ => return Err("피벗 값은 고정 목록이나 List.Distinct(표[열])만 바꿀 수 있습니다".into()),
+        };
+        Ok(TransformStep::PivotColumn {
+            column,
+            values,
+            value_column: Some(text(arg(rest, 2)?)?),
+            function: pivot_function(rest)?,
+        })
     }
 
     fn transform_types(&self, rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
@@ -683,6 +751,44 @@ fn literal(expr: &Expr) -> Option<TransformValue> {
     }
 }
 
+/// `#date(2024, 1, 15)` → `2024-01-15`, `#datetime(2024, 1, 15, 9, 30, 0)` →
+/// `2024-01-15 09:30:00`: ISO text the database reads as a date when it is
+/// compared with a date column. `None` when `expr` is not one of them.
+fn date_literal(expr: &Expr) -> StepResult<Option<String>> {
+    let Expr::Call(callee, args) = expr else { return Ok(None) };
+    let (Expr::Ident(name), Some(parts)) = (callee.as_ref(), args.iter().map(|a| match a {
+        Expr::Number(n) if n.fract() == 0.0 && *n >= 0.0 && *n < 10000.0 => Some(*n as u32),
+        _ => None,
+    }).collect::<Option<Vec<u32>>>()) else {
+        return match callee.as_ref() {
+            Expr::Ident(name) if name == "#date" || name == "#datetime" => Err(format!("{name}의 인수는 정수여야 합니다")),
+            _ => Ok(None),
+        };
+    };
+    let count = match name.as_str() {
+        "#date" => 3,
+        "#datetime" => 6,
+        _ => return Ok(None),
+    };
+    if parts.len() != count {
+        return Err(format!("{name}의 인수는 {count}개여야 합니다"));
+    }
+    let (year, month, day) = (parts[0], parts[1], parts[2]);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    if year == 0 || day == 0 || day > days || (count == 6 && (parts[3] > 23 || parts[4] > 59 || parts[5] > 59)) {
+        return Err(format!("{name}의 날짜가 올바르지 않습니다"));
+    }
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    Ok(Some(if count == 3 { date } else { format!("{date} {:02}:{:02}:{:02}", parts[3], parts[4], parts[5]) }))
+}
+
 fn cast_type(expr: &Expr) -> StepResult<Option<CastType>> {
     let name = match expr {
         Expr::Type(name) | Expr::Ident(name) => name.as_str(),
@@ -776,7 +882,10 @@ fn condition(expr: &Expr) -> StepResult<FilterExpr> {
                     _ => Err("null과 크기 비교는 바꿀 수 없습니다".into()),
                 };
             }
-            let value = literal(value).ok_or("비교 값이 텍스트·숫자·논리값이 아닙니다(날짜 값은 아직 지원하지 않음)")?;
+            let value = match date_literal(value)? {
+                Some(date) => TransformValue::Text(date),
+                None => literal(value).ok_or("비교 값이 텍스트·숫자·논리값·날짜(#date·#datetime)가 아닙니다")?,
+            };
             Ok(FilterExpr::Compare { column: column.clone(), operator, value })
         }
         Expr::Call(function, args) => {
@@ -894,12 +1003,8 @@ fn aggregate(body: &Expr) -> StepResult<(AggregateFunction, Option<String>)> {
     })
 }
 
-fn pivot(rest: &[Expr]) -> StepResult<TransformStep> {
-    let values = match arg(rest, 0)? {
-        Expr::List(_) => text_list(arg(rest, 0)?)?,
-        _ => return Err("피벗 값이 고정 목록이 아니면(List.Distinct 등) 아직 바꿀 수 없습니다".into()),
-    };
-    let function = match rest.get(3) {
+fn pivot_function(rest: &[Expr]) -> StepResult<AggregateFunction> {
+    Ok(match rest.get(3) {
         None => AggregateFunction::Max,
         Some(Expr::Ident(f)) => match f.as_str() {
             "List.Sum" => AggregateFunction::Sum,
@@ -912,12 +1017,6 @@ fn pivot(rest: &[Expr]) -> StepResult<TransformStep> {
             other => return Err(format!("피벗 집계 {other}는 바꿀 수 없습니다")),
         },
         Some(_) => return Err("피벗 집계를 알 수 없습니다".into()),
-    };
-    Ok(TransformStep::PivotColumn {
-        column: text(arg(rest, 1)?)?,
-        values,
-        value_column: Some(text(arg(rest, 2)?)?),
-        function,
     })
 }
 
@@ -1044,6 +1143,40 @@ fn add_column(rest: &[Expr]) -> StepResult<TransformStep> {
     let as_name = text(arg(rest, 0)?)?;
     let Expr::Each(body) = arg(rest, 1)? else { return Err("each 식이 와야 합니다".into()) };
     match body.as_ref() {
+        Expr::Binary(BinaryOp::Concat, ..) => {
+            // `[a] & " " & [b]`: columns joined by one separator.
+            let mut parts = Vec::new();
+            flatten(body, BinaryOp::Concat, &mut parts);
+            let mut columns = Vec::new();
+            let mut separator: Option<&str> = None;
+            let mut expect_column = true;
+            for part in &parts {
+                match part {
+                    Expr::Field(None, column) => {
+                        if !expect_column {
+                            separator.get_or_insert("");
+                            if separator != Some("") {
+                                return Err("& 결합은 모든 열 사이에 같은 텍스트를 둘 때만 바꿀 수 있습니다".into());
+                            }
+                        }
+                        columns.push(column.clone());
+                        expect_column = false;
+                    }
+                    Expr::Text(text) if !expect_column && !columns.is_empty() => {
+                        if *separator.get_or_insert(text.as_str()) != text.as_str() {
+                            return Err("& 결합은 모든 열 사이에 같은 텍스트를 둘 때만 바꿀 수 있습니다".into());
+                        }
+                        expect_column = true;
+                    }
+                    _ => return Err("& 결합은 열과 열 사이의 텍스트만 바꿀 수 있습니다(앞뒤 텍스트·함수는 안 됨)".into()),
+                }
+            }
+            if expect_column || columns.len() < 2 {
+                return Err("& 결합은 열 두 개 이상을 이을 때만 바꿀 수 있습니다".into());
+            }
+            // `null & "x"` is null in Power Query: no skipping.
+            Ok(TransformStep::MergeColumns { columns, as_name, separator: separator.unwrap_or("").to_string(), skip_nulls: false })
+        }
         Expr::Binary(..) => {
             let (left, operator, right) = arithmetic(body)?;
             Ok(TransformStep::ComputedColumn { as_name, left, operator, right, round: None })
@@ -1133,6 +1266,7 @@ mod tests {
                 "Products".to_string(),
                 vec!["ProductID".to_string(), "Category".to_string(), "Region".to_string()],
             )]),
+            pivot_values: HashMap::from([("Distinct".to_string(), vec!["East".to_string(), "West".to_string()])]),
         };
         convert_query(&queries[0], &context)
     }
@@ -1158,6 +1292,121 @@ in
         assert_eq!(t[2], TransformStep::DuplicateColumn { column: "Region".into(), as_name: "Region - Copy".into() });
         assert_eq!(t.len(), 7, "{t:?}");
         assert_eq!(t[3], TransformStep::RenameColumn { from: "Region".into(), to: "REGION".into() });
+    }
+
+    #[test]
+    fn converts_date_comparisons_and_text_concatenation() {
+        let q = convert(
+            r#"section Section1;
+shared Q = let
+    Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+    A = Table.SelectRows(Source, each [Day] >= #date(2024, 1, 16) and #datetime(2024, 2, 29, 9, 5, 0) > [Day]),
+    B = Table.AddColumn(A, "Label", each [Region] & " - " & [City] & " - " & [Day]),
+    C = Table.AddColumn(B, "Key", each [Region] & [City])
+in
+    C;"#,
+            Some(&["Region", "City", "Day"]),
+        );
+        assert!(q.is_complete(), "{:?}", q.stopped);
+        let t = q.transforms();
+        let TransformStep::Filter { predicate: FilterExpr::And { conditions } } = &t[0] else { panic!("{t:?}") };
+        assert_eq!(
+            conditions[0],
+            FilterExpr::Compare {
+                column: "Day".into(),
+                operator: CompareOperator::GreaterThanOrEqual,
+                value: TransformValue::Text("2024-01-16".into())
+            }
+        );
+        assert_eq!(
+            conditions[1],
+            FilterExpr::Compare {
+                column: "Day".into(),
+                operator: CompareOperator::LessThan,
+                value: TransformValue::Text("2024-02-29 09:05:00".into())
+            }
+        );
+        assert_eq!(
+            t[1],
+            TransformStep::MergeColumns {
+                columns: vec!["Region".into(), "City".into(), "Day".into()],
+                as_name: "Label".into(),
+                separator: " - ".into(),
+                skip_nulls: false
+            }
+        );
+        assert!(matches!(&t[2], TransformStep::MergeColumns { separator, .. } if separator.is_empty()));
+
+        for (step, reason) in [
+            ("Table.SelectRows(Source, each [Day] > #date(2023, 2, 29))", "날짜가 올바르지 않습니다"),
+            ("Table.SelectRows(Source, each [Day] > #date(2023, 2))", "인수는 3개"),
+            ("Table.SelectRows(Source, each [Day] > #duration(1, 0, 0, 0))", "날짜"),
+            (r#"Table.AddColumn(Source, "X", each "ID-" & [Region])"#, "앞뒤 텍스트"),
+            (r#"Table.AddColumn(Source, "X", each [Region] & " " & [City] & [Day])"#, "같은 텍스트"),
+            (r#"Table.AddColumn(Source, "X", each [Region] & Text.From([Day]))"#, "앞뒤 텍스트"),
+        ] {
+            let q = convert(
+                &format!("section Section1;\nshared Q = let\n    Source = Excel.CurrentWorkbook(){{[Name=\"Sales\"]}}[Content],\n    A = {step}\nin\n    A;"),
+                Some(&["Region", "City", "Day"]),
+            );
+            let reason_text = &q.stopped.as_ref().unwrap_or_else(|| panic!("{step}")).reason;
+            assert!(reason_text.contains(reason), "{step}: {reason_text}");
+        }
+    }
+
+    #[test]
+    fn pivot_values_from_list_distinct() {
+        let section = r#"section Section1;
+shared Q = let
+    Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+    Kept = Table.SelectColumns(Source, {"Region", "Year", "Amount"}),
+    Distinct = Table.Pivot(Kept, List.Distinct(Kept[Region]), "Region", "Amount", List.Sum),
+    Typed = Table.Pivot(Table.TransformColumnTypes(Distinct, {{"Year", type text}}, "ko-KR"), List.Distinct(Table.TransformColumnTypes(Distinct, {{"Year", type text}}, "ko-KR")[Year]), "Year", "East")
+in
+    Typed;"#;
+        // `Distinct` has values in the context; `Typed` waits for the data.
+        let q = convert(section, Some(&["Region", "Year", "Amount"]));
+        let t = q.transforms();
+        assert_eq!(
+            t[1],
+            TransformStep::PivotColumn {
+                column: "Region".into(),
+                values: vec!["East".into(), "West".into()],
+                value_column: Some("Amount".into()),
+                function: AggregateFunction::Sum
+            }
+        );
+        let stopped = q.stopped.as_ref().unwrap();
+        assert_eq!((stopped.name.as_str(), stopped.reason.as_str()), ("Typed", NEEDS_DATA));
+        assert_eq!(q.pending_pivot, Some(PendingPivot { step: "Typed".into(), column: "Year".into() }));
+
+        let mut context = ConvertContext {
+            source_columns: Some(vec!["Region".into(), "Year".into(), "Amount".into()]),
+            ..Default::default()
+        };
+        let queries = parse_section(section).unwrap();
+        let q = convert_query(&queries[0], &context);
+        assert_eq!(q.stopped.as_ref().map(|s| s.name.as_str()), Some("Distinct"));
+        assert_eq!(q.pending_pivot.as_ref().map(|p| p.column.as_str()), Some("Region"));
+        context.pivot_values.insert("Distinct".into(), vec!["East".into(), "West".into()]);
+        context.pivot_values.insert("Typed".into(), vec!["2024".into()]);
+        let q = convert_query(&queries[0], &context);
+        assert!(q.is_complete(), "{:?}", q.stopped);
+        assert_eq!(q.pending_pivot, None);
+        let t = q.transforms();
+        assert_eq!(t[2], TransformStep::CastColumn { column: "Year".into(), target: CastType::Text, invalid_to_null: true });
+        assert!(matches!(&t[3], TransformStep::PivotColumn { column, values, function: AggregateFunction::Max, .. }
+            if column == "Year" && values == &vec!["2024".to_string()]));
+
+        // List.Distinct of another table or column is not the editor's pivot.
+        for values in ["List.Distinct(Source[Region])", "List.Distinct(Kept[Year])", "List.Sort(Kept[Region])"] {
+            let q = convert(
+                &format!("section Section1;\nshared Q = let\n    Source = Excel.CurrentWorkbook(){{[Name=\"Sales\"]}}[Content],\n    Kept = Table.SelectColumns(Source, {{\"Region\", \"Amount\"}}),\n    P = Table.Pivot(Kept, {values}, \"Region\", \"Amount\")\nin\n    P;"),
+                None,
+            );
+            let stopped = q.stopped.as_ref().unwrap();
+            assert!(stopped.reason != NEEDS_DATA && q.pending_pivot.is_none(), "{values}: {}", stopped.reason);
+        }
     }
 
     #[test]

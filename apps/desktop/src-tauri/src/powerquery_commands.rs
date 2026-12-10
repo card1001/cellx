@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use cellx_core::powerquery::{
     convert_query, data_sheet_name, query_dependencies, AppliedQuery, ApplyOptions, ConvertContext, ConvertedQuery,
-    Mashup, QuerySource, NEEDS_COLUMNS,
+    Mashup, QuerySource, NEEDS_COLUMNS, NEEDS_DATA,
 };
 use serde::Serialize;
 use tauri::State;
@@ -108,7 +108,8 @@ fn steps_view(converted: &ConvertedQuery) -> (Vec<PqStepView>, Option<PqStoppedV
         name: s.name.clone(),
         code: s.code.clone(),
         reason: s.reason.clone(),
-        needs_columns: s.reason == NEEDS_COLUMNS,
+        // Both are worked out when the query is applied.
+        needs_columns: s.reason == NEEDS_COLUMNS || s.reason == NEEDS_DATA,
     });
     (steps, stopped, converted.skipped.clone())
 }
