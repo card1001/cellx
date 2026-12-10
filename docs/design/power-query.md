@@ -98,7 +98,8 @@
   - 근거와 확인하지 못한 것: `Column1…` 이름과 표 [Data]가 표 머리글을 쓴다는 것은 Excel이 만든 M 코드(바로 뒤 `Table.PromoteHeaders`·`Table.RenameColumns`의 열 이름)에서 읽은 규칙입니다. `Delimiter`가 없을 때 Power Query 기본값(문서상 쉼표로 기억)은 확인하지 못해 기존 자동 감지를 그대로 둡니다. 시트 범위 이름(sheet-scoped)이 `Excel.Workbook` 목록에 어떤 `Item`으로 나오는지, `Columns` 개수보다 열이 많거나 적은 줄의 처리, `QuoteStyle.None`(따옴표 안 줄바꿈을 행 끝으로 봄)은 Excel에서 확인하지 못했습니다.
 
 - 화면(5단계) — `apps/desktop`의 `powerquery_commands.rs`(`power_queries`·`apply_power_queries`)와 `PowerQueryDialog.tsx`.
-  - xlsx를 열 때 `read_mashup_from_xlsx`로 쿼리를 읽어 두고(`.cellx` 프로젝트는 읽지 않음), 쿼리가 있으면 알림 띠에서 대화 상자를 엽니다.
+  - xlsx를 열 때 `read_mashup_from_xlsx`로 쿼리를 읽어 두고, 쿼리가 있으면 알림 띠에서 대화 상자를 엽니다.
+  - `.cellx` 프로젝트로 저장하면 쿼리를 `power_query.json`(`SavedMashup`: 원래 부분 이름, Section1.m 텍스트, 쿼리별 로드 설정)에 함께 보관하고, 프로젝트를 열 때 M 텍스트를 다시 읽어 같은 목록을 보여 줍니다(5-1). 쿼리가 없으면 이 항목을 쓰지 않고, 읽을 수 없는 항목은 가져오기를 보여 주지 않을 뿐 프로젝트는 열립니다. 이전 버전 CellX는 이 항목을 무시하므로 형식 버전은 그대로입니다.
   - 대화 상자는 쿼리마다 Excel 로드 설정(시트 표·데이터 모델·연결만)을 보이고, 시트나 데이터 모델에 로드되는 쿼리를 기본으로 고릅니다(로드 설정이 없으면 모두). 참조되어 함께 들어가는 쿼리, 쿼리가 읽는 파일 경로(지금 위치로 바꿀 수 있음)를 보여 줍니다.
   - 목록의 변환 상태는 원본 열 없이 바꾼 결과입니다. 열 목록이 필요해서 멈춘 단계는 '가져올 때 원본 열로 확인'으로 표시하고, 가져온 뒤 결과 화면에서 실제 상태(모두 바뀜 / n단계까지 / 가져오지 못함)와 멈춘 단계의 M 코드·이유를 보여 줍니다.
   - 가져온 레시피는 프로젝트의 저장된 파이프라인에 넣고(같은 id는 바꿈), `SavedPipeline::power_query`(`PowerQueryOrigin`: 쿼리 이름, 원래 M 코드, 레시피 단계마다 M 단계 이름, 멈춘 단계)를 함께 저장합니다. 데이터 정리 화면에서 레시피를 고쳐 저장해도 이 정보는 남습니다.

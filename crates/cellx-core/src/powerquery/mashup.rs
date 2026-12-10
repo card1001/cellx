@@ -15,10 +15,11 @@
 //! The layout comes from the specification as remembered; it has not been
 //! checked against a file saved by Excel (none is in the compatibility corpus).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
 
 use base64::Engine;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{CellxError, Result};
 
@@ -37,7 +38,8 @@ pub struct Mashup {
 }
 
 /// Where Excel loads a query's result (metadata `Entry` elements).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct QuerySettings {
     /// `FillEnabled`: loaded to a worksheet table.
     pub load_to_sheet: bool,
@@ -45,6 +47,36 @@ pub struct QuerySettings {
     pub target_table: Option<String>,
     /// `FillToDataModelEnabled`: loaded to the data model.
     pub load_to_data_model: bool,
+}
+
+/// What a `.cellx` project keeps of a mashup (`power_query.json`): the M
+/// section text and load settings. The queries are parsed again on opening,
+/// so the file holds only what Excel wrote.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedMashup {
+    #[serde(default)]
+    pub part: String,
+    pub section: String,
+    #[serde(default)]
+    pub settings: BTreeMap<String, QuerySettings>,
+}
+
+impl From<&Mashup> for SavedMashup {
+    fn from(m: &Mashup) -> Self {
+        SavedMashup {
+            part: m.part.clone(),
+            section: m.section.clone(),
+            settings: m.settings.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+}
+
+impl SavedMashup {
+    /// The mashup again, its queries parsed from the section text.
+    pub fn into_mashup(self) -> Result<Mashup> {
+        let queries = parse_section(&self.section).map_err(|e| CellxError::Bridge(format!("Section1.m 구문 오류: {e}")))?;
+        Ok(Mashup { part: self.part, section: self.section, queries, settings: self.settings.into_iter().collect() })
+    }
 }
 
 const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;

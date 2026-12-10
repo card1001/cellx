@@ -12,4 +12,4 @@ pub use convert::{
     convert_query, data_sheet_name, ConvertContext, ConvertedQuery, ConvertedStep, QuerySource, UnconvertedStep,
     NEEDS_COLUMNS,
 };
-pub use mashup::{read_data_mashup, read_mashup_from_xlsx, Mashup, QuerySettings};
+pub use mashup::{read_data_mashup, read_mashup_from_xlsx, Mashup, QuerySettings, SavedMashup};
