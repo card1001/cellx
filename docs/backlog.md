@@ -77,7 +77,7 @@
   - [x] 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 `xl/connections.xml`·`queryTable` 보존 여부 확인·구현 (#182)
   - [x] 7. `Table.Pivot`의 값 목록이 `List.Distinct(t[열])`일 때 적용 시점에 데이터에서 계산 (4단계 다음) (#183)
   - [x] 8. 변환 함수 추가: `Table.AddIndexColumn`·`Table.Skip`·`Table.DuplicateColumn`·`Table.TransformColumnNames`(Upper·Lower·Trim), `#date`·`#datetime` 비교 값, `&` 텍스트 결합 열(설계 3절 끝) (#183)
-- [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함
+- [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함 (진행 중)
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응
 
 ## 보통
