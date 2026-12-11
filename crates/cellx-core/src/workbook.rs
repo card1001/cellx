@@ -33,11 +33,11 @@ pub enum FormulaProblem {
 
 use crate::bridge::{self, BridgeValue, CellRef, CellResolver};
 use crate::data::{ColumnFilter, DataStore, KeysetPage, Page, Sort, SortCursor, TableInfo};
-use crate::error::{CellxError, Result};
 use crate::datatools::{AutoFilter, Validation};
-use crate::sheetopts::{Guard, PageSetup, SheetProtection};
+use crate::error::{CellxError, Result};
 use crate::extras::{Chart, PivotDef};
 use crate::refs::{self, Axis};
+use crate::sheetopts::{Guard, PageSetup, SheetProtection};
 use crate::value::{from_ironcalc, Scalar};
 
 pub const LOCALE: &str = "en";
@@ -73,7 +73,11 @@ pub struct BridgeCell {
 
 impl BridgeCell {
     fn new(formula: String) -> Self {
-        BridgeCell { formula, rewritten: None, error: None }
+        BridgeCell {
+            formula,
+            rewritten: None,
+            error: None,
+        }
     }
 }
 
@@ -96,7 +100,13 @@ impl CellRange {
     }
     pub(crate) fn area(self, sheet: u32) -> Area {
         let r = self.normalized();
-        Area { sheet, row: r.r0, column: r.c0, width: r.c1 - r.c0 + 1, height: r.r1 - r.r0 + 1 }
+        Area {
+            sheet,
+            row: r.r0,
+            column: r.c0,
+            width: r.c1 - r.c0 + 1,
+            height: r.r1 - r.r0 + 1,
+        }
     }
     pub(crate) fn contains(self, row: i32, col: i32) -> bool {
         let r = self.normalized();
@@ -312,7 +322,9 @@ impl Side {
     /// data engine formulas and tables (structured references). Filters,
     /// outline, comments, charts and the like cannot.
     fn affects_values(&self, other: &Side) -> bool {
-        self.bridges != other.bridges || self.tables != other.tables || self.data_tables != other.data_tables
+        self.bridges != other.bridges
+            || self.tables != other.tables
+            || self.data_tables != other.data_tables
     }
 }
 
@@ -426,18 +438,29 @@ impl Workbook {
         let bytes = std::fs::read(path)?;
         // A Strict Open XML file is read as the transitional file it maps to.
         let bytes = crate::strict::to_transitional(&bytes).into_owned();
-        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Book1".into());
         let model = model_from_xlsx_bytes(&bytes, &name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
         wb.import_extras(&bytes);
         Ok(wb)
     }
 
-    pub(crate) fn from_model(model: Model<'static>, data: DataStore, data_path: Option<PathBuf>) -> Result<Self> {
+    pub(crate) fn from_model(
+        model: Model<'static>,
+        data: DataStore,
+        data_path: Option<PathBuf>,
+    ) -> Result<Self> {
         Self::from_user_model(UserModel::from_model(model), data, data_path)
     }
 
-    fn from_user_model(mut um: UserModel<'static>, data: DataStore, data_path: Option<PathBuf>) -> Result<Self> {
+    fn from_user_model(
+        mut um: UserModel<'static>,
+        data: DataStore,
+        data_path: Option<PathBuf>,
+    ) -> Result<Self> {
         // CellX decides when to evaluate (it has to refresh bridge results in between).
         um.pause_evaluation();
         // No collaboration: the change queue would only grow and cost a copy of every change.
@@ -533,7 +556,9 @@ impl Workbook {
         let mut sql = format!("ATTACH '{p}' AS _dest;");
         for t in self.data.table_names()? {
             let q = crate::data::quote_ident(&t);
-            sql.push_str(&format!("CREATE OR REPLACE TABLE _dest.{q} AS SELECT * FROM {q};"));
+            sql.push_str(&format!(
+                "CREATE OR REPLACE TABLE _dest.{q} AS SELECT * FROM {q};"
+            ));
         }
         sql.push_str("DETACH _dest;");
         self.data.execute_internal(&sql)?;
@@ -558,7 +583,13 @@ impl Workbook {
             book_protection: self.book_protection.clone(),
             custom_views: self.custom_views.clone(),
             pivots: self.pivots.clone(),
-            comments: self.model().workbook.worksheets.iter().map(|w| w.comments.clone()).collect(),
+            comments: self
+                .model()
+                .workbook
+                .worksheets
+                .iter()
+                .map(|w| w.comments.clone())
+                .collect(),
             filters: self.filters.clone(),
             validations: self.validations.clone(),
             outline_rows: self.outline_rows.clone(),
@@ -567,8 +598,13 @@ impl Workbook {
             unlocked: self.unlocked.clone(),
             page_setups: self.page_setups.clone(),
             tables: {
-                let mut t: Vec<(String, ironcalc_base::types::Table)> =
-                    self.model().workbook.tables.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                let mut t: Vec<(String, ironcalc_base::types::Table)> = self
+                    .model()
+                    .workbook
+                    .tables
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
                 t.sort_by(|a, b| a.0.cmp(&b.0));
                 t
             },
@@ -583,8 +619,19 @@ impl Workbook {
         self.sparklines = side.sparklines.clone();
         self.slicers = side.slicers.clone();
         // Data tables that go take their (untracked) results with them.
-        let gone: Vec<CellRange> = self.data_tables.iter().filter(|t| !side.data_tables.iter().any(|x| x.id == t.id)).map(|t| t.results()).collect();
-        for (t, r) in self.data_tables.iter().filter(|t| !side.data_tables.iter().any(|x| x.id == t.id)).map(|t| t.sheet).zip(gone) {
+        let gone: Vec<CellRange> = self
+            .data_tables
+            .iter()
+            .filter(|t| !side.data_tables.iter().any(|x| x.id == t.id))
+            .map(|t| t.results())
+            .collect();
+        for (t, r) in self
+            .data_tables
+            .iter()
+            .filter(|t| !side.data_tables.iter().any(|x| x.id == t.id))
+            .map(|t| t.sheet)
+            .zip(gone)
+        {
             let _ = self.um.get_model_mut().range_clear_contents(&r.area(t));
         }
         self.data_tables = side.data_tables.clone();
@@ -599,17 +646,31 @@ impl Workbook {
         self.protections = side.protections.clone();
         self.unlocked = side.unlocked.clone();
         self.page_setups = side.page_setups.clone();
-        let tables: HashMap<String, ironcalc_base::types::Table> = side.tables.iter().cloned().collect();
+        let tables: HashMap<String, ironcalc_base::types::Table> =
+            side.tables.iter().cloned().collect();
         if self.model().workbook.tables != tables {
             let old = std::mem::replace(&mut self.model_mut().workbook.tables, tables);
             // A table that comes back under another name (undoing a rename):
             // its formulas follow it back.
-            let first = |t: &ironcalc_base::types::Table| (t.sheet_name.clone(), t.reference.split(':').next().unwrap_or_default().to_string());
+            let first = |t: &ironcalc_base::types::Table| {
+                (
+                    t.sheet_name.clone(),
+                    t.reference
+                        .split(':')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+            };
             let now = &self.model().workbook.tables;
             let renames: Vec<(String, String)> = now
                 .values()
                 .filter(|t| !old.contains_key(&t.name))
-                .filter_map(|t| old.values().find(|o| !now.contains_key(&o.name) && first(o) == first(t)).map(|o| (o.name.clone(), t.name.clone())))
+                .filter_map(|t| {
+                    old.values()
+                        .find(|o| !now.contains_key(&o.name) && first(o) == first(t))
+                        .map(|o| (o.name.clone(), t.name.clone()))
+                })
                 .collect();
             for (from, to) in &renames {
                 self.model_mut().restructure(Some((from, to)), None);
@@ -617,7 +678,14 @@ impl Workbook {
             self.model_mut().restructure(None, None);
         }
         // Comments do not change values: no need to mark the model as changed untracked.
-        for (ws, c) in self.um.get_model_mut().workbook.worksheets.iter_mut().zip(side.comments.iter()) {
+        for (ws, c) in self
+            .um
+            .get_model_mut()
+            .workbook
+            .worksheets
+            .iter_mut()
+            .zip(side.comments.iter())
+        {
             ws.comments = c.clone();
         }
     }
@@ -629,10 +697,19 @@ impl Workbook {
     pub(crate) fn commit(&mut self, start: (usize, Side)) -> Result<RecalcStats> {
         let steps = self.um.undo_depth().saturating_sub(start.0);
         let after = self.side();
-        let changes = if start.1.affects_values(&after) { None } else { self.um.content_changes_since(start.0) };
+        let changes = if start.1.affects_values(&after) {
+            None
+        } else {
+            self.um.content_changes_since(start.0)
+        };
         let formulas = std::mem::take(&mut self.pending_formulas);
         if steps > 0 || start.1 != after || !formulas.is_empty() {
-            self.undo.push(Action { steps, before: start.1, after, formulas });
+            self.undo.push(Action {
+                steps,
+                before: start.1,
+                after,
+                formulas,
+            });
             self.redo.clear();
         }
         self.recalc_changes(changes)
@@ -647,14 +724,25 @@ impl Workbook {
     }
 
     pub fn undo(&mut self) -> Result<RecalcStats> {
-        let Some(a) = self.undo.pop() else { return Ok(RecalcStats::default()) };
-        let changes = if a.before.affects_values(&a.after) { None } else { self.um.content_changes_on_top(a.steps, false) };
+        let Some(a) = self.undo.pop() else {
+            return Ok(RecalcStats::default());
+        };
+        let changes = if a.before.affects_values(&a.after) {
+            None
+        } else {
+            self.um.content_changes_on_top(a.steps, false)
+        };
         for _ in 0..a.steps {
             self.um.undo()?;
         }
         self.restore_side(&a.before);
         if !a.formulas.is_empty() {
-            let back: Vec<(usize, usize, &str)> = a.formulas.iter().rev().map(|(s, i, b, _)| (*s, *i, b.as_str())).collect();
+            let back: Vec<(usize, usize, &str)> = a
+                .formulas
+                .iter()
+                .rev()
+                .map(|(s, i, b, _)| (*s, *i, b.as_str()))
+                .collect();
             self.model_mut().set_shared_formulas(&back);
         }
         self.redo.push(a);
@@ -663,14 +751,24 @@ impl Workbook {
     }
 
     pub fn redo(&mut self) -> Result<RecalcStats> {
-        let Some(a) = self.redo.pop() else { return Ok(RecalcStats::default()) };
-        let changes = if a.before.affects_values(&a.after) { None } else { self.um.content_changes_on_top(a.steps, true) };
+        let Some(a) = self.redo.pop() else {
+            return Ok(RecalcStats::default());
+        };
+        let changes = if a.before.affects_values(&a.after) {
+            None
+        } else {
+            self.um.content_changes_on_top(a.steps, true)
+        };
         for _ in 0..a.steps {
             self.um.redo()?;
         }
         self.restore_side(&a.after);
         if !a.formulas.is_empty() {
-            let again: Vec<(usize, usize, &str)> = a.formulas.iter().map(|(s, i, _, t)| (*s, *i, t.as_str())).collect();
+            let again: Vec<(usize, usize, &str)> = a
+                .formulas
+                .iter()
+                .map(|(s, i, _, t)| (*s, *i, t.as_str()))
+                .collect();
             self.model_mut().set_shared_formulas(&again);
         }
         self.undo.push(a);
@@ -701,7 +799,11 @@ impl Workbook {
 
     pub fn rename_sheet(&mut self, sheet: u32, name: &str) -> Result<()> {
         self.book_guard()?;
-        let old = self.sheet_names().get(sheet as usize).cloned().unwrap_or_default();
+        let old = self
+            .sheet_names()
+            .get(sheet as usize)
+            .cloned()
+            .unwrap_or_default();
         let start = self.begin();
         self.um.rename_sheet(sheet, name)?;
         // Bridge formulas that name the sheet follow the new name, like Excel formulas do.
@@ -710,7 +812,9 @@ impl Workbook {
             let quoted_new = quote_sheet(name);
             for b in self.bridges.values_mut() {
                 if b.formula.contains(&format!("{quoted_old}!")) {
-                    b.formula = b.formula.replace(&format!("{quoted_old}!"), &format!("{quoted_new}!"));
+                    b.formula = b
+                        .formula
+                        .replace(&format!("{quoted_old}!"), &format!("{quoted_new}!"));
                     b.rewritten = None;
                 }
             }
@@ -729,11 +833,20 @@ impl Workbook {
     pub fn delete_sheet(&mut self, sheet: u32) -> Result<()> {
         self.book_guard()?;
         if self.sheet_names().len() <= 1 {
-            return Err(CellxError::Calc("통합 문서에는 시트가 하나 이상 있어야 합니다".into()));
+            return Err(CellxError::Calc(
+                "통합 문서에는 시트가 하나 이상 있어야 합니다".into(),
+            ));
         }
         let start = self.begin();
-        let gone = self.sheet_names().get(sheet as usize).cloned().unwrap_or_default();
-        self.model_mut().workbook.tables.retain(|_, t| t.sheet_name != gone);
+        let gone = self
+            .sheet_names()
+            .get(sheet as usize)
+            .cloned()
+            .unwrap_or_default();
+        self.model_mut()
+            .workbook
+            .tables
+            .retain(|_, t| t.sheet_name != gone);
         self.model_mut().refresh_parser_tables();
         self.um.delete_sheet(sheet)?;
         let old = std::mem::take(&mut self.bridges);
@@ -767,12 +880,22 @@ impl Workbook {
         let merged = self
             .model()
             .get_merged_cells(sheet)
-            .map(|m| m.iter().any(|m| row >= m.row && row < m.row + m.height && col >= m.column && col < m.column + m.width))
+            .map(|m| {
+                m.iter().any(|m| {
+                    row >= m.row
+                        && row < m.row + m.height
+                        && col >= m.column
+                        && col < m.column + m.width
+                })
+            })
             .unwrap_or(false);
         Ok(CellDetail {
             input: self.input(sheet, row, col)?,
             text: self.model().get_formatted_cell_value(sheet, row, col)?,
-            bridge_error: self.bridges.get(&(sheet, row, col)).and_then(|b| b.error.clone()),
+            bridge_error: self
+                .bridges
+                .get(&(sheet, row, col))
+                .and_then(|b| b.error.clone()),
             style: CurrentStyle {
                 bold: s.font.b,
                 italic: s.font.i,
@@ -790,7 +913,9 @@ impl Workbook {
     }
 
     pub fn value(&self, sheet: u32, row: i32, col: i32) -> Result<Scalar> {
-        Ok(from_ironcalc(self.model().get_cell_value_by_index(sheet, row, col)?))
+        Ok(from_ironcalc(
+            self.model().get_cell_value_by_index(sheet, row, col)?,
+        ))
     }
 
     fn is_bridge_input(&self, input: &str) -> bool {
@@ -802,27 +927,58 @@ impl Workbook {
     /// added (`=1+`, `=SUM(1))`), or a function call has too many or too few
     /// arguments (`=FLOOR(1.2,1,2)`). `None` for anything else, including
     /// formulas that call CellX data tables.
-    pub fn formula_problem(&self, sheet: u32, row: i32, col: i32, input: &str) -> Option<FormulaProblem> {
+    pub fn formula_problem(
+        &self,
+        sheet: u32,
+        row: i32,
+        col: i32,
+        input: &str,
+    ) -> Option<FormulaProblem> {
         if !input.starts_with('=') || self.is_bridge_input(input) {
             return None;
         }
         use ironcalc_base::arg_count::FormulaProblem as P;
-        Some(match self.model().formula_entry_problem(sheet, row, col, input)? {
-            P::Syntax => FormulaProblem::Syntax,
-            P::ArgCount(p) if p.too_many => FormulaProblem::TooMany { function: p.function },
-            P::ArgCount(p) => FormulaProblem::TooFew { function: p.function },
-        })
+        Some(
+            match self.model().formula_entry_problem(sheet, row, col, input)? {
+                P::Syntax => FormulaProblem::Syntax,
+                P::ArgCount(p) if p.too_many => FormulaProblem::TooMany {
+                    function: p.function,
+                },
+                P::ArgCount(p) => FormulaProblem::TooFew {
+                    function: p.function,
+                },
+            },
+        )
     }
 
     /// Writes one cell. `record` = through IronCalc's history (user edits) or not.
-    pub(crate) fn write_input(&mut self, sheet: u32, row: i32, col: i32, input: &str, record: bool) -> Result<()> {
-        self.guard(sheet, CellRange { r0: row, c0: col, r1: row, c1: col }, Guard::Content)?;
+    pub(crate) fn write_input(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        col: i32,
+        input: &str,
+        record: bool,
+    ) -> Result<()> {
+        self.guard(
+            sheet,
+            CellRange {
+                r0: row,
+                c0: col,
+                r1: row,
+                c1: col,
+            },
+            Guard::Content,
+        )?;
         if self.data_table_at(sheet, row, col).is_some() {
-            return Err(CellxError::Calc("데이터 표의 일부를 변경할 수 없습니다.".into()));
+            return Err(CellxError::Calc(
+                "데이터 표의 일부를 변경할 수 없습니다.".into(),
+            ));
         }
         let is_bridge = self.is_bridge_input(input);
         let text = if is_bridge {
-            self.bridges.insert((sheet, row, col), BridgeCell::new(input.to_string()));
+            self.bridges
+                .insert((sheet, row, col), BridgeCell::new(input.to_string()));
             // Placeholder until the bridge pass fills in the value.
             "=0".to_string()
         } else {
@@ -838,7 +994,13 @@ impl Workbook {
     }
 
     /// Sets a cell from user input (a value or a formula) and recalculates.
-    pub fn set_input(&mut self, sheet: u32, row: i32, col: i32, input: &str) -> Result<RecalcStats> {
+    pub fn set_input(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        col: i32,
+        input: &str,
+    ) -> Result<RecalcStats> {
         if self.input(sheet, row, col)? == input {
             return Ok(RecalcStats::default());
         }
@@ -860,7 +1022,12 @@ impl Workbook {
     }
 
     /// Ctrl+Enter: puts the same entry in every selected cell, moving relative references.
-    pub fn fill_range_with(&mut self, sheet: u32, range: CellRange, input: &str) -> Result<RecalcStats> {
+    pub fn fill_range_with(
+        &mut self,
+        sheet: u32,
+        range: CellRange,
+        input: &str,
+    ) -> Result<RecalcStats> {
         let r = range.normalized();
         let start = self.begin();
         for row in r.r0..=r.r1 {
@@ -881,16 +1048,27 @@ impl Workbook {
         self.guard(sheet, range, Guard::Content)?;
         // A data table goes only as a whole.
         let r = range.normalized();
-        for t in self.data_tables.iter().filter(|t| t.sheet == sheet && t.results().intersects(&r)) {
+        for t in self
+            .data_tables
+            .iter()
+            .filter(|t| t.sheet == sheet && t.results().intersects(&r))
+        {
             let res = t.results();
             if !(r.contains(res.r0, res.c0) && r.contains(res.r1, res.c1)) {
-                return Err(CellxError::Calc("데이터 표의 일부를 변경할 수 없습니다.".into()));
+                return Err(CellxError::Calc(
+                    "데이터 표의 일부를 변경할 수 없습니다.".into(),
+                ));
             }
         }
         let start = self.begin();
-        self.data_tables.retain(|t| !(t.sheet == sheet && r.contains(t.results().r0, t.results().c0) && r.contains(t.results().r1, t.results().c1)));
+        self.data_tables.retain(|t| {
+            !(t.sheet == sheet
+                && r.contains(t.results().r0, t.results().c0)
+                && r.contains(t.results().r1, t.results().c1))
+        });
         self.um.range_clear_contents(&range.area(sheet))?;
-        self.bridges.retain(|(s, r, c), _| !(*s == sheet && range.contains(*r, *c)));
+        self.bridges
+            .retain(|(s, r, c), _| !(*s == sheet && range.contains(*r, *c)));
         self.commit(start)
     }
 
@@ -906,7 +1084,8 @@ impl Workbook {
         self.guard(sheet, range, Guard::FormatCells)?;
         let start = self.begin();
         self.um.range_clear_all(&range.area(sheet))?;
-        self.bridges.retain(|(s, r, c), _| !(*s == sheet && range.contains(*r, *c)));
+        self.bridges
+            .retain(|(s, r, c), _| !(*s == sheet && range.contains(*r, *c)));
         self.commit(start)
     }
 
@@ -943,13 +1122,26 @@ impl Workbook {
     /// Ctrl+V. If `text` is what CellX itself copied, the cells are pasted with their
     /// formulas, formats and references moved (Excel's paste). Otherwise the text is
     /// entered as values, tab-separated like Excel's clipboard format.
-    pub fn paste(&mut self, sheet: u32, at_row: i32, at_col: i32, text: &str) -> Result<RecalcStats> {
+    pub fn paste(
+        &mut self,
+        sheet: u32,
+        at_row: i32,
+        at_col: i32,
+        text: &str,
+    ) -> Result<RecalcStats> {
         self.paste_with(sheet, at_row, at_col, text, false)
     }
 
     /// Like [`Self::paste`]; `from_app` = the UI knows the text came from CellX's own copy
     /// (its rendering of the clipboard text may differ from the engine's).
-    pub fn paste_with(&mut self, sheet: u32, at_row: i32, at_col: i32, text: &str, from_app: bool) -> Result<RecalcStats> {
+    pub fn paste_with(
+        &mut self,
+        sheet: u32,
+        at_row: i32,
+        at_col: i32,
+        text: &str,
+        from_app: bool,
+    ) -> Result<RecalcStats> {
         let normalize = |s: &str| s.replace("\r\n", "\n").trim_end_matches('\n').to_string();
         let internal = self
             .clipboard
@@ -959,32 +1151,54 @@ impl Workbook {
         if internal {
             let (sr0, sc0, sr1, sc1) = self.clipboard.as_ref().expect("checked above").clip.range();
             let (h, w) = (sr1 - sr0, sc1 - sc0);
-            let target = CellRange { r0: at_row, c0: at_col, r1: at_row + h, c1: at_col + w };
+            let target = CellRange {
+                r0: at_row,
+                c0: at_col,
+                r1: at_row + h,
+                c1: at_col + w,
+            };
             self.guard(sheet, target, Guard::Content)?;
             let stored = self.clipboard.take().expect("checked above");
             self.select(sheet, target)?;
-            self.um
-                .paste_from_clipboard(stored.clip.sheet(), stored.clip.range(), stored.clip.data(), stored.cut)?;
+            self.um.paste_from_clipboard(
+                stored.clip.sheet(),
+                stored.clip.range(),
+                stored.clip.data(),
+                stored.cut,
+            )?;
             if stored.cut {
                 let src_sheet = stored.clip.sheet();
-                let src = CellRange { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
-                self.bridges.retain(|(s, r, c), _| !(*s == src_sheet && src.contains(*r, *c)));
+                let src = CellRange {
+                    r0: sr0,
+                    c0: sc0,
+                    r1: sr1,
+                    c1: sc1,
+                };
+                self.bridges
+                    .retain(|(s, r, c), _| !(*s == src_sheet && src.contains(*r, *c)));
             }
-            self.bridges.retain(|(s, r, c), _| !(*s == sheet && target.contains(*r, *c)));
+            self.bridges
+                .retain(|(s, r, c), _| !(*s == sheet && target.contains(*r, *c)));
             for (dr, dc, formula) in &stored.bridges {
                 let moved = if stored.cut {
                     formula.clone()
                 } else {
                     refs::offset_refs(formula, at_row - sr0, at_col - sc0)
                 };
-                self.bridges.insert((sheet, at_row + dr, at_col + dc), BridgeCell::new(moved));
+                self.bridges
+                    .insert((sheet, at_row + dr, at_col + dc), BridgeCell::new(moved));
             }
             if !stored.cut {
                 self.clipboard = Some(stored); // a copy can be pasted again; a cut only once
             }
         } else {
             let mut cells = Vec::new();
-            for (i, line) in text.replace("\r\n", "\n").trim_end_matches('\n').split('\n').enumerate() {
+            for (i, line) in text
+                .replace("\r\n", "\n")
+                .trim_end_matches('\n')
+                .split('\n')
+                .enumerate()
+            {
                 for (j, v) in line.split('\t').enumerate() {
                     cells.push((at_row + i as i32, at_col + j as i32, v.to_string()));
                 }
@@ -998,7 +1212,12 @@ impl Workbook {
 
     /// The fill handle: extends `source` to `target` (which contains it), like dragging
     /// the small square at the corner of a selection. Ctrl+D / Ctrl+R use it too.
-    pub fn auto_fill(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<RecalcStats> {
+    pub fn auto_fill(
+        &mut self,
+        sheet: u32,
+        source: CellRange,
+        target: CellRange,
+    ) -> Result<RecalcStats> {
         self.guard(sheet, target, Guard::Content)?;
         let s = source.normalized();
         let t = target.normalized();
@@ -1035,7 +1254,8 @@ impl Workbook {
                 let sc = s.c0 + (col - s.c0).rem_euclid(w);
                 if let Some((_, _, f)) = src.iter().find(|(r, c, _)| *r == sr && *c == sc) {
                     let moved = refs::offset_refs(f, row - sr, col - sc);
-                    self.bridges.insert((sheet, row, col), BridgeCell::new(moved));
+                    self.bridges
+                        .insert((sheet, row, col), BridgeCell::new(moved));
                 }
             }
         }
@@ -1069,7 +1289,11 @@ impl Workbook {
             if s == sheet {
                 let v = if axis == Axis::Row { r } else { c };
                 let nv = if count > 0 {
-                    if v >= at { v + count } else { v }
+                    if v >= at {
+                        v + count
+                    } else {
+                        v
+                    }
                 } else if v >= at && v < at - count {
                     continue; // the cell was deleted
                 } else if v >= at - count {
@@ -1077,14 +1301,27 @@ impl Workbook {
                 } else {
                     v
                 };
-                key = if axis == Axis::Row { (s, nv, c) } else { (s, r, nv) };
+                key = if axis == Axis::Row {
+                    (s, nv, c)
+                } else {
+                    (s, r, nv)
+                };
             }
             self.bridges.insert(key, b);
         }
     }
 
     pub fn insert_rows(&mut self, sheet: u32, row: i32, count: i32) -> Result<RecalcStats> {
-        self.guard(sheet, CellRange { r0: row, c0: 1, r1: row, c1: 1 }, Guard::InsertRows)?;
+        self.guard(
+            sheet,
+            CellRange {
+                r0: row,
+                c0: 1,
+                r1: row,
+                c1: 1,
+            },
+            Guard::InsertRows,
+        )?;
         let start = self.begin();
         self.um.insert_rows(sheet, row, count)?;
         self.shift_all(sheet, Axis::Row, row, count);
@@ -1092,7 +1329,16 @@ impl Workbook {
     }
 
     pub fn delete_rows(&mut self, sheet: u32, row: i32, count: i32) -> Result<RecalcStats> {
-        self.guard(sheet, CellRange { r0: row, c0: 1, r1: row, c1: 1 }, Guard::DeleteRows)?;
+        self.guard(
+            sheet,
+            CellRange {
+                r0: row,
+                c0: 1,
+                r1: row,
+                c1: 1,
+            },
+            Guard::DeleteRows,
+        )?;
         let start = self.begin();
         self.um.delete_rows(sheet, row, count)?;
         self.shift_all(sheet, Axis::Row, row, -count);
@@ -1100,7 +1346,16 @@ impl Workbook {
     }
 
     pub fn insert_columns(&mut self, sheet: u32, col: i32, count: i32) -> Result<RecalcStats> {
-        self.guard(sheet, CellRange { r0: 1, c0: col, r1: 1, c1: col }, Guard::InsertColumns)?;
+        self.guard(
+            sheet,
+            CellRange {
+                r0: 1,
+                c0: col,
+                r1: 1,
+                c1: col,
+            },
+            Guard::InsertColumns,
+        )?;
         let start = self.begin();
         self.um.insert_columns(sheet, col, count)?;
         self.shift_all(sheet, Axis::Column, col, count);
@@ -1108,7 +1363,16 @@ impl Workbook {
     }
 
     pub fn delete_columns(&mut self, sheet: u32, col: i32, count: i32) -> Result<RecalcStats> {
-        self.guard(sheet, CellRange { r0: 1, c0: col, r1: 1, c1: col }, Guard::DeleteColumns)?;
+        self.guard(
+            sheet,
+            CellRange {
+                r0: 1,
+                c0: col,
+                r1: 1,
+                c1: col,
+            },
+            Guard::DeleteColumns,
+        )?;
         let start = self.begin();
         self.um.delete_columns(sheet, col, count)?;
         self.shift_all(sheet, Axis::Column, col, -count);
@@ -1116,28 +1380,72 @@ impl Workbook {
     }
 
     pub fn set_column_width(&mut self, sheet: u32, c0: i32, c1: i32, px: f64) -> Result<()> {
-        self.guard(sheet, CellRange { r0: 1, c0, r1: 1, c1 }, Guard::FormatColumns)?;
+        self.guard(
+            sheet,
+            CellRange {
+                r0: 1,
+                c0,
+                r1: 1,
+                c1,
+            },
+            Guard::FormatColumns,
+        )?;
         let start = self.begin();
-        self.um.set_columns_width(sheet, c0.min(c1), c0.max(c1), px)?;
+        self.um
+            .set_columns_width(sheet, c0.min(c1), c0.max(c1), px)?;
         self.commit(start)?;
         Ok(())
     }
 
     pub fn set_row_height(&mut self, sheet: u32, r0: i32, r1: i32, px: f64) -> Result<()> {
-        self.guard(sheet, CellRange { r0, c0: 1, r1, c1: 1 }, Guard::FormatRows)?;
+        self.guard(
+            sheet,
+            CellRange {
+                r0,
+                c0: 1,
+                r1,
+                c1: 1,
+            },
+            Guard::FormatRows,
+        )?;
         let start = self.begin();
         self.um.set_rows_height(sheet, r0.min(r1), r0.max(r1), px)?;
         self.commit(start)?;
         Ok(())
     }
 
-    pub fn set_hidden(&mut self, sheet: u32, axis: Axis, from: i32, to: i32, hidden: bool) -> Result<()> {
-        let g = if axis == Axis::Row { Guard::FormatRows } else { Guard::FormatColumns };
-        self.guard(sheet, CellRange { r0: from, c0: from, r1: from, c1: from }, g)?;
+    pub fn set_hidden(
+        &mut self,
+        sheet: u32,
+        axis: Axis,
+        from: i32,
+        to: i32,
+        hidden: bool,
+    ) -> Result<()> {
+        let g = if axis == Axis::Row {
+            Guard::FormatRows
+        } else {
+            Guard::FormatColumns
+        };
+        self.guard(
+            sheet,
+            CellRange {
+                r0: from,
+                c0: from,
+                r1: from,
+                c1: from,
+            },
+            g,
+        )?;
         let start = self.begin();
         match axis {
-            Axis::Row => self.um.set_rows_hidden(sheet, from.min(to), from.max(to), hidden)?,
-            Axis::Column => self.um.set_columns_hidden(sheet, from.min(to), from.max(to), hidden)?,
+            Axis::Row => self
+                .um
+                .set_rows_hidden(sheet, from.min(to), from.max(to), hidden)?,
+            Axis::Column => {
+                self.um
+                    .set_columns_hidden(sheet, from.min(to), from.max(to), hidden)?
+            }
         }
         self.commit(start)?;
         Ok(())
@@ -1162,24 +1470,38 @@ impl Workbook {
 
     /// Applies one style property (`font.b`, `font.name`, `num_fmt`, `fill.fg_color`,
     /// `alignment.horizontal`, …) to a range.
-    pub fn set_style(&mut self, sheet: u32, range: CellRange, path: &str, value: &str) -> Result<RecalcStats> {
+    pub fn set_style(
+        &mut self,
+        sheet: u32,
+        range: CellRange,
+        path: &str,
+        value: &str,
+    ) -> Result<RecalcStats> {
         self.guard(sheet, range, Guard::FormatCells)?;
         let start = self.begin();
-        self.um.update_range_style(&range.area(sheet), path, value)?;
+        self.um
+            .update_range_style(&range.area(sheet), path, value)?;
         self.commit(start)
     }
 
     /// Sets borders on a range. `kind`: All, Inner, Outer, Top, Right, Bottom, Left,
     /// CenterH, CenterV or None (Excel's border menu). `style`: thin, medium, thick,
     /// double, dotted, …
-    pub fn set_border(&mut self, sheet: u32, range: CellRange, kind: &str, style: &str, color: &str) -> Result<RecalcStats> {
+    pub fn set_border(
+        &mut self,
+        sheet: u32,
+        range: CellRange,
+        kind: &str,
+        style: &str,
+        color: &str,
+    ) -> Result<RecalcStats> {
         self.guard(sheet, range, Guard::FormatCells)?;
         let spec = serde_json::json!({
             "item": { "style": style, "color": color },
             "type": kind,
         });
-        let border: ironcalc_base::BorderArea =
-            serde_json::from_value(spec).map_err(|e| CellxError::Calc(format!("테두리 지정이 잘못되었습니다: {e}")))?;
+        let border: ironcalc_base::BorderArea = serde_json::from_value(spec)
+            .map_err(|e| CellxError::Calc(format!("테두리 지정이 잘못되었습니다: {e}")))?;
         let start = self.begin();
         self.um.set_area_with_border(&range.area(sheet), &border)?;
         self.commit(start)
@@ -1207,7 +1529,13 @@ impl Workbook {
     // ------------------------------------------------------------ navigation and search
 
     /// Ctrl+Arrow: jumps to the edge of the current data region, like Excel.
-    pub fn navigate_edge(&mut self, sheet: u32, row: i32, col: i32, dir: Direction) -> Result<(i32, i32)> {
+    pub fn navigate_edge(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        col: i32,
+        dir: Direction,
+    ) -> Result<(i32, i32)> {
         self.um.set_selected_sheet(sheet)?;
         self.um.set_selected_cell(row, col)?;
         self.um.on_navigate_to_edge_in_direction(match dir {
@@ -1223,15 +1551,25 @@ impl Workbook {
     /// The block of non-empty cells around a cell (Ctrl+A, AutoSum).
     pub fn current_region(&self, sheet: u32, row: i32, col: i32) -> Result<CellRange> {
         let m = self.model();
-        let filled = |r: i32, c: i32| r >= 1 && c >= 1 && !m.is_empty_cell(sheet, r, c).unwrap_or(true);
-        let mut g = CellRange { r0: row, c0: col, r1: row, c1: col };
+        let filled =
+            |r: i32, c: i32| r >= 1 && c >= 1 && !m.is_empty_cell(sheet, r, c).unwrap_or(true);
+        let mut g = CellRange {
+            r0: row,
+            c0: col,
+            r1: row,
+            c1: col,
+        };
         loop {
             let mut grown = false;
-            if (g.c0..=g.c1).any(|c| filled(g.r0 - 1, c) || filled(g.r0 - 1, c - 1) || filled(g.r0 - 1, c + 1)) {
+            if (g.c0..=g.c1)
+                .any(|c| filled(g.r0 - 1, c) || filled(g.r0 - 1, c - 1) || filled(g.r0 - 1, c + 1))
+            {
                 g.r0 -= 1;
                 grown = true;
             }
-            if (g.c0..=g.c1).any(|c| filled(g.r1 + 1, c) || filled(g.r1 + 1, c - 1) || filled(g.r1 + 1, c + 1)) {
+            if (g.c0..=g.c1)
+                .any(|c| filled(g.r1 + 1, c) || filled(g.r1 + 1, c - 1) || filled(g.r1 + 1, c + 1))
+            {
                 g.r1 += 1;
                 grown = true;
             }
@@ -1254,41 +1592,77 @@ impl Workbook {
     pub fn autosum_formula(&self, sheet: u32, row: i32, col: i32) -> Result<String> {
         let m = self.model();
         let is_num = |r: i32, c: i32| {
-            matches!(m.get_cell_value_by_index(sheet, r, c), Ok(ironcalc_base::cell::CellValue::Number(_)))
+            matches!(
+                m.get_cell_value_by_index(sheet, r, c),
+                Ok(ironcalc_base::cell::CellValue::Number(_))
+            )
         };
         let mut r = row - 1;
         while r >= 1 && is_num(r, col) {
             r -= 1;
         }
         if r < row - 1 {
-            return Ok(format!("=SUM({}{}:{}{})", refs::column_name(col), r + 1, refs::column_name(col), row - 1));
+            return Ok(format!(
+                "=SUM({}{}:{}{})",
+                refs::column_name(col),
+                r + 1,
+                refs::column_name(col),
+                row - 1
+            ));
         }
         let mut c = col - 1;
         while c >= 1 && is_num(row, c) {
             c -= 1;
         }
         if c < col - 1 {
-            return Ok(format!("=SUM({}{}:{}{})", refs::column_name(c + 1), row, refs::column_name(col - 1), row));
+            return Ok(format!(
+                "=SUM({}{}:{}{})",
+                refs::column_name(c + 1),
+                row,
+                refs::column_name(col - 1),
+                row
+            ));
         }
         Ok("=SUM()".to_string())
     }
 
     /// Ctrl+F: next cell (row-major, wrapping) whose shown text or formula contains `query`.
-    pub fn find(&self, sheet: u32, query: &str, after: (i32, i32), match_case: bool) -> Result<Option<(i32, i32)>> {
+    pub fn find(
+        &self,
+        sheet: u32,
+        query: &str,
+        after: (i32, i32),
+        match_case: bool,
+    ) -> Result<Option<(i32, i32)>> {
         if query.is_empty() {
             return Ok(None);
         }
-        let needle = if match_case { query.to_string() } else { query.to_lowercase() };
+        let needle = if match_case {
+            query.to_string()
+        } else {
+            query.to_lowercase()
+        };
         let ws = self.model().workbook.worksheet(sheet)?;
         let mut cells: Vec<(i32, i32)> = ws.sheet_data.cells().map(|(r, c, _)| (r, c)).collect();
         cells.sort();
         let matches = |r: i32, c: i32| {
-            let shown = self.model().get_formatted_cell_value(sheet, r, c).unwrap_or_default();
+            let shown = self
+                .model()
+                .get_formatted_cell_value(sheet, r, c)
+                .unwrap_or_default();
             let input = self.input(sheet, r, c).unwrap_or_default();
-            let (a, b) = if match_case { (shown, input) } else { (shown.to_lowercase(), input.to_lowercase()) };
+            let (a, b) = if match_case {
+                (shown, input)
+            } else {
+                (shown.to_lowercase(), input.to_lowercase())
+            };
             a.contains(&needle) || b.contains(&needle)
         };
-        let next = cells.iter().filter(|p| **p > after).chain(cells.iter().filter(|p| **p <= after)).find(|(r, c)| matches(*r, *c));
+        let next = cells
+            .iter()
+            .filter(|p| **p > after)
+            .chain(cells.iter().filter(|p| **p <= after))
+            .find(|(r, c)| matches(*r, *c));
         Ok(next.copied())
     }
 
@@ -1299,9 +1673,15 @@ impl Workbook {
         let mut st = SelectionStats::default();
         let area = (r.r1 - r.r0 + 1) as i64 * (r.c1 - r.c0 + 1) as i64;
         let positions: Vec<(i32, i32)> = if area > 200_000 {
-            ws.sheet_data.cells().map(|(row, col, _)| (row, col)).filter(|(row, col)| r.contains(*row, *col)).collect()
+            ws.sheet_data
+                .cells()
+                .map(|(row, col, _)| (row, col))
+                .filter(|(row, col)| r.contains(*row, *col))
+                .collect()
         } else {
-            (r.r0..=r.r1).flat_map(|row| (r.c0..=r.c1).map(move |col| (row, col))).collect()
+            (r.r0..=r.r1)
+                .flat_map(|row| (r.c0..=r.c1).map(move |col| (row, col)))
+                .collect()
         };
         for (row, col) in positions {
             match self.model().get_cell_value_by_index(sheet, row, col)? {
@@ -1340,7 +1720,10 @@ impl Workbook {
 
     /// Recalculates after the content of `changes` was set: only the formulas
     /// that depend on them, or everything (`None`, or after an untracked change).
-    pub(crate) fn recalc_changes(&mut self, changes: Option<Vec<(u32, i32, i32)>>) -> Result<RecalcStats> {
+    pub(crate) fn recalc_changes(
+        &mut self,
+        changes: Option<Vec<(u32, i32, i32)>>,
+    ) -> Result<RecalcStats> {
         self.sync_pivot_lookups();
         let mut stats = RecalcStats::default();
         let mut changes = if self.untracked { None } else { changes };
@@ -1353,7 +1736,11 @@ impl Workbook {
             match changes.take() {
                 Some(cells) => {
                     model.evaluate_changed(&cells);
-                    stats.evaluated = match (model.last_partial_evaluation(), stats.evaluated, stats.passes) {
+                    stats.evaluated = match (
+                        model.last_partial_evaluation(),
+                        stats.evaluated,
+                        stats.passes,
+                    ) {
                         (Some(n), Some(before), p) if p > 1 => Some(before + n),
                         (Some(n), _, 1) => Some(n),
                         _ => None,
@@ -1382,7 +1769,9 @@ impl Workbook {
             // pass re-evaluates what reads them.
             let mut written = Vec::with_capacity(changed.len());
             for ((sheet, row, col), text) in changed {
-                self.um.get_model_mut().set_user_input(sheet, row, col, text)?;
+                self.um
+                    .get_model_mut()
+                    .set_user_input(sheet, row, col, text)?;
                 written.push((sheet, row, col));
             }
             changes = Some(written);
@@ -1409,7 +1798,12 @@ impl Workbook {
     }
 
     /// Replaces every bridge call in `formula` by its current result.
-    fn rewrite(&mut self, formula: &str, sheet: u32, stats: &mut RecalcStats) -> (String, Option<String>) {
+    fn rewrite(
+        &mut self,
+        formula: &str,
+        sheet: u32,
+        stats: &mut RecalcStats,
+    ) -> (String, Option<String>) {
         let mut current = formula.to_string();
         // Evaluate nested data-sheet calls from the inside out.
         for _ in 0..32 {
@@ -1421,15 +1815,27 @@ impl Workbook {
             let mut last = 0;
             for call in calls {
                 let result = call.and_then(|call| {
-                    let resolver = ModelCells { model: self.um.get_model(), sheet };
+                    let resolver = ModelCells {
+                        model: self.um.get_model(),
+                        sheet,
+                    };
                     let mut joins = crate::model::ModelJoins {
                         rels: &self.data_model.relationships,
                         key_cache: &mut self.key_cache,
                     };
-                    let compiled = bridge::compile_with_model(&call, &mut self.data, &resolver, &mut joins)?;
-                    let versions: Vec<u64> = compiled.tables.iter().map(|t| self.data.version(t)).collect();
+                    let compiled =
+                        bridge::compile_with_model(&call, &mut self.data, &resolver, &mut joins)?;
+                    let versions: Vec<u64> = compiled
+                        .tables
+                        .iter()
+                        .map(|t| self.data.version(t))
+                        .collect();
                     // Joined calls depend on the relationships too.
-                    let key = format!("{}\u{1e}{versions:?}\u{1e}{}", compiled.cache_key(), self.model_version);
+                    let key = format!(
+                        "{}\u{1e}{versions:?}\u{1e}{}",
+                        compiled.cache_key(),
+                        self.model_version
+                    );
                     stats.bridge_calls += 1;
                     let value = match self.cache.get(&key) {
                         Some(v) => {
@@ -1458,11 +1864,17 @@ impl Workbook {
             }
             out.push_str(&current[last..]);
             if out == current {
-                return ("=#VALUE!".to_string(), Some("중첩 데이터 함수 변환이 진행되지 않았습니다".into()));
+                return (
+                    "=#VALUE!".to_string(),
+                    Some("중첩 데이터 함수 변환이 진행되지 않았습니다".into()),
+                );
             }
             current = out;
         }
-        ("=#VALUE!".to_string(), Some("중첩 데이터 함수 깊이가 32단계를 초과했습니다".into()))
+        (
+            "=#VALUE!".to_string(),
+            Some("중첩 데이터 함수 깊이가 32단계를 초과했습니다".into()),
+        )
     }
 
     // ------------------------------------------------------------ grid data
@@ -1516,7 +1928,13 @@ impl Workbook {
         })
     }
 
-    fn cell_style(&self, sheet: u32, row: i32, col: i32, default_font: &(String, i32)) -> Option<CellStyle> {
+    fn cell_style(
+        &self,
+        sheet: u32,
+        row: i32,
+        col: i32,
+        default_font: &(String, i32),
+    ) -> Option<CellStyle> {
         let ext = self.um.get_extended_cell_style(sheet, row, col).ok()?;
         let s = &ext.style;
         let color = |c: &Color| -> Option<String> {
@@ -1559,7 +1977,9 @@ impl Workbook {
             cs.align = match a.horizontal {
                 HorizontalAlignment::Left => Some("left".into()),
                 HorizontalAlignment::Right => Some("right".into()),
-                HorizontalAlignment::Center | HorizontalAlignment::CenterContinuous => Some("center".into()),
+                HorizontalAlignment::Center | HorizontalAlignment::CenterContinuous => {
+                    Some("center".into())
+                }
                 _ => None,
             };
             cs.valign = match a.vertical {
@@ -1632,13 +2052,20 @@ impl Workbook {
     /// Turns iterative calculation on (Excel's defaults: 100 iterations,
     /// maximum change 0.001) or off; everything is recalculated. Excel takes
     /// 1 to 32767 iterations and a maximum change that is not negative.
-    pub fn set_iteration(&mut self, iteration: Option<ironcalc_base::types::Iteration>) -> Result<RecalcStats> {
+    pub fn set_iteration(
+        &mut self,
+        iteration: Option<ironcalc_base::types::Iteration>,
+    ) -> Result<RecalcStats> {
         if let Some(i) = iteration {
             if !(1..=32767).contains(&i.count) {
-                return Err(CellxError::Calc("최대 반복 횟수는 1에서 32767 사이여야 합니다".into()));
+                return Err(CellxError::Calc(
+                    "최대 반복 횟수는 1에서 32767 사이여야 합니다".into(),
+                ));
             }
             if !(i.delta.is_finite() && i.delta >= 0.0) {
-                return Err(CellxError::Calc("최대 변화는 0 이상의 수여야 합니다".into()));
+                return Err(CellxError::Calc(
+                    "최대 변화는 0 이상의 수여야 합니다".into(),
+                ));
             }
         }
         self.model_mut().workbook.settings.iteration = iteration;
@@ -1651,7 +2078,14 @@ impl Workbook {
         (n, s as f64)
     }
 
-    pub fn viewport(&self, sheet: u32, row0: i32, col0: i32, row1: i32, col1: i32) -> Result<Viewport> {
+    pub fn viewport(
+        &self,
+        sheet: u32,
+        row0: i32,
+        col0: i32,
+        row1: i32,
+        col1: i32,
+    ) -> Result<Viewport> {
         let ws = self.model().workbook.worksheet(sheet)?;
         let default_font = self.default_font();
         let links = self.um.get_links(sheet)?;
@@ -1686,7 +2120,9 @@ impl Workbook {
                         if self
                             .model()
                             .get_style_for_cell(sheet, row, col)
-                            .is_ok_and(|s| s.num_fmt.is_empty() || s.num_fmt.eq_ignore_ascii_case("general")) =>
+                            .is_ok_and(|s| {
+                                s.num_fmt.is_empty() || s.num_fmt.eq_ignore_ascii_case("general")
+                            }) =>
                     {
                         Some(n)
                     }
@@ -1726,12 +2162,25 @@ impl Workbook {
         self.import_data_with_locale(path, table, "ko-KR")
     }
 
-    pub fn import_data_with_locale(&mut self, path: &Path, table: &str, locale: &str) -> Result<TableInfo> {
+    pub fn import_data_with_locale(
+        &mut self,
+        path: &Path,
+        table: &str,
+        locale: &str,
+    ) -> Result<TableInfo> {
         self.import_data_with_encoding(path, table, locale, None)
     }
 
-    pub fn import_data_with_encoding(&mut self, path: &Path, table: &str, locale: &str, encoding: Option<&str>) -> Result<TableInfo> {
-        let info = self.data.import_file_with_encoding(path, table, locale, encoding)?;
+    pub fn import_data_with_encoding(
+        &mut self,
+        path: &Path,
+        table: &str,
+        locale: &str,
+        encoding: Option<&str>,
+    ) -> Result<TableInfo> {
+        let info = self
+            .data
+            .import_file_with_encoding(path, table, locale, encoding)?;
         self.reclassify_bridges()?;
         self.recalc()?;
         Ok(info)
@@ -1739,7 +2188,12 @@ impl Workbook {
 
     /// Adds the rows of a CSV, TSV or Parquet file to an existing data sheet
     /// (an incremental refresh of a database connection).
-    pub fn append_data_with_locale(&mut self, path: &Path, table: &str, locale: &str) -> Result<TableInfo> {
+    pub fn append_data_with_locale(
+        &mut self,
+        path: &Path,
+        table: &str,
+        locale: &str,
+    ) -> Result<TableInfo> {
         let info = self.data.append_file(path, table, locale)?;
         self.reclassify_bridges()?;
         self.recalc()?;
@@ -1747,7 +2201,12 @@ impl Workbook {
     }
 
     /// Imports several files into one data sheet (see [`crate::data::DataStore::import_combined`]).
-    pub fn import_combined_data(&mut self, sources: &[crate::data::CombineSource], table: &str, locale: &str) -> Result<TableInfo> {
+    pub fn import_combined_data(
+        &mut self,
+        sources: &[crate::data::CombineSource],
+        table: &str,
+        locale: &str,
+    ) -> Result<TableInfo> {
         let info = self.data.import_combined(sources, table, locale)?;
         self.reclassify_bridges()?;
         self.recalc()?;
@@ -1769,7 +2228,12 @@ impl Workbook {
     }
 
     /// Keeps the rows of `table` that break `rules` as data sheet `output`.
-    pub fn save_quality_failures(&mut self, table: &str, rules: &[crate::quality::QualityRule], output: &str) -> Result<TableInfo> {
+    pub fn save_quality_failures(
+        &mut self,
+        table: &str,
+        rules: &[crate::quality::QualityRule],
+        output: &str,
+    ) -> Result<TableInfo> {
         let info = self.data.save_quality_failures(table, rules, output)?;
         self.reclassify_bridges()?;
         self.recalc()?;
@@ -1801,14 +2265,20 @@ impl Workbook {
             return Err(CellxError::InvalidName(table.to_string()));
         }
         let (analysis, query, _) = self.data.prepare_user_select(sql)?;
-        if let Some(source) = analysis.tables.iter().find(|t| t.eq_ignore_ascii_case(table)) {
+        if let Some(source) = analysis
+            .tables
+            .iter()
+            .find(|t| t.eq_ignore_ascii_case(table))
+        {
             return Err(CellxError::Bridge(format!(
                 "쿼리가 읽는 데이터 시트 '{source}'에는 결과를 저장할 수 없습니다. 다른 이름을 쓰세요"
             )));
         }
         let target = match self.data.canonical_table(table) {
             Some(existing) if !replace => {
-                return Err(CellxError::Bridge(format!("데이터 시트 '{existing}'가 이미 있습니다")));
+                return Err(CellxError::Bridge(format!(
+                    "데이터 시트 '{existing}'가 이미 있습니다"
+                )));
             }
             Some(existing) => existing,
             None => table.to_string(),
@@ -1818,7 +2288,11 @@ impl Workbook {
         let elapsed_ms = started.elapsed().as_millis() as u64;
         self.reclassify_bridges()?;
         self.recalc()?;
-        Ok(SqlRun { rows: info.rows, table: info, elapsed_ms })
+        Ok(SqlRun {
+            rows: info.rows,
+            table: info,
+            elapsed_ms,
+        })
     }
 
     pub fn drop_table(&mut self, table: &str) -> Result<()> {
@@ -1861,17 +2335,29 @@ impl Workbook {
         sort: &Sort,
         filters: &[ColumnFilter],
     ) -> Result<KeysetPage> {
-        self.data.page_after_sort(table, cursor, limit, sort, filters)
+        self.data
+            .page_after_sort(table, cursor, limit, sort, filters)
     }
 
-    pub fn update_data_cell(&mut self, table: &str, rid: i64, column: &str, text: &str) -> Result<RecalcStats> {
+    pub fn update_data_cell(
+        &mut self,
+        table: &str,
+        rid: i64,
+        column: &str,
+        text: &str,
+    ) -> Result<RecalcStats> {
         self.data.update_cell(table, rid, column, text)?;
         self.recalc()
     }
 
     /// After a table appears, formulas typed earlier may now be bridge formulas.
     pub(crate) fn reclassify_bridges(&mut self) -> Result<()> {
-        let cells: Vec<Key> = self.model().get_all_cells().into_iter().map(|c| (c.index, c.row, c.column)).collect();
+        let cells: Vec<Key> = self
+            .model()
+            .get_all_cells()
+            .into_iter()
+            .map(|c| (c.index, c.row, c.column))
+            .collect();
         for (sheet, row, col) in cells {
             if self.bridges.contains_key(&(sheet, row, col)) {
                 continue;
@@ -1899,7 +2385,8 @@ impl Workbook {
     /// The workbook as xlsx bytes, with memos and charts.
     pub fn xlsx_bytes(&self) -> Result<Vec<u8>> {
         let mut xlsx = std::io::Cursor::new(Vec::new());
-        ironcalc::export::save_xlsx_to_writer(self.model(), &mut xlsx).map_err(|e| CellxError::Xlsx(e.to_string()))?;
+        ironcalc::export::save_xlsx_to_writer(self.model(), &mut xlsx)
+            .map_err(|e| CellxError::Xlsx(e.to_string()))?;
         let book = crate::ooxml::BookParts {
             protection: self.book_protection_xml(),
             views: self.custom_workbook_views_xml(),
@@ -1908,7 +2395,12 @@ impl Workbook {
             external_links: self.external_links.clone(),
             power_query: self.power_query_parts.clone(),
         };
-        crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
+        crate::ooxml::add_extras_with(
+            xlsx.get_ref(),
+            &self.sheet_parts(),
+            &self.sheet_names(),
+            &book,
+        )
     }
 
     pub fn bridge_formula_count(&self) -> usize {
@@ -1918,10 +2410,16 @@ impl Workbook {
 
 /// Threads for full recalculations: the cores, at most 8; `CELLX_THREADS` overrides.
 pub fn calc_threads() -> usize {
-    if let Some(n) = std::env::var("CELLX_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+    if let Some(n) = std::env::var("CELLX_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
         return n.max(1);
     }
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(8)
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8)
 }
 
 pub(crate) fn quote_sheet(name: &str) -> String {
@@ -1946,18 +2444,29 @@ pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'s
             .map(String::as_str)
             .or_else(|| panic.downcast_ref::<&str>().copied())
             .unwrap_or("알 수 없는 오류");
-        Err(CellxError::Xlsx(format!("파일 구조를 해석하지 못했습니다: {detail}")))
+        Err(CellxError::Xlsx(format!(
+            "파일 구조를 해석하지 못했습니다: {detail}"
+        )))
     })
 }
 
 pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
     let bytes = std::fs::read(path)?;
-    let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Book1".into());
     let bytes = crate::strict::to_transitional(&bytes);
-    let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
+    let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE)
+        .map_err(|e| CellxError::Xlsx(e.to_string()))?;
     let mut model = Model::from_workbook(workbook, LANGUAGE)?;
-    model.pivot_tables = std::sync::Arc::new(crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names()));
-    model.external_books = std::sync::Arc::new(crate::ooxml::external_books(&crate::ooxml::read_external_links(&bytes)));
+    model.pivot_tables = std::sync::Arc::new(crate::pivotxml::pivot_lookups_from_xlsx(
+        &bytes,
+        &model.workbook.get_worksheet_names(),
+    ));
+    model.external_books = std::sync::Arc::new(crate::ooxml::external_books(
+        &crate::ooxml::read_external_links(&bytes),
+    ));
     Ok(model)
 }
 
@@ -1983,14 +2492,31 @@ mod tests {
         let wb = Workbook::new().unwrap();
         let many = |f: &str| Some(FormulaProblem::TooMany { function: f.into() });
         let few = |f: &str| Some(FormulaProblem::TooFew { function: f.into() });
-        assert_eq!(wb.formula_problem(0, 1, 1, "=FLOOR(1.2,1,2)"), many("FLOOR"));
-        assert_eq!(wb.formula_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))"), few("ROUND"));
+        assert_eq!(
+            wb.formula_problem(0, 1, 1, "=FLOOR(1.2,1,2)"),
+            many("FLOOR")
+        );
+        assert_eq!(
+            wb.formula_problem(0, 1, 1, "=IF(TRUE,1,ROUND(2))"),
+            few("ROUND")
+        );
         // Closed to =SUM(), which Excel refuses too.
         assert_eq!(wb.formula_problem(0, 1, 1, "=SUM("), few("SUM"));
         for bad in ["=1+", "=1**2", "=SUM(1))"] {
-            assert_eq!(wb.formula_problem(0, 1, 1, bad), Some(FormulaProblem::Syntax), "{bad}");
+            assert_eq!(
+                wb.formula_problem(0, 1, 1, bad),
+                Some(FormulaProblem::Syntax),
+                "{bad}"
+            );
         }
-        for ok in ["=FLOOR(1.2,1)", "FLOOR(1,2,3)", "'=ABS(1,2)", "=SUM(1,ABS(2", "3", "1+"] {
+        for ok in [
+            "=FLOOR(1.2,1)",
+            "FLOOR(1,2,3)",
+            "'=ABS(1,2)",
+            "=SUM(1,ABS(2",
+            "3",
+            "1+",
+        ] {
             assert_eq!(wb.formula_problem(0, 1, 1, ok), None, "{ok}");
         }
     }
@@ -2000,7 +2526,9 @@ mod tests {
     /// over thousands of VLOOKUPs on a whole column) took six minutes to open.
     #[test]
     fn a_file_with_conditional_formatting_over_lookups_opens_quickly() {
-        let path = std::path::Path::new("/tmp/poi/test-data/spreadsheet/StructuredRefs-lots-with-lookups.xlsx");
+        let path = std::path::Path::new(
+            "/tmp/poi/test-data/spreadsheet/StructuredRefs-lots-with-lookups.xlsx",
+        );
         if !path.exists() {
             return;
         }
@@ -2009,7 +2537,6 @@ mod tests {
         wb.recalc().unwrap();
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
-
 
     /// Rewrites one part of an xlsx in memory.
     fn replace_part(xlsx: &[u8], part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
@@ -2024,7 +2551,8 @@ mod tests {
             if name == part {
                 data = edit(String::from_utf8(data).unwrap()).into_bytes();
             }
-            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            out.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             out.write_all(&data).unwrap();
         }
         out.finish().unwrap().into_inner()
@@ -2044,20 +2572,33 @@ mod tests {
         wb.set_input(s3, 2, 1, "x").unwrap();
         let sum = format!("=SUM('{first}:{last}'!A1)");
         // Unquoted when neither name needs quotes.
-        wb.set_input(0, 9, 1, &format!("=SUM({first}:{}!A1)", names[1])).unwrap();
+        wb.set_input(0, 9, 1, &format!("=SUM({first}:{}!A1)", names[1]))
+            .unwrap();
         // Quoted together, as Excel writes a range of sheets when a name needs quotes.
         let quoted = format!("=AVERAGE('{first}:{last}'!A1:A2)");
         wb.set_input(0, 5, 1, &sum).unwrap();
         wb.set_input(0, 6, 1, &quoted).unwrap();
-        wb.set_input(0, 7, 1, &format!("=COUNTA('{first}:{last}'!A1:A2)")).unwrap();
-        wb.set_input(0, 8, 1, &format!("=VLOOKUP(1,'{first}:{last}'!A1:B2,2,0)")).unwrap();
+        wb.set_input(0, 7, 1, &format!("=COUNTA('{first}:{last}'!A1:A2)"))
+            .unwrap();
+        wb.set_input(0, 8, 1, &format!("=VLOOKUP(1,'{first}:{last}'!A1:B2,2,0)"))
+            .unwrap();
         wb.recalc().unwrap();
         assert_eq!(wb.value(0, 5, 1).unwrap(), Scalar::Number(60.0));
-        assert_eq!(wb.value(0, 6, 1).unwrap(), Scalar::Number(20.0), "text is skipped, as in Excel");
+        assert_eq!(
+            wb.value(0, 6, 1).unwrap(),
+            Scalar::Number(20.0),
+            "text is skipped, as in Excel"
+        );
         assert_eq!(wb.value(0, 7, 1).unwrap(), Scalar::Number(4.0));
         assert_eq!(wb.value(0, 9, 1).unwrap(), Scalar::Number(30.0));
-        assert_eq!(wb.input(0, 9, 1).unwrap(), format!("=SUM({first}:{}!A1)", names[1]));
-        assert!(matches!(wb.value(0, 8, 1).unwrap(), Scalar::Error(_)), "lookups do not take 3-D references");
+        assert_eq!(
+            wb.input(0, 9, 1).unwrap(),
+            format!("=SUM({first}:{}!A1)", names[1])
+        );
+        assert!(
+            matches!(wb.value(0, 8, 1).unwrap(), Scalar::Error(_)),
+            "lookups do not take 3-D references"
+        );
 
         // A change on a sheet in between is picked up.
         wb.set_input(s2, 1, 1, "25").unwrap();
@@ -2077,10 +2618,17 @@ mod tests {
     #[test]
     fn rows_and_cells_without_a_reference_are_placed_one_after_another() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[
-            (1, 1, "a".into()), (1, 2, "b".into()),
-            (2, 1, "1".into()), (2, 2, "2".into()), (2, 3, "=A2+B2".into()),
-        ]).unwrap();
+        wb.set_inputs(
+            0,
+            &[
+                (1, 1, "a".into()),
+                (1, 2, "b".into()),
+                (2, 1, "1".into()),
+                (2, 2, "2".into()),
+                (2, 3, "=A2+B2".into()),
+            ],
+        )
+        .unwrap();
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("with-r.xlsx");
         wb.save_xlsx(&path).unwrap();
@@ -2101,24 +2649,35 @@ mod tests {
             out.push_str(rest);
             out
         };
-        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/worksheets/sheet1.xml", |xml| {
-            assert!(xml.contains("<c r="), "the saved sheet has references to strip");
-            let stripped = strip(xml);
-            assert!(!stripped.contains("<c r=") && !stripped.contains("<row r="));
-            stripped
-        });
+        let bytes = replace_part(
+            &std::fs::read(&path).unwrap(),
+            "xl/worksheets/sheet1.xml",
+            |xml| {
+                assert!(
+                    xml.contains("<c r="),
+                    "the saved sheet has references to strip"
+                );
+                let stripped = strip(xml);
+                assert!(!stripped.contains("<c r=") && !stripped.contains("<row r="));
+                stripped
+            },
+        );
         let stripped = dir.join("without-r.xlsx");
         std::fs::write(&stripped, bytes).unwrap();
         let mut reopened = Workbook::open_xlsx(&stripped).unwrap();
         reopened.recalc().unwrap();
-        assert_eq!(reopened.value(0, 1, 2).unwrap(), crate::Scalar::Text("b".into()));
+        assert_eq!(
+            reopened.value(0, 1, 2).unwrap(),
+            crate::Scalar::Text("b".into())
+        );
         assert_eq!(reopened.value(0, 2, 3).unwrap(), crate::Scalar::Number(3.0));
     }
 
     #[test]
     fn a_stylesheet_without_fonts_or_cell_style_xfs_still_opens() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "42".into()), (1, 2, "=A1*2".into())]).unwrap();
+        wb.set_inputs(0, &[(1, 1, "42".into()), (1, 2, "=A1*2".into())])
+            .unwrap();
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("plain.xlsx");
         wb.save_xlsx(&path).unwrap();
@@ -2127,12 +2686,17 @@ mod tests {
             let end = xml.find(&format!("</{tag}>")).unwrap() + tag.len() + 3;
             format!("{}{}", &xml[..start], &xml[end..])
         };
-        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/styles.xml", |xml| cut(cut(xml, "fonts"), "cellStyleXfs"));
+        let bytes = replace_part(&std::fs::read(&path).unwrap(), "xl/styles.xml", |xml| {
+            cut(cut(xml, "fonts"), "cellStyleXfs")
+        });
         let broken = dir.join("no-fonts.xlsx");
         std::fs::write(&broken, bytes).unwrap();
         let mut reopened = Workbook::open_xlsx(&broken).expect("opens with default styles");
         reopened.recalc().unwrap();
-        assert_eq!(reopened.value(0, 1, 2).unwrap(), crate::Scalar::Number(84.0));
+        assert_eq!(
+            reopened.value(0, 1, 2).unwrap(),
+            crate::Scalar::Number(84.0)
+        );
     }
     use super::*;
 
@@ -2172,7 +2736,8 @@ mod tests {
     fn bridge_formula_follows_cell_inputs() {
         let mut wb = book();
         wb.set_input(0, 1, 2, "서울").unwrap();
-        wb.set_input(0, 2, 2, "=SUMIFS(sales[amount], sales[region], B1) * 2").unwrap();
+        wb.set_input(0, 2, 2, "=SUMIFS(sales[amount], sales[region], B1) * 2")
+            .unwrap();
         assert_eq!(wb.value(0, 2, 2).unwrap(), Scalar::Number(800.0));
         wb.set_input(0, 3, 2, "=B2+1").unwrap();
         assert_eq!(wb.value(0, 3, 2).unwrap(), Scalar::Number(801.0));
@@ -2219,14 +2784,24 @@ mod tests {
         let mut wb = book();
         wb.set_input(0, 1, 1, "=SUM(sales[nope])").unwrap();
         assert!(matches!(wb.value(0, 1, 1).unwrap(), Scalar::Error(_)));
-        assert!(wb.detail(0, 1, 1).unwrap().bridge_error.unwrap().contains("nope"));
+        assert!(wb
+            .detail(0, 1, 1)
+            .unwrap()
+            .bridge_error
+            .unwrap()
+            .contains("nope"));
     }
 
     #[test]
     fn dquery_spills_into_the_sheet() {
         let mut wb = book();
-        wb.set_input(0, 1, 1, "=DQUERY(\"SELECT region, SUM(amount) AS total FROM sales GROUP BY 1 ORDER BY 1\")")
-            .unwrap();
+        wb.set_input(
+            0,
+            1,
+            1,
+            "=DQUERY(\"SELECT region, SUM(amount) AS total FROM sales GROUP BY 1 ORDER BY 1\")",
+        )
+        .unwrap();
         assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Text("region".into()));
         assert_eq!(wb.value(0, 2, 1).unwrap(), Scalar::Text("부산".into()));
         assert_eq!(wb.value(0, 3, 2).unwrap(), Scalar::Number(400.0));
@@ -2249,13 +2824,25 @@ mod tests {
     #[test]
     fn copy_paste_moves_references_in_both_engines() {
         let mut wb = book();
-        wb.set_inputs(0, &[(1, 1, "서울".into()), (2, 1, "부산".into()), (1, 3, "10".into()), (2, 3, "20".into())])
-            .unwrap();
-        wb.set_input(0, 1, 2, "=SUMIFS(sales[amount], sales[region], A1)").unwrap(); // B1
+        wb.set_inputs(
+            0,
+            &[
+                (1, 1, "서울".into()),
+                (2, 1, "부산".into()),
+                (1, 3, "10".into()),
+                (2, 3, "20".into()),
+            ],
+        )
+        .unwrap();
+        wb.set_input(0, 1, 2, "=SUMIFS(sales[amount], sales[region], A1)")
+            .unwrap(); // B1
         wb.set_input(0, 1, 4, "=C1*2").unwrap(); // D1
         let text = wb.copy(0, range(1, 2, 1, 4), false).unwrap();
         wb.paste(0, 2, 2, &text).unwrap(); // to B2:D2
-        assert_eq!(wb.input(0, 2, 2).unwrap(), "=SUMIFS(sales[amount], sales[region], A2)");
+        assert_eq!(
+            wb.input(0, 2, 2).unwrap(),
+            "=SUMIFS(sales[amount], sales[region], A2)"
+        );
         assert_eq!(wb.value(0, 2, 2).unwrap(), Scalar::Number(250.0));
         assert_eq!(wb.input(0, 2, 4).unwrap(), "=C2*2");
         // C1 (10) was pasted over C2 as part of the copied range, as in Excel.
@@ -2275,9 +2862,19 @@ mod tests {
     #[test]
     fn fill_handle_repeats_bridge_formulas() {
         let mut wb = book();
-        wb.set_inputs(0, &[(1, 1, "서울".into()), (2, 1, "부산".into()), (3, 1, "서울".into())]).unwrap();
-        wb.set_input(0, 1, 2, "=COUNTIFS(sales[region], A1)").unwrap();
-        wb.auto_fill(0, range(1, 2, 1, 2), range(1, 2, 3, 2)).unwrap();
+        wb.set_inputs(
+            0,
+            &[
+                (1, 1, "서울".into()),
+                (2, 1, "부산".into()),
+                (3, 1, "서울".into()),
+            ],
+        )
+        .unwrap();
+        wb.set_input(0, 1, 2, "=COUNTIFS(sales[region], A1)")
+            .unwrap();
+        wb.auto_fill(0, range(1, 2, 1, 2), range(1, 2, 3, 2))
+            .unwrap();
         assert_eq!(wb.input(0, 3, 2).unwrap(), "=COUNTIFS(sales[region], A3)");
         assert_eq!(wb.value(0, 2, 2).unwrap(), Scalar::Number(1.0));
         assert_eq!(wb.value(0, 3, 2).unwrap(), Scalar::Number(2.0));
@@ -2287,28 +2884,47 @@ mod tests {
     fn inserting_rows_moves_bridge_cells_and_their_references() {
         let mut wb = book();
         wb.set_input(0, 1, 1, "서울").unwrap();
-        wb.set_input(0, 3, 2, "=SUMIFS(sales[amount], sales[region], A1)").unwrap();
+        wb.set_input(0, 3, 2, "=SUMIFS(sales[amount], sales[region], A1)")
+            .unwrap();
         wb.insert_rows(0, 1, 2).unwrap();
-        assert_eq!(wb.input(0, 5, 2).unwrap(), "=SUMIFS(sales[amount], sales[region], A3)");
+        assert_eq!(
+            wb.input(0, 5, 2).unwrap(),
+            "=SUMIFS(sales[amount], sales[region], A3)"
+        );
         assert_eq!(wb.value(0, 5, 2).unwrap(), Scalar::Number(400.0));
         wb.undo().unwrap();
-        assert_eq!(wb.input(0, 3, 2).unwrap(), "=SUMIFS(sales[amount], sales[region], A1)");
+        assert_eq!(
+            wb.input(0, 3, 2).unwrap(),
+            "=SUMIFS(sales[amount], sales[region], A1)"
+        );
         wb.delete_rows(0, 1, 1).unwrap();
-        assert!(matches!(wb.value(0, 2, 2).unwrap(), Scalar::Error(_) | Scalar::Number(_)));
+        assert!(matches!(
+            wb.value(0, 2, 2).unwrap(),
+            Scalar::Error(_) | Scalar::Number(_)
+        ));
         assert!(wb.input(0, 2, 2).unwrap().contains("#REF!"));
     }
 
     #[test]
     fn styles_and_status_bar() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "1".into()), (2, 1, "2".into()), (3, 1, "x".into())]).unwrap();
-        wb.set_style(0, range(1, 1, 1, 1), "font.b", "true").unwrap();
-        wb.set_style(0, range(1, 1, 1, 1), "font.name", "굴림").unwrap();
+        wb.set_inputs(
+            0,
+            &[(1, 1, "1".into()), (2, 1, "2".into()), (3, 1, "x".into())],
+        )
+        .unwrap();
+        wb.set_style(0, range(1, 1, 1, 1), "font.b", "true")
+            .unwrap();
+        wb.set_style(0, range(1, 1, 1, 1), "font.name", "굴림")
+            .unwrap();
         let d = wb.detail(0, 1, 1).unwrap();
         assert!(d.style.bold);
         assert_eq!(d.style.font, "굴림");
         let st = wb.selection_stats(0, range(1, 1, 3, 1)).unwrap();
-        assert_eq!((st.count, st.numeric_count, st.sum, st.average), (3, 2, 3.0, Some(1.5)));
+        assert_eq!(
+            (st.count, st.numeric_count, st.sum, st.average),
+            (3, 2, 3.0, Some(1.5))
+        );
         wb.undo().unwrap();
         assert_eq!(wb.detail(0, 1, 1).unwrap().style.font, DEFAULT_FONT);
     }
@@ -2316,7 +2932,11 @@ mod tests {
     #[test]
     fn navigation_and_autosum() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "1".into()), (2, 1, "2".into()), (3, 1, "3".into())]).unwrap();
+        wb.set_inputs(
+            0,
+            &[(1, 1, "1".into()), (2, 1, "2".into()), (3, 1, "3".into())],
+        )
+        .unwrap();
         assert_eq!(wb.navigate_edge(0, 1, 1, Direction::Down).unwrap(), (3, 1));
         assert_eq!(wb.autosum_formula(0, 4, 1).unwrap(), "=SUM(A1:A3)");
         assert_eq!(wb.current_region(0, 2, 1).unwrap(), range(1, 1, 3, 1));
@@ -2326,7 +2946,8 @@ mod tests {
     #[test]
     fn ctrl_enter_moves_relative_references() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "1".into()), (2, 1, "2".into())]).unwrap();
+        wb.set_inputs(0, &[(1, 1, "1".into()), (2, 1, "2".into())])
+            .unwrap();
         wb.fill_range_with(0, range(1, 2, 2, 2), "=A1*10").unwrap();
         assert_eq!(wb.value(0, 2, 2).unwrap(), Scalar::Number(20.0));
     }
@@ -2350,29 +2971,56 @@ mod tests {
     fn saving_sql_results_follows_the_overwrite_rules() {
         let mut wb = book();
         wb.set_input(0, 1, 1, "=SUM(top[amount])").unwrap();
-        let run = wb.run_sql_to_table("SELECT region, amount FROM sales WHERE amount > 150 -- 큰 주문", "top", false).unwrap();
+        let run = wb
+            .run_sql_to_table(
+                "SELECT region, amount FROM sales WHERE amount > 150 -- 큰 주문",
+                "top",
+                false,
+            )
+            .unwrap();
         assert_eq!(run.rows, 2);
         assert_eq!(run.table.rows, 2);
         assert_eq!(run.table.name, "top");
         assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(550.0));
 
         // An existing sheet is replaced only when asked; formulas follow the new rows.
-        let err = wb.run_sql_to_table("SELECT 1.0::DOUBLE AS amount", "TOP", false).unwrap_err();
+        let err = wb
+            .run_sql_to_table("SELECT 1.0::DOUBLE AS amount", "TOP", false)
+            .unwrap_err();
         assert!(err.to_string().contains("이미 있습니다"), "{err}");
-        let run = wb.run_sql_to_table("SELECT 1.0::DOUBLE AS amount", "TOP", true).unwrap();
+        let run = wb
+            .run_sql_to_table("SELECT 1.0::DOUBLE AS amount", "TOP", true)
+            .unwrap();
         assert_eq!(run.table.name, "top");
         assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(1.0));
 
         // Never onto a sheet the query reads, even with replace.
-        let err = wb.run_sql_to_table("SELECT * FROM sales WHERE amount > 0", "Sales", true).unwrap_err();
+        let err = wb
+            .run_sql_to_table("SELECT * FROM sales WHERE amount > 0", "Sales", true)
+            .unwrap_err();
         assert!(err.to_string().contains("읽는 데이터 시트"), "{err}");
         assert_eq!(wb.data().table_info("sales").unwrap().rows, 3);
-        assert!(matches!(wb.run_sql_to_table("SELECT 1 AS a", "bad name", true), Err(CellxError::InvalidName(_))));
-        assert!(matches!(wb.run_sql_to_table("SELECT * FROM 'a.csv'", "x", true), Err(CellxError::UnsafeSql(_))));
+        assert!(matches!(
+            wb.run_sql_to_table("SELECT 1 AS a", "bad name", true),
+            Err(CellxError::InvalidName(_))
+        ));
+        assert!(matches!(
+            wb.run_sql_to_table("SELECT * FROM 'a.csv'", "x", true),
+            Err(CellxError::UnsafeSql(_))
+        ));
 
         // `SELECT *` over a data sheet does not carry its row ids twice.
-        let run = wb.run_sql_to_table("SELECT * FROM sales", "copy", false).unwrap();
-        assert_eq!(run.table.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["region", "amount"]);
+        let run = wb
+            .run_sql_to_table("SELECT * FROM sales", "copy", false)
+            .unwrap();
+        assert_eq!(
+            run.table
+                .columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["region", "amount"]
+        );
 
         let p = wb.preview_sql("SELECT region FROM sales", 1).unwrap();
         assert_eq!((p.rows.len(), p.truncated), (1, true));
@@ -2382,9 +3030,14 @@ mod tests {
     fn a_cancelled_sql_run_keeps_the_existing_sheet() {
         let mut wb = Workbook::new().unwrap();
         wb.data()
-            .create_table_from_sql("big", "SELECT i AS id, hash(i) % 1000003 AS v FROM range(3000000) r(i)")
+            .create_table_from_sql(
+                "big",
+                "SELECT i AS id, hash(i) % 1000003 AS v FROM range(3000000) r(i)",
+            )
             .unwrap();
-        wb.data().create_table_from_sql("out", "SELECT 42 AS answer").unwrap();
+        wb.data()
+            .create_table_from_sql("out", "SELECT 42 AS answer")
+            .unwrap();
         let monitor = wb.data().monitor();
         let canceller = std::thread::spawn(move || {
             let deadline = Instant::now() + std::time::Duration::from_secs(60);
@@ -2403,7 +3056,11 @@ mod tests {
             true,
         );
         canceller.join().unwrap();
-        assert!(matches!(result, Err(CellxError::Cancelled)), "{:?}", result.map(|r| r.rows));
+        assert!(
+            matches!(result, Err(CellxError::Cancelled)),
+            "{:?}",
+            result.map(|r| r.rows)
+        );
         let info = wb.data().table_info("out").unwrap();
         assert_eq!((info.rows, info.columns[0].name.as_str()), (1, "answer"));
     }
@@ -2415,7 +3072,8 @@ mod tests {
         assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(650.0));
 
         wb.drop_table("sales").unwrap();
-        wb.create_table_from_query("sales", "SELECT 7.0::DOUBLE AS amount").unwrap();
+        wb.create_table_from_query("sales", "SELECT 7.0::DOUBLE AS amount")
+            .unwrap();
         assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(7.0));
     }
 }

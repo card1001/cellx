@@ -86,9 +86,15 @@ impl Workbook {
 
     pub fn outline(&self, sheet: u32) -> OutlineView {
         let pick = |m: &std::collections::BTreeMap<(u32, i32), u8>| {
-            m.iter().filter(|((s, _), l)| *s == sheet && **l > 0).map(|((_, i), l)| (*i, *l)).collect()
+            m.iter()
+                .filter(|((s, _), l)| *s == sheet && **l > 0)
+                .map(|((_, i), l)| (*i, *l))
+                .collect()
         };
-        OutlineView { rows: pick(&self.outline_rows), cols: pick(&self.outline_cols) }
+        OutlineView {
+            rows: pick(&self.outline_rows),
+            cols: pick(&self.outline_cols),
+        }
     }
 
     pub fn level(&self, sheet: u32, axis: Axis, index: i32) -> u8 {
@@ -99,7 +105,9 @@ impl Workbook {
     pub fn group(&mut self, sheet: u32, axis: Axis, from: i32, to: i32) -> Result<RecalcStats> {
         let (a, b) = (from.min(to), from.max(to));
         if (a..=b).any(|i| self.level(sheet, axis, i) >= MAX_LEVEL) {
-            return Err(CellxError::Calc("윤곽은 8단계까지만 만들 수 있습니다".into()));
+            return Err(CellxError::Calc(
+                "윤곽은 8단계까지만 만들 수 있습니다".into(),
+            ));
         }
         let start = self.begin();
         for i in a..=b {
@@ -130,7 +138,12 @@ impl Workbook {
     pub fn clear_outline(&mut self, sheet: u32) -> Result<RecalcStats> {
         let start = self.begin();
         for axis in [Axis::Row, Axis::Column] {
-            let idx: Vec<i32> = self.levels(axis).keys().filter(|(s, _)| *s == sheet).map(|(_, i)| *i).collect();
+            let idx: Vec<i32> = self
+                .levels(axis)
+                .keys()
+                .filter(|(s, _)| *s == sheet)
+                .map(|(_, i)| *i)
+                .collect();
             for i in idx {
                 self.levels_mut(axis).remove(&(sheet, i));
                 self.set_axis_hidden(sheet, axis, i, i, false)?;
@@ -139,7 +152,14 @@ impl Workbook {
         self.commit(start)
     }
 
-    fn set_axis_hidden(&mut self, sheet: u32, axis: Axis, a: i32, b: i32, hidden: bool) -> Result<()> {
+    fn set_axis_hidden(
+        &mut self,
+        sheet: u32,
+        axis: Axis,
+        a: i32,
+        b: i32,
+        hidden: bool,
+    ) -> Result<()> {
         match axis {
             Axis::Row => self.um.set_rows_hidden(sheet, a, b, hidden)?,
             Axis::Column => self.um.set_columns_hidden(sheet, a, b, hidden)?,
@@ -176,8 +196,17 @@ impl Workbook {
 
     /// The +/- button of a group: hides it (`collapse`) or shows it again. Showing keeps
     /// inner groups that were collapsed, as Excel does.
-    pub fn toggle_group(&mut self, sheet: u32, axis: Axis, index: i32, level: u8, collapse: bool) -> Result<RecalcStats> {
-        let Some((a, b)) = self.group_run(sheet, axis, index, level) else { return Ok(RecalcStats::default()) };
+    pub fn toggle_group(
+        &mut self,
+        sheet: u32,
+        axis: Axis,
+        index: i32,
+        level: u8,
+        collapse: bool,
+    ) -> Result<RecalcStats> {
+        let Some((a, b)) = self.group_run(sheet, axis, index, level) else {
+            return Ok(RecalcStats::default());
+        };
         let start = self.begin();
         if collapse {
             self.set_axis_hidden(sheet, axis, a, b, true)?;
@@ -208,7 +237,12 @@ impl Workbook {
     /// The level buttons (1, 2, 3 …): shows lines up to `level`, hides deeper ones.
     pub fn show_outline_level(&mut self, sheet: u32, axis: Axis, level: u8) -> Result<RecalcStats> {
         let start = self.begin();
-        let items: Vec<(i32, u8)> = self.levels(axis).iter().filter(|((s, _), _)| *s == sheet).map(|((_, i), l)| (*i, *l)).collect();
+        let items: Vec<(i32, u8)> = self
+            .levels(axis)
+            .iter()
+            .filter(|((s, _), _)| *s == sheet)
+            .map(|((_, i), l)| (*i, *l))
+            .collect();
         for (i, l) in items {
             // Level n shows lines whose level is below n.
             let hide = l >= level;
@@ -260,10 +294,17 @@ impl Workbook {
 
     /// 부분합: inserts a SUBTOTAL row after each group of `group_col` and a grand total,
     /// and outlines the result (details at level 2, subtotals at level 1).
-    pub fn subtotal(&mut self, sheet: u32, range: CellRange, opts: &SubtotalOptions) -> Result<RecalcStats> {
+    pub fn subtotal(
+        &mut self,
+        sheet: u32,
+        range: CellRange,
+        opts: &SubtotalOptions,
+    ) -> Result<RecalcStats> {
         let mut r = range.normalized();
         if opts.value_cols.is_empty() {
-            return Err(CellxError::Calc("부분합 계산 항목을 하나 이상 고르세요".into()));
+            return Err(CellxError::Calc(
+                "부분합 계산 항목을 하나 이상 고르세요".into(),
+            ));
         }
         let start = self.begin();
         if opts.replace {
@@ -279,15 +320,23 @@ impl Workbook {
         let mut groups: Vec<(i32, i32, String)> = Vec::new();
         let mut g0 = first;
         let mut key = key_text(&self.value(sheet, first, opts.group_col)?);
-        let mut label = self.model().get_formatted_cell_value(sheet, first, opts.group_col)?;
+        let mut label = self
+            .model()
+            .get_formatted_cell_value(sheet, first, opts.group_col)?;
         for row in (first + 1)..=(r.r1 + 1) {
-            let k = if row > r.r1 { "\u{0}end".to_string() } else { key_text(&self.value(sheet, row, opts.group_col)?) };
+            let k = if row > r.r1 {
+                "\u{0}end".to_string()
+            } else {
+                key_text(&self.value(sheet, row, opts.group_col)?)
+            };
             if k != key {
                 groups.push((g0, row - 1, label.clone()));
                 g0 = row;
                 key = k;
                 if row <= r.r1 {
-                    label = self.model().get_formatted_cell_value(sheet, row, opts.group_col)?;
+                    label = self
+                        .model()
+                        .get_formatted_cell_value(sheet, row, opts.group_col)?;
                 }
             }
         }
@@ -300,10 +349,22 @@ impl Workbook {
             let at = b + 1;
             self.um.insert_rows(sheet, at, 1)?;
             self.shift_all_pub(sheet, Axis::Row, at, 1);
-            self.write_input(sheet, at, opts.group_col, &format!("{label} {}", opts.func.label()), true)?;
+            self.write_input(
+                sheet,
+                at,
+                opts.group_col,
+                &format!("{label} {}", opts.func.label()),
+                true,
+            )?;
             for c in &opts.value_cols {
                 let col = column_name(*c);
-                self.write_input(sheet, at, *c, &format!("=SUBTOTAL({code},{col}{a}:{col}{b})"), true)?;
+                self.write_input(
+                    sheet,
+                    at,
+                    *c,
+                    &format!("=SUBTOTAL({code},{col}{a}:{col}{b})"),
+                    true,
+                )?;
             }
             for row in a..=b {
                 self.outline_rows.insert((sheet, row), 2);
@@ -316,17 +377,35 @@ impl Workbook {
         let total = last + 1;
         self.um.insert_rows(sheet, total, 1)?;
         self.shift_all_pub(sheet, Axis::Row, total, 1);
-        self.write_input(sheet, total, opts.group_col, &format!("총 {}", opts.func.label()), true)?;
+        self.write_input(
+            sheet,
+            total,
+            opts.group_col,
+            &format!("총 {}", opts.func.label()),
+            true,
+        )?;
         for c in &opts.value_cols {
             let col = column_name(*c);
             // SUBTOTAL skips the SUBTOTAL rows inside its range, so this is the grand total.
-            self.write_input(sheet, total, *c, &format!("=SUBTOTAL({code},{col}{first}:{col}{last})"), true)?;
+            self.write_input(
+                sheet,
+                total,
+                *c,
+                &format!("=SUBTOTAL({code},{col}{first}:{col}{last})"),
+                true,
+            )?;
         }
         subtotal_rows.push(total);
         let c0 = r.c0;
         let c1 = r.c1;
         for row in subtotal_rows {
-            let area = CellRange { r0: row, c0, r1: row, c1 }.area(sheet);
+            let area = CellRange {
+                r0: row,
+                c0,
+                r1: row,
+                c1,
+            }
+            .area(sheet);
             self.um.update_range_style(&area, "font.b", "true")?;
         }
         self.commit(start)
@@ -344,7 +423,12 @@ impl Workbook {
         r.r1 = r.r1.max(last_row.min(r.r1 + 1000));
         let mut row = r.r1;
         while row > r.r0 {
-            let has = (r.c0..=r.c1).any(|c| self.input(sheet, row, c).unwrap_or_default().to_ascii_uppercase().starts_with("=SUBTOTAL("));
+            let has = (r.c0..=r.c1).any(|c| {
+                self.input(sheet, row, c)
+                    .unwrap_or_default()
+                    .to_ascii_uppercase()
+                    .starts_with("=SUBTOTAL(")
+            });
             if has {
                 self.um.delete_rows(sheet, row, 1)?;
                 self.shift_all_pub(sheet, Axis::Row, row, -1);
@@ -367,7 +451,14 @@ mod tests {
 
     fn book() -> Workbook {
         let mut wb = Workbook::new().unwrap();
-        let rows = [["지역", "금액"], ["부산", "50"], ["부산", "60"], ["서울", "100"], ["서울", "30"], ["서울", "20"]];
+        let rows = [
+            ["지역", "금액"],
+            ["부산", "50"],
+            ["부산", "60"],
+            ["서울", "100"],
+            ["서울", "30"],
+            ["서울", "20"],
+        ];
         let mut cells = Vec::new();
         for (i, r) in rows.iter().enumerate() {
             for (j, v) in r.iter().enumerate() {
@@ -379,7 +470,15 @@ mod tests {
     }
 
     fn hidden(wb: &Workbook, rows: std::ops::RangeInclusive<i32>) -> Vec<i32> {
-        rows.filter(|r| wb.model().workbook.worksheet(0).unwrap().is_row_hidden(*r).unwrap()).collect()
+        rows.filter(|r| {
+            wb.model()
+                .workbook
+                .worksheet(0)
+                .unwrap()
+                .is_row_hidden(*r)
+                .unwrap()
+        })
+        .collect()
     }
 
     #[test]
@@ -409,8 +508,23 @@ mod tests {
     #[test]
     fn subtotals_like_excel() {
         let mut wb = book();
-        let opts = SubtotalOptions { group_col: 1, func: SubtotalFn::Sum, value_cols: vec![2], replace: true };
-        wb.subtotal(0, CellRange { r0: 1, c0: 1, r1: 6, c1: 2 }, &opts).unwrap();
+        let opts = SubtotalOptions {
+            group_col: 1,
+            func: SubtotalFn::Sum,
+            value_cols: vec![2],
+            replace: true,
+        };
+        wb.subtotal(
+            0,
+            CellRange {
+                r0: 1,
+                c0: 1,
+                r1: 6,
+                c1: 2,
+            },
+            &opts,
+        )
+        .unwrap();
         let shown = |r: i32, c: i32| wb.model().get_formatted_cell_value(0, r, c).unwrap();
         // 부산 50, 60, 부산 요약 110, 서울 100, 30, 20, 서울 요약 150, 총 요약 260.
         assert_eq!(shown(4, 1), "부산 요약");
@@ -422,11 +536,33 @@ mod tests {
         assert_eq!(wb.level(0, Axis::Row, 2), 2);
         assert_eq!(wb.level(0, Axis::Row, 4), 1);
         // Again with replace: same result, not doubled.
-        wb.subtotal(0, CellRange { r0: 1, c0: 1, r1: 9, c1: 2 }, &opts).unwrap();
+        wb.subtotal(
+            0,
+            CellRange {
+                r0: 1,
+                c0: 1,
+                r1: 9,
+                c1: 2,
+            },
+            &opts,
+        )
+        .unwrap();
         assert_eq!(wb.model().get_formatted_cell_value(0, 9, 2).unwrap(), "260");
         assert_eq!(wb.model().get_formatted_cell_value(0, 10, 1).unwrap(), "");
-        wb.remove_subtotals(0, CellRange { r0: 1, c0: 1, r1: 9, c1: 2 }).unwrap();
-        assert_eq!(wb.model().get_formatted_cell_value(0, 4, 1).unwrap(), "서울");
+        wb.remove_subtotals(
+            0,
+            CellRange {
+                r0: 1,
+                c0: 1,
+                r1: 9,
+                c1: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            wb.model().get_formatted_cell_value(0, 4, 1).unwrap(),
+            "서울"
+        );
         assert!(wb.outline(0).rows.is_empty());
     }
 }

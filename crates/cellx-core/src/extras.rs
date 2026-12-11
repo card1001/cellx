@@ -87,7 +87,21 @@ impl PartialEq for ChartOriginal {
 impl Chart {
     /// What decides how the chart looks in CellX, with the name of its sheet.
     pub(crate) fn signature(&self, sheet_name: &str) -> String {
-        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, sheet_name)
+        format!(
+            "{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}",
+            self.kind,
+            self.title,
+            self.range,
+            self.series_in_rows,
+            self.legend,
+            self.trendline,
+            self.series_kinds,
+            self.secondary_axis_series,
+            self.secondary_axis_min,
+            self.secondary_axis_max,
+            self.show_hidden,
+            sheet_name
+        )
     }
 }
 
@@ -124,19 +138,36 @@ pub struct ChartData {
 impl ChartData {
     /// Marks the series and points that sit in hidden rows or columns
     /// (`hidden_row`, `hidden_col`), as Excel leaves them out of the chart.
-    pub fn mark_hidden(&mut self, series_in_rows: bool, hidden_row: impl Fn(i32) -> bool, hidden_col: impl Fn(i32) -> bool) {
+    pub fn mark_hidden(
+        &mut self,
+        series_in_rows: bool,
+        hidden_row: impl Fn(i32) -> bool,
+        hidden_col: impl Fn(i32) -> bool,
+    ) {
         let (line_hidden, pos_hidden): (&dyn Fn(i32) -> bool, &dyn Fn(i32) -> bool) =
-            if series_in_rows { (&hidden_row, &hidden_col) } else { (&hidden_col, &hidden_row) };
+            if series_in_rows {
+                (&hidden_row, &hidden_col)
+            } else {
+                (&hidden_col, &hidden_row)
+            };
         let line_of = |cell: (i32, i32)| if series_in_rows { cell.0 } else { cell.1 };
         let pos_of = |cell: (i32, i32)| if series_in_rows { cell.1 } else { cell.0 };
-        self.hidden_series = self.series.iter().enumerate()
+        self.hidden_series = self
+            .series
+            .iter()
+            .enumerate()
             .filter(|(_, s)| line_hidden(line_of(s.values_ref.0)))
             .map(|(i, _)| i)
             .collect();
-        let first = self.series.first().map(|s| s.values_ref.0)
+        let first = self
+            .series
+            .first()
+            .map(|s| s.values_ref.0)
             .or(self.categories_ref.map(|r| r.0));
         self.hidden_points = match first {
-            Some(cell) => (0..self.categories.len()).filter(|i| pos_hidden(pos_of(cell) + *i as i32)).collect(),
+            Some(cell) => (0..self.categories.len())
+                .filter(|i| pos_hidden(pos_of(cell) + *i as i32))
+                .collect(),
             None => Vec::new(),
         };
     }
@@ -177,8 +208,18 @@ pub fn chart_data(
     text: impl Fn(i32, i32) -> String,
 ) -> ChartData {
     // Work in a transposed frame when series run along rows: "lines" are series.
-    let (lines0, lines1, pos0, pos1) = if series_in_rows { (r0, r1, c0, c1) } else { (c0, c1, r0, r1) };
-    let at = |line: i32, pos: i32| if series_in_rows { (line, pos) } else { (pos, line) };
+    let (lines0, lines1, pos0, pos1) = if series_in_rows {
+        (r0, r1, c0, c1)
+    } else {
+        (c0, c1, r0, r1)
+    };
+    let at = |line: i32, pos: i32| {
+        if series_in_rows {
+            (line, pos)
+        } else {
+            (pos, line)
+        }
+    };
     let get = |line: i32, pos: i32| {
         let (r, c) = at(line, pos);
         value(r, c)
@@ -192,22 +233,34 @@ pub fn chart_data(
         categories_present = true;
     }
     let first_pos = if names_present { pos0 + 1 } else { pos0 };
-    let first_line = if categories_present { lines0 + 1 } else { lines0 };
+    let first_line = if categories_present {
+        lines0 + 1
+    } else {
+        lines0
+    };
 
     let categories: Vec<String>;
     let mut x_values = None;
     let mut categories_ref = None;
     if categories_present {
-        categories = (first_pos..=pos1).map(|p| {
-            let (r, c) = at(lines0, p);
-            text(r, c)
-        }).collect();
+        categories = (first_pos..=pos1)
+            .map(|p| {
+                let (r, c) = at(lines0, p);
+                text(r, c)
+            })
+            .collect();
         if kind == ChartKind::Scatter {
-            x_values = Some((first_pos..=pos1).map(|p| number(&get(lines0, p))).collect());
+            x_values = Some(
+                (first_pos..=pos1)
+                    .map(|p| number(&get(lines0, p)))
+                    .collect(),
+            );
         }
         categories_ref = Some((at(lines0, first_pos), at(lines0, pos1)));
     } else {
-        categories = (first_pos..=pos1).map(|i| (i - first_pos + 1).to_string()).collect();
+        categories = (first_pos..=pos1)
+            .map(|i| (i - first_pos + 1).to_string())
+            .collect();
     }
 
     let mut series = Vec::new();
@@ -232,7 +285,16 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new() }
+    ChartData {
+        title,
+        categories,
+        x_values,
+        categories_ref,
+        series,
+        sheet,
+        hidden_series: Vec::new(),
+        hidden_points: Vec::new(),
+    }
 }
 
 // ---------------------------------------------------------------- pivot tables
@@ -324,7 +386,11 @@ pub fn parse_model_field(field: &str) -> Option<(String, String)> {
 /// `table[column]`, quoting the table when it is not a plain name.
 pub fn model_field(table: &str, column: &str) -> String {
     let plain = table.chars().all(|c| c.is_alphanumeric() || c == '_');
-    let t = if plain { table.to_string() } else { format!("'{}'", table.replace('\'', "''")) };
+    let t = if plain {
+        table.to_string()
+    } else {
+        format!("'{}'", table.replace('\'', "''"))
+    };
     format!("{t}[{}]", column.replace(']', "]]"))
 }
 
@@ -374,7 +440,9 @@ impl PivotDef {
         if !matches!(self.source, PivotSource::Model) {
             return field.to_string();
         }
-        let Some((table, column)) = parse_model_field(field) else { return field.to_string() };
+        let Some((table, column)) = parse_model_field(field) else {
+            return field.to_string();
+        };
         let clash = self
             .rows
             .iter()

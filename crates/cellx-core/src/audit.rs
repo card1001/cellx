@@ -63,7 +63,10 @@ impl Workbook {
         // Inspect one formula beyond the output cap so an exactly-full graph
         // is not incorrectly reported as truncated.
         for cell in cells {
-            if let Some(formula) = self.model().get_cell_formula(cell.index, cell.row, cell.column)? {
+            if let Some(formula) =
+                self.model()
+                    .get_cell_formula(cell.index, cell.row, cell.column)?
+            {
                 if nodes.len() == MAX_NODES {
                     truncated = true;
                     break;
@@ -78,7 +81,9 @@ impl Workbook {
             }
         }
 
-        let node_ids = nodes.iter().map(|node| ((node.sheet, node.row, node.col), node.id.clone()))
+        let node_ids = nodes
+            .iter()
+            .map(|node| ((node.sheet, node.row, node.col), node.id.clone()))
             .collect::<HashMap<_, _>>();
         let mut edges = Vec::new();
 
@@ -116,17 +121,31 @@ impl Workbook {
                         truncated = true;
                         break 'formula;
                     }
-                    edges.push(FormulaEdge { from: from.clone(), to: node.id.clone() });
+                    edges.push(FormulaEdge {
+                        from: from.clone(),
+                        to: node.id.clone(),
+                    });
                 }
             }
         }
 
-        Ok(FormulaDependencyGraph { nodes, edges, truncated })
+        Ok(FormulaDependencyGraph {
+            nodes,
+            edges,
+            truncated,
+        })
     }
 
     /// The viewport with formulas shown in place of their values (수식 표시,
     /// Ctrl+`): formula cells show their input, left-aligned as text.
-    pub fn viewport_formulas(&self, sheet: u32, row0: i32, col0: i32, row1: i32, col1: i32) -> Result<crate::workbook::Viewport> {
+    pub fn viewport_formulas(
+        &self,
+        sheet: u32,
+        row0: i32,
+        col0: i32,
+        row1: i32,
+        col1: i32,
+    ) -> Result<crate::workbook::Viewport> {
         let mut view = self.viewport(sheet, row0, col0, row1, col1)?;
         for cell in &mut view.cells {
             if let Ok(Some(formula)) = self.model().get_cell_formula(sheet, cell.row, cell.col) {
@@ -144,7 +163,13 @@ impl Workbook {
         self.model()
             .cell_precedents(sheet, row, col)
             .into_iter()
-            .map(|a| TraceArea { sheet: a.sheet, row1: a.row1, col1: a.column1, row2: a.row2, col2: a.column2 })
+            .map(|a| TraceArea {
+                sheet: a.sheet,
+                row1: a.row1,
+                col1: a.column1,
+                row2: a.row2,
+                col2: a.column2,
+            })
             .collect()
     }
 
@@ -153,7 +178,13 @@ impl Workbook {
         self.model()
             .cell_dependents(sheet, row, col)
             .into_iter()
-            .map(|(s, r, c)| TraceArea { sheet: s, row1: r, col1: c, row2: r, col2: c })
+            .map(|(s, r, c)| TraceArea {
+                sheet: s,
+                row1: r,
+                col1: c,
+                row2: r,
+                col2: c,
+            })
             .collect()
     }
 
@@ -161,7 +192,13 @@ impl Workbook {
     /// only, so the next recalculation can still be incremental.
     pub fn formula_steps(&mut self, sheet: u32, row: i32, col: i32) -> Result<Vec<EvalStep>> {
         let steps = self.um.get_model_mut().formula_steps(sheet, row, col)?;
-        Ok(steps.into_iter().map(|s| EvalStep { text: s.text, value: s.value }).collect())
+        Ok(steps
+            .into_iter()
+            .map(|s| EvalStep {
+                text: s.text,
+                value: s.value,
+            })
+            .collect())
     }
 }
 
@@ -190,9 +227,18 @@ impl DependentIndex {
                 }
                 for a in model.cell_precedents(sheet, row, col) {
                     if a.row1 == a.row2 && a.column1 == a.column2 {
-                        single.entry((a.sheet, a.row1, a.column1)).or_default().push((sheet, row, col));
+                        single
+                            .entry((a.sheet, a.row1, a.column1))
+                            .or_default()
+                            .push((sheet, row, col));
                     } else {
-                        ranges.entry(a.sheet).or_default().push((a.row1, a.column1, a.row2, a.column2, (sheet, row, col)));
+                        ranges.entry(a.sheet).or_default().push((
+                            a.row1,
+                            a.column1,
+                            a.row2,
+                            a.column2,
+                            (sheet, row, col),
+                        ));
                     }
                 }
             }
@@ -245,7 +291,10 @@ mod tests {
 
         let graph = wb.formula_dependency_graph().unwrap();
         assert_eq!(graph.nodes.len(), 2);
-        assert!(graph.edges.iter().any(|edge| edge.from == "0!1:2" && edge.to == "0!1:3"));
+        assert!(graph
+            .edges
+            .iter()
+            .any(|edge| edge.from == "0!1:2" && edge.to == "0!1:3"));
         assert!(!graph.truncated);
     }
 
@@ -258,7 +307,11 @@ mod tests {
         }
         let start = std::time::Instant::now();
         let graph = wb.formula_dependency_graph().unwrap();
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
         assert_eq!(graph.nodes.len(), 400);
         assert_eq!(graph.edges.len(), 20_000); // the edge cap
         assert!(graph.truncated);
@@ -288,8 +341,14 @@ mod tests {
 
         let graph = wb.formula_dependency_graph().unwrap();
         assert_eq!(graph.nodes.len(), 3);
-        assert!(graph.edges.iter().any(|edge| edge.from == "0!1:1" && edge.to == "0!1:2"));
-        assert!(graph.edges.iter().any(|edge| edge.from == "0!2:1" && edge.to == "0!1:2"));
+        assert!(graph
+            .edges
+            .iter()
+            .any(|edge| edge.from == "0!1:1" && edge.to == "0!1:2"));
+        assert!(graph
+            .edges
+            .iter()
+            .any(|edge| edge.from == "0!2:1" && edge.to == "0!1:2"));
         assert!(!graph.truncated);
     }
 
@@ -301,7 +360,10 @@ mod tests {
         wb.set_input(0, 1, 2, "=IF(A1>2,SUM(A1:A2)*2,1/0)").unwrap();
         wb.set_input(0, 1, 3, "=IFERROR(B1/0,\"x\")&\"!\"").unwrap();
         let steps = wb.formula_steps(0, 1, 2).unwrap();
-        let shown: Vec<(&str, &str)> = steps.iter().map(|s| (s.text.as_str(), s.value.as_str())).collect();
+        let shown: Vec<(&str, &str)> = steps
+            .iter()
+            .map(|s| (s.text.as_str(), s.value.as_str()))
+            .collect();
         assert_eq!(
             shown,
             vec![
@@ -321,18 +383,59 @@ mod tests {
         assert_eq!(
             wb.trace_precedents(0, 1, 2),
             vec![
-                TraceArea { sheet: 0, row1: 1, col1: 1, row2: 1, col2: 1 },
-                TraceArea { sheet: 0, row1: 1, col1: 1, row2: 2, col2: 1 },
+                TraceArea {
+                    sheet: 0,
+                    row1: 1,
+                    col1: 1,
+                    row2: 1,
+                    col2: 1
+                },
+                TraceArea {
+                    sheet: 0,
+                    row1: 1,
+                    col1: 1,
+                    row2: 2,
+                    col2: 1
+                },
             ]
         );
-        assert_eq!(wb.trace_dependents(0, 2, 1), vec![TraceArea { sheet: 0, row1: 1, col1: 2, row2: 1, col2: 2 }]);
+        assert_eq!(
+            wb.trace_dependents(0, 2, 1),
+            vec![TraceArea {
+                sheet: 0,
+                row1: 1,
+                col1: 2,
+                row2: 1,
+                col2: 2
+            }]
+        );
         let deps = wb.trace_dependents(0, 1, 2);
-        assert_eq!(deps, vec![TraceArea { sheet: 0, row1: 1, col1: 3, row2: 1, col2: 3 }]);
+        assert_eq!(
+            deps,
+            vec![TraceArea {
+                sheet: 0,
+                row1: 1,
+                col1: 3,
+                row2: 1,
+                col2: 3
+            }]
+        );
         let view = wb.viewport_formulas(0, 1, 1, 2, 3).unwrap();
-        let b1 = view.cells.iter().find(|c| c.row == 1 && c.col == 2).unwrap();
+        let b1 = view
+            .cells
+            .iter()
+            .find(|c| c.row == 1 && c.col == 2)
+            .unwrap();
         assert_eq!(b1.text, "=IF(A1>2,SUM(A1:A2)*2,1/0)");
         assert!(!b1.numeric);
-        assert_eq!(view.cells.iter().find(|c| c.row == 1 && c.col == 1).unwrap().text, "3");
+        assert_eq!(
+            view.cells
+                .iter()
+                .find(|c| c.row == 1 && c.col == 1)
+                .unwrap()
+                .text,
+            "3"
+        );
         // Reading steps leaves the next recalculation incremental.
         let stats = wb.set_input(0, 2, 1, "5").unwrap();
         assert!(stats.evaluated.is_some());

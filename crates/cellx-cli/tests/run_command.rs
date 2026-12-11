@@ -14,7 +14,10 @@ fn project(reports: Vec<ReportSpec>) -> PathBuf {
     wb.set_input(0, 1, 1, "합계").unwrap();
     wb.set_input(0, 1, 2, "=1+2").unwrap();
     let path = dir.join("매출.cellx");
-    let assets = ProjectAssets { reports, ..Default::default() };
+    let assets = ProjectAssets {
+        reports,
+        ..Default::default()
+    };
     project::save_project_assets(&mut wb, &path, &assets).unwrap();
     path
 }
@@ -41,9 +44,17 @@ fn a_run_writes_outputs_and_exits_zero() {
     let p = project(vec![report()]);
     let data = p.parent().unwrap().join("appdata");
     let out = cellx(&[p.to_str().unwrap()], &data);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("종료 코드 0") && text.contains("sheet.csv"), "{text}");
+    assert!(
+        text.contains("종료 코드 0") && text.contains("sheet.csv"),
+        "{text}"
+    );
     let csv = std::fs::read_to_string(p.parent().unwrap().join("out/sheet.csv")).unwrap();
     assert!(csv.contains("합계") && csv.contains('3'), "{csv}");
 }
@@ -53,7 +64,16 @@ fn json_output_and_log_file() {
     let p = project(vec![report()]);
     let data = p.parent().unwrap().join("appdata");
     let log = p.parent().unwrap().join("run.log");
-    let out = cellx(&[p.to_str().unwrap(), "--json", "--no-save", "--log", log.to_str().unwrap()], &data);
+    let out = cellx(
+        &[
+            p.to_str().unwrap(),
+            "--json",
+            "--no-save",
+            "--log",
+            log.to_str().unwrap(),
+        ],
+        &data,
+    );
     assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["report_id"], "daily");
@@ -68,7 +88,12 @@ fn dry_run_writes_nothing() {
     let p = project(vec![report()]);
     let data = p.parent().unwrap().join("appdata");
     let out = cellx(&[p.to_str().unwrap(), "--dry-run", "--json"], &data);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
     assert!(!p.parent().unwrap().join("out/sheet.csv").exists());
     assert!(!data.exists(), "a dry run keeps no history");
 }
@@ -79,8 +104,18 @@ fn bad_arguments_and_projects_exit_two() {
     assert_eq!(cellx(&[], &data).status.code(), Some(2));
     assert_eq!(cellx(&["없는파일.cellx"], &data).status.code(), Some(2));
     let p = project(vec![report()]);
-    assert_eq!(cellx(&[p.to_str().unwrap(), "--report", "nope"], &data).status.code(), Some(2));
-    assert_eq!(cellx(&[p.to_str().unwrap(), "--bogus"], &data).status.code(), Some(2));
+    assert_eq!(
+        cellx(&[p.to_str().unwrap(), "--report", "nope"], &data)
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        cellx(&[p.to_str().unwrap(), "--bogus"], &data)
+            .status
+            .code(),
+        Some(2)
+    );
 }
 
 #[test]
@@ -88,7 +123,12 @@ fn a_project_the_app_has_open_is_skipped_on_request() {
     let p = project(vec![report()]);
     let data = p.parent().unwrap().join("appdata");
     let _app = cellx_run::lock::hold_for_app(&p).unwrap().unwrap();
-    assert_eq!(cellx(&[p.to_str().unwrap(), "--if-open", "skip"], &data).status.code(), Some(3));
+    assert_eq!(
+        cellx(&[p.to_str().unwrap(), "--if-open", "skip"], &data)
+            .status
+            .code(),
+        Some(3)
+    );
     // The default still runs, from the saved file, without saving the project.
     let out = cellx(&[p.to_str().unwrap(), "--json"], &data);
     assert_eq!(out.status.code(), Some(0));

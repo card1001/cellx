@@ -31,7 +31,10 @@ pub(crate) fn agile_hash(password: &str, salt: &[u8], spin: u32) -> String {
 }
 
 fn new_salt() -> Vec<u8> {
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let mut h = Sha512::new();
     h.update(t.to_le_bytes());
     h.update((&t as *const u128 as usize).to_le_bytes());
@@ -54,7 +57,9 @@ impl BookProtection {
     fn check(&self, password: Option<&str>) -> bool {
         let given = password.unwrap_or("");
         if let (Some(h), Some(s)) = (&self.hash, &self.salt) {
-            let Ok(salt) = base64::engine::general_purpose::STANDARD.decode(s) else { return false };
+            let Ok(salt) = base64::engine::general_purpose::STANDARD.decode(s) else {
+                return false;
+            };
             return agile_hash(given, &salt, self.spin) == *h;
         }
         if let Some(l) = &self.legacy {
@@ -93,7 +98,14 @@ fn guid(name: &str) -> String {
     h.update(new_salt());
     let b = h.finalize();
     let hex: String = b[..16].iter().map(|x| format!("{x:02X}")).collect();
-    format!("{{{}-{}-{}-{}-{}}}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
+    format!(
+        "{{{}-{}-{}-{}-{}}}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
 }
 
 impl Workbook {
@@ -121,7 +133,13 @@ impl Workbook {
                     legacy: None,
                 }
             }
-            None => BookProtection { structure: true, hash: None, salt: None, spin: 0, legacy: None },
+            None => BookProtection {
+                structure: true,
+                hash: None,
+                salt: None,
+                spin: 0,
+                legacy: None,
+            },
         };
         let start = self.begin();
         self.book_protection = Some(p);
@@ -149,10 +167,30 @@ impl Workbook {
 
     fn capture_sheet(&self, sheet: u32) -> SheetViewState {
         let ws = self.model().workbook.worksheet(sheet).ok();
-        let hidden_rows = ws.map(|w| w.rows.iter().filter(|r| r.hidden).map(|r| r.r).collect()).unwrap_or_default();
-        let hidden_cols = ws.map(|w| w.cols.iter().filter(|c| c.hidden).flat_map(|c| c.min..=c.max.min(16384)).collect()).unwrap_or_default();
-        let filter = self.filters.iter().find(|f| f.sheet == sheet).map(|f| f.columns.clone());
-        SheetViewState { sheet, hidden_rows, hidden_cols, filter, page: Some(self.page_setup(sheet)) }
+        let hidden_rows = ws
+            .map(|w| w.rows.iter().filter(|r| r.hidden).map(|r| r.r).collect())
+            .unwrap_or_default();
+        let hidden_cols = ws
+            .map(|w| {
+                w.cols
+                    .iter()
+                    .filter(|c| c.hidden)
+                    .flat_map(|c| c.min..=c.max.min(16384))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let filter = self
+            .filters
+            .iter()
+            .find(|f| f.sheet == sheet)
+            .map(|f| f.columns.clone());
+        SheetViewState {
+            sheet,
+            hidden_rows,
+            hidden_cols,
+            filter,
+            page: Some(self.page_setup(sheet)),
+        }
     }
 
     /// 사용자 지정 보기 → 추가: what is hidden and filtered now, on every sheet.
@@ -161,11 +199,23 @@ impl Workbook {
         if name.is_empty() {
             return Err(CellxError::Calc("보기 이름을 입력하세요".into()));
         }
-        let sheets = (0..self.sheet_names().len() as u32).map(|s| self.capture_sheet(s)).collect();
-        let old = self.custom_views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).map(|v| v.guid.clone());
-        let view = CustomView { name: name.to_string(), guid: old.unwrap_or_else(|| guid(name)), active_sheet, sheets };
+        let sheets = (0..self.sheet_names().len() as u32)
+            .map(|s| self.capture_sheet(s))
+            .collect();
+        let old = self
+            .custom_views
+            .iter()
+            .find(|v| v.name.eq_ignore_ascii_case(name))
+            .map(|v| v.guid.clone());
+        let view = CustomView {
+            name: name.to_string(),
+            guid: old.unwrap_or_else(|| guid(name)),
+            active_sheet,
+            sheets,
+        };
         let start = self.begin();
-        self.custom_views.retain(|v| !v.name.eq_ignore_ascii_case(name));
+        self.custom_views
+            .retain(|v| !v.name.eq_ignore_ascii_case(name));
         self.custom_views.push(view.clone());
         self.commit(start)?;
         Ok(view)
@@ -173,7 +223,8 @@ impl Workbook {
 
     pub fn delete_custom_view(&mut self, name: &str) -> Result<()> {
         let start = self.begin();
-        self.custom_views.retain(|v| !v.name.eq_ignore_ascii_case(name));
+        self.custom_views
+            .retain(|v| !v.name.eq_ignore_ascii_case(name));
         self.commit(start)?;
         Ok(())
     }
@@ -181,7 +232,12 @@ impl Workbook {
     /// 표시: hides and shows rows and columns and sets the filters and print
     /// settings as the view had them (one undo step). Returns the sheet to go to.
     pub fn show_custom_view(&mut self, name: &str) -> Result<u32> {
-        let view = self.custom_views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).cloned().ok_or_else(|| CellxError::Calc(format!("보기가 없습니다: {name}")))?;
+        let view = self
+            .custom_views
+            .iter()
+            .find(|v| v.name.eq_ignore_ascii_case(name))
+            .cloned()
+            .ok_or_else(|| CellxError::Calc(format!("보기가 없습니다: {name}")))?;
         let start = self.begin();
         let sheets = self.sheet_names().len() as u32;
         for st in view.sheets.iter().filter(|s| s.sheet < sheets) {
@@ -192,21 +248,40 @@ impl Workbook {
                     f.columns = cols.clone();
                 }
             }
-            for r in now.hidden_rows.iter().filter(|r| !st.hidden_rows.contains(r)) {
+            for r in now
+                .hidden_rows
+                .iter()
+                .filter(|r| !st.hidden_rows.contains(r))
+            {
                 self.um.set_rows_hidden(s, *r, *r, false)?;
             }
-            for r in st.hidden_rows.iter().filter(|r| !now.hidden_rows.contains(r)) {
+            for r in st
+                .hidden_rows
+                .iter()
+                .filter(|r| !now.hidden_rows.contains(r))
+            {
                 self.um.set_rows_hidden(s, *r, *r, true)?;
             }
-            for c in now.hidden_cols.iter().filter(|c| !st.hidden_cols.contains(c)) {
+            for c in now
+                .hidden_cols
+                .iter()
+                .filter(|c| !st.hidden_cols.contains(c))
+            {
                 self.um.set_columns_hidden(s, *c, *c, false)?;
             }
-            for c in st.hidden_cols.iter().filter(|c| !now.hidden_cols.contains(c)) {
+            for c in st
+                .hidden_cols
+                .iter()
+                .filter(|c| !now.hidden_cols.contains(c))
+            {
                 self.um.set_columns_hidden(s, *c, *c, true)?;
             }
             if let Some(p) = &st.page {
                 self.page_setups.retain(|x| x.sheet != s);
-                let p = PageSetup { sheet: s, ..p.clone() };
+                let p = PageSetup {
+                    sheet: s,
+                    ..p.clone()
+                };
                 if !p.is_default() {
                     self.page_setups.push(p);
                 }
@@ -220,8 +295,14 @@ impl Workbook {
 
     /// `<workbookProtection>`, or nothing.
     pub(crate) fn book_protection_xml(&self) -> String {
-        let Some(p) = &self.book_protection else { return String::new() };
-        let lock = if p.structure { r#" lockStructure="1""# } else { "" };
+        let Some(p) = &self.book_protection else {
+            return String::new();
+        };
+        let lock = if p.structure {
+            r#" lockStructure="1""#
+        } else {
+            ""
+        };
         match (&p.hash, &p.salt, &p.legacy) {
             (Some(h), Some(s), _) => format!(
                 r#"<workbookProtection workbookAlgorithmName="SHA-512" workbookHashValue="{h}" workbookSaltValue="{s}" workbookSpinCount="{}"{lock}/>"#,
@@ -255,11 +336,20 @@ impl Workbook {
     /// `<customSheetViews>` of a sheet, or nothing. Hidden rows and columns go in
     /// a CellX extension Excel leaves alone.
     pub(crate) fn custom_sheet_views_xml(&self, sheet: u32) -> String {
-        let views: Vec<(&CustomView, &SheetViewState)> = self.custom_views.iter().filter_map(|v| v.sheets.iter().find(|s| s.sheet == sheet).map(|s| (v, s))).collect();
+        let views: Vec<(&CustomView, &SheetViewState)> = self
+            .custom_views
+            .iter()
+            .filter_map(|v| v.sheets.iter().find(|s| s.sheet == sheet).map(|s| (v, s)))
+            .collect();
         if views.is_empty() {
             return String::new();
         }
-        let list = |v: &[i32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+        let list = |v: &[i32]| {
+            v.iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
         let body: String = views
             .iter()
             .map(|(v, s)| {
@@ -305,9 +395,16 @@ impl Workbook {
         let names = self.sheet_names();
         let mut out = String::new();
         for v in &self.custom_views {
-            let prefix = format!("Z_{}_.wvu.", v.guid.trim_matches(|c| c == '{' || c == '}').replace('-', "_"));
+            let prefix = format!(
+                "Z_{}_.wvu.",
+                v.guid
+                    .trim_matches(|c| c == '{' || c == '}')
+                    .replace('-', "_")
+            );
             for s in &v.sheets {
-                let Some(sheet) = names.get(s.sheet as usize) else { continue };
+                let Some(sheet) = names.get(s.sheet as usize) else {
+                    continue;
+                };
                 let sr = crate::ooxml::sheet_ref(sheet);
                 let mut put = |kind: &str, text: String| {
                     // Excel's limit for a name's formula; longer lists stay in the CellX extension.
@@ -317,7 +414,16 @@ impl Workbook {
                 };
                 if let Some(p) = &s.page {
                     if let Some(r) = p.print_area {
-                        put("PrintArea", format!("{sr}!${}${}:${}${}", crate::refs::column_name(r.c0), r.r0, crate::refs::column_name(r.c1), r.r1));
+                        put(
+                            "PrintArea",
+                            format!(
+                                "{sr}!${}${}:${}${}",
+                                crate::refs::column_name(r.c0),
+                                r.r0,
+                                crate::refs::column_name(r.c1),
+                                r.r1
+                            ),
+                        );
                     }
                     if let Some((a, b)) = p.title_rows {
                         put("PrintTitles", format!("{sr}!${a}:${b}"));
@@ -337,11 +443,25 @@ impl Workbook {
                     out
                 };
                 if !s.hidden_cols.is_empty() {
-                    let t = runs(&s.hidden_cols).iter().map(|(a, b)| format!("{sr}!${}:${}", crate::refs::column_name(*a), crate::refs::column_name(*b))).collect::<Vec<_>>().join(",");
+                    let t = runs(&s.hidden_cols)
+                        .iter()
+                        .map(|(a, b)| {
+                            format!(
+                                "{sr}!${}:${}",
+                                crate::refs::column_name(*a),
+                                crate::refs::column_name(*b)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
                     put("Cols", t);
                 }
                 if !s.hidden_rows.is_empty() {
-                    let t = runs(&s.hidden_rows).iter().map(|(a, b)| format!("{sr}!${a}:${b}")).collect::<Vec<_>>().join(",");
+                    let t = runs(&s.hidden_rows)
+                        .iter()
+                        .map(|(a, b)| format!("{sr}!${a}:${b}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
                     put("Rows", t);
                 }
             }
@@ -350,15 +470,25 @@ impl Workbook {
     }
 
     pub(crate) fn import_book(&mut self, xlsx: &[u8]) {
-        let Some(wb) = crate::ooxml::workbook_xml(xlsx) else { return };
-        let Ok(doc) = roxmltree::Document::parse(&wb) else { return };
-        if let Some(p) = doc.descendants().find(|n| n.has_tag_name("workbookProtection")) {
+        let Some(wb) = crate::ooxml::workbook_xml(xlsx) else {
+            return;
+        };
+        let Ok(doc) = roxmltree::Document::parse(&wb) else {
+            return;
+        };
+        if let Some(p) = doc
+            .descendants()
+            .find(|n| n.has_tag_name("workbookProtection"))
+        {
             let on = |a: &str| matches!(p.attribute(a), Some("1") | Some("true"));
             self.book_protection = Some(BookProtection {
                 structure: on("lockStructure"),
                 hash: p.attribute("workbookHashValue").map(str::to_string),
                 salt: p.attribute("workbookSaltValue").map(str::to_string),
-                spin: p.attribute("workbookSpinCount").and_then(|v| v.parse().ok()).unwrap_or(100_000),
+                spin: p
+                    .attribute("workbookSpinCount")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(100_000),
                 legacy: p.attribute("workbookPassword").map(str::to_string),
             })
             .filter(|b| b.structure);
@@ -370,40 +500,101 @@ impl Workbook {
                 Some((
                     n.attribute("name")?.to_string(),
                     n.attribute("guid")?.to_string(),
-                    n.attribute("activeSheetId").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).saturating_sub(1),
-                    !matches!(n.attribute("includePrintSettings"), Some("0") | Some("false")),
+                    n.attribute("activeSheetId")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(1)
+                        .saturating_sub(1),
+                    !matches!(
+                        n.attribute("includePrintSettings"),
+                        Some("0") | Some("false")
+                    ),
                 ))
             })
             .collect();
         if views.is_empty() {
             return;
         }
-        let key = |g: &str| g.chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_ascii_uppercase();
+        let key = |g: &str| {
+            g.chars()
+                .filter(|c| c.is_ascii_hexdigit())
+                .collect::<String>()
+                .to_ascii_uppercase()
+        };
         // Z_<guid>_.wvu.<kind>, local to a sheet: (guid key, sheet) → kind → text.
-        let mut wvu: std::collections::HashMap<(String, u32), Vec<(String, String)>> = std::collections::HashMap::new();
+        let mut wvu: std::collections::HashMap<(String, u32), Vec<(String, String)>> =
+            std::collections::HashMap::new();
         for dn in doc.descendants().filter(|n| n.has_tag_name("definedName")) {
-            let Some((g, kind)) = dn.attribute("name").and_then(wvu_name) else { continue };
-            let Some(sheet) = dn.attribute("localSheetId").and_then(|v| v.parse::<u32>().ok()) else { continue };
-            wvu.entry((key(g), sheet)).or_default().push((kind.to_ascii_lowercase(), dn.text().unwrap_or("").to_string()));
+            let Some((g, kind)) = dn.attribute("name").and_then(wvu_name) else {
+                continue;
+            };
+            let Some(sheet) = dn
+                .attribute("localSheetId")
+                .and_then(|v| v.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            wvu.entry((key(g), sheet)).or_default().push((
+                kind.to_ascii_lowercase(),
+                dn.text().unwrap_or("").to_string(),
+            ));
         }
         let print: Vec<bool> = views.iter().map(|v| v.3).collect();
-        let mut list: Vec<CustomView> = views.into_iter().map(|(name, guid, active_sheet, _)| CustomView { name, guid, active_sheet, sheets: Vec::new() }).collect();
+        let mut list: Vec<CustomView> = views
+            .into_iter()
+            .map(|(name, guid, active_sheet, _)| CustomView {
+                name,
+                guid,
+                active_sheet,
+                sheets: Vec::new(),
+            })
+            .collect();
         for (sheet, xml) in crate::ooxml::sheet_xmls(xlsx, "customSheetView") {
-            let Ok(d) = roxmltree::Document::parse(&xml) else { continue };
-            for csv in d.descendants().filter(|n| n.has_tag_name("customSheetView")) {
-                let Some(g) = csv.attribute("guid") else { continue };
-                let Some(at) = list.iter().position(|v| key(&v.guid) == key(g)) else { continue };
+            let Ok(d) = roxmltree::Document::parse(&xml) else {
+                continue;
+            };
+            for csv in d
+                .descendants()
+                .filter(|n| n.has_tag_name("customSheetView"))
+            {
+                let Some(g) = csv.attribute("guid") else {
+                    continue;
+                };
+                let Some(at) = list.iter().position(|v| key(&v.guid) == key(g)) else {
+                    continue;
+                };
                 let names = wvu.get(&(key(g), sheet)).cloned().unwrap_or_default();
-                let name = |k: &str| names.iter().find(|(kind, _)| kind == k).map(|(_, t)| t.as_str());
-                let ext = csv.descendants().find(|n| n.has_tag_name("hidden") && n.tag_name().namespace() == Some("urn:cellx"));
-                let nums = |a: &str| -> Vec<i32> { ext.and_then(|h| h.attribute(a)).map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default() };
+                let name = |k: &str| {
+                    names
+                        .iter()
+                        .find(|(kind, _)| kind == k)
+                        .map(|(_, t)| t.as_str())
+                };
+                let ext = csv.descendants().find(|n| {
+                    n.has_tag_name("hidden") && n.tag_name().namespace() == Some("urn:cellx")
+                });
+                let nums = |a: &str| -> Vec<i32> {
+                    ext.and_then(|h| h.attribute(a))
+                        .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+                        .unwrap_or_default()
+                };
                 let (hidden_rows, hidden_cols) = match ext {
                     Some(_) => (nums("rows"), nums("cols")),
-                    None => (name("rows").map(|t| wvu_lines(t, false)).unwrap_or_default(), name("cols").map(|t| wvu_lines(t, true)).unwrap_or_default()),
+                    None => (
+                        name("rows")
+                            .map(|t| wvu_lines(t, false))
+                            .unwrap_or_default(),
+                        name("cols").map(|t| wvu_lines(t, true)).unwrap_or_default(),
+                    ),
                 };
-                let filter = csv.children().find(|n| n.has_tag_name("autoFilter")).and_then(|af| crate::ooxml::parse_auto_filter(af, sheet)).map(|f| f.columns);
+                let filter = csv
+                    .children()
+                    .find(|n| n.has_tag_name("autoFilter"))
+                    .and_then(|af| crate::ooxml::parse_auto_filter(af, sheet))
+                    .map(|f| f.columns);
                 // Views CellX saved before it kept print settings have none of these.
-                let has_page = csv.children().any(|n| n.has_tag_name("pageSetup") || n.has_tag_name("pageMargins"));
+                let has_page = csv
+                    .children()
+                    .any(|n| n.has_tag_name("pageSetup") || n.has_tag_name("pageMargins"));
                 let page = (print[at] && has_page).then(|| {
                     let fit = matches!(csv.attribute("fitToPage"), Some("1") | Some("true"));
                     let mut p = crate::ooxml::parse_page(csv, sheet, fit);
@@ -411,7 +602,13 @@ impl Workbook {
                     p.title_rows = name("printtitles").and_then(crate::ooxml::parse_title_rows);
                     p
                 });
-                list[at].sheets.push(SheetViewState { sheet, hidden_rows, hidden_cols, filter, page });
+                list[at].sheets.push(SheetViewState {
+                    sheet,
+                    hidden_rows,
+                    hidden_cols,
+                    filter,
+                    page,
+                });
             }
         }
         self.custom_views = list;
@@ -420,7 +617,9 @@ impl Workbook {
 
 /// `Z_<guid>_.wvu.<kind>` → (guid, kind).
 pub(crate) fn wvu_name(name: &str) -> Option<(&str, &str)> {
-    let rest = name.strip_prefix("Z_").or_else(|| name.strip_prefix("z_"))?;
+    let rest = name
+        .strip_prefix("Z_")
+        .or_else(|| name.strip_prefix("z_"))?;
     let at = rest.to_ascii_lowercase().find("_.wvu.")?;
     Some((&rest[..at], &rest[at + 6..]))
 }
@@ -430,14 +629,24 @@ fn wvu_lines(text: &str, cols: bool) -> Vec<i32> {
     let mut out = Vec::new();
     for part in text.split(',') {
         let r = part.rsplit('!').next().unwrap_or("").replace('$', "");
-        let Some((a, b)) = r.split_once(':') else { continue };
+        let Some((a, b)) = r.split_once(':') else {
+            continue;
+        };
         let letters = |x: &str| -> Option<i32> {
             if x.is_empty() || x.len() > 3 || !x.chars().all(|c| c.is_ascii_alphabetic()) {
                 return None;
             }
-            Some(x.chars().fold(0, |n, c| n * 26 + (c.to_ascii_uppercase() as i32 - 'A' as i32 + 1)))
+            Some(x.chars().fold(0, |n, c| {
+                n * 26 + (c.to_ascii_uppercase() as i32 - 'A' as i32 + 1)
+            }))
         };
-        let n = |x: &str| if cols { letters(x.trim()) } else { x.trim().parse::<i32>().ok() };
+        let n = |x: &str| {
+            if cols {
+                letters(x.trim())
+            } else {
+                x.trim().parse::<i32>().ok()
+            }
+        };
         if let (Some(a), Some(b)) = (n(a), n(b)) {
             let limit = if cols { 16384 } else { 1_048_576 };
             out.extend(a.max(1)..=b.min(limit));
@@ -486,18 +695,50 @@ mod tests {
     fn custom_views_hide_and_filter_and_round_trip() {
         let mut wb = Workbook::new().unwrap();
         let mut cells = vec![(1, 1, "지역".to_string()), (1, 2, "금액".to_string())];
-        for (i, (a, b)) in [("서울", "1"), ("부산", "2"), ("서울", "3")].iter().enumerate() {
+        for (i, (a, b)) in [("서울", "1"), ("부산", "2"), ("서울", "3")]
+            .iter()
+            .enumerate()
+        {
             cells.push((i as i32 + 2, 1, a.to_string()));
             cells.push((i as i32 + 2, 2, b.to_string()));
         }
         wb.set_inputs(0, &cells).unwrap();
         wb.add_custom_view("전체", 0).unwrap();
-        wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }).unwrap();
-        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: Vec::new(), and: true }).unwrap();
-        wb.set_hidden(0, crate::refs::Axis::Column, 2, 2, true).unwrap();
+        wb.toggle_auto_filter(
+            0,
+            CellRange {
+                r0: 1,
+                c0: 1,
+                r1: 4,
+                c1: 2,
+            },
+        )
+        .unwrap();
+        wb.set_filter_column(
+            0,
+            ColumnFilter {
+                col: 1,
+                values: Some(vec!["서울".into()]),
+                conditions: Vec::new(),
+                and: true,
+            },
+        )
+        .unwrap();
+        wb.set_hidden(0, crate::refs::Axis::Column, 2, 2, true)
+            .unwrap();
         wb.add_custom_view("서울만", 0).unwrap();
         wb.show_custom_view("전체").unwrap();
-        let hidden = |wb: &Workbook| wb.model().workbook.worksheet(0).unwrap().rows.iter().filter(|r| r.hidden).map(|r| r.r).collect::<Vec<_>>();
+        let hidden = |wb: &Workbook| {
+            wb.model()
+                .workbook
+                .worksheet(0)
+                .unwrap()
+                .rows
+                .iter()
+                .filter(|r| r.hidden)
+                .map(|r| r.r)
+                .collect::<Vec<_>>()
+        };
         assert!(hidden(&wb).is_empty());
         wb.show_custom_view("서울만").unwrap();
         assert_eq!(hidden(&wb), vec![3]);
@@ -517,20 +758,28 @@ mod tests {
     fn custom_views_keep_print_settings_and_round_trip() {
         use crate::sheetopts::{FitMode, PageSetup};
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "a".to_string()), (20, 4, "b".to_string())]).unwrap();
+        wb.set_inputs(0, &[(1, 1, "a".to_string()), (20, 4, "b".to_string())])
+            .unwrap();
         wb.add_custom_view("화면", 0).unwrap();
         let print = PageSetup {
             landscape: true,
             fit: FitMode::Width,
             title_rows: Some((1, 2)),
-            print_area: Some(CellRange { r0: 1, c0: 1, r1: 20, c1: 4 }),
+            print_area: Some(CellRange {
+                r0: 1,
+                c0: 1,
+                r1: 20,
+                c1: 4,
+            }),
             row_breaks: vec![10],
             footer: [String::new(), "&P".into(), String::new()],
             ..PageSetup::new(0)
         };
         wb.set_page_setup(print.clone()).unwrap();
-        wb.set_hidden(0, crate::refs::Axis::Row, 3, 5, true).unwrap();
-        wb.set_hidden(0, crate::refs::Axis::Column, 2, 3, true).unwrap();
+        wb.set_hidden(0, crate::refs::Axis::Row, 3, 5, true)
+            .unwrap();
+        wb.set_hidden(0, crate::refs::Axis::Column, 2, 3, true)
+            .unwrap();
         wb.add_custom_view("인쇄", 0).unwrap();
         wb.show_custom_view("화면").unwrap();
         assert!(wb.page_setup(0).is_default());
@@ -544,21 +793,47 @@ mod tests {
         wb.save_xlsx(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let wbxml = crate::ooxml::workbook_xml(&bytes).unwrap();
-        let g = wb.custom_views()[1].guid.trim_matches(|c| c == '{' || c == '}').replace('-', "_");
-        assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.PrintArea" localSheetId="0" hidden="1">Sheet1!$A$1:$D$20<"#)), "{wbxml}");
-        assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.PrintTitles" localSheetId="0" hidden="1">Sheet1!$1:$2<"#)));
-        assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.Rows" localSheetId="0" hidden="1">Sheet1!$3:$5<"#)));
-        assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.Cols" localSheetId="0" hidden="1">Sheet1!$B:$C<"#)));
-        let sheet = crate::ooxml::sheet_xmls(&bytes, "customSheetView").remove(0).1;
+        let g = wb.custom_views()[1]
+            .guid
+            .trim_matches(|c| c == '{' || c == '}')
+            .replace('-', "_");
+        assert!(
+            wbxml.contains(&format!(
+                r#"name="Z_{g}_.wvu.PrintArea" localSheetId="0" hidden="1">Sheet1!$A$1:$D$20<"#
+            )),
+            "{wbxml}"
+        );
+        assert!(wbxml.contains(&format!(
+            r#"name="Z_{g}_.wvu.PrintTitles" localSheetId="0" hidden="1">Sheet1!$1:$2<"#
+        )));
+        assert!(wbxml.contains(&format!(
+            r#"name="Z_{g}_.wvu.Rows" localSheetId="0" hidden="1">Sheet1!$3:$5<"#
+        )));
+        assert!(wbxml.contains(&format!(
+            r#"name="Z_{g}_.wvu.Cols" localSheetId="0" hidden="1">Sheet1!$B:$C<"#
+        )));
+        let sheet = crate::ooxml::sheet_xmls(&bytes, "customSheetView")
+            .remove(0)
+            .1;
         let sheet = &sheet[sheet.find(&wb.custom_views()[1].guid).unwrap()..];
         let sheet = &sheet[..sheet.find("</customSheetView>").unwrap()];
         // CT_CustomSheetView's order: selection, rowBreaks, colBreaks, pageMargins, printOptions, pageSetup, headerFooter.
         let at = |t: &str| sheet.find(t).unwrap_or_else(|| panic!("{t} in {sheet}"));
-        assert!(at("<selection") < at("<rowBreaks") && at("<rowBreaks") < at("<pageMargins") && at("<pageMargins") < at("<pageSetup") && at("<pageSetup") < at("<headerFooter"));
+        assert!(
+            at("<selection") < at("<rowBreaks")
+                && at("<rowBreaks") < at("<pageMargins")
+                && at("<pageMargins") < at("<pageSetup")
+                && at("<pageSetup") < at("<headerFooter")
+        );
 
         let mut back = Workbook::open_xlsx(&path).unwrap();
         // The view names are not user names, and are written once again on save.
-        assert!(back.model().workbook.defined_names.iter().all(|d| !d.name.contains(".wvu.")));
+        assert!(back
+            .model()
+            .workbook
+            .defined_names
+            .iter()
+            .all(|d| !d.name.contains(".wvu.")));
         assert!(back.page_setup(0).is_default());
         back.show_custom_view("인쇄").unwrap();
         assert_eq!(back.page_setup(0), print);
@@ -594,12 +869,19 @@ mod tests {
             if name == "xl/workbook.xml" {
                 text = match text.find("</definedNames>") {
                     Some(at) => format!("{}{names}{}", &text[..at], &text[at..]),
-                    None => text.replacen("<calcPr", &format!("<definedNames>{names}</definedNames><calcPr"), 1),
+                    None => text.replacen(
+                        "<calcPr",
+                        &format!("<definedNames>{names}</definedNames><calcPr"),
+                        1,
+                    ),
                 };
                 text = text.replacen("</workbook>", &format!(r#"<customWorkbookViews><customWorkbookView name="보기" guid="{guid}" activeSheetId="1"/></customWorkbookViews></workbook>"#), 1);
             }
             if name == "xl/worksheets/sheet1.xml" {
-                let at = text.find("<pageMargins").or_else(|| text.find("</worksheet>")).unwrap();
+                let at = text
+                    .find("<pageMargins")
+                    .or_else(|| text.find("</worksheet>"))
+                    .unwrap();
                 text = format!("{}{view}{}", &text[..at], &text[at..]);
             }
             parts.push((name, text.into_bytes()));
@@ -608,7 +890,8 @@ mod tests {
         {
             let mut z = zip::ZipWriter::new(&mut out);
             for (n, d) in &parts {
-                z.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+                z.start_file(n.as_str(), zip::write::SimpleFileOptions::default())
+                    .unwrap();
                 std::io::Write::write_all(&mut z, d).unwrap();
             }
             z.finish().unwrap();
@@ -623,42 +906,87 @@ mod tests {
         back.show_custom_view("보기").unwrap();
         let p = back.page_setup(0);
         assert!(p.landscape);
-        assert_eq!(p.print_area, Some(CellRange { r0: 1, c0: 1, r1: 9, c1: 2 }));
-        let hidden = back.model().workbook.worksheet(0).unwrap().rows.iter().filter(|r| r.hidden).map(|r| r.r).collect::<Vec<_>>();
+        assert_eq!(
+            p.print_area,
+            Some(CellRange {
+                r0: 1,
+                c0: 1,
+                r1: 9,
+                c1: 2
+            })
+        );
+        let hidden = back
+            .model()
+            .workbook
+            .worksheet(0)
+            .unwrap()
+            .rows
+            .iter()
+            .filter(|r| r.hidden)
+            .map(|r| r.r)
+            .collect::<Vec<_>>();
         assert_eq!(hidden, vec![2, 3, 7]);
     }
 
     #[test]
     fn external_links_round_trip() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "=IFERROR([1]Sheet1!A1,\"없음\")".to_string())]).unwrap();
+        wb.set_inputs(0, &[(1, 1, "=IFERROR([1]Sheet1!A1,\"없음\")".to_string())])
+            .unwrap();
         let link = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><externalBook r:id="rId1"><sheetNames><sheetName val="Sheet1"/></sheetNames></externalBook></externalLink>"#;
         let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="other.xlsx" TargetMode="External"/></Relationships>"#;
-        wb.external_links = vec![crate::ooxml::ExternalLinkPart { xml: link.to_vec(), rels: Some(rels.to_vec()) }];
+        wb.external_links = vec![crate::ooxml::ExternalLinkPart {
+            xml: link.to_vec(),
+            rels: Some(rels.to_vec()),
+        }];
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("links.xlsx");
         wb.save_xlsx(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let wbxml = crate::ooxml::workbook_xml(&bytes).unwrap();
-        assert!(wbxml.contains("<externalReferences><externalReference r:id=\"rIdCxExt1\"/></externalReferences>"));
+        assert!(wbxml.contains(
+            "<externalReferences><externalReference r:id=\"rIdCxExt1\"/></externalReferences>"
+        ));
         let back = Workbook::open_xlsx(&path).unwrap();
         assert_eq!(back.external_links.len(), 1);
         assert_eq!(back.external_links[0].xml, link.to_vec());
-        assert_eq!(back.input(0, 1, 1).unwrap(), "=IFERROR([1]Sheet1!A1,\"없음\")");
-        assert_eq!(back.value(0, 1, 1).unwrap(), crate::value::Scalar::Text("없음".into()));
+        assert_eq!(
+            back.input(0, 1, 1).unwrap(),
+            "=IFERROR([1]Sheet1!A1,\"없음\")"
+        );
+        assert_eq!(
+            back.value(0, 1, 1).unwrap(),
+            crate::value::Scalar::Text("없음".into())
+        );
     }
 
     #[test]
     fn external_link_values_are_read_from_the_saved_cache() {
         use crate::value::Scalar;
         let mut wb = Workbook::new().unwrap();
-        let formulas = ["=[1]Sheet1!A1", "=[1]'My Sheet'!B2*2", "=SUM([1]Sheet1!A1:C1)", "=[1]Sheet1!Z9", "=[1]Gone!A1", "=[1]Sheet1!C1", "=[1]!Total", "=[1]'My Sheet'!B2+[1]Sheet1!Local"];
-        let inputs: Vec<_> = formulas.iter().enumerate().map(|(i, f)| (i as i32 + 1, 1, f.to_string())).collect();
+        let formulas = [
+            "=[1]Sheet1!A1",
+            "=[1]'My Sheet'!B2*2",
+            "=SUM([1]Sheet1!A1:C1)",
+            "=[1]Sheet1!Z9",
+            "=[1]Gone!A1",
+            "=[1]Sheet1!C1",
+            "=[1]!Total",
+            "=[1]'My Sheet'!B2+[1]Sheet1!Local",
+        ];
+        let inputs: Vec<_> = formulas
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (i as i32 + 1, 1, f.to_string()))
+            .collect();
         wb.set_inputs(0, &inputs).unwrap();
         // As Excel saves them (Apache POI ref2-56737.xlsx): `str`, numbers, `b`, `e`, and a sheet it could not read.
         let link = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><externalBook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"><sheetNames><sheetName val="Sheet1"/><sheetName val="My Sheet"/><sheetName val="Gone"/></sheetNames><definedNames><definedName name="Total" refersTo="='Sheet1'!$B$1"/><definedName name="Local" refersTo="='My Sheet'!$B$2" sheetId="0"/></definedNames><sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1" t="str"><v>Hello!</v></cell><cell r="B1"><v>40</v></cell><cell r="C1" t="b"><v>1</v></cell></row></sheetData><sheetData sheetId="1"><row r="2"><cell r="B2"><v>21</v></cell></row></sheetData><sheetData sheetId="2" refreshError="1"/></sheetDataSet></externalBook></externalLink>"#;
         let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="other.xlsx" TargetMode="External"/></Relationships>"#;
-        wb.external_links = vec![crate::ooxml::ExternalLinkPart { xml: link.to_vec(), rels: Some(rels.to_vec()) }];
+        wb.external_links = vec![crate::ooxml::ExternalLinkPart {
+            xml: link.to_vec(),
+            rels: Some(rels.to_vec()),
+        }];
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("cached-links.xlsx");
         wb.save_xlsx(&path).unwrap();
@@ -676,7 +1004,10 @@ mod tests {
         // The cache is written back as it was read.
         let bytes = std::fs::read(&path).unwrap();
         back.save_xlsx(&path).unwrap();
-        assert_eq!(crate::ooxml::read_external_links(&std::fs::read(&path).unwrap())[0].xml, crate::ooxml::read_external_links(&bytes)[0].xml);
+        assert_eq!(
+            crate::ooxml::read_external_links(&std::fs::read(&path).unwrap())[0].xml,
+            crate::ooxml::read_external_links(&bytes)[0].xml
+        );
         assert_eq!(back.external_links[0].xml, link.to_vec());
     }
 
@@ -684,9 +1015,19 @@ mod tests {
     fn iterative_calculation_switch_and_round_trip() {
         let mut wb = Workbook::new().unwrap();
         wb.set_inputs(0, &[(1, 1, "=A1+1".to_string())]).unwrap();
-        assert!(matches!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Error(_)));
-        wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 5, delta: 0.001 })).unwrap();
-        assert_eq!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Number(5.0));
+        assert!(matches!(
+            wb.value(0, 1, 1).unwrap(),
+            crate::value::Scalar::Error(_)
+        ));
+        wb.set_iteration(Some(ironcalc_base::types::Iteration {
+            count: 5,
+            delta: 0.001,
+        }))
+        .unwrap();
+        assert_eq!(
+            wb.value(0, 1, 1).unwrap(),
+            crate::value::Scalar::Number(5.0)
+        );
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("iterate.xlsx");
         wb.save_xlsx(&path).unwrap();
@@ -694,31 +1035,72 @@ mod tests {
         assert_eq!(back.iteration().map(|i| i.count), Some(5));
         assert_eq!(back.iteration().map(|i| i.delta), Some(0.001));
         // Other limits are kept through a save, and out-of-range ones refused.
-        wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 250, delta: 0.25 })).unwrap();
+        wb.set_iteration(Some(ironcalc_base::types::Iteration {
+            count: 250,
+            delta: 0.25,
+        }))
+        .unwrap();
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
-        assert_eq!(back.iteration(), Some(ironcalc_base::types::Iteration { count: 250, delta: 0.25 }));
-        assert!(wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 0, delta: 0.001 })).is_err());
-        assert!(wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 40000, delta: 0.001 })).is_err());
-        assert!(wb.set_iteration(Some(ironcalc_base::types::Iteration { count: 10, delta: -1.0 })).is_err());
+        assert_eq!(
+            back.iteration(),
+            Some(ironcalc_base::types::Iteration {
+                count: 250,
+                delta: 0.25
+            })
+        );
+        assert!(wb
+            .set_iteration(Some(ironcalc_base::types::Iteration {
+                count: 0,
+                delta: 0.001
+            }))
+            .is_err());
+        assert!(wb
+            .set_iteration(Some(ironcalc_base::types::Iteration {
+                count: 40000,
+                delta: 0.001
+            }))
+            .is_err());
+        assert!(wb
+            .set_iteration(Some(ironcalc_base::types::Iteration {
+                count: 10,
+                delta: -1.0
+            }))
+            .is_err());
         assert_eq!(wb.iteration().map(|i| i.count), Some(250));
         wb.set_iteration(None).unwrap();
-        assert!(matches!(wb.value(0, 1, 1).unwrap(), crate::value::Scalar::Error(_)));
+        assert!(matches!(
+            wb.value(0, 1, 1).unwrap(),
+            crate::value::Scalar::Error(_)
+        ));
     }
 
     #[test]
     fn date1904_switch_and_round_trip() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(0, &[(1, 1, "0".to_string()), (1, 2, "=YEAR(A1)".to_string())]).unwrap();
-        assert_eq!(wb.value(0, 1, 2).unwrap(), crate::value::Scalar::Number(1900.0));
+        wb.set_inputs(
+            0,
+            &[(1, 1, "0".to_string()), (1, 2, "=YEAR(A1)".to_string())],
+        )
+        .unwrap();
+        assert_eq!(
+            wb.value(0, 1, 2).unwrap(),
+            crate::value::Scalar::Number(1900.0)
+        );
         wb.set_date1904(true).unwrap();
         assert!(wb.date1904());
-        assert_eq!(wb.value(0, 1, 2).unwrap(), crate::value::Scalar::Number(1904.0));
+        assert_eq!(
+            wb.value(0, 1, 2).unwrap(),
+            crate::value::Scalar::Number(1904.0)
+        );
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("d1904.xlsx");
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         assert!(back.date1904());
-        assert_eq!(back.value(0, 1, 2).unwrap(), crate::value::Scalar::Number(1904.0));
+        assert_eq!(
+            back.value(0, 1, 2).unwrap(),
+            crate::value::Scalar::Number(1904.0)
+        );
     }
 }

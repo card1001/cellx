@@ -2,13 +2,19 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
-use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
+use crate::extras::{
+    parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort,
+    PivotSource, PivotValue,
+};
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
-use ironcalc_base::{PivotDateGroup as LookupDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotRange, PivotTableLookup};
-use std::sync::Arc;
 use crate::workbook::Workbook;
+use ironcalc_base::{
+    PivotDateGroup as LookupDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotRange,
+    PivotTableLookup,
+};
+use std::sync::Arc;
 
 /// One pivot table with its cache, ready to write.
 pub struct PivotXml {
@@ -91,10 +97,17 @@ impl Workbook {
         let names = self.sheet_names();
         let mut out = Vec::new();
         for (k, def) in self.pivots.iter().enumerate() {
-            let PivotSource::Range { range } = &def.source else { continue };
-            let Some((sn, r0, c0, r1, c1)) = parse_range(range) else { continue };
+            let PivotSource::Range { range } = &def.source else {
+                continue;
+            };
+            let Some((sn, r0, c0, r1, c1)) = parse_range(range) else {
+                continue;
+            };
             let Some(src) = (match sn {
-                Some(n) => names.iter().position(|x| x.eq_ignore_ascii_case(&n)).map(|i| i as u32),
+                Some(n) => names
+                    .iter()
+                    .position(|x| x.eq_ignore_ascii_case(&n))
+                    .map(|i| i as u32),
                 None => Some(def.sheet),
             }) else {
                 continue;
@@ -103,19 +116,35 @@ impl Workbook {
             let (r1, c1) = (r1.min(last_row.max(r0 + 1)), c1.min(last_col.max(c0)));
             let fields = crate::objects::header_names_pub(self, src, r0, c0, c1);
             let index = |name: &str| fields.iter().position(|f| f.eq_ignore_ascii_case(name));
-            let axis: Vec<usize> = def.rows.iter().chain(def.columns.iter()).filter_map(|f| index(f)).collect();
+            let axis: Vec<usize> = def
+                .rows
+                .iter()
+                .chain(def.columns.iter())
+                .filter_map(|f| index(f))
+                .collect();
             // Fields with a filter: their items are listed too, the values left
             // out of the filter hidden (h="1"); off the axes they are page fields.
             let filter_of = |i: usize| def.filters.iter().find(|f| index(&f.field) == Some(i));
-            let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some()).collect();
-            let page_fields: Vec<usize> = listed.iter().copied().filter(|i| !axis.contains(i)).collect();
+            let listed: Vec<usize> = (0..fields.len())
+                .filter(|i| axis.contains(i) || filter_of(*i).is_some())
+                .collect();
+            let page_fields: Vec<usize> = listed
+                .iter()
+                .copied()
+                .filter(|i| !axis.contains(i))
+                .collect();
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
             let mut cache_fields = String::new();
             // Date groups of axis fields: Excel groups the field itself (by
             // years, quarters or months); quarters and months within a year add
             // a years field to the cache, before the field on the axis.
-            let group_of = |i: usize| def.date_groups.iter().find(|g| index(&g.field) == Some(i)).map(|g| g.group);
+            let group_of = |i: usize| {
+                def.date_groups
+                    .iter()
+                    .find(|g| index(&g.field) == Some(i))
+                    .map(|g| g.group)
+            };
             let mut year_fields: Vec<(usize, usize)> = Vec::new(); // (base field, added field)
             let mut extra_fields = String::new();
             let mut extra_items: Vec<Vec<String>> = Vec::new();
@@ -124,7 +153,9 @@ impl Workbook {
                 // Quarters and months within years need the years field
                 // before them on the rows; a column field keeps its dates.
                 let group = group_of(i).filter(|g| {
-                    axis.contains(&i) && (!matches!(g, DateGroup::Quarter | DateGroup::YearMonth) || def.rows.iter().any(|f| index(f) == Some(i)))
+                    axis.contains(&i)
+                        && (!matches!(g, DateGroup::Quarter | DateGroup::YearMonth)
+                            || def.rows.iter().any(|f| index(f) == Some(i)))
                 });
                 let dates: Vec<f64> = match group {
                     Some(_) => {
@@ -146,13 +177,19 @@ impl Workbook {
                     let label = |d: (i64, u32, u32)| format!("{:04}-{:02}-{:02}", d.0, d.1, d.2);
                     let years = (start.0, serial_date(*last).0);
                     let by = group_by(g);
-                    let shared: String = dates.iter().map(|d| format!(r#"<d v="{}"/>"#, iso(serial_date(*d)))).collect();
+                    let shared: String = dates
+                        .iter()
+                        .map(|d| format!(r#"<d v="{}"/>"#, iso(serial_date(*d))))
+                        .collect();
                     let two_level = matches!(g, DateGroup::Quarter | DateGroup::YearMonth);
                     let par = if two_level {
                         let added = fields.len() + year_fields.len();
                         year_fields.push((i, added));
                         let y_items = group_items("years", years, &label(start), &label(end));
-                        let gi: String = y_items.iter().map(|t| format!(r#"<s v="{}"/>"#, esc(t))).collect();
+                        let gi: String = y_items
+                            .iter()
+                            .map(|t| format!(r#"<s v="{}"/>"#, esc(t)))
+                            .collect();
                         extra_fields.push_str(&format!(
                             r#"<cacheField name="{}" numFmtId="0" databaseField="0"><fieldGroup base="{i}"><rangePr groupBy="years" startDate="{start_iso}" endDate="{end_iso}"/><groupItems count="{}">{gi}</groupItems></fieldGroup></cacheField>"#,
                             esc(&format!("{name} 연")),
@@ -164,7 +201,10 @@ impl Workbook {
                         String::new()
                     };
                     items[i] = group_items(by, years, &label(start), &label(end));
-                    let gi: String = items[i].iter().map(|t| format!(r#"<s v="{}"/>"#, esc(t))).collect();
+                    let gi: String = items[i]
+                        .iter()
+                        .map(|t| format!(r#"<s v="{}"/>"#, esc(t)))
+                        .collect();
                     cache_fields.push_str(&format!(
                         r#"<cacheField name="{}" numFmtId="14"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="{start_iso}" maxDate="{}" count="{}">{shared}</sharedItems><fieldGroup{par} base="{i}"><rangePr groupBy="{by}" startDate="{start_iso}" endDate="{end_iso}"/><groupItems count="{}">{gi}</groupItems></fieldGroup></cacheField>"#,
                         esc(name),
@@ -177,17 +217,32 @@ impl Workbook {
                 if listed.contains(&i) {
                     let mut vals: Vec<(Scalar, String)> = Vec::new();
                     for row in (r0 + 1)..=r1 {
-                        let text = self.model().get_formatted_cell_value(src, row, col).unwrap_or_default();
+                        let text = self
+                            .model()
+                            .get_formatted_cell_value(src, row, col)
+                            .unwrap_or_default();
                         if !vals.iter().any(|(_, t)| *t == text) {
                             vals.push((self.value(src, row, col).unwrap_or(Scalar::Empty), text));
                         }
                     }
                     vals.sort_by(|a, b| crate::datatools::compare_values(&a.0, &b.0, false));
                     items[i] = vals.iter().map(|(_, t)| t.clone()).collect();
-                    let shared: String = items[i].iter().map(|t| if t.is_empty() { "<m/>".to_string() } else { format!(r#"<s v="{}"/>"#, esc(t)) }).collect();
+                    let shared: String = items[i]
+                        .iter()
+                        .map(|t| {
+                            if t.is_empty() {
+                                "<m/>".to_string()
+                            } else {
+                                format!(r#"<s v="{}"/>"#, esc(t))
+                            }
+                        })
+                        .collect();
                     cache_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0"><sharedItems containsBlank="{}" count="{}">{shared}</sharedItems></cacheField>"#, esc(name), items[i].iter().any(|t| t.is_empty()) as u8, items[i].len()));
                 } else {
-                    cache_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0"><sharedItems/></cacheField>"#, esc(name)));
+                    cache_fields.push_str(&format!(
+                        r#"<cacheField name="{}" numFmtId="0"><sharedItems/></cacheField>"#,
+                        esc(name)
+                    ));
                 }
             }
             let cache = format!(
@@ -254,14 +309,26 @@ impl Workbook {
                 .rows
                 .iter()
                 .filter_map(|f| index(f))
-                .flat_map(|i| year_fields.iter().filter(move |(base, _)| *base == i).map(|(_, added)| *added).chain(std::iter::once(i)))
+                .flat_map(|i| {
+                    year_fields
+                        .iter()
+                        .filter(move |(base, _)| *base == i)
+                        .map(|(_, added)| *added)
+                        .chain(std::iter::once(i))
+                })
                 .collect();
-            let row_fields: String = row_indices.iter().map(|i| format!(r#"<field x="{i}"/>"#)).collect();
+            let row_fields: String = row_indices
+                .iter()
+                .map(|i| format!(r#"<field x="{i}"/>"#))
+                .collect();
             let mut cols: Vec<i32> = col_field.map(|i| i as i32).into_iter().collect();
             if def.values.len() > 1 {
                 cols.push(-2);
             }
-            let col_fields: String = cols.iter().map(|i| format!(r#"<field x="{i}"/>"#)).collect();
+            let col_fields: String = cols
+                .iter()
+                .map(|i| format!(r#"<field x="{i}"/>"#))
+                .collect();
             let data_fields: String = def
                 .values
                 .iter()
@@ -277,12 +344,22 @@ impl Workbook {
             let (rows, colsn) = (def.extent.0.max(1), def.extent.1.max(1));
             let location = a1(def.row, def.col, def.row + rows - 1, def.col + colsn - 1);
             let header_rows = if col_field.is_some() { 2 } else { 1 };
-            let page_count = if page_fields.is_empty() { String::new() } else { format!(r#" rowPageCount="{}" colPageCount="1""#, page_fields.len()) };
+            let page_count = if page_fields.is_empty() {
+                String::new()
+            } else {
+                format!(r#" rowPageCount="{}" colPageCount="1""#, page_fields.len())
+            };
             let page_xml = if page_fields.is_empty() {
                 String::new()
             } else {
-                let p: String = page_fields.iter().map(|i| format!(r#"<pageField fld="{i}" hier="-1"/>"#)).collect();
-                format!(r#"<pageFields count="{}">{p}</pageFields>"#, page_fields.len())
+                let p: String = page_fields
+                    .iter()
+                    .map(|i| format!(r#"<pageField fld="{i}" hier="-1"/>"#))
+                    .collect();
+                format!(
+                    r#"<pageFields count="{}">{p}</pageFields>"#,
+                    page_fields.len()
+                )
             };
             // Keep the first N rows: Excel's top-10 filter on the first row
             // field, by the sorted value (largest first when descending).
@@ -300,11 +377,36 @@ impl Workbook {
                 CACHE_ID_BASE + k as u32,
                 row_indices.len().max(1),
                 fields.len() + year_fields.len(),
-                if row_fields.is_empty() { String::new() } else { format!(r#"<rowFields count="{}">{row_fields}</rowFields>"#, row_indices.len()) },
-                if col_fields.is_empty() { String::new() } else { format!(r#"<colFields count="{}">{col_fields}</colFields>"#, cols.len()) },
-                if data_fields.is_empty() { String::new() } else { format!(r#"<dataFields count="{}">{data_fields}</dataFields>"#, def.values.len()) },
+                if row_fields.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        r#"<rowFields count="{}">{row_fields}</rowFields>"#,
+                        row_indices.len()
+                    )
+                },
+                if col_fields.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        r#"<colFields count="{}">{col_fields}</colFields>"#,
+                        cols.len()
+                    )
+                },
+                if data_fields.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        r#"<dataFields count="{}">{data_fields}</dataFields>"#,
+                        def.values.len()
+                    )
+                },
             );
-            out.push(PivotXml { sheet: def.sheet, cache, table });
+            out.push(PivotXml {
+                sheet: def.sheet,
+                cache,
+                table,
+            });
         }
         out
     }
@@ -327,7 +429,11 @@ impl Workbook {
             return Some(items.clone());
         }
         cellx_layout(def, |r, c| {
-            crate::objects::key_text(&self.value(def.sheet, def.row + r, def.col + c).unwrap_or(Scalar::Empty))
+            crate::objects::key_text(
+                &self
+                    .value(def.sheet, def.row + r, def.col + c)
+                    .unwrap_or(Scalar::Empty),
+            )
         })
     }
 
@@ -347,13 +453,23 @@ fn table_lookup(def: &PivotDef) -> Option<PivotTableLookup> {
     if height <= 0 || width <= 0 {
         return None;
     }
-    Some(PivotTableLookup { sheet: def.sheet, row: def.row, column: def.col, height, width, layout: def.lookup.clone()? })
+    Some(PivotTableLookup {
+        sheet: def.sheet,
+        row: def.row,
+        column: def.col,
+        height,
+        width,
+        layout: def.lookup.clone()?,
+    })
 }
 
 /// Where the pivot tables of an xlsx file are, for a model read on its own
 /// (`load_xlsx`). Only the tables with Excel's items: the cells of a table
 /// CellX wrote are not read here.
-pub(crate) fn pivot_lookups_from_xlsx(xlsx: &[u8], sheet_names: &[String]) -> Vec<PivotTableLookup> {
+pub(crate) fn pivot_lookups_from_xlsx(
+    xlsx: &[u8],
+    sheet_names: &[String],
+) -> Vec<PivotTableLookup> {
     pivot_defs_from_xlsx(xlsx, sheet_names)
         .into_iter()
         .filter_map(|mut def| {
@@ -368,20 +484,53 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
     let mut out = Vec::new();
     {
         for (sheet, table, cache) in crate::ooxml::read_pivot_tables(xlsx) {
-            let Ok(t) = roxmltree::Document::parse(&table) else { continue };
-            let Ok(c) = roxmltree::Document::parse(&cache) else { continue };
-            let Some(ws) = c.descendants().find(|n| n.has_tag_name("worksheetSource")) else { continue };
-            let Some(reference) = ws.attribute("ref") else { continue };
-            let src_sheet = ws.attribute("sheet").map(str::to_string).or_else(|| names.get(sheet as usize).cloned()).unwrap_or_default();
-            let fields: Vec<String> = c.descendants().filter(|n| n.has_tag_name("cacheField")).map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
-            let field = |n: roxmltree::Node| n.attribute("x").and_then(|x| x.parse::<i64>().ok()).filter(|x| *x >= 0).and_then(|x| fields.get(x as usize).cloned());
+            let Ok(t) = roxmltree::Document::parse(&table) else {
+                continue;
+            };
+            let Ok(c) = roxmltree::Document::parse(&cache) else {
+                continue;
+            };
+            let Some(ws) = c.descendants().find(|n| n.has_tag_name("worksheetSource")) else {
+                continue;
+            };
+            let Some(reference) = ws.attribute("ref") else {
+                continue;
+            };
+            let src_sheet = ws
+                .attribute("sheet")
+                .map(str::to_string)
+                .or_else(|| names.get(sheet as usize).cloned())
+                .unwrap_or_default();
+            let fields: Vec<String> = c
+                .descendants()
+                .filter(|n| n.has_tag_name("cacheField"))
+                .map(|n| n.attribute("name").unwrap_or("").to_string())
+                .collect();
+            let field = |n: roxmltree::Node| {
+                n.attribute("x")
+                    .and_then(|x| x.parse::<i64>().ok())
+                    .filter(|x| *x >= 0)
+                    .and_then(|x| fields.get(x as usize).cloned())
+            };
             // Cache fields Excel adds for grouping (years above months) are not source columns.
-            let cache_nodes: Vec<roxmltree::Node> = c.descendants().filter(|n| n.has_tag_name("cacheField")).collect();
-            let added: Vec<String> = cache_nodes.iter().filter(|n| n.attribute("databaseField") == Some("0")).map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
+            let cache_nodes: Vec<roxmltree::Node> = c
+                .descendants()
+                .filter(|n| n.has_tag_name("cacheField"))
+                .collect();
+            let added: Vec<String> = cache_nodes
+                .iter()
+                .filter(|n| n.attribute("databaseField") == Some("0"))
+                .map(|n| n.attribute("name").unwrap_or("").to_string())
+                .collect();
             let rows: Vec<String> = t
                 .descendants()
                 .filter(|n| n.has_tag_name("rowFields"))
-                .flat_map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(field).collect::<Vec<_>>())
+                .flat_map(|r| {
+                    r.children()
+                        .filter(|n| n.has_tag_name("field"))
+                        .filter_map(field)
+                        .collect::<Vec<_>>()
+                })
                 .filter(|name| !added.contains(name))
                 .collect();
             let group_by_of = |n: &roxmltree::Node| {
@@ -410,16 +559,32 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                         ("months", false) => DateGroup::Month,
                         _ => return None,
                     };
-                    Some(PivotDateGroup { field: n.attribute("name")?.to_string(), group })
+                    Some(PivotDateGroup {
+                        field: n.attribute("name")?.to_string(),
+                        group,
+                    })
                 })
                 .collect();
-            let columns = t.descendants().filter(|n| n.has_tag_name("colFields")).flat_map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(field).collect::<Vec<_>>()).next();
+            let columns = t
+                .descendants()
+                .filter(|n| n.has_tag_name("colFields"))
+                .flat_map(|r| {
+                    r.children()
+                        .filter(|n| n.has_tag_name("field"))
+                        .filter_map(field)
+                        .collect::<Vec<_>>()
+                })
+                .next();
             let values: Vec<PivotValue> = t
                 .descendants()
                 .filter(|n| n.has_tag_name("dataField"))
                 .filter_map(|d| {
                     let f = d.attribute("fld")?.parse::<usize>().ok()?;
-                    Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")), measure: None })
+                    Some(PivotValue {
+                        field: fields.get(f)?.clone(),
+                        agg: aggregate(d.attribute("subtotal").unwrap_or("sum")),
+                        measure: None,
+                    })
                 })
                 .collect();
             // Items of each cache field, as text, for the filters.
@@ -429,15 +594,27 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                 .map(|f| {
                     f.children()
                         .find(|n| n.has_tag_name("sharedItems"))
-                        .map(|si| si.children().filter(|n| n.is_element()).map(|n| n.attribute("v").unwrap_or("").to_string()).collect())
+                        .map(|si| {
+                            si.children()
+                                .filter(|n| n.is_element())
+                                .map(|n| n.attribute("v").unwrap_or("").to_string())
+                                .collect()
+                        })
                         .unwrap_or_default()
                 })
                 .collect();
             let mut filters = Vec::new();
             let mut sort = None;
-            for (i, pf) in t.descendants().filter(|n| n.has_tag_name("pivotField")).enumerate() {
+            for (i, pf) in t
+                .descendants()
+                .filter(|n| n.has_tag_name("pivotField"))
+                .enumerate()
+            {
                 let Some(name) = fields.get(i) else { continue };
-                let items: Vec<roxmltree::Node> = pf.descendants().filter(|n| n.has_tag_name("item") && n.attribute("t").is_none()).collect();
+                let items: Vec<roxmltree::Node> = pf
+                    .descendants()
+                    .filter(|n| n.has_tag_name("item") && n.attribute("t").is_none())
+                    .collect();
                 if items.iter().any(|n| n.attribute("h") == Some("1")) {
                     let values = items
                         .iter()
@@ -445,16 +622,25 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                         .filter_map(|n| n.attribute("x")?.parse::<usize>().ok())
                         .filter_map(|x| shared.get(i)?.get(x).cloned())
                         .collect();
-                    filters.push(PivotFilter { field: name.clone(), values });
+                    filters.push(PivotFilter {
+                        field: name.clone(),
+                        values,
+                    });
                 }
                 if let Some(order) = pf.attribute("sortType").filter(|o| *o != "manual") {
                     let value = pf
                         .descendants()
-                        .find(|n| n.has_tag_name("reference") && n.attribute("field") == Some("4294967294"))
+                        .find(|n| {
+                            n.has_tag_name("reference")
+                                && n.attribute("field") == Some("4294967294")
+                        })
                         .and_then(|r| r.children().find(|n| n.has_tag_name("x")))
                         .and_then(|x| x.attribute("v")?.parse::<usize>().ok());
                     if let Some(value) = value {
-                        sort = Some(PivotSort { value, descending: order == "descending" });
+                        sort = Some(PivotSort {
+                            value,
+                            descending: order == "descending",
+                        });
                     }
                 }
             }
@@ -463,14 +649,24 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                 .find(|n| n.has_tag_name("top10"))
                 .and_then(|n| n.attribute("val")?.parse::<f64>().ok())
                 .map(|v| v as u32);
-            let Some(loc) = t.descendants().find(|n| n.has_tag_name("location")).and_then(|l| l.attribute("ref")) else { continue };
-            let Some((_, lr0, lc0, lr1, lc1)) = parse_range(loc) else { continue };
+            let Some(loc) = t
+                .descendants()
+                .find(|n| n.has_tag_name("location"))
+                .and_then(|l| l.attribute("ref"))
+            else {
+                continue;
+            };
+            let Some((_, lr0, lc0, lr1, lc1)) = parse_range(loc) else {
+                continue;
+            };
             if values.is_empty() && rows.is_empty() {
                 continue;
             }
             out.push(PivotDef {
                 id: 0,
-                source: PivotSource::Range { range: format!("{}!{reference}", crate::workbook::quote_sheet(&src_sheet)) },
+                source: PivotSource::Range {
+                    range: format!("{}!{reference}", crate::workbook::quote_sheet(&src_sheet)),
+                },
                 rows,
                 columns,
                 values,
@@ -509,7 +705,10 @@ fn excel_caption(v: &PivotValue, field: &str) -> String {
 /// a grand total row; value columns per column item, then the totals. `cell`
 /// gives the text of a cell from the table's first one. `None` when the cells
 /// are not laid out that way.
-pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) -> Option<PivotLayout> {
+pub(crate) fn cellx_layout(
+    def: &PivotDef,
+    cell: impl Fn(i32, i32) -> String,
+) -> Option<PivotLayout> {
     let (h, w) = def.extent;
     let nr = def.rows.len() as i32;
     let nv = def.values.len().max(1) as i32;
@@ -542,9 +741,23 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
             return None;
         }
     }
-    let line = |offset: i32, items: Vec<(String, String)>, data: Option<usize>| PivotLine { offset, items, data };
+    let line = |offset: i32, items: Vec<(String, String)>, data: Option<usize>| PivotLine {
+        offset,
+        items,
+        data,
+    };
     let mut rows: Vec<PivotLine> = (header_rows..h - 1)
-        .map(|i| line(i, row_fields.iter().enumerate().map(|(k, f)| (f.clone(), cell(i, k as i32))).collect(), None))
+        .map(|i| {
+            line(
+                i,
+                row_fields
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| (f.clone(), cell(i, k as i32)))
+                    .collect(),
+                None,
+            )
+        })
         .collect();
     rows.push(line(h - 1, Vec::new(), None));
     let mut columns = Vec::new();
@@ -565,10 +778,20 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
             for k in 0..keys {
                 let c = label_cols + k * nv;
                 let head = cell(1, c);
-                let item = if nv > 1 { head.strip_suffix(&suffix)?.to_string() } else { head };
-                columns.extend((0..nv).map(|j| line(c + j, vec![(field.clone(), item.clone())], Some(j as usize))));
+                let item = if nv > 1 {
+                    head.strip_suffix(&suffix)?.to_string()
+                } else {
+                    head
+                };
+                columns.extend(
+                    (0..nv).map(|j| {
+                        line(c + j, vec![(field.clone(), item.clone())], Some(j as usize))
+                    }),
+                );
             }
-            columns.extend((0..nv).map(|j| line(label_cols + keys * nv + j, Vec::new(), Some(j as usize))));
+            columns.extend(
+                (0..nv).map(|j| line(label_cols + keys * nv + j, Vec::new(), Some(j as usize))),
+            );
         }
     }
     // CellX's group labels: "2024", "2024-Q1", "03", "2024-03".
@@ -603,8 +826,15 @@ fn cache_item(n: &roxmltree::Node) -> String {
     let v = n.attribute("v").unwrap_or("");
     match n.tag_name().name() {
         "m" => "(blank)".into(),
-        "d" => date_serial(v).map(|d| format!("{d}")).unwrap_or_else(|| v.to_string()),
-        "b" => if v == "1" || v.eq_ignore_ascii_case("true") { "TRUE" } else { "FALSE" }.into(),
+        "d" => date_serial(v)
+            .map(|d| format!("{d}"))
+            .unwrap_or_else(|| v.to_string()),
+        "b" => if v == "1" || v.eq_ignore_ascii_case("true") {
+            "TRUE"
+        } else {
+            "FALSE"
+        }
+        .into(),
         _ => v.to_string(),
     }
 }
@@ -627,7 +857,8 @@ fn date_serial(v: &str) -> Option<f64> {
         serial -= 1.0; // Excel's 1900-02-29
     }
     let mut t = time.split(':').map(|x| x.parse::<f64>().unwrap_or(0.0));
-    let secs = t.next().unwrap_or(0.0) * 3600.0 + t.next().unwrap_or(0.0) * 60.0 + t.next().unwrap_or(0.0);
+    let secs =
+        t.next().unwrap_or(0.0) * 3600.0 + t.next().unwrap_or(0.0) * 60.0 + t.next().unwrap_or(0.0);
     Some(serial + secs / 86400.0)
 }
 
@@ -636,11 +867,20 @@ fn date_serial(v: &str) -> Option<f64> {
 /// the items say which lines are subtotals and which value a line holds).
 /// `None` when the table has no items (a table CellX wrote).
 fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<PivotLayout> {
-    if !t.descendants().any(|n| n.has_tag_name("rowItems") || n.has_tag_name("colItems")) {
+    if !t
+        .descendants()
+        .any(|n| n.has_tag_name("rowItems") || n.has_tag_name("colItems"))
+    {
         return None;
     }
-    let cache_fields: Vec<roxmltree::Node> = c.descendants().filter(|n| n.has_tag_name("cacheField")).collect();
-    let names: Vec<String> = cache_fields.iter().map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
+    let cache_fields: Vec<roxmltree::Node> = c
+        .descendants()
+        .filter(|n| n.has_tag_name("cacheField"))
+        .collect();
+    let names: Vec<String> = cache_fields
+        .iter()
+        .map(|n| n.attribute("name").unwrap_or("").to_string())
+        .collect();
     // Items of each cache field (a grouped field's are its group items).
     let shared: Vec<Vec<String>> = cache_fields
         .iter()
@@ -649,7 +889,13 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
                 .descendants()
                 .find(|n| n.has_tag_name("groupItems"))
                 .or_else(|| f.children().find(|n| n.has_tag_name("sharedItems")));
-            list.map(|l| l.children().filter(|n| n.is_element()).map(|n| cache_item(&n)).collect()).unwrap_or_default()
+            list.map(|l| {
+                l.children()
+                    .filter(|n| n.is_element())
+                    .map(|n| cache_item(&n))
+                    .collect()
+            })
+            .unwrap_or_default()
         })
         .collect();
     // Items of each pivot field: indexes into the cache field's items.
@@ -687,20 +933,35 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
                 _ => return None,
             };
             let number = |num: &str, date: &str| {
-                range.attribute(num).and_then(|v| v.parse::<f64>().ok()).or_else(|| range.attribute(date).and_then(date_serial))
+                range
+                    .attribute(num)
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .or_else(|| range.attribute(date).and_then(date_serial))
             };
             let steps = match (number("startNum", "startDate"), number("endNum", "endDate")) {
                 (Some(start), Some(end)) => Some(PivotRange {
-                    start: if by == PivotGroupBy::Days { start.floor() } else { start },
+                    start: if by == PivotGroupBy::Days {
+                        start.floor()
+                    } else {
+                        start
+                    },
                     end,
-                    interval: range.attribute("groupInterval").and_then(|v| v.parse().ok()).unwrap_or(1.0),
+                    interval: range
+                        .attribute("groupInterval")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(1.0),
                 }),
                 _ => None,
             };
             if by == PivotGroupBy::Range && steps.is_none() {
                 return None;
             }
-            Some(LookupDateGroup { field: f.attribute("name")?.to_string(), by, items: items.clone(), range: steps })
+            Some(LookupDateGroup {
+                field: f.attribute("name")?.to_string(),
+                by,
+                items: items.clone(),
+                range: steps,
+            })
         })
         .collect();
     let item_text = |field: usize, v: usize| -> Option<String> {
@@ -713,23 +974,44 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
         .map(|d| {
             let mut v = Vec::new();
             v.extend(d.attribute("name").map(str::to_string));
-            v.extend(d.attribute("fld").and_then(|f| f.parse::<usize>().ok()).and_then(|f| names.get(f)).cloned());
+            v.extend(
+                d.attribute("fld")
+                    .and_then(|f| f.parse::<usize>().ok())
+                    .and_then(|f| names.get(f))
+                    .cloned(),
+            );
             v
         })
         .collect();
     let axis_fields = |tag: &str| -> Vec<i64> {
         t.descendants()
             .find(|n| n.has_tag_name(tag))
-            .map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(|n| n.attribute("x")?.parse().ok()).collect())
+            .map(|r| {
+                r.children()
+                    .filter(|n| n.has_tag_name("field"))
+                    .filter_map(|n| n.attribute("x")?.parse().ok())
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let location = t.descendants().find(|n| n.has_tag_name("location"))?;
-    let first = |a: &str| location.attribute(a).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let first = |a: &str| {
+        location
+            .attribute(a)
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(0)
+    };
     let lines = |fields: &[i64], tag: &str, start: i32| -> Option<Vec<PivotLine>> {
         let has_data = fields.contains(&-2);
         let Some(node) = t.descendants().find(|n| n.has_tag_name(tag)) else {
             // No items on this axis: one line for everything, unless it has fields.
-            return fields.is_empty().then(|| vec![PivotLine { offset: start, items: Vec::new(), data: None }]);
+            return fields.is_empty().then(|| {
+                vec![PivotLine {
+                    offset: start,
+                    items: Vec::new(),
+                    data: None,
+                }]
+            });
         };
         let mut out = Vec::new();
         let mut current: Vec<usize> = Vec::new();
@@ -737,10 +1019,17 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
             let kind = i.attribute("t").unwrap_or("data");
             // `r`: how many of the previous line's items this one repeats.
             let repeat: usize = i.attribute("r").and_then(|r| r.parse().ok()).unwrap_or(0);
-            let xs = i.children().filter(|n| n.has_tag_name("x")).map(|x| x.attribute("v").and_then(|v| v.parse().ok()).unwrap_or(0));
+            let xs = i
+                .children()
+                .filter(|n| n.has_tag_name("x"))
+                .map(|x| x.attribute("v").and_then(|v| v.parse().ok()).unwrap_or(0));
             current.truncate(repeat);
             current.extend(xs);
-            let mut data = if has_data { Some(i.attribute("i").and_then(|v| v.parse().ok()).unwrap_or(0)) } else { None };
+            let mut data = if has_data {
+                Some(i.attribute("i").and_then(|v| v.parse().ok()).unwrap_or(0))
+            } else {
+                None
+            };
             let mut items = Vec::new();
             match kind {
                 "blank" => continue,
@@ -751,18 +1040,28 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
                         if f == -2 {
                             data = Some(*v);
                         } else if f >= 0 {
-                            items.push((names.get(f as usize)?.clone(), item_text(f as usize, *v)?));
+                            items
+                                .push((names.get(f as usize)?.clone(), item_text(f as usize, *v)?));
                         }
                     }
                 }
             }
-            out.push(PivotLine { offset: start + k as i32, items, data });
+            out.push(PivotLine {
+                offset: start + k as i32,
+                items,
+                data,
+            });
         }
         Some(out)
     };
     let row_fields = axis_fields("rowFields");
     let col_fields = axis_fields("colFields");
-    let field_names = |f: &[i64]| f.iter().filter(|x| **x >= 0).filter_map(|x| names.get(*x as usize).cloned()).collect::<Vec<_>>();
+    let field_names = |f: &[i64]| {
+        f.iter()
+            .filter(|x| **x >= 0)
+            .filter_map(|x| names.get(*x as usize).cloned())
+            .collect::<Vec<_>>()
+    };
     Some(PivotLayout {
         data_fields,
         row_fields: field_names(&row_fields),
@@ -782,7 +1081,14 @@ mod tests {
     use crate::extras::PivotDef;
 
     fn line(offset: i32, items: &[(&str, &str)], data: Option<usize>) -> PivotLine {
-        PivotLine { offset, items: items.iter().map(|(f, i)| (f.to_string(), i.to_string())).collect(), data }
+        PivotLine {
+            offset,
+            items: items
+                .iter()
+                .map(|(f, i)| (f.to_string(), i.to_string()))
+                .collect(),
+            data,
+        }
     }
 
     #[test]
@@ -793,9 +1099,19 @@ mod tests {
         let t = roxmltree::Document::parse(table).unwrap();
         let c = roxmltree::Document::parse(cache).unwrap();
         let l = excel_items(&t, &c).unwrap();
-        assert_eq!(l.data_fields, vec![vec!["Sum of Score".to_string(), "Score".to_string()]]);
+        assert_eq!(
+            l.data_fields,
+            vec![vec!["Sum of Score".to_string(), "Score".to_string()]]
+        );
         assert_eq!(l.row_fields, vec!["Category".to_string()]);
-        assert_eq!(l.rows, vec![line(1, &[("Category", "Category 1")], None), line(2, &[("Category", "Category 2")], None), line(3, &[], None)]);
+        assert_eq!(
+            l.rows,
+            vec![
+                line(1, &[("Category", "Category 1")], None),
+                line(2, &[("Category", "Category 2")], None),
+                line(3, &[], None)
+            ]
+        );
         assert_eq!(l.columns, vec![line(1, &[], None)]);
 
         // Two row fields in compact form (group lines hold the subtotals), the
@@ -817,7 +1133,10 @@ mod tests {
                 line(6, &[], None),
             ]
         );
-        assert_eq!(l.columns, vec![line(1, &[], Some(0)), line(2, &[], Some(1))]);
+        assert_eq!(
+            l.columns,
+            vec![line(1, &[], Some(0)), line(2, &[], Some(1))]
+        );
         // CellX's own pivot XML has no items: its output is read as CellX's layout.
         let bare = r#"<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><location ref="A1:B4" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><rowFields count="1"><field x="0"/></rowFields></pivotTableDefinition>"#;
         assert!(excel_items(&roxmltree::Document::parse(bare).unwrap(), &c).is_none());
@@ -831,9 +1150,22 @@ mod tests {
         let t = roxmltree::Document::parse(table).unwrap();
         let c = roxmltree::Document::parse(cache).unwrap();
         let l = excel_items(&t, &c).unwrap();
-        assert_eq!(l.rows[1], line(2, &[("Years", "2024"), ("Date", "Jan")], None));
-        let by: Vec<(&str, PivotGroupBy, usize)> = l.date_groups.iter().map(|g| (g.field.as_str(), g.by, g.items.len())).collect();
-        assert_eq!(by, vec![("Date", PivotGroupBy::Months, 14), ("Years", PivotGroupBy::Years, 3)]);
+        assert_eq!(
+            l.rows[1],
+            line(2, &[("Years", "2024"), ("Date", "Jan")], None)
+        );
+        let by: Vec<(&str, PivotGroupBy, usize)> = l
+            .date_groups
+            .iter()
+            .map(|g| (g.field.as_str(), g.by, g.items.len()))
+            .collect();
+        assert_eq!(
+            by,
+            vec![
+                ("Date", PivotGroupBy::Months, 14),
+                ("Years", PivotGroupBy::Years, 3)
+            ]
+        );
     }
 
     #[test]
@@ -847,16 +1179,34 @@ mod tests {
         let l = excel_items(&t, &c).unwrap();
         assert_eq!(l.rows[0], line(1, &[("Price", "10-19")], None));
         let price = &l.date_groups[0];
-        assert_eq!((price.field.as_str(), price.by), ("Price", PivotGroupBy::Range));
-        assert_eq!(price.range, Some(PivotRange { start: 10.0, end: 29.0, interval: 10.0 }));
+        assert_eq!(
+            (price.field.as_str(), price.by),
+            ("Price", PivotGroupBy::Range)
+        );
+        assert_eq!(
+            price.range,
+            Some(PivotRange {
+                start: 10.0,
+                end: 29.0,
+                interval: 10.0
+            })
+        );
         let time = &l.date_groups[1];
-        assert_eq!((time.field.as_str(), time.by, time.items.len()), ("Time", PivotGroupBy::Hours, 26));
+        assert_eq!(
+            (time.field.as_str(), time.by, time.items.len()),
+            ("Time", PivotGroupBy::Hours, 26)
+        );
     }
 
     #[test]
     fn range_pivots_are_written_as_excel_pivot_tables_and_read_back() {
         let mut wb = Workbook::new().unwrap();
-        let rows = [["지역", "상품", "금액"], ["서울", "A", "100"], ["부산", "A", "50"], ["서울", "B", "30"]];
+        let rows = [
+            ["지역", "상품", "금액"],
+            ["서울", "A", "100"],
+            ["부산", "A", "50"],
+            ["서울", "B", "30"],
+        ];
         let mut cells = Vec::new();
         for (i, r) in rows.iter().enumerate() {
             for (j, v) in r.iter().enumerate() {
@@ -866,10 +1216,16 @@ mod tests {
         wb.set_inputs(0, &cells).unwrap();
         let def = PivotDef {
             id: 0,
-            source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
+            source: PivotSource::Range {
+                range: "Sheet1!A1:C4".into(),
+            },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue {
+                field: "금액".into(),
+                agg: Aggregate::Sum,
+                measure: None,
+            }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -905,14 +1261,35 @@ mod tests {
         // Opening it again gives a live pivot.
         let back = Workbook::open_xlsx(&path).unwrap();
         let p = &back.pivots()[0];
-        assert_eq!((p.rows.clone(), p.columns.clone(), p.values[0].field.as_str(), p.row, p.col), (vec!["지역".to_string()], Some("상품".to_string()), "금액", 1, 6));
+        assert_eq!(
+            (
+                p.rows.clone(),
+                p.columns.clone(),
+                p.values[0].field.as_str(),
+                p.row,
+                p.col
+            ),
+            (
+                vec!["지역".to_string()],
+                Some("상품".to_string()),
+                "금액",
+                1,
+                6
+            )
+        );
         assert!(matches!(&p.source, PivotSource::Range { range } if range == "Sheet1!A1:C4"));
     }
 
     #[test]
     fn pivot_filters_sort_and_top_are_written_and_read_back() {
         let mut wb = Workbook::new().unwrap();
-        let rows = [["지역", "상품", "금액"], ["서울", "A", "100"], ["부산", "A", "50"], ["서울", "B", "30"], ["대구", "B", "70"]];
+        let rows = [
+            ["지역", "상품", "금액"],
+            ["서울", "A", "100"],
+            ["부산", "A", "50"],
+            ["서울", "B", "30"],
+            ["대구", "B", "70"],
+        ];
         let mut cells = Vec::new();
         for (i, r) in rows.iter().enumerate() {
             for (j, v) in r.iter().enumerate() {
@@ -922,21 +1299,36 @@ mod tests {
         wb.set_inputs(0, &cells).unwrap();
         let def = PivotDef {
             id: 0,
-            source: PivotSource::Range { range: "Sheet1!A1:C5".into() },
+            source: PivotSource::Range {
+                range: "Sheet1!A1:C5".into(),
+            },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue {
+                field: "금액".into(),
+                agg: Aggregate::Sum,
+                measure: None,
+            }],
             sheet: 0,
             row: 1,
             col: 6,
             extent: (0, 0),
             // A filter on a field off the axes (a page field) and one on the row field.
             filters: vec![
-                PivotFilter { field: "상품".into(), values: vec!["A".into()] },
-                PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into()] },
+                PivotFilter {
+                    field: "상품".into(),
+                    values: vec!["A".into()],
+                },
+                PivotFilter {
+                    field: "지역".into(),
+                    values: vec!["서울".into(), "부산".into()],
+                },
             ],
             date_groups: Vec::new(),
-            sort: Some(PivotSort { value: 0, descending: true }),
+            sort: Some(PivotSort {
+                value: 0,
+                descending: true,
+            }),
             top: Some(2),
             excel_items: None,
             lookup: None,
@@ -947,12 +1339,21 @@ mod tests {
         wb.save_xlsx(&path).unwrap();
         let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         let mut table = String::new();
-        std::io::Read::read_to_string(&mut z.by_name("xl/pivotTables/pivotTable1.xml").unwrap(), &mut table).unwrap();
+        std::io::Read::read_to_string(
+            &mut z.by_name("xl/pivotTables/pivotTable1.xml").unwrap(),
+            &mut table,
+        )
+        .unwrap();
         roxmltree::Document::parse(&table).unwrap();
         // 지역 items sorted: 대구, 부산, 서울 — 대구 is filtered out.
-        assert!(table.contains(r#"<item x="0" h="1"/><item x="1"/><item x="2"/>"#), "{table}");
+        assert!(
+            table.contains(r#"<item x="0" h="1"/><item x="1"/><item x="2"/>"#),
+            "{table}"
+        );
         assert!(table.contains(r#"sortType="descending""#));
-        assert!(table.contains(r#"<pageFields count="1"><pageField fld="1" hier="-1"/></pageFields>"#));
+        assert!(
+            table.contains(r#"<pageFields count="1"><pageField fld="1" hier="-1"/></pageFields>"#)
+        );
         assert!(table.contains(r#"rowPageCount="1""#));
         assert!(table.contains(r#"<top10 val="2" filterVal="2"/>"#));
         let back = Workbook::open_xlsx(&path).unwrap();
@@ -960,9 +1361,21 @@ mod tests {
         let mut filters = p.filters.clone();
         filters.sort_by(|a, b| a.field.cmp(&b.field));
         assert_eq!(filters.len(), 2);
-        assert_eq!(filters.iter().find(|f| f.field == "상품").unwrap().values, vec!["A".to_string()]);
-        assert_eq!(filters.iter().find(|f| f.field == "지역").unwrap().values, vec!["부산".to_string(), "서울".to_string()]);
-        assert_eq!(p.sort, Some(PivotSort { value: 0, descending: true }));
+        assert_eq!(
+            filters.iter().find(|f| f.field == "상품").unwrap().values,
+            vec!["A".to_string()]
+        );
+        assert_eq!(
+            filters.iter().find(|f| f.field == "지역").unwrap().values,
+            vec!["부산".to_string(), "서울".to_string()]
+        );
+        assert_eq!(
+            p.sort,
+            Some(PivotSort {
+                value: 0,
+                descending: true
+            })
+        );
         assert_eq!(p.top, Some(2));
     }
 
@@ -985,7 +1398,12 @@ mod tests {
         ] {
             let mut wb = Workbook::new().unwrap();
             // 2024-01-15, 2024-05-02, 2025-11-30 as serial numbers.
-            let rows = [["날짜", "금액"], ["45306", "10"], ["45414", "20"], ["45991", "30"]];
+            let rows = [
+                ["날짜", "금액"],
+                ["45306", "10"],
+                ["45414", "20"],
+                ["45991", "30"],
+            ];
             let mut cells = Vec::new();
             for (i, r) in rows.iter().enumerate() {
                 for (j, v) in r.iter().enumerate() {
@@ -995,16 +1413,25 @@ mod tests {
             wb.set_inputs(0, &cells).unwrap();
             let def = PivotDef {
                 id: 0,
-                source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
+                source: PivotSource::Range {
+                    range: "Sheet1!A1:B4".into(),
+                },
                 rows: vec!["날짜".into()],
                 columns: None,
-                values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+                values: vec![PivotValue {
+                    field: "금액".into(),
+                    agg: Aggregate::Sum,
+                    measure: None,
+                }],
                 sheet: 0,
                 row: 1,
                 col: 5,
                 extent: (0, 0),
                 filters: Vec::new(),
-                date_groups: vec![PivotDateGroup { field: "날짜".into(), group }],
+                date_groups: vec![PivotDateGroup {
+                    field: "날짜".into(),
+                    group,
+                }],
                 sort: None,
                 top: None,
                 excel_items: None,
@@ -1030,14 +1457,25 @@ mod tests {
                 assert!(cache.contains(r#"<cacheFields count="3">"#));
                 assert!(cache.contains(r#"<fieldGroup par="2" base="0">"#));
                 assert!(cache.contains(r#"<s v="2024"/><s v="2025"/>"#));
-                assert!(table.contains(r#"<rowFields count="2"><field x="2"/><field x="0"/></rowFields>"#), "{table}");
+                assert!(
+                    table.contains(
+                        r#"<rowFields count="2"><field x="2"/><field x="0"/></rowFields>"#
+                    ),
+                    "{table}"
+                );
             } else {
                 assert!(table.contains(r#"<rowFields count="1"><field x="0"/></rowFields>"#));
             }
             let back = Workbook::open_xlsx(&path).unwrap();
             let p = &back.pivots()[0];
             assert_eq!(p.rows, vec!["날짜".to_string()]);
-            assert_eq!(p.date_groups, vec![PivotDateGroup { field: "날짜".into(), group }]);
+            assert_eq!(
+                p.date_groups,
+                vec![PivotDateGroup {
+                    field: "날짜".into(),
+                    group
+                }]
+            );
         }
     }
 }
@@ -1051,7 +1489,12 @@ fn write_feature_sample() {
     use crate::sparklines::SparkKind;
     use crate::workbook::CellRange;
     let mut wb = Workbook::new().unwrap();
-    let rows = [["지역", "상품", "금액", "1월", "2월", "3월"], ["서울", "A", "100", "1", "3", "2"], ["부산", "A", "50", "4", "2", "5"], ["서울", "B", "30", "2", "2", "1"]];
+    let rows = [
+        ["지역", "상품", "금액", "1월", "2월", "3월"],
+        ["서울", "A", "100", "1", "3", "2"],
+        ["부산", "A", "50", "4", "2", "5"],
+        ["서울", "B", "30", "2", "2", "1"],
+    ];
     let mut cells = Vec::new();
     for (i, r) in rows.iter().enumerate() {
         for (j, v) in r.iter().enumerate() {
@@ -1059,25 +1502,64 @@ fn write_feature_sample() {
         }
     }
     wb.set_inputs(0, &cells).unwrap();
-    wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 6 }, true, "TableStyleMedium2").unwrap();
-    wb.add_sparklines(0, SparkKind::Line, "D2:F4", CellRange { r0: 2, c0: 7, r1: 4, c1: 7 }).unwrap();
+    wb.create_table(
+        0,
+        CellRange {
+            r0: 1,
+            c0: 1,
+            r1: 4,
+            c1: 6,
+        },
+        true,
+        "TableStyleMedium2",
+    )
+    .unwrap();
+    wb.add_sparklines(
+        0,
+        SparkKind::Line,
+        "D2:F4",
+        CellRange {
+            r0: 2,
+            c0: 7,
+            r1: 4,
+            c1: 7,
+        },
+    )
+    .unwrap();
     let mut t = wb.add_shape(0, 8, 2, ShapeKind::TextBox).unwrap();
     t.text = "텍스트 상자".into();
     wb.update_shape(t).unwrap();
     wb.add_shape(0, 8, 6, ShapeKind::Ellipse).unwrap();
     wb.add_shape(0, 14, 2, ShapeKind::Arrow).unwrap();
     wb.add_slicer("표1", "지역", 0).unwrap();
-    let c = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 3, r1: 4, c1: 3 }).unwrap();
+    let c = wb
+        .add_chart(
+            0,
+            ChartKind::Column,
+            CellRange {
+                r0: 1,
+                c0: 3,
+                r1: 4,
+                c1: 3,
+            },
+        )
+        .unwrap();
     let mut c2 = c.clone();
     c2.trendline = true;
     wb.update_chart(c2).unwrap();
     wb.save_pivot(
         PivotDef {
             id: 0,
-            source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
+            source: PivotSource::Range {
+                range: "Sheet1!A1:C4".into(),
+            },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue {
+                field: "금액".into(),
+                agg: Aggregate::Sum,
+                measure: None,
+            }],
             sheet: 0,
             row: 20,
             col: 1,
@@ -1092,10 +1574,39 @@ fn write_feature_sample() {
         true,
     )
     .unwrap();
-    wb.set_inputs(0, &[(30, 1, "0.1".into()), (31, 1, "100".into()), (32, 1, "=A31*A30".into()), (30, 3, "=A32".into()), (31, 2, "0.2".into()), (32, 2, "0.3".into())]).unwrap();
-    wb.add_data_table(0, CellRange { r0: 30, c0: 2, r1: 32, c1: 3 }, None, Some("A30")).unwrap();
-    wb.set_scenario(crate::whatif::Scenario { sheet: 0, name: "높음".into(), comment: String::new(), cells: vec![(31, 1, "200".into())] }).unwrap();
+    wb.set_inputs(
+        0,
+        &[
+            (30, 1, "0.1".into()),
+            (31, 1, "100".into()),
+            (32, 1, "=A31*A30".into()),
+            (30, 3, "=A32".into()),
+            (31, 2, "0.2".into()),
+            (32, 2, "0.3".into()),
+        ],
+    )
+    .unwrap();
+    wb.add_data_table(
+        0,
+        CellRange {
+            r0: 30,
+            c0: 2,
+            r1: 32,
+            c1: 3,
+        },
+        None,
+        Some("A30"),
+    )
+    .unwrap();
+    wb.set_scenario(crate::whatif::Scenario {
+        sheet: 0,
+        name: "높음".into(),
+        comment: String::new(),
+        cells: vec![(31, 1, "200".into())],
+    })
+    .unwrap();
     wb.add_custom_view("기본", 0).unwrap();
     wb.protect_book(None).unwrap();
-    wb.save_xlsx(std::path::Path::new("/tmp/cellx-features.xlsx")).unwrap();
+    wb.save_xlsx(std::path::Path::new("/tmp/cellx-features.xlsx"))
+        .unwrap();
 }

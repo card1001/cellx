@@ -59,7 +59,10 @@ pub struct AuditOptions {
 
 impl Default for AuditOptions {
     fn default() -> Self {
-        AuditOptions { max_findings: 10_000, blank_references: true }
+        AuditOptions {
+            max_findings: 10_000,
+            blank_references: true,
+        }
     }
 }
 
@@ -107,10 +110,13 @@ fn external_link(code: &str) -> Option<String> {
             continue;
         }
         let prev = if i == 0 { None } else { Some(chars[i - 1]) };
-        if prev.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == '.' || p == '[' || p == ']') {
+        if prev.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == '.' || p == '[' || p == ']')
+        {
             continue;
         }
-        let Some(close) = chars[i + 1..].iter().position(|&c| c == ']') else { continue };
+        let Some(close) = chars[i + 1..].iter().position(|&c| c == ']') else {
+            continue;
+        };
         let inner: String = chars[i + 1..i + 1 + close].iter().collect();
         if inner.is_empty() || inner.starts_with('#') || inner.starts_with('@') {
             continue;
@@ -123,7 +129,10 @@ fn external_link(code: &str) -> Option<String> {
             }
             continue;
         }
-        let token: String = rest.chars().take_while(|c| !matches!(c, ',' | ')' | '(' | '+' | '-' | '*' | '/' | '&' | ' ')).collect();
+        let token: String = rest
+            .chars()
+            .take_while(|c| !matches!(c, ',' | ')' | '(' | '+' | '-' | '*' | '/' | '&' | ' '))
+            .collect();
         if let Some((sheet, _)) = token.split_once('!') {
             return Some(format!("[{inner}]{sheet}"));
         }
@@ -166,7 +175,9 @@ impl Workbook {
                 let rel = is_formula.then(|| relative_form(&input, row, col));
                 // Text that reads like an error (`="#REF!"`) is not one.
                 let mut value = self.value(sheet, row, col)?;
-                if matches!(value, Scalar::Error(_)) && cell.get_type() != ironcalc_base::types::CellType::ErrorValue {
+                if matches!(value, Scalar::Error(_))
+                    && cell.get_type() != ironcalc_base::types::CellType::ErrorValue
+                {
                     value = Scalar::Text(value.display());
                 }
                 cells.insert((row, col), Cell { input, rel, value });
@@ -192,11 +203,17 @@ impl Workbook {
                     let mut broken = false;
                     if code.contains("#REF!") {
                         broken = true;
-                        push(&mut report, finding(FindingKind::RefError, row, col, &c.input, "#REF!".into()));
+                        push(
+                            &mut report,
+                            finding(FindingKind::RefError, row, col, &c.input, "#REF!".into()),
+                        );
                     }
                     let link = external_link(&code);
                     if let Some(link) = &link {
-                        push(&mut report, finding(FindingKind::ExternalLink, row, col, &c.input, link.clone()));
+                        push(
+                            &mut report,
+                            finding(FindingKind::ExternalLink, row, col, &c.input, link.clone()),
+                        );
                     }
                     if link.is_none() {
                         let mut missing: Vec<String> = ref_spans(&c.input)
@@ -207,12 +224,24 @@ impl Workbook {
                         missing.dedup();
                         if !missing.is_empty() {
                             broken = true;
-                            push(&mut report, finding(FindingKind::MissingSheet, row, col, &c.input, missing.join(", ")));
+                            push(
+                                &mut report,
+                                finding(
+                                    FindingKind::MissingSheet,
+                                    row,
+                                    col,
+                                    &c.input,
+                                    missing.join(", "),
+                                ),
+                            );
                         }
                     }
                     if let Scalar::Error(e) = &c.value {
                         if !broken {
-                            push(&mut report, finding(FindingKind::ErrorValue, row, col, &c.input, e.clone()));
+                            push(
+                                &mut report,
+                                finding(FindingKind::ErrorValue, row, col, &c.input, e.clone()),
+                            );
                         }
                     }
                     if opts.blank_references && !broken {
@@ -224,23 +253,48 @@ impl Workbook {
                             let empty = if a.sheet == sheet {
                                 !cells.contains_key(&(a.row1, a.column1))
                             } else {
-                                self.input(a.sheet, a.row1, a.column1).map(|s| s.is_empty()).unwrap_or(false)
+                                self.input(a.sheet, a.row1, a.column1)
+                                    .map(|s| s.is_empty())
+                                    .unwrap_or(false)
                             };
                             if empty {
                                 let at = format!("{}{}", column_name(a.column1), a.row1);
-                                blank.push(if a.sheet == sheet { at } else { format!("{}!{at}", names.get(a.sheet as usize).cloned().unwrap_or_default()) });
+                                blank.push(if a.sheet == sheet {
+                                    at
+                                } else {
+                                    format!(
+                                        "{}!{at}",
+                                        names.get(a.sheet as usize).cloned().unwrap_or_default()
+                                    )
+                                });
                             }
                         }
                         blank.dedup();
                         if !blank.is_empty() {
-                            push(&mut report, finding(FindingKind::BlankReference, row, col, &c.input, blank.join(", ")));
+                            push(
+                                &mut report,
+                                finding(
+                                    FindingKind::BlankReference,
+                                    row,
+                                    col,
+                                    &c.input,
+                                    blank.join(", "),
+                                ),
+                            );
                         }
                     }
                 }
                 // The same filled formula on both sides, vertically first.
-                for (a, b) in [((row - 1, col), (row + 1, col)), ((row, col - 1), (row, col + 1))] {
-                    let (Some(x), Some(y)) = (cells.get(&a), cells.get(&b)) else { continue };
-                    let (Some(rx), Some(ry)) = (&x.rel, &y.rel) else { continue };
+                for (a, b) in [
+                    ((row - 1, col), (row + 1, col)),
+                    ((row, col - 1), (row, col + 1)),
+                ] {
+                    let (Some(x), Some(y)) = (cells.get(&a), cells.get(&b)) else {
+                        continue;
+                    };
+                    let (Some(rx), Some(ry)) = (&x.rel, &y.rel) else {
+                        continue;
+                    };
                     if rx != ry {
                         continue;
                     }
@@ -250,14 +304,19 @@ impl Workbook {
                         _ => None,
                     };
                     if let Some(kind) = kind {
-                        push(&mut report, finding(kind, row, col, &c.input, x.input.clone()));
+                        push(
+                            &mut report,
+                            finding(kind, row, col, &c.input, x.input.clone()),
+                        );
                         break;
                     }
                 }
             }
             report.distinct_formulas += distinct.len();
         }
-        report.findings.sort_by_key(|f| (f.sheet, f.row, f.col, f.kind));
+        report
+            .findings
+            .sort_by_key(|f| (f.sheet, f.row, f.col, f.kind));
         Ok(report)
     }
 }
@@ -267,13 +326,22 @@ mod tests {
     use super::*;
 
     fn kinds(r: &AuditReport) -> Vec<(String, FindingKind)> {
-        r.findings.iter().map(|f| (f.cell.clone(), f.kind)).collect()
+        r.findings
+            .iter()
+            .map(|f| (f.cell.clone(), f.kind))
+            .collect()
     }
 
     #[test]
     fn external_links_are_not_structured_references() {
-        assert_eq!(external_link("=[1]Sheet1!A1+2").as_deref(), Some("[1]Sheet1"));
-        assert_eq!(external_link("='[Book 2.xlsx]My Sheet'!A1").as_deref(), Some("[Book 2.xlsx]My Sheet"));
+        assert_eq!(
+            external_link("=[1]Sheet1!A1+2").as_deref(),
+            Some("[1]Sheet1")
+        );
+        assert_eq!(
+            external_link("='[Book 2.xlsx]My Sheet'!A1").as_deref(),
+            Some("[Book 2.xlsx]My Sheet")
+        );
         assert_eq!(external_link("=SUM(t[amount])"), None);
         assert_eq!(external_link("=t[[#This Row],[a]]"), None);
         assert_eq!(external_link("=[@a]*2"), None);
@@ -289,7 +357,13 @@ mod tests {
         wb.set_input(0, 3, 2, "6").unwrap(); // typed over
         wb.set_input(0, 5, 2, "=A5*3").unwrap(); // differs from B4 and B6
         let r = wb.audit_formulas(&AuditOptions::default()).unwrap();
-        assert_eq!(kinds(&r), vec![("B3".into(), FindingKind::ConstantInFormulaRun), ("B5".into(), FindingKind::InconsistentFormula)]);
+        assert_eq!(
+            kinds(&r),
+            vec![
+                ("B3".into(), FindingKind::ConstantInFormulaRun),
+                ("B5".into(), FindingKind::InconsistentFormula)
+            ]
+        );
         assert_eq!(r.findings[1].detail, "=A4*2");
         assert_eq!(r.formula_cells, 5);
         assert_eq!(r.distinct_formulas, 2);
@@ -300,7 +374,8 @@ mod tests {
         let mut wb = Workbook::new().unwrap();
         let s = wb.add_sheet().unwrap();
         wb.set_input(s, 1, 1, "5").unwrap();
-        wb.set_input(0, 1, 1, &format!("={}!A1*2", wb.sheet_names()[s as usize])).unwrap();
+        wb.set_input(0, 1, 1, &format!("={}!A1*2", wb.sheet_names()[s as usize]))
+            .unwrap();
         wb.set_input(0, 2, 1, "=1/0").unwrap();
         wb.set_input(0, 3, 1, "=D9+1").unwrap();
         wb.set_input(0, 4, 1, "=\"#REF!\"").unwrap(); // only text
@@ -309,12 +384,22 @@ mod tests {
         let r = wb.audit_formulas(&AuditOptions::default()).unwrap();
         assert_eq!(
             kinds(&r),
-            vec![("A1".into(), FindingKind::MissingSheet), ("A2".into(), FindingKind::ErrorValue), ("A3".into(), FindingKind::BlankReference), ("A5".into(), FindingKind::RefError)]
+            vec![
+                ("A1".into(), FindingKind::MissingSheet),
+                ("A2".into(), FindingKind::ErrorValue),
+                ("A3".into(), FindingKind::BlankReference),
+                ("A5".into(), FindingKind::RefError)
+            ]
         );
         assert_eq!(r.findings[0].detail, "Sheet2");
         assert_eq!(r.findings[1].detail, "#DIV/0!");
         assert_eq!(r.findings[2].detail, "D9");
-        let r = wb.audit_formulas(&AuditOptions { blank_references: false, max_findings: 1 }).unwrap();
+        let r = wb
+            .audit_formulas(&AuditOptions {
+                blank_references: false,
+                max_findings: 1,
+            })
+            .unwrap();
         assert_eq!(r.findings.len(), 1);
         assert!(r.truncated);
         assert_eq!(r.counts.values().sum::<usize>(), 3);

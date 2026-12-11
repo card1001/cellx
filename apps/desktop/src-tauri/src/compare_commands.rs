@@ -41,7 +41,7 @@ pub async fn compare_workbooks(
         Some(p) => Some(Workbook::open_xlsx(Path::new(p)).map_err(err)?),
         None => None,
     };
-    let opts = CompareOptions { formats, align_rows, ..CompareOptions::default() };
+    let opts = CompareOptions { formats, align_rows, align_cols: align_rows, ..CompareOptions::default() };
     let report = match &new {
         Some(n) => old.compare_with(n, &opts).map_err(err)?,
         None => {

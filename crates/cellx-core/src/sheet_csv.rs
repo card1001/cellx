@@ -39,7 +39,9 @@ impl Workbook {
     /// The file is written next to the destination and then moved over it, so a
     /// failure leaves an existing file as it was.
     pub fn export_sheet_csv(&self, sheet: u32, path: &Path, encoding: Option<&str>) -> Result<()> {
-        let name = encoding.map(|e| e.trim().to_ascii_lowercase()).unwrap_or_default();
+        let name = encoding
+            .map(|e| e.trim().to_ascii_lowercase())
+            .unwrap_or_default();
         let bytes = match name.as_str() {
             "" | "auto" | "utf-8" | "utf8" => {
                 let mut b = vec![0xEF, 0xBB, 0xBF];
@@ -52,7 +54,10 @@ impl Workbook {
                     let text = sheet_csv_text(self, sheet)?;
                     let (bytes, _, bad) = enc.encode(&text);
                     if bad {
-                        let c = text.chars().find(|c| enc.encode(&c.to_string()).2).unwrap_or('?');
+                        let c = text
+                            .chars()
+                            .find(|c| enc.encode(&c.to_string()).2)
+                            .unwrap_or('?');
                         return Err(CellxError::TextEncoding(format!(
                             "'{c}' (U+{:04X}) 문자는 {}로 저장할 수 없습니다. UTF-8로 내보내세요",
                             c as u32,
@@ -64,7 +69,10 @@ impl Workbook {
                 _ => return Err(CellxError::CsvEncoding(other.to_string())),
             },
         };
-        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("sheet.csv");
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("sheet.csv");
         let temp = path.with_file_name(format!(".{file}.cellx-export-{}.tmp", std::process::id()));
         let result = std::fs::write(&temp, &bytes)
             .map_err(CellxError::from)

@@ -23,9 +23,11 @@ use crate::job::JobPhase;
 pub const SPREADSHEET_EXTENSIONS: &[&str] = &["xlsx", "xlsm", "xlsb", "xls", "ods"];
 
 pub fn is_spreadsheet(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| SPREADSHEET_EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        SPREADSHEET_EXTENSIONS
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    })
 }
 
 fn xlsx_error(e: impl std::fmt::Display) -> CellxError {
@@ -119,7 +121,11 @@ fn kind_of(cell: &Data) -> Kind {
 /// A number as Excel shows it in a General cell: at most 15 significant digits.
 fn number_text(v: f64) -> String {
     if v == 0.0 || !v.is_finite() {
-        return if v.is_finite() { "0".into() } else { v.to_string() };
+        return if v.is_finite() {
+            "0".into()
+        } else {
+            v.to_string()
+        };
     }
     let rounded: f64 = format!("{v:.14e}").parse().unwrap_or(v);
     let exp = rounded.abs().log10().floor() as i32;
@@ -129,7 +135,11 @@ fn number_text(v: f64) -> String {
     let text = format!("{rounded:e}");
     let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
     let exp: i32 = exp.parse().unwrap_or(0);
-    format!("{mantissa}E{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+    format!(
+        "{mantissa}E{}{:02}",
+        if exp < 0 { '-' } else { '+' },
+        exp.abs()
+    )
 }
 
 fn date_parts(dt: &calamine::ExcelDateTime) -> (u16, u8, u8, u8, u8, u8, u16) {
@@ -250,7 +260,11 @@ fn column_names(header: Option<&[Data]>, width: usize, first_col: u32) -> Vec<St
             .unwrap_or_default();
         let base = {
             let t = raw.trim().replace(['\r', '\n'], " ");
-            if t.is_empty() { column_letter(first_col + i as u32) } else { t }
+            if t.is_empty() {
+                column_letter(first_col + i as u32)
+            } else {
+                t
+            }
         };
         let mut name = base.clone();
         let mut n = 2;
@@ -284,7 +298,11 @@ fn read_sheet(path: &Path, sheet: Option<&str>) -> Result<Range<Data>> {
 
 /// The columns a worksheet would import as: names and DuckDB types, without
 /// importing anything (connectors compare it on refresh).
-pub fn spreadsheet_schema(path: &Path, sheet: Option<&str>, header: bool) -> Result<Vec<super::ColumnInfo>> {
+pub fn spreadsheet_schema(
+    path: &Path,
+    sheet: Option<&str>,
+    header: bool,
+) -> Result<Vec<super::ColumnInfo>> {
     let range = read_sheet(path, sheet)?;
     let (height, width) = range.get_size();
     if height == 0 || width == 0 {
@@ -343,17 +361,28 @@ impl DataStore {
 
     /// Imports cells already in memory (a table of the open workbook) the way
     /// a worksheet is imported. With `header`, the first row holds the names.
-    pub(crate) fn import_range(&mut self, range: &Range<Data>, table: &str, header: bool) -> Result<TableInfo> {
+    pub(crate) fn import_range(
+        &mut self,
+        range: &Range<Data>,
+        table: &str,
+        header: bool,
+    ) -> Result<TableInfo> {
         if !is_valid_table_name(table) {
             return Err(CellxError::InvalidName(table.to_string()));
         }
         self.monitored(|store| store.import_range_inner(range, table, header))
     }
 
-    fn import_range_inner(&mut self, range: &Range<Data>, table: &str, header: bool) -> Result<TableInfo> {
+    fn import_range_inner(
+        &mut self,
+        range: &Range<Data>,
+        table: &str,
+        header: bool,
+    ) -> Result<TableInfo> {
         static ID: AtomicU64 = AtomicU64::new(1);
         let id = ID.fetch_add(1, Ordering::Relaxed);
-        let temp = std::env::temp_dir().join(format!("cellx-sheet-{}-{id}.csv", std::process::id()));
+        let temp =
+            std::env::temp_dir().join(format!("cellx-sheet-{}-{id}.csv", std::process::id()));
         let result = (|| -> Result<TableInfo> {
             let columns = self.write_range_csv(range, header, &temp)?;
             let spec = columns
@@ -372,7 +401,12 @@ impl DataStore {
     }
 
     /// Writes the cells to `temp` and returns each column's name and type.
-    fn write_range_csv(&self, range: &Range<Data>, header: bool, temp: &Path) -> Result<Vec<(String, Kind)>> {
+    fn write_range_csv(
+        &self,
+        range: &Range<Data>,
+        header: bool,
+        temp: &Path,
+    ) -> Result<Vec<(String, Kind)>> {
         let (height, width) = range.get_size();
         if height == 0 || width == 0 || (header && height == 1 && width == 0) {
             return Err(CellxError::Xlsx("시트가 비어 있습니다".into()));
@@ -411,7 +445,8 @@ impl DataStore {
             out.write_all(line.as_bytes())?;
             if i % 50_000 == 0 {
                 self.monitor.check()?;
-                self.monitor.set_rows((data_rows + i) as u64 / 2, data_rows as u64);
+                self.monitor
+                    .set_rows((data_rows + i) as u64 / 2, data_rows as u64);
             }
         }
         out.flush()?;
@@ -449,7 +484,10 @@ mod tests {
             Data::String("금액".into()),
             Data::String("_RID".into()),
         ];
-        assert_eq!(column_names(Some(&header), 4, 2), vec!["금액", "D", "금액_2", "_RID_2"]);
+        assert_eq!(
+            column_names(Some(&header), 4, 2),
+            vec!["금액", "D", "금액_2", "_RID_2"]
+        );
         assert_eq!(column_letter(0), "A");
         assert_eq!(column_letter(25), "Z");
         assert_eq!(column_letter(26), "AA");
@@ -460,8 +498,26 @@ mod tests {
         let mut wb = crate::Workbook::new().unwrap();
         let rows: &[&[&str]] = &[
             &["코드", "금액", "날짜", "시각", "여부", "섞임", "", "메모"],
-            &["'00123", "100", "2025-05-04", "2025-05-04 13:30", "TRUE", "1", "x", "첫 줄\n둘째 줄"],
-            &["'00456", "250.5", "2024-12-31", "2024-12-31 08:00", "FALSE", "가", "y", "\"따옴표\", 쉼표"],
+            &[
+                "'00123",
+                "100",
+                "2025-05-04",
+                "2025-05-04 13:30",
+                "TRUE",
+                "1",
+                "x",
+                "첫 줄\n둘째 줄",
+            ],
+            &[
+                "'00456",
+                "250.5",
+                "2024-12-31",
+                "2024-12-31 08:00",
+                "FALSE",
+                "가",
+                "y",
+                "\"따옴표\", 쉼표",
+            ],
             &["'00789", "", "", "", "", "3", "", ""],
         ];
         for (r, row) in rows.iter().enumerate() {
@@ -487,7 +543,9 @@ mod tests {
         assert!(is_spreadsheet(&path));
 
         let mut store = DataStore::open_in_memory().unwrap();
-        let info = store.import_spreadsheet(&path, "sales", None, true).unwrap();
+        let info = store
+            .import_spreadsheet(&path, "sales", None, true)
+            .unwrap();
         assert_eq!(info.rows, 3);
         let types: Vec<(&str, &str)> = info
             .columns
@@ -509,25 +567,64 @@ mod tests {
         );
         let q = |sql: &str| store.scalar(sql, &[]).unwrap();
         use crate::value::Scalar;
-        assert_eq!(q("SELECT 코드 FROM sales WHERE _rid = 1"), Scalar::Text("00123".into()));
-        assert_eq!(q("SELECT 금액 FROM sales WHERE _rid = 2"), Scalar::Number(250.5));
-        assert_eq!(q("SELECT 금액 IS NULL FROM sales WHERE _rid = 3"), Scalar::Bool(true));
-        assert_eq!(q("SELECT CAST(날짜 AS VARCHAR) FROM sales WHERE _rid = 1"), Scalar::Text("2025-05-04".into()));
-        assert_eq!(q("SELECT CAST(시각 AS VARCHAR) FROM sales WHERE _rid = 1"), Scalar::Text("2025-05-04 13:30:00".into()));
-        assert_eq!(q("SELECT 섞임 FROM sales WHERE _rid = 1"), Scalar::Text("1".into()));
-        assert_eq!(q("SELECT 메모 FROM sales WHERE _rid = 2"), Scalar::Text("\"따옴표\", 쉼표".into()));
-        assert_eq!(q("SELECT 메모 FROM sales WHERE _rid = 1"), Scalar::Text("첫 줄\n둘째 줄".into()));
+        assert_eq!(
+            q("SELECT 코드 FROM sales WHERE _rid = 1"),
+            Scalar::Text("00123".into())
+        );
+        assert_eq!(
+            q("SELECT 금액 FROM sales WHERE _rid = 2"),
+            Scalar::Number(250.5)
+        );
+        assert_eq!(
+            q("SELECT 금액 IS NULL FROM sales WHERE _rid = 3"),
+            Scalar::Bool(true)
+        );
+        assert_eq!(
+            q("SELECT CAST(날짜 AS VARCHAR) FROM sales WHERE _rid = 1"),
+            Scalar::Text("2025-05-04".into())
+        );
+        assert_eq!(
+            q("SELECT CAST(시각 AS VARCHAR) FROM sales WHERE _rid = 1"),
+            Scalar::Text("2025-05-04 13:30:00".into())
+        );
+        assert_eq!(
+            q("SELECT 섞임 FROM sales WHERE _rid = 1"),
+            Scalar::Text("1".into())
+        );
+        assert_eq!(
+            q("SELECT 메모 FROM sales WHERE _rid = 2"),
+            Scalar::Text("\"따옴표\", 쉼표".into())
+        );
+        assert_eq!(
+            q("SELECT 메모 FROM sales WHERE _rid = 1"),
+            Scalar::Text("첫 줄\n둘째 줄".into())
+        );
 
         // Another sheet, and no header row.
-        let other = store.import_spreadsheet(&path, "second", Some(&sheets[1]), false).unwrap();
+        let other = store
+            .import_spreadsheet(&path, "second", Some(&sheets[1]), false)
+            .unwrap();
         assert_eq!(other.rows, 1);
-        assert_eq!(other.columns.iter().find(|c| c.name != "_rid").unwrap().name, "A");
-        assert!(store.import_spreadsheet(&path, "missing", Some("없는시트"), true).is_err());
+        assert_eq!(
+            other
+                .columns
+                .iter()
+                .find(|c| c.name != "_rid")
+                .unwrap()
+                .name,
+            "A"
+        );
+        assert!(store
+            .import_spreadsheet(&path, "missing", Some("없는시트"), true)
+            .is_err());
 
         // The schema a connector compares is the schema an import makes.
         let schema = spreadsheet_schema(&path, None, true).unwrap();
         assert_eq!(
-            schema.iter().map(|c| (c.name.as_str(), c.sql_type.as_str())).collect::<Vec<_>>(),
+            schema
+                .iter()
+                .map(|c| (c.name.as_str(), c.sql_type.as_str()))
+                .collect::<Vec<_>>(),
             types
         );
         let _ = fs::remove_file(path);
@@ -537,15 +634,22 @@ mod tests {
     #[test]
     #[ignore]
     fn measure_xlsx_import() {
-        let Ok(path) = std::env::var("CELLX_XLSX") else { return };
+        let Ok(path) = std::env::var("CELLX_XLSX") else {
+            return;
+        };
         let mut store = DataStore::open_in_memory().unwrap();
         let start = std::time::Instant::now();
-        let info = store.import_spreadsheet(Path::new(&path), "big", None, true).unwrap();
+        let info = store
+            .import_spreadsheet(Path::new(&path), "big", None, true)
+            .unwrap();
         println!(
             "rows {} in {:?}: {:?}",
             info.rows,
             start.elapsed(),
-            info.columns.iter().map(|c| format!("{} {}", c.name, c.sql_type)).collect::<Vec<_>>()
+            info.columns
+                .iter()
+                .map(|c| format!("{} {}", c.name, c.sql_type))
+                .collect::<Vec<_>>()
         );
     }
 }

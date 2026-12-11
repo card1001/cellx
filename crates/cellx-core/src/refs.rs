@@ -120,7 +120,13 @@ fn is_name_char(c: char) -> bool {
 fn find_refs(formula: &str) -> Vec<Found> {
     let chars: Vec<(usize, char)> = formula.char_indices().collect();
     let n = chars.len();
-    let at = |i: usize| -> usize { if i < n { chars[i].0 } else { formula.len() } };
+    let at = |i: usize| -> usize {
+        if i < n {
+            chars[i].0
+        } else {
+            formula.len()
+        }
+    };
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
@@ -243,7 +249,14 @@ fn find_refs(formula: &str) -> Vec<Found> {
             i = end;
             continue;
         }
-        out.push(Found { start: at(start), end: at(end), sheet, sheet_text, a, b });
+        out.push(Found {
+            start: at(start),
+            end: at(end),
+            sheet,
+            sheet_text,
+            a,
+            b,
+        });
         i = end;
     }
     out
@@ -353,8 +366,12 @@ pub fn transpose_refs(formula: &str, src: (i32, i32), dst: (i32, i32)) -> String
                     let (dr, dc) = (row - src.0, col - src.1);
                     let nc = (dst.1 + dr, false);
                     let nr = (dst.0 + dc, false);
-                    ((1..=LAST_COL).contains(&nc.0) && (1..=LAST_ROW).contains(&nr.0))
-                        .then_some(Corner { col: Some(nc), row: Some(nr) })
+                    ((1..=LAST_COL).contains(&nc.0) && (1..=LAST_ROW).contains(&nr.0)).then_some(
+                        Corner {
+                            col: Some(nc),
+                            row: Some(nr),
+                        },
+                    )
                 }
                 _ => None,
             }
@@ -387,8 +404,11 @@ pub fn transpose_refs(formula: &str, src: (i32, i32), dst: (i32, i32)) -> String
     let mut last = 0;
     for (i, r) in refs_sw.iter().enumerate() {
         out.push_str(&swapped[last..r.start]);
-        let fully_relative = |c: &Corner| matches!((c.col, c.row), (Some((_, false)), Some((_, false))));
-        let use_swapped = orig.get(i).is_some_and(|o| fully_relative(&o.a) && o.b.as_ref().is_none_or(fully_relative));
+        let fully_relative =
+            |c: &Corner| matches!((c.col, c.row), (Some((_, false)), Some((_, false))));
+        let use_swapped = orig
+            .get(i)
+            .is_some_and(|o| fully_relative(&o.a) && o.b.as_ref().is_none_or(fully_relative));
         if use_swapped {
             out.push_str(&swapped[r.start..r.end]);
         } else {
@@ -403,7 +423,14 @@ pub fn transpose_refs(formula: &str, src: (i32, i32), dst: (i32, i32)) -> String
 /// Updates references after rows or columns are inserted (`count > 0`) or deleted
 /// (`count < 0`) at `at` on `target_sheet`. `own_sheet` is the sheet that holds the
 /// formula (references without a sheet prefix point there).
-pub fn shift_refs(formula: &str, own_sheet: &str, target_sheet: &str, axis: Axis, at: i32, count: i32) -> String {
+pub fn shift_refs(
+    formula: &str,
+    own_sheet: &str,
+    target_sheet: &str,
+    axis: Axis,
+    at: i32,
+    count: i32,
+) -> String {
     rewrite(formula, |r| {
         let sheet = r.sheet.as_deref().unwrap_or(own_sheet);
         if !sheet.eq_ignore_ascii_case(target_sheet) || count == 0 {
@@ -450,8 +477,16 @@ pub fn shift_refs(formula: &str, own_sheet: &str, target_sheet: &str, axis: Axis
                 if lo >= at && hi <= del_end {
                     return Some("#REF!".to_string());
                 }
-                let new_lo = if lo >= at && lo <= del_end { at } else { shift(lo) };
-                let new_hi = if hi >= at && hi <= del_end { at - 1 } else { shift(hi) };
+                let new_lo = if lo >= at && lo <= del_end {
+                    at
+                } else {
+                    shift(lo)
+                };
+                let new_hi = if hi >= at && hi <= del_end {
+                    at - 1
+                } else {
+                    shift(hi)
+                };
                 set(&mut a, Some((new_lo, abs0)));
                 set(&mut bb, Some((new_hi, abs1)));
                 Some(render(r, a, Some(bb)))
@@ -466,14 +501,20 @@ pub fn cycle_absolute(formula: &str, cursor: usize) -> Option<(String, usize)> {
     let refs = find_refs(formula);
     let r = refs.iter().find(|r| cursor >= r.start && cursor <= r.end)?;
     let next = |c: Corner| -> Corner {
-        let state = (c.col.map(|x| x.1).unwrap_or(false), c.row.map(|x| x.1).unwrap_or(false));
+        let state = (
+            c.col.map(|x| x.1).unwrap_or(false),
+            c.row.map(|x| x.1).unwrap_or(false),
+        );
         let (ca, ra) = match state {
             (false, false) => (true, true),
             (true, true) => (false, true),
             (false, true) => (true, false),
             (true, false) => (false, false),
         };
-        Corner { col: c.col.map(|(v, _)| (v, ca)), row: c.row.map(|(v, _)| (v, ra)) }
+        Corner {
+            col: c.col.map(|(v, _)| (v, ca)),
+            row: c.row.map(|(v, _)| (v, ra)),
+        }
     };
     let text = render(r, next(r.a), r.b.map(next));
     let mut out = String::new();
@@ -538,8 +579,14 @@ mod tests {
         assert_eq!(offset_refs("=A$1+$A1+B2:C3", 2, 1), "=B$1+$A3+C4:D5");
         assert_eq!(offset_refs("=A1", -1, 0), "=#REF!");
         // Strings, function names and structured references are left alone.
-        assert_eq!(offset_refs("=LOG10(A1)&\"A1\"&t[A1]", 1, 0), "=LOG10(A2)&\"A1\"&t[A1]");
-        assert_eq!(offset_refs("=Sheet2!A1+'My Sheet'!B2", 1, 0), "=Sheet2!A2+'My Sheet'!B3");
+        assert_eq!(
+            offset_refs("=LOG10(A1)&\"A1\"&t[A1]", 1, 0),
+            "=LOG10(A2)&\"A1\"&t[A1]"
+        );
+        assert_eq!(
+            offset_refs("=Sheet2!A1+'My Sheet'!B2", 1, 0),
+            "=Sheet2!A2+'My Sheet'!B3"
+        );
     }
 
     #[test]
@@ -551,14 +598,26 @@ mod tests {
         );
         // Other sheets are not affected.
         assert_eq!(shift_refs(f, "Sheet1", "Sheet2", Axis::Row, 4, 2), f);
-        assert_eq!(shift_refs("=Sheet2!B5", "Sheet1", "Sheet2", Axis::Row, 1, 1), "=Sheet2!B6");
+        assert_eq!(
+            shift_refs("=Sheet2!B5", "Sheet1", "Sheet2", Axis::Row, 1, 1),
+            "=Sheet2!B6"
+        );
     }
 
     #[test]
     fn deleted_rows_and_columns() {
-        assert_eq!(shift_refs("=A5+A9", "S", "S", Axis::Row, 5, -2), "=#REF!+A7");
-        assert_eq!(shift_refs("=SUM(A3:A9)", "S", "S", Axis::Row, 5, -2), "=SUM(A3:A7)");
-        assert_eq!(shift_refs("=SUM(A5:A6)", "S", "S", Axis::Row, 5, -2), "=SUM(#REF!)");
+        assert_eq!(
+            shift_refs("=A5+A9", "S", "S", Axis::Row, 5, -2),
+            "=#REF!+A7"
+        );
+        assert_eq!(
+            shift_refs("=SUM(A3:A9)", "S", "S", Axis::Row, 5, -2),
+            "=SUM(A3:A7)"
+        );
+        assert_eq!(
+            shift_refs("=SUM(A5:A6)", "S", "S", Axis::Row, 5, -2),
+            "=SUM(#REF!)"
+        );
         assert_eq!(shift_refs("=D1", "S", "S", Axis::Column, 2, -1), "=C1");
         assert_eq!(shift_refs("=$D$1", "S", "S", Axis::Column, 2, 1), "=$E$1");
     }
@@ -583,7 +642,10 @@ mod tests {
         let b = relative_form("=a2*$B$1+sum(A2:A4)", 2, 2);
         assert_eq!(a, b);
         assert_eq!(a, "=RC[-1]*R1C2+SUM(RC[-1]:R[2]C[-1])");
-        assert_eq!(relative_form("=B$1+Sheet2!$A2", 3, 2), "=R1C+SHEET2!R[-1]C1");
+        assert_eq!(
+            relative_form("=B$1+Sheet2!$A2", 3, 2),
+            "=R1C+SHEET2!R[-1]C1"
+        );
         assert_ne!(relative_form("=A1", 2, 2), relative_form("=A1", 3, 2));
         // Strings keep their case.
         assert_eq!(relative_form("=\"a\"&A1", 1, 1), "=\"a\"&RC");

@@ -28,8 +28,8 @@ use crate::data::DataStore;
 use crate::error::{CellxError, Result};
 use crate::extras::PivotDef;
 use crate::report::ReportSpec;
-use crate::workbook::{BridgeCell, Workbook};
 use crate::transform::TransformPipeline;
+use crate::workbook::{BridgeCell, Workbook};
 
 /// A named, project-persisted transformation recipe.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -111,7 +111,9 @@ pub struct SavedConnector {
     pub incremental_key: Option<String>,
 }
 
-fn default_connector_source() -> String { "local_file".into() }
+fn default_connector_source() -> String {
+    "local_file".into()
+}
 
 fn default_true() -> bool {
     true
@@ -145,11 +147,28 @@ pub const FORMAT_VERSION: u32 = 2;
 /// The format version a workbook is saved with: 2 when it uses the data model
 /// in a way version 1 cannot read (a data model pivot or a measure card), else 1.
 pub fn format_version_for(wb: &Workbook) -> u32 {
-    let model_pivot = wb.pivots().iter().any(|p| matches!(p.source, crate::extras::PivotSource::Model));
-    let measure_card = wb.dashboards().iter().flat_map(|d| d.items.iter()).any(|i| {
-        matches!(&i.widget, crate::dashboard::Widget::Card { measure: Some(_), .. })
-    });
-    if model_pivot || measure_card { 2 } else { 1 }
+    let model_pivot = wb
+        .pivots()
+        .iter()
+        .any(|p| matches!(p.source, crate::extras::PivotSource::Model));
+    let measure_card = wb
+        .dashboards()
+        .iter()
+        .flat_map(|d| d.items.iter())
+        .any(|i| {
+            matches!(
+                &i.widget,
+                crate::dashboard::Widget::Card {
+                    measure: Some(_),
+                    ..
+                }
+            )
+        });
+    if model_pivot || measure_card {
+        2
+    } else {
+        1
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -184,7 +203,11 @@ pub fn save_project(wb: &mut Workbook, path: &Path) -> Result<()> {
     save_project_with_assets(wb, path, &[], &[])
 }
 
-pub fn save_project_with_pipelines(wb: &mut Workbook, path: &Path, pipelines: &[SavedPipeline]) -> Result<()> {
+pub fn save_project_with_pipelines(
+    wb: &mut Workbook,
+    path: &Path,
+    pipelines: &[SavedPipeline],
+) -> Result<()> {
     save_project_with_assets(wb, path, pipelines, &[])
 }
 
@@ -228,7 +251,13 @@ pub struct ProjectAssets {
 }
 
 pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAssets) -> Result<()> {
-    let ProjectAssets { pipelines, connectors, transform_runs, reports, power_query } = assets;
+    let ProjectAssets {
+        pipelines,
+        connectors,
+        transform_runs,
+        reports,
+        power_query,
+    } = assets;
     if wb.data_path().is_none() {
         let dir = new_work_dir()?;
         wb.persist_data_to(&dir.join("data.duckdb"))?;
@@ -244,7 +273,8 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
     {
         let file = File::create(&tmp)?;
         let mut zip = zip::ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
         let manifest = Manifest {
             format: "cellx".into(),
@@ -319,21 +349,36 @@ pub fn open_project_with_pipelines(path: &Path) -> Result<(Workbook, Vec<SavedPi
     Ok((wb, pipelines))
 }
 
-pub fn open_project_with_assets(path: &Path) -> Result<(Workbook, Vec<SavedPipeline>, Vec<SavedConnector>)> {
+pub fn open_project_with_assets(
+    path: &Path,
+) -> Result<(Workbook, Vec<SavedPipeline>, Vec<SavedConnector>)> {
     let (wb, pipelines, connectors, _) = open_project_with_execution_history(path)?;
     Ok((wb, pipelines, connectors))
 }
 
-pub fn open_project_with_execution_history(path: &Path) -> Result<(Workbook, Vec<SavedPipeline>, Vec<SavedConnector>, Vec<SavedTransformRun>)> {
+pub fn open_project_with_execution_history(
+    path: &Path,
+) -> Result<(
+    Workbook,
+    Vec<SavedPipeline>,
+    Vec<SavedConnector>,
+    Vec<SavedTransformRun>,
+)> {
     let (wb, assets) = open_project_assets(path)?;
-    Ok((wb, assets.pipelines, assets.connectors, assets.transform_runs))
+    Ok((
+        wb,
+        assets.pipelines,
+        assets.connectors,
+        assets.transform_runs,
+    ))
 }
 
 pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     let file = File::open(path)?;
     let mut zip = zip_err(zip::ZipArchive::new(file))?;
 
-    let manifest: Manifest = serde_json::from_slice(&read_entry(&mut zip, "manifest.json")?).map_err(json_err)?;
+    let manifest: Manifest =
+        serde_json::from_slice(&read_entry(&mut zip, "manifest.json")?).map_err(json_err)?;
     if manifest.format != "cellx" || manifest.format_version > FORMAT_VERSION {
         return Err(CellxError::Project(format!(
             "지원하지 않는 프로젝트 형식입니다 (버전 {})",
@@ -355,12 +400,17 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     extract_entry(&mut zip, "data.duckdb", &data_path)?;
     let store = DataStore::open(&data_path)?;
 
-    let stored: Vec<StoredBridge> = serde_json::from_slice(&read_entry(&mut zip, "bridges.json")?).map_err(json_err)?;
+    let stored: Vec<StoredBridge> =
+        serde_json::from_slice(&read_entry(&mut zip, "bridges.json")?).map_err(json_err)?;
     let mut bridges = BTreeMap::new();
     for b in stored {
         bridges.insert(
             (b.sheet, b.row, b.col),
-            BridgeCell { formula: b.formula, rewritten: None, error: None },
+            BridgeCell {
+                formula: b.formula,
+                rewritten: None,
+                error: None,
+            },
         );
     }
 
@@ -385,30 +435,45 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     }
     wb.recalc()?;
     // Older projects may not contain pipelines, connectors, or run history.
-    let pipelines = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "pipelines.json")) {
+    let pipelines = if zip
+        .file_names()
+        .any(|name| name.is_ok_and(|entry| entry == "pipelines.json"))
+    {
         serde_json::from_slice(&read_entry(&mut zip, "pipelines.json")?).map_err(json_err)?
     } else {
         Vec::new()
     };
-    let connectors = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "connectors.json")) {
+    let connectors = if zip
+        .file_names()
+        .any(|name| name.is_ok_and(|entry| entry == "connectors.json"))
+    {
         serde_json::from_slice(&read_entry(&mut zip, "connectors.json")?).map_err(json_err)?
     } else {
         Vec::new()
     };
-    let transform_runs = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "transform_runs.json")) {
+    let transform_runs = if zip
+        .file_names()
+        .any(|name| name.is_ok_and(|entry| entry == "transform_runs.json"))
+    {
         serde_json::from_slice(&read_entry(&mut zip, "transform_runs.json")?).map_err(json_err)?
     } else {
         Vec::new()
     };
     // Projects before automatic reports have no reports.json.
-    let reports = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "reports.json")) {
+    let reports = if zip
+        .file_names()
+        .any(|name| name.is_ok_and(|entry| entry == "reports.json"))
+    {
         serde_json::from_slice(&read_entry(&mut zip, "reports.json")?).map_err(json_err)?
     } else {
         Vec::new()
     };
     // Only projects saved from an xlsx with queries have power_query.json; one
     // that cannot be read only means no import is offered.
-    let power_query = if zip.file_names().any(|name| name.is_ok_and(|entry| entry == "power_query.json")) {
+    let power_query = if zip
+        .file_names()
+        .any(|name| name.is_ok_and(|entry| entry == "power_query.json"))
+    {
         read_entry(&mut zip, "power_query.json")
             .ok()
             .and_then(|bytes| serde_json::from_slice::<crate::powerquery::SavedMashup>(&bytes).ok())
@@ -417,14 +482,26 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     } else {
         None
     };
-    Ok((wb, ProjectAssets { pipelines, connectors, transform_runs, reports, power_query }))
+    Ok((
+        wb,
+        ProjectAssets {
+            pipelines,
+            connectors,
+            transform_runs,
+            reports,
+            power_query,
+        },
+    ))
 }
 
 /// Only the report definitions of a project, without unpacking its data:
 /// for naming a run that could not take the project, and for schedules.
 pub fn read_reports(path: &Path) -> Result<Vec<ReportSpec>> {
     let mut zip = zip_err(zip::ZipArchive::new(File::open(path)?))?;
-    if !zip.file_names().any(|name| name.is_ok_and(|entry| entry == "reports.json")) {
+    if !zip
+        .file_names()
+        .any(|name| name.is_ok_and(|entry| entry == "reports.json"))
+    {
         return Ok(Vec::new());
     }
     serde_json::from_slice(&read_entry(&mut zip, "reports.json")?).map_err(json_err)
@@ -446,7 +523,9 @@ fn extract_entry(zip: &mut zip::ZipArchive<File>, name: &str, to: &Path) -> Resu
         let written = std::io::copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut out)?;
         out.flush()?;
         if written != declared {
-            return Err(CellxError::Project(format!("프로젝트 항목 크기가 올바르지 않습니다: {name}")));
+            return Err(CellxError::Project(format!(
+                "프로젝트 항목 크기가 올바르지 않습니다: {name}"
+            )));
         }
         Ok(())
     })();
@@ -466,11 +545,14 @@ fn read_entry(zip: &mut zip::ZipArchive<File>, name: &str) -> Result<Vec<u8>> {
             continue;
         }
         let size = e.size();
-        total_size = total_size.checked_add(size)
+        total_size = total_size
+            .checked_add(size)
             .ok_or_else(|| CellxError::Project("프로젝트 압축 해제 크기가 너무 큽니다".into()))?;
     }
     if total_size > MAX_PROJECT_TOTAL_SIZE {
-        return Err(CellxError::Project("프로젝트 전체 압축 해제 크기가 허용 한도를 초과했습니다".into()));
+        return Err(CellxError::Project(
+            "프로젝트 전체 압축 해제 크기가 허용 한도를 초과했습니다".into(),
+        ));
     }
 
     let entry = zip_err(zip.by_name(name))?;
@@ -483,7 +565,9 @@ fn read_entry(zip: &mut zip::ZipArchive<File>, name: &str) -> Result<Vec<u8>> {
     let capacity = usize::try_from(declared_size)
         .map_err(|_| CellxError::Project("프로젝트 항목 크기를 처리할 수 없습니다".into()))?;
     let mut buf = Vec::with_capacity(capacity);
-    entry.take(MAX_PROJECT_ENTRY_SIZE + 1).read_to_end(&mut buf)?;
+    entry
+        .take(MAX_PROJECT_ENTRY_SIZE + 1)
+        .read_to_end(&mut buf)?;
     if buf.len() as u64 > MAX_PROJECT_ENTRY_SIZE || buf.len() as u64 != declared_size {
         return Err(CellxError::Project(format!(
             "프로젝트 항목 크기가 올바르지 않습니다: {name}"
@@ -509,7 +593,10 @@ mod tests {
     fn project_round_trip() {
         let mut wb = Workbook::new().unwrap();
         wb.data()
-            .create_table_from_sql("sales", "SELECT * FROM (VALUES ('a', 1.5::DOUBLE), ('b', 2.5)) AS t(k, v)")
+            .create_table_from_sql(
+                "sales",
+                "SELECT * FROM (VALUES ('a', 1.5::DOUBLE), ('b', 2.5)) AS t(k, v)",
+            )
             .unwrap();
         wb.set_input(0, 1, 1, "=SUM(sales[v])").unwrap();
         wb.set_input(0, 1, 2, "=A1*10").unwrap();
@@ -533,7 +620,10 @@ mod tests {
             path: "/local/sales.csv".into(),
             table_name: "sales".into(),
             locale: "ko-KR".into(),
-            schema: vec![("region".into(), "VARCHAR".into()), ("amount".into(), "DOUBLE".into())],
+            schema: vec![
+                ("region".into(), "VARCHAR".into()),
+                ("amount".into(), "DOUBLE".into()),
+            ],
             fingerprint: "123:456".into(),
             sheet: None,
             header: true,
@@ -556,28 +646,33 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             finished_at_ms: Some(1_700_000_001_000),
         };
-        let dashboard = wb.save_dashboard(crate::dashboard::Dashboard {
-            id: 0,
-            name: "요약".into(),
-            items: vec![crate::dashboard::DashboardItem {
-                widget: crate::dashboard::Widget::Card {
-                    title: "합계".into(),
-                    table: "sales".into(),
-                    column: Some("v".into()),
-                    aggregate: crate::dashboard::CardAggregate::Sum,
-                    filter: None,
-                    prefix: String::new(),
-                    suffix: String::new(),
-                    decimals: 0,
-                    measure: None,
-                },
-                span: 2,
-            }],
-        }).unwrap();
+        let dashboard = wb
+            .save_dashboard(crate::dashboard::Dashboard {
+                id: 0,
+                name: "요약".into(),
+                items: vec![crate::dashboard::DashboardItem {
+                    widget: crate::dashboard::Widget::Card {
+                        title: "합계".into(),
+                        table: "sales".into(),
+                        column: Some("v".into()),
+                        aggregate: crate::dashboard::CardAggregate::Sum,
+                        filter: None,
+                        prefix: String::new(),
+                        suffix: String::new(),
+                        decimals: 0,
+                        measure: None,
+                    },
+                    span: 2,
+                }],
+            })
+            .unwrap();
         let rules = vec![crate::quality::QualityRule::NotEmpty { column: "v".into() }];
         wb.set_quality_rules("sales", rules.clone());
         wb.data()
-            .create_table_from_sql("keys", "SELECT * FROM (VALUES ('a', '가'), ('b', '나')) AS t(k, name)")
+            .create_table_from_sql(
+                "keys",
+                "SELECT * FROM (VALUES ('a', '가'), ('b', '나')) AS t(k, name)",
+            )
             .unwrap();
         let relationship = wb.add_relationship("sales", "k", "keys", "k").unwrap();
         save_project_with_execution_history(
@@ -586,9 +681,11 @@ mod tests {
             &[saved_pipeline.clone()],
             &[saved_connector.clone()],
             &[saved_run.clone()],
-        ).unwrap();
+        )
+        .unwrap();
 
-        let (mut reopened, pipelines, connectors, runs) = open_project_with_execution_history(&path).unwrap();
+        let (mut reopened, pipelines, connectors, runs) =
+            open_project_with_execution_history(&path).unwrap();
         assert_eq!(pipelines, vec![saved_pipeline]);
         assert_eq!(connectors, vec![saved_connector]);
         assert_eq!(runs, vec![saved_run]);
@@ -596,7 +693,10 @@ mod tests {
         assert_eq!(reopened.quality_rules("SALES"), rules);
         assert_eq!(reopened.data_model().relationships, vec![relationship]);
         assert!(reopened.relationship_states().unwrap()[0].status.is_ok());
-        assert_eq!(reopened.model_join("sales", &["keys"]).unwrap().tables, vec!["sales", "keys"]);
+        assert_eq!(
+            reopened.model_join("sales", &["keys"]).unwrap().tables,
+            vec!["sales", "keys"]
+        );
         assert_eq!(reopened.value(0, 1, 2).unwrap(), Scalar::Number(40.0));
         assert_eq!(reopened.input(0, 1, 1).unwrap(), "=SUM(sales[v])");
         // The data sheet came back and the bridge still works against it.
@@ -607,7 +707,8 @@ mod tests {
     /// A project saved before the data model (no model.json) opens with an empty model.
     fn manifest_version(path: &Path) -> u32 {
         let mut zip = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
-        let m: Manifest = serde_json::from_slice(&read_entry(&mut zip, "manifest.json").unwrap()).unwrap();
+        let m: Manifest =
+            serde_json::from_slice(&read_entry(&mut zip, "manifest.json").unwrap()).unwrap();
         m.format_version
     }
 
@@ -622,7 +723,12 @@ mod tests {
         save_project(&mut wb, &path).unwrap();
         assert_eq!(manifest_version(&path), 1);
 
-        let p = crate::objects::tests::model_pivot(&["customers[region]"], None, &[("sales[cid]", Aggregate::CountDistinct)], 1);
+        let p = crate::objects::tests::model_pivot(
+            &["customers[region]"],
+            None,
+            &[("sales[cid]", Aggregate::CountDistinct)],
+            1,
+        );
         wb.save_pivot(p, false).unwrap();
         save_project(&mut wb, &path).unwrap();
         assert_eq!(manifest_version(&path), 2);
@@ -645,8 +751,13 @@ mod tests {
                     out.raw_copy_file(entry).unwrap();
                 }
             }
-            out.start_file("manifest.json", SimpleFileOptions::default()).unwrap();
-            let m = Manifest { format: "cellx".into(), format_version: FORMAT_VERSION + 1, app_version: "9".into() };
+            out.start_file("manifest.json", SimpleFileOptions::default())
+                .unwrap();
+            let m = Manifest {
+                format: "cellx".into(),
+                format_version: FORMAT_VERSION + 1,
+                app_version: "9".into(),
+            };
             out.write_all(&serde_json::to_vec(&m).unwrap()).unwrap();
             out.finish().unwrap();
         }
@@ -689,7 +800,10 @@ mod tests {
             r#"{"id":"daily","name":"매일","outputs":[{"kind":"workbook","path":"out/{date}.xlsx"}]}"#,
         )
         .unwrap();
-        let assets = ProjectAssets { reports: vec![report], ..ProjectAssets::default() };
+        let assets = ProjectAssets {
+            reports: vec![report],
+            ..ProjectAssets::default()
+        };
         save_project_assets(&mut wb, &path, &assets).unwrap();
         let (_, back) = open_project_assets(&path).unwrap();
         assert_eq!(back, assets);
@@ -707,7 +821,11 @@ mod tests {
         let mut settings = std::collections::HashMap::new();
         settings.insert(
             "매출".to_string(),
-            QuerySettings { load_to_sheet: true, target_table: Some("매출".into()), load_to_data_model: false },
+            QuerySettings {
+                load_to_sheet: true,
+                target_table: Some("매출".into()),
+                load_to_data_model: false,
+            },
         );
         let mashup = Mashup {
             part: "customXml/item1.xml".into(),
@@ -718,7 +836,10 @@ mod tests {
         let mut wb = Workbook::new().unwrap();
         let dir = new_work_dir().unwrap();
         let path = dir.join("pq.cellx");
-        let assets = ProjectAssets { power_query: Some(mashup.clone()), ..ProjectAssets::default() };
+        let assets = ProjectAssets {
+            power_query: Some(mashup.clone()),
+            ..ProjectAssets::default()
+        };
         save_project_assets(&mut wb, &path, &assets).unwrap();
         let (mut wb, back) = open_project_assets(&path).unwrap();
         assert_eq!(back.power_query.as_ref(), Some(&mashup));
@@ -735,11 +856,17 @@ mod tests {
             for i in 0..src.len() {
                 out.raw_copy_file(src.by_index_raw(i).unwrap()).unwrap();
             }
-            out.start_file("power_query.json", SimpleFileOptions::default()).unwrap();
-            out.write_all(br#"{"section":"section Section1; shared A = let in"}"#).unwrap();
+            out.start_file("power_query.json", SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(br#"{"section":"section Section1; shared A = let in"}"#)
+                .unwrap();
             out.finish().unwrap();
         }
-        assert!(open_project_assets(&broken).unwrap().1.power_query.is_none());
+        assert!(open_project_assets(&broken)
+            .unwrap()
+            .1
+            .power_query
+            .is_none());
     }
 
     /// A large project opens without the data file passing through memory.
@@ -747,9 +874,19 @@ mod tests {
     #[test]
     #[ignore]
     fn open_big_project() {
-        let Ok(path) = std::env::var("CELLX_BIG_PROJECT") else { return };
+        let Ok(path) = std::env::var("CELLX_BIG_PROJECT") else {
+            return;
+        };
         let t = std::time::Instant::now();
         let mut wb = open_project(Path::new(&path)).unwrap();
-        eprintln!("열기 {:?}, 표 {:?}", t.elapsed(), wb.tables().unwrap().iter().map(|t| (t.name.clone(), t.rows)).collect::<Vec<_>>());
+        eprintln!(
+            "열기 {:?}, 표 {:?}",
+            t.elapsed(),
+            wb.tables()
+                .unwrap()
+                .iter()
+                .map(|t| (t.name.clone(), t.rows))
+                .collect::<Vec<_>>()
+        );
     }
 }

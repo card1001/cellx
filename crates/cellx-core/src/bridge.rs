@@ -27,8 +27,21 @@ pub const DQUERY_MAX_ROWS: usize = 10_000;
 pub const DQUERY_MAX_CELLS: usize = 100_000;
 
 const AGGREGATES: &[&str] = &[
-    "SUM", "COUNT", "COUNTA", "AVERAGE", "MIN", "MAX", "SUMIF", "COUNTIF", "AVERAGEIF", "SUMIFS",
-    "COUNTIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "XLOOKUP",
+    "SUM",
+    "COUNT",
+    "COUNTA",
+    "AVERAGE",
+    "MIN",
+    "MAX",
+    "SUMIF",
+    "COUNTIF",
+    "AVERAGEIF",
+    "SUMIFS",
+    "COUNTIFS",
+    "AVERAGEIFS",
+    "MINIFS",
+    "MAXIFS",
+    "XLOOKUP",
 ];
 
 /// A reference to a single cell of the calculation engine, e.g. `Sheet2!$B$4`.
@@ -46,9 +59,15 @@ pub enum Term {
     Bool(bool),
     Cell(CellRef),
     /// `table[column]`
-    Column { table: String, column: String },
+    Column {
+        table: String,
+        column: String,
+    },
     /// A scalar Excel function evaluated before its enclosing data-sheet function.
-    Function { name: String, args: Vec<Arg> },
+    Function {
+        name: String,
+        args: Vec<Arg>,
+    },
 }
 
 /// One argument: terms joined with `&`.
@@ -165,8 +184,8 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
             i += 1;
             continue;
         }
-        let starts_ident = (c.is_alphabetic() || c == '_')
-            && (i == 0 || !is_ident_char(chars[i - 1].1));
+        let starts_ident =
+            (c.is_alphabetic() || c == '_') && (i == 0 || !is_ident_char(chars[i - 1].1));
         if !starts_ident {
             i += 1;
             continue;
@@ -175,7 +194,11 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         while j < chars.len() && is_ident_char(chars[j].1) {
             j += 1;
         }
-        let name_end = if j < chars.len() { chars[j].0 } else { formula.len() };
+        let name_end = if j < chars.len() {
+            chars[j].0
+        } else {
+            formula.len()
+        };
         let name = formula[off..name_end].to_ascii_uppercase();
         let name = name.strip_prefix("_XLFN.").unwrap_or(&name).to_string();
         let is_call = j < chars.len() && chars[j].1 == '(';
@@ -244,8 +267,8 @@ fn has_nested_bridge_call(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool 
             i += 1;
             continue;
         }
-        let starts_ident = (c.is_alphabetic() || c == '_')
-            && (i == 0 || !is_ident_char(chars[i - 1].1));
+        let starts_ident =
+            (c.is_alphabetic() || c == '_') && (i == 0 || !is_ident_char(chars[i - 1].1));
         if !starts_ident {
             i += 1;
             continue;
@@ -254,11 +277,14 @@ fn has_nested_bridge_call(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool 
         while j < chars.len() && is_ident_char(chars[j].1) {
             j += 1;
         }
-        let end = if j < chars.len() { chars[j].0 } else { inner.len() };
+        let end = if j < chars.len() {
+            chars[j].0
+        } else {
+            inner.len()
+        };
         let raw = inner[off..end].to_ascii_uppercase();
         let name = raw.strip_prefix("_XLFN.").unwrap_or(&raw);
-        if j < chars.len() && chars[j].1 == '('
-            && (name == "DQUERY" || AGGREGATES.contains(&name))
+        if j < chars.len() && chars[j].1 == '(' && (name == "DQUERY" || AGGREGATES.contains(&name))
         {
             let open = chars[j].0;
             if let Some(close) = matching_paren(inner, open) {
@@ -380,12 +406,14 @@ impl<'a> Parser<'a> {
                 .map(|v| v / 100.0)
                 .or_else(|_| self.err("숫자 형식이 잘못되었습니다"));
         }
-        text.parse::<f64>().or_else(|_| self.err("숫자 형식이 잘못되었습니다"))
+        text.parse::<f64>()
+            .or_else(|_| self.err("숫자 형식이 잘못되었습니다"))
     }
 
     fn word(&mut self) -> String {
         let start = self.pos;
-        while matches!(self.peek(), Some(c) if c.is_alphanumeric() || c == '_' || c == '$' || c == '.') {
+        while matches!(self.peek(), Some(c) if c.is_alphanumeric() || c == '_' || c == '$' || c == '.')
+        {
             self.bump();
         }
         self.s[start..self.pos].to_string()
@@ -424,7 +452,13 @@ impl<'a> Parser<'a> {
                 }
                 let r = self.word();
                 parse_a1(&r)
-                    .map(|(row, column)| Term::Cell(CellRef { sheet: Some(sheet), row, column }))
+                    .map(|(row, column)| {
+                        Term::Cell(CellRef {
+                            sheet: Some(sheet),
+                            row,
+                            column,
+                        })
+                    })
                     .ok_or_else(|| CellxError::Bridge(format!("셀 주소가 잘못되었습니다: {r}")))
             }
             Some(c) if c.is_alphabetic() || c == '_' || c == '$' => {
@@ -446,16 +480,28 @@ impl<'a> Parser<'a> {
                         self.bump();
                         let r = self.word();
                         parse_a1(&r)
-                            .map(|(row, column)| Term::Cell(CellRef { sheet: Some(w.clone()), row, column }))
-                            .ok_or_else(|| CellxError::Bridge(format!("셀 주소가 잘못되었습니다: {r}")))
+                            .map(|(row, column)| {
+                                Term::Cell(CellRef {
+                                    sheet: Some(w.clone()),
+                                    row,
+                                    column,
+                                })
+                            })
+                            .ok_or_else(|| {
+                                CellxError::Bridge(format!("셀 주소가 잘못되었습니다: {r}"))
+                            })
                     }
                     Some('(') => {
                         let open = self.pos;
-                        let close = matching_paren(self.s, open)
-                            .ok_or_else(|| CellxError::Bridge("함수 괄호가 닫히지 않았습니다".into()))?;
+                        let close = matching_paren(self.s, open).ok_or_else(|| {
+                            CellxError::Bridge("함수 괄호가 닫히지 않았습니다".into())
+                        })?;
                         let args = parse_args(&self.s[open + 1..close - 1])?;
                         self.pos = close;
-                        Ok(Term::Function { name: w.to_ascii_uppercase(), args })
+                        Ok(Term::Function {
+                            name: w.to_ascii_uppercase(),
+                            args,
+                        })
                     }
                     _ => {
                         let upper = w.to_ascii_uppercase();
@@ -530,8 +576,7 @@ pub fn parse_a1(s: &str) -> Option<(i32, i32)> {
     for c in letters.to_ascii_uppercase().chars() {
         column = column * 26 + (c as i32 - 'A' as i32 + 1);
     }
-    (row >= 1 && row <= 1_048_576 && column >= 1 && column <= 16_384)
-        .then_some((row, column))
+    (row >= 1 && row <= 1_048_576 && column >= 1 && column <= 16_384).then_some((row, column))
 }
 
 // ---------------------------------------------------------------- evaluation
@@ -579,7 +624,10 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
         return Ok(Resolved::Value(e.clone()));
     }
     Ok(Resolved::Value(Scalar::Text(
-        values.iter().map(|v| v.as_criterion_text()).collect::<String>(),
+        values
+            .iter()
+            .map(|v| v.as_criterion_text())
+            .collect::<String>(),
     )))
 }
 
@@ -595,38 +643,81 @@ fn evaluate_scalar_function(
     for arg in args {
         match resolve_arg(arg, store, cells)? {
             Resolved::Value(value) => values.push(value),
-            Resolved::Column(..) => return Err(CellxError::Bridge(format!("{name} 인수에 표 열을 직접 사용할 수 없습니다"))),
+            Resolved::Column(..) => {
+                return Err(CellxError::Bridge(format!(
+                    "{name} 인수에 표 열을 직접 사용할 수 없습니다"
+                )))
+            }
         }
     }
     let text = |index: usize| -> Result<String> {
-        values.get(index).map(Scalar::as_criterion_text)
+        values
+            .get(index)
+            .map(Scalar::as_criterion_text)
             .ok_or_else(|| CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다")))
     };
     let exact = |count: usize| -> Result<()> {
-        if values.len() == count { Ok(()) }
-        else { Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))) }
+        if values.len() == count {
+            Ok(())
+        } else {
+            Err(CellxError::Bridge(format!(
+                "{name} 인수 개수가 맞지 않습니다"
+            )))
+        }
     };
     match name {
-        "UPPER" => { exact(1)?; Ok(Scalar::Text(text(0)?.to_uppercase())) }
-        "LOWER" => { exact(1)?; Ok(Scalar::Text(text(0)?.to_lowercase())) }
-        "TRIM" => { exact(1)?; Ok(Scalar::Text(text(0)?.split_whitespace().collect::<Vec<_>>().join(" "))) }
-        "LEN" => { exact(1)?; Ok(Scalar::Number(text(0)?.encode_utf16().count() as f64)) }
+        "UPPER" => {
+            exact(1)?;
+            Ok(Scalar::Text(text(0)?.to_uppercase()))
+        }
+        "LOWER" => {
+            exact(1)?;
+            Ok(Scalar::Text(text(0)?.to_lowercase()))
+        }
+        "TRIM" => {
+            exact(1)?;
+            Ok(Scalar::Text(
+                text(0)?.split_whitespace().collect::<Vec<_>>().join(" "),
+            ))
+        }
+        "LEN" => {
+            exact(1)?;
+            Ok(Scalar::Number(text(0)?.encode_utf16().count() as f64))
+        }
         "LEFT" | "RIGHT" => {
-            if !(1..=2).contains(&values.len()) { return Err(CellxError::Bridge(format!("{name} 인수 개수가 맞지 않습니다"))); }
+            if !(1..=2).contains(&values.len()) {
+                return Err(CellxError::Bridge(format!(
+                    "{name} 인수 개수가 맞지 않습니다"
+                )));
+            }
             let value = text(0)?;
             let count = if values.len() == 2 {
                 match &values[1] {
                     Scalar::Number(n) if *n >= 0.0 && n.fract() == 0.0 => *n as usize,
-                    _ => return Err(CellxError::Bridge(format!("{name}의 두 번째 인수는 0 이상의 정수여야 합니다"))),
+                    _ => {
+                        return Err(CellxError::Bridge(format!(
+                            "{name}의 두 번째 인수는 0 이상의 정수여야 합니다"
+                        )))
+                    }
                 }
-            } else { 1 };
+            } else {
+                1
+            };
             let chars: Vec<char> = value.chars().collect();
             let count = count.min(chars.len());
-            let result = if name == "LEFT" { chars[..count].iter().collect() } else { chars[chars.len()-count..].iter().collect() };
+            let result = if name == "LEFT" {
+                chars[..count].iter().collect()
+            } else {
+                chars[chars.len() - count..].iter().collect()
+            };
             Ok(Scalar::Text(result))
         }
-        "CONCAT" | "CONCATENATE" => Ok(Scalar::Text(values.iter().map(Scalar::as_criterion_text).collect())),
-        _ => Err(CellxError::Bridge(format!("{name}는 데이터 시트 함수의 스칼라 인수에서 아직 지원하지 않습니다"))),
+        "CONCAT" | "CONCATENATE" => Ok(Scalar::Text(
+            values.iter().map(Scalar::as_criterion_text).collect(),
+        )),
+        _ => Err(CellxError::Bridge(format!(
+            "{name}는 데이터 시트 함수의 스칼라 인수에서 아직 지원하지 않습니다"
+        ))),
     }
 }
 
@@ -702,7 +793,11 @@ impl JoinPlanner for NoJoins {
 
 /// Compiles a bridge call to SQL, resolving cell references through `cells`.
 /// All ranges must be in one data sheet ([`compile_with_model`] joins related ones).
-pub fn compile(call: &BridgeCall, store: &mut DataStore, cells: &dyn CellResolver) -> Result<CompiledCall> {
+pub fn compile(
+    call: &BridgeCall,
+    store: &mut DataStore,
+    cells: &dyn CellResolver,
+) -> Result<CompiledCall> {
     compile_with_model(call, store, cells, &mut NoJoins)
 }
 
@@ -719,16 +814,25 @@ pub fn compile_with_model(
     let f = call.function.as_str();
     if f == "DQUERY" {
         if call.args.len() != 1 {
-            return Err(CellxError::Bridge("DQUERY는 SQL 문자열 하나를 받습니다".into()));
+            return Err(CellxError::Bridge(
+                "DQUERY는 SQL 문자열 하나를 받습니다".into(),
+            ));
         }
         let sql = match resolve_arg(&call.args[0], store, cells)? {
             Resolved::Value(Scalar::Text(s)) => s,
-            _ => return Err(CellxError::Bridge("DQUERY의 인수는 SQL 문자열이어야 합니다".into())),
+            _ => {
+                return Err(CellxError::Bridge(
+                    "DQUERY의 인수는 SQL 문자열이어야 합니다".into(),
+                ))
+            }
         };
         store.validate_user_select(&sql)?;
         let tables = store.table_names()?;
         return Ok(CompiledCall {
-            sql: format!("SELECT * FROM (\n{}\n) AS _q", crate::sql_guard::trim_statement(&sql)?),
+            sql: format!(
+                "SELECT * FROM (\n{}\n) AS _q",
+                crate::sql_guard::trim_statement(&sql)?
+            ),
             params: vec![],
             tables,
             kind: CallKind::Table,
@@ -742,7 +846,9 @@ pub fn compile_with_model(
     }
     let arity = |min: usize, max: usize| -> Result<()> {
         if resolved.len() < min || resolved.len() > max {
-            Err(CellxError::Bridge(format!("{f}의 인수 개수가 맞지 않습니다")))
+            Err(CellxError::Bridge(format!(
+                "{f}의 인수 개수가 맞지 않습니다"
+            )))
         } else {
             Ok(())
         }
@@ -766,7 +872,10 @@ pub fn compile_with_model(
         };
         // XLOOKUP matches exactly: no wildcards, no operators.
         let exact = match &key {
-            Scalar::Text(s) => Scalar::Text(format!("={}", s.replace('~', "~~").replace('*', "~*").replace('?', "~?"))),
+            Scalar::Text(s) => Scalar::Text(format!(
+                "={}",
+                s.replace('~', "~~").replace('*', "~*").replace('?', "~?")
+            )),
             other => other.clone(),
         };
         let (w, params) = criterion_sql(&key_col, &exact);
@@ -775,7 +884,13 @@ pub fn compile_with_model(
             c = quote_ident(&ret_col.name),
             tbl = quote_ident(&t),
         );
-        return Ok(CompiledCall { sql, params, tables: vec![t], kind: CallKind::Scalar, if_empty: not_found });
+        return Ok(CompiledCall {
+            sql,
+            params,
+            tables: vec![t],
+            kind: CallKind::Scalar,
+            if_empty: not_found,
+        });
     }
 
     // The columns the call uses (with their tables), its criteria and the
@@ -804,7 +919,9 @@ pub fn compile_with_model(
             let has_target = f != "COUNTIFS";
             let min = if has_target { 3 } else { 2 };
             if resolved.len() < min || (resolved.len() - usize::from(has_target)) % 2 != 0 {
-                return Err(CellxError::Bridge(format!("{f}의 인수 개수가 맞지 않습니다")));
+                return Err(CellxError::Bridge(format!(
+                    "{f}의 인수 개수가 맞지 않습니다"
+                )));
             }
             if has_target {
                 used.push(expect_column(resolved.remove(0), f, 0)?);
@@ -822,7 +939,11 @@ pub fn compile_with_model(
                 i += 2;
             }
         }
-        other => return Err(CellxError::Bridge(format!("{other}는 데이터 시트에서 지원하지 않습니다"))),
+        other => {
+            return Err(CellxError::Bridge(format!(
+                "{other}는 데이터 시트에서 지원하지 않습니다"
+            )))
+        }
     }
 
     // The tables in order of first use.
@@ -833,7 +954,11 @@ pub fn compile_with_model(
         }
     }
     let (from, tables, used) = if tables.len() == 1 {
-        (quote_ident(&tables[0]), tables, used.into_iter().map(|(c, _)| c).collect::<Vec<_>>())
+        (
+            quote_ident(&tables[0]),
+            tables,
+            used.into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+        )
     } else {
         let base = match target {
             Some(i) => used[i].1.clone(),
@@ -843,7 +968,11 @@ pub fn compile_with_model(
                 .unwrap_or(&tables[0])
                 .clone(),
         };
-        let others: Vec<&str> = tables.iter().filter(|t| **t != base).map(String::as_str).collect();
+        let others: Vec<&str> = tables
+            .iter()
+            .filter(|t| **t != base)
+            .map(String::as_str)
+            .collect();
         let plan = joins.plan(store, &base, &others).map_err(|e| match e {
             CellxError::Bridge(m) => CellxError::Bridge(format!("{f}: {m}")),
             other => other,
@@ -854,20 +983,37 @@ pub fn compile_with_model(
         let mut names: Vec<(String, String)> = Vec::new();
         let mut renamed = Vec::with_capacity(used.len());
         for (col, table) in used {
-            let n = match names.iter().position(|(t, c)| *t == table && *c == col.name) {
+            let n = match names
+                .iter()
+                .position(|(t, c)| *t == table && *c == col.name)
+            {
                 Some(n) => n,
                 None => {
-                    let sql = plan
-                        .column_sql(&table, &col.name)
-                        .ok_or_else(|| CellxError::Bridge(format!("{f}: '{table}' 표를 조인하지 못했습니다")))?;
-                    select.push(format!("{sql} AS {}", quote_ident(&format!("_c{}", names.len()))));
+                    let sql = plan.column_sql(&table, &col.name).ok_or_else(|| {
+                        CellxError::Bridge(format!("{f}: '{table}' 표를 조인하지 못했습니다"))
+                    })?;
+                    select.push(format!(
+                        "{sql} AS {}",
+                        quote_ident(&format!("_c{}", names.len()))
+                    ));
                     names.push((table, col.name.clone()));
                     names.len() - 1
                 }
             };
-            renamed.push(ColumnInfo { name: format!("_c{n}"), ..col });
+            renamed.push(ColumnInfo {
+                name: format!("_c{n}"),
+                ..col
+            });
         }
-        (format!("(SELECT {} FROM {}) AS _m", select.join(", "), plan.from_sql()), plan.tables, renamed)
+        (
+            format!(
+                "(SELECT {} FROM {}) AS _m",
+                select.join(", "),
+                plan.from_sql()
+            ),
+            plan.tables,
+            renamed,
+        )
     };
 
     let mut where_parts: Vec<String> = Vec::new();
@@ -884,11 +1030,15 @@ pub fn compile_with_model(
         "COUNTA" => {
             let c = quote_ident(&used[0].name);
             (
-                format!("COUNT(CASE WHEN {c} IS NOT NULL AND CAST({c} AS VARCHAR) <> '' THEN 1 END)"),
+                format!(
+                    "COUNT(CASE WHEN {c} IS NOT NULL AND CAST({c} AS VARCHAR) <> '' THEN 1 END)"
+                ),
                 Scalar::Number(0.0),
             )
         }
-        "AVERAGE" | "AVERAGEIF" | "AVERAGEIFS" => (format!("AVG({num})"), Scalar::Error("#DIV/0!".into())),
+        "AVERAGE" | "AVERAGEIF" | "AVERAGEIFS" => {
+            (format!("AVG({num})"), Scalar::Error("#DIV/0!".into()))
+        }
         "MIN" | "MINIFS" => (format!("MIN({num})"), Scalar::Number(0.0)),
         "MAX" | "MAXIFS" => (format!("MAX({num})"), Scalar::Number(0.0)),
         _ => ("COUNT(*)".to_string(), Scalar::Number(0.0)),
@@ -1005,14 +1155,18 @@ mod tests {
         let calls = find_calls(f, &|n| n == "sales");
         assert_eq!(calls.len(), 1);
         let c = calls[0].as_ref().unwrap();
-        assert_eq!(&f[c.span.0..c.span.1], "SUMIFS(sales[amount], sales[region], \"서울\")");
+        assert_eq!(
+            &f[c.span.0..c.span.1],
+            "SUMIFS(sales[amount], sales[region], \"서울\")"
+        );
         // SUM(A1:A3) is a normal range and stays with the calculation engine.
         assert!(find_calls("=SUM(A1:A3)", &|n| n == "sales").is_empty());
     }
 
     #[test]
     fn nested_bridge_calls_are_returned_innermost_first() {
-        let formula = "=SUMIFS(sales[amount], sales[region], XLOOKUP(3, sales[order_id], sales[region]))";
+        let formula =
+            "=SUMIFS(sales[amount], sales[region], XLOOKUP(3, sales[order_id], sales[region]))";
         let calls = find_calls(formula, &|name| name.eq_ignore_ascii_case("sales"));
         assert_eq!(calls.len(), 1);
         let call = calls[0].as_ref().unwrap();
@@ -1060,14 +1214,36 @@ mod tests {
     #[test]
     fn criteria_functions() {
         assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], B1)")), 400.0);
-        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], UPPER(\"서울\"))")), 400.0);
-        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], LOWER(\"서울\"))")), 400.0);
-        assert_eq!(num(run("=SUMIFS(sales[amount], sales[region], \"서울*\")")), 450.0);
+        assert_eq!(
+            num(run(
+                "=SUMIFS(sales[amount], sales[region], UPPER(\"서울\"))"
+            )),
+            400.0
+        );
+        assert_eq!(
+            num(run(
+                "=SUMIFS(sales[amount], sales[region], LOWER(\"서울\"))"
+            )),
+            400.0
+        );
+        assert_eq!(
+            num(run("=SUMIFS(sales[amount], sales[region], \"서울*\")")),
+            450.0
+        );
         assert_eq!(num(run("=COUNTIFS(sales[status], \"<>취소\")")), 4.0);
-        assert_eq!(num(run("=SUMIFS(sales[amount], sales[order_date], \">=\"&B2)")), 600.0);
+        assert_eq!(
+            num(run("=SUMIFS(sales[amount], sales[order_date], \">=\"&B2)")),
+            600.0
+        );
         assert_eq!(num(run("=COUNTIF(sales[amount], \">=250\")")), 2.0);
-        assert_eq!(num(run("=SUMIF(sales[region], \"부산\", sales[amount])")), 250.0);
-        assert_eq!(num(run("=MINIFS(sales[amount], sales[region], \"서울\")")), 100.0);
+        assert_eq!(
+            num(run("=SUMIF(sales[region], \"부산\", sales[amount])")),
+            250.0
+        );
+        assert_eq!(
+            num(run("=MINIFS(sales[amount], sales[region], \"서울\")")),
+            100.0
+        );
         assert_eq!(
             run("=AVERAGEIFS(sales[amount], sales[region], \"제주\")"),
             BridgeValue::Scalar(Scalar::Error("#DIV/0!".into()))
@@ -1109,10 +1285,15 @@ mod tests {
 
     #[test]
     fn dquery_spills_with_header() {
-        let v = run("=DQUERY(\"SELECT region, SUM(amount) AS total FROM sales GROUP BY 1 ORDER BY 1\")");
+        let v = run(
+            "=DQUERY(\"SELECT region, SUM(amount) AS total FROM sales GROUP BY 1 ORDER BY 1\")",
+        );
         match &v {
             BridgeValue::Array(rows) => {
-                assert_eq!(rows[0], vec![Scalar::Text("region".into()), Scalar::Text("total".into())]);
+                assert_eq!(
+                    rows[0],
+                    vec![Scalar::Text("region".into()), Scalar::Text("total".into())]
+                );
                 assert_eq!(rows.len(), 5);
             }
             other => panic!("{other:?}"),
@@ -1136,7 +1317,12 @@ mod tests {
         fn reaches(&self, base: &str, table: &str) -> bool {
             base == "sales" && table == "regions"
         }
-        fn plan(&mut self, _store: &mut DataStore, base: &str, tables: &[&str]) -> Result<JoinPlan> {
+        fn plan(
+            &mut self,
+            _store: &mut DataStore,
+            base: &str,
+            tables: &[&str],
+        ) -> Result<JoinPlan> {
             if base != "sales" || tables != ["regions"] {
                 return Err(CellxError::Bridge(format!("{base} → {tables:?}")));
             }
@@ -1168,7 +1354,10 @@ mod tests {
             let v = execute(&compiled, s).unwrap();
             (compiled, v)
         };
-        let (c, v) = compile_run(&mut s, "=SUMIFS(sales[amount], regions[area], \"수도권\", sales[amount], \">100\")");
+        let (c, v) = compile_run(
+            &mut s,
+            "=SUMIFS(sales[amount], regions[area], \"수도권\", sales[amount], \">100\")",
+        );
         assert_eq!(num(v), 300.0);
         assert_eq!(c.tables, vec!["sales", "regions"]);
         assert!(
@@ -1181,14 +1370,25 @@ mod tests {
         // The same column twice is selected once.
         assert_eq!(c.sql.matches("t0.\"amount\"").count(), 1, "{}", c.sql);
         // Unmatched rows (대구, 서울특별시) have an empty area.
-        let (_, v) = compile_run(&mut s, "=COUNTIFS(regions[area], \"\", sales[order_id], \">0\")");
+        let (_, v) = compile_run(
+            &mut s,
+            "=COUNTIFS(regions[area], \"\", sales[order_id], \">0\")",
+        );
         assert_eq!(num(v), 2.0);
         // One table: the SQL is the same as without a model.
         let (c, _) = compile_run(&mut s, "=SUMIFS(sales[amount], sales[region], \"서울\")");
-        assert!(c.sql.starts_with("SELECT SUM(") && c.sql.contains("FROM \"sales\" WHERE"), "{}", c.sql);
+        assert!(
+            c.sql.starts_with("SELECT SUM(") && c.sql.contains("FROM \"sales\" WHERE"),
+            "{}",
+            c.sql
+        );
         // The planner's reason is reported with the function name.
-        let call = find_calls("=SUMIFS(regions[area], sales[amount], 1)", &is_table).remove(0).unwrap();
-        let e = compile_with_model(&call, &mut s, &NoCells, &mut SalesToRegions).unwrap_err().to_string();
+        let call = find_calls("=SUMIFS(regions[area], sales[amount], 1)", &is_table)
+            .remove(0)
+            .unwrap();
+        let e = compile_with_model(&call, &mut s, &NoCells, &mut SalesToRegions)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("SUMIFS: regions"), "{e}");
     }
 
@@ -1197,7 +1397,9 @@ mod tests {
         for address in ["A1", "$A1", "A$1", "$A$1", "XFD1048576"] {
             assert!(parse_a1(address).is_some(), "{address}");
         }
-        for address in ["", "A0", "XFE1", "A1048577", "A$$1", "$$A1", "A$-1", "A1x", "1A"] {
+        for address in [
+            "", "A0", "XFE1", "A1048577", "A$$1", "$$A1", "A$-1", "A1x", "1A",
+        ] {
             assert_eq!(parse_a1(address), None, "{address}");
         }
     }

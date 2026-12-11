@@ -21,9 +21,16 @@ pub struct TransformPipeline {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TransformStep {
-    SelectColumns { columns: Vec<String> },
-    Filter { predicate: FilterExpr },
-    RenameColumn { from: String, to: String },
+    SelectColumns {
+        columns: Vec<String>,
+    },
+    Filter {
+        predicate: FilterExpr,
+    },
+    RenameColumn {
+        from: String,
+        to: String,
+    },
     /// Change one column's type. A value that cannot be converted fails the
     /// run unless `invalid_to_null` is set, which turns it into NULL instead
     /// (`TRY_CAST`), so one `N/A` among millions of numbers does not stop it.
@@ -33,18 +40,40 @@ pub enum TransformStep {
         #[serde(default)]
         invalid_to_null: bool,
     },
-    Sort { keys: Vec<SortKey> },
-    Limit { rows: u64 },
+    Sort {
+        keys: Vec<SortKey>,
+    },
+    Limit {
+        rows: u64,
+    },
     /// Drop the first `rows` rows (Power Query `Table.Skip`).
-    Skip { rows: u64 },
+    Skip {
+        rows: u64,
+    },
     /// Add a running number column in source row order (Power Query "Add index
     /// column"): the first row gets `start`, each next row adds `increment`.
-    AddIndex { as_name: String, start: i64, increment: i64 },
+    AddIndex {
+        as_name: String,
+        start: i64,
+        increment: i64,
+    },
     /// Copy one column under a new name (Power Query "Duplicate column").
-    DuplicateColumn { column: String, as_name: String },
-    Join { table: String, left_column: String, right_column: String, kind: JoinKind, suffix: String },
+    DuplicateColumn {
+        column: String,
+        as_name: String,
+    },
+    Join {
+        table: String,
+        left_column: String,
+        right_column: String,
+        kind: JoinKind,
+        suffix: String,
+    },
     /// Append rows from another table with the same visible schema.
-    Union { table: String, all: bool },
+    Union {
+        table: String,
+        all: bool,
+    },
     /// Add a deterministic window expression as a new output column.
     Window {
         function: WindowFunction,
@@ -54,16 +83,29 @@ pub enum TransformStep {
         offset: u32,
         as_name: String,
     },
-    GroupBy { columns: Vec<String>, aggregates: Vec<AggregateSpec> },
+    GroupBy {
+        columns: Vec<String>,
+        aggregates: Vec<AggregateSpec>,
+    },
     /// Keep the first row (lowest stable row ID) for each selected key.
-    RemoveDuplicates { columns: Vec<String> },
+    RemoveDuplicates {
+        columns: Vec<String>,
+    },
     /// Replace NULL values in one column with a typed, parameterized value.
-    FillNulls { column: String, value: TransformValue },
+    FillNulls {
+        column: String,
+        value: TransformValue,
+    },
     /// Remove leading and trailing whitespace from text values in one column.
-    TrimColumn { column: String },
+    TrimColumn {
+        column: String,
+    },
     /// Change the letter case of text values in one column, like Excel's
     /// UPPER, LOWER and PROPER (Power Query "Format").
-    ChangeCase { column: String, case: LetterCase },
+    ChangeCase {
+        column: String,
+        case: LetterCase,
+    },
     /// Keep part of each text value: the first or last characters, or the text
     /// before or after a delimiter (Excel LEFT, RIGHT, TEXTBEFORE, TEXTAFTER;
     /// Power Query "Extract"). With `as_name` the part goes into a new column
@@ -90,11 +132,25 @@ pub enum TransformStep {
         columns: Vec<String>,
     },
     /// Replace literal text occurrences in one column using bound parameters.
-    ReplaceText { column: String, find: String, replace: String },
+    ReplaceText {
+        column: String,
+        find: String,
+        replace: String,
+    },
     /// Replace one text column with multiple delimiter-separated output columns.
-    SplitColumn { column: String, delimiter: String, output_columns: Vec<String>, trim: bool },
+    SplitColumn {
+        column: String,
+        delimiter: String,
+        output_columns: Vec<String>,
+        trim: bool,
+    },
     /// Concatenate two or more columns into a new text column.
-    MergeColumns { columns: Vec<String>, as_name: String, separator: String, skip_nulls: bool },
+    MergeColumns {
+        columns: Vec<String>,
+        as_name: String,
+        separator: String,
+        skip_nulls: bool,
+    },
     /// Turn columns into rows ("unpivot"): each source row becomes one row per
     /// listed column holding that column's name and value. The other columns
     /// repeat on every output row. Rows whose value is NULL are dropped unless
@@ -123,7 +179,11 @@ pub enum TransformStep {
     /// Add a column with one part of a date or date-time column (year, month,
     /// …), typically as a grouping key before an aggregate. Text in a date
     /// format is read as a date; values that are not dates give NULL.
-    DatePart { column: String, part: DatePartKind, as_name: String },
+    DatePart {
+        column: String,
+        part: DatePartKind,
+        as_name: String,
+    },
     /// Add a column whose value depends on conditions, like Excel's IF/IFS or
     /// Power Query's "Conditional column": the first rule whose condition
     /// holds gives the value; a row no rule matches gets `default` (NULL when
@@ -189,10 +249,15 @@ impl Operand {
             Self::Column { name } => {
                 let index = find_column(columns, name)?;
                 // Text such as " 12.5 " reads as a number; anything else is NULL.
-                Ok(format!("TRY_CAST(trim(CAST({} AS VARCHAR)) AS DOUBLE)", quote_ident(&columns[index])))
+                Ok(format!(
+                    "TRY_CAST(trim(CAST({} AS VARCHAR)) AS DOUBLE)",
+                    quote_ident(&columns[index])
+                ))
             }
             Self::Number { value } if value.is_finite() => Ok(format!("CAST({value:?} AS DOUBLE)")),
-            Self::Number { .. } => Err(CellxError::Bridge("계산 열의 숫자가 올바르지 않습니다".into())),
+            Self::Number { .. } => Err(CellxError::Bridge(
+                "계산 열의 숫자가 올바르지 않습니다".into(),
+            )),
         }
     }
 }
@@ -534,10 +599,15 @@ impl TransformPipeline {
 
     /// Tables referenced by Join and Union steps, whose schemas compiling needs.
     pub fn join_union_tables(&self) -> Vec<String> {
-        self.steps.iter().filter_map(|step| match step {
-            TransformStep::Join { table, .. } | TransformStep::Union { table, .. } => Some(table.clone()),
-            _ => None,
-        }).collect()
+        self.steps
+            .iter()
+            .filter_map(|step| match step {
+                TransformStep::Join { table, .. } | TransformStep::Union { table, .. } => {
+                    Some(table.clone())
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Validate the recipe against the source schema and compile a safe plan.
@@ -551,7 +621,12 @@ impl TransformPipeline {
         source_columns: &[String],
         joined_schemas: &HashMap<String, Vec<String>>,
     ) -> Result<TransformPlan> {
-        self.compile_with_options(source_columns, joined_schemas, &HashSet::new(), &HashMap::new())
+        self.compile_with_options(
+            source_columns,
+            joined_schemas,
+            &HashSet::new(),
+            &HashMap::new(),
+        )
     }
 
     /// Like `compile_with_schemas`; `text_unpivots` holds the indexes of unpivot
@@ -600,9 +675,11 @@ impl TransformPipeline {
                     if to.trim().is_empty() {
                         return Err(CellxError::InvalidName(to.clone()));
                     }
-                    if columns.iter().enumerate().any(|(i, name)| {
-                        i != index && name.eq_ignore_ascii_case(to)
-                    }) {
+                    if columns
+                        .iter()
+                        .enumerate()
+                        .any(|(i, name)| i != index && name.eq_ignore_ascii_case(to))
+                    {
                         return Err(CellxError::Bridge(format!(
                             "이름을 바꾸면 열 이름이 중복됩니다: {to}"
                         )));
@@ -613,7 +690,11 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                     columns = renamed;
                 }
-                TransformStep::CastColumn { column, target, invalid_to_null } => {
+                TransformStep::CastColumn {
+                    column,
+                    target,
+                    invalid_to_null,
+                } => {
                     let index = find_column(&columns, column)?;
                     let projection = cast_projection(&columns, index, *target, *invalid_to_null);
                     sql = wrap_select(&sql, &projection);
@@ -661,7 +742,11 @@ impl TransformPipeline {
                         quote_ident("_cellx_step")
                     );
                 }
-                TransformStep::AddIndex { as_name, start, increment } => {
+                TransformStep::AddIndex {
+                    as_name,
+                    start,
+                    increment,
+                } => {
                     check_new_column(&columns, as_name)?;
                     let expression = format!(
                         "CAST({start} AS BIGINT) + (row_number() OVER (ORDER BY {}) - 1) * CAST({increment} AS BIGINT)",
@@ -678,15 +763,26 @@ impl TransformPipeline {
                     check_new_column(&columns, as_name)?;
                     let mut projection = vec![quote_ident("_rid")];
                     projection.extend(columns.iter().map(|name| quote_ident(name)));
-                    projection.push(format!("{} AS {}", quote_ident(&columns[index]), quote_ident(as_name)));
+                    projection.push(format!(
+                        "{} AS {}",
+                        quote_ident(&columns[index]),
+                        quote_ident(as_name)
+                    ));
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
-                TransformStep::Join { table, left_column, right_column, kind, suffix } => {
+                TransformStep::Join {
+                    table,
+                    left_column,
+                    right_column,
+                    kind,
+                    suffix,
+                } => {
                     if !is_valid_table_name(table) {
                         return Err(CellxError::InvalidName(table.clone()));
                     }
-                    let right_columns = joined_schemas.iter()
+                    let right_columns = joined_schemas
+                        .iter()
                         .find(|(name, _)| name.eq_ignore_ascii_case(table))
                         .map(|(_, columns)| columns)
                         .ok_or_else(|| CellxError::UnknownTable(table.clone()))?;
@@ -694,46 +790,69 @@ impl TransformPipeline {
                     let right_index = find_column(right_columns, right_column)?;
                     let left_name = columns[left_index].clone();
                     let right_name = right_columns[right_index].clone();
-                    let suffix = if suffix.trim().is_empty() { table.as_str() } else { suffix.as_str() };
+                    let suffix = if suffix.trim().is_empty() {
+                        table.as_str()
+                    } else {
+                        suffix.as_str()
+                    };
                     if suffix.len() > 32 {
                         return Err(CellxError::InvalidName(suffix.to_string()));
                     }
                     let mut joined = columns.clone();
                     let mut projection = vec![format!(
                         "row_number() OVER (ORDER BY {}.{}, {}.{}) AS {}",
-                        quote_ident("_cellx_left"), quote_ident("_rid"),
-                        quote_ident("_cellx_right"), quote_ident("_rid"),
+                        quote_ident("_cellx_left"),
+                        quote_ident("_rid"),
+                        quote_ident("_cellx_right"),
+                        quote_ident("_rid"),
                         quote_ident("_rid")
                     )];
                     for column in &columns {
                         projection.push(format!(
                             "{}.{} AS {}",
-                            quote_ident("_cellx_left"), quote_ident(column), quote_ident(column)
+                            quote_ident("_cellx_left"),
+                            quote_ident(column),
+                            quote_ident(column)
                         ));
                     }
                     for column in right_columns.iter().filter(|name| name.as_str() != "_rid") {
                         let mut output_name = column.clone();
-                        if joined.iter().any(|existing| existing.eq_ignore_ascii_case(&output_name)) {
+                        if joined
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&output_name))
+                        {
                             output_name = format!("{column}_{suffix}");
                         }
-                        if joined.iter().any(|existing| existing.eq_ignore_ascii_case(&output_name)) {
-                            return Err(CellxError::Bridge(format!("조인 결과 열 이름이 중복됩니다: {output_name}")));
+                        if joined
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&output_name))
+                        {
+                            return Err(CellxError::Bridge(format!(
+                                "조인 결과 열 이름이 중복됩니다: {output_name}"
+                            )));
                         }
                         projection.push(format!(
                             "{}.{} AS {}",
-                            quote_ident("_cellx_right"), quote_ident(column), quote_ident(&output_name)
+                            quote_ident("_cellx_right"),
+                            quote_ident(column),
+                            quote_ident(&output_name)
                         ));
                         joined.push(output_name);
                     }
-                    let join_sql = match kind { JoinKind::Inner => "INNER JOIN", JoinKind::Left => "LEFT JOIN" };
+                    let join_sql = match kind {
+                        JoinKind::Inner => "INNER JOIN",
+                        JoinKind::Left => "LEFT JOIN",
+                    };
                     sql = format!(
                         "SELECT {} FROM ({sql}) AS {} {join_sql} {} AS {} ON {}.{} = {}.{}",
                         projection.join(", "),
                         quote_ident("_cellx_left"),
                         quote_ident(table),
                         quote_ident("_cellx_right"),
-                        quote_ident("_cellx_left"), quote_ident(&left_name),
-                        quote_ident("_cellx_right"), quote_ident(&right_name)
+                        quote_ident("_cellx_left"),
+                        quote_ident(&left_name),
+                        quote_ident("_cellx_right"),
+                        quote_ident(&right_name)
                     );
                     columns = joined;
                 }
@@ -741,22 +860,38 @@ impl TransformPipeline {
                     if !is_valid_table_name(table) {
                         return Err(CellxError::InvalidName(table.clone()));
                     }
-                    let right_columns = joined_schemas.iter()
+                    let right_columns = joined_schemas
+                        .iter()
                         .find(|(name, _)| name.eq_ignore_ascii_case(table))
                         .map(|(_, columns)| columns)
                         .ok_or_else(|| CellxError::UnknownTable(table.clone()))?;
                     if right_columns.len() != columns.len()
-                        || columns.iter().any(|name| !right_columns.iter().any(|other| other.eq_ignore_ascii_case(name)))
+                        || columns.iter().any(|name| {
+                            !right_columns
+                                .iter()
+                                .any(|other| other.eq_ignore_ascii_case(name))
+                        })
                     {
                         return Err(CellxError::Bridge(format!(
                             "UNION 입력 테이블의 열 구조가 일치하지 않습니다: {table}"
                         )));
                     }
-                    let left_projection = columns.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", ");
-                    let right_projection = columns.iter().map(|name| {
-                        let actual = right_columns.iter().find(|other| other.eq_ignore_ascii_case(name)).expect("schema validated");
-                        quote_ident(actual)
-                    }).collect::<Vec<_>>().join(", ");
+                    let left_projection = columns
+                        .iter()
+                        .map(|name| quote_ident(name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let right_projection = columns
+                        .iter()
+                        .map(|name| {
+                            let actual = right_columns
+                                .iter()
+                                .find(|other| other.eq_ignore_ascii_case(name))
+                                .expect("schema validated");
+                            quote_ident(actual)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     // Number the combined rows source first, then the other table, each in
                     // its own row order. row_number() OVER () alone follows whatever order
                     // DuckDB's threads produce, and later steps (keep-first de-duplication,
@@ -786,28 +921,52 @@ impl TransformPipeline {
                         quote_ident("_cellx_union")
                     );
                 }
-                TransformStep::Window { function, column, partition_by, order_by, offset, as_name } => {
-                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
-                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                TransformStep::Window {
+                    function,
+                    column,
+                    partition_by,
+                    order_by,
+                    offset,
+                    as_name,
+                } => {
+                    if as_name.trim().is_empty()
+                        || as_name.eq_ignore_ascii_case("_rid")
+                        || columns
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(as_name))
                     {
                         return Err(CellxError::InvalidName(as_name.clone()));
                     }
                     if order_by.is_empty() && *function != WindowFunction::PercentOfTotal {
-                        return Err(CellxError::Bridge("윈도 함수에는 정렬 기준이 하나 이상 필요합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "윈도 함수에는 정렬 기준이 하나 이상 필요합니다".into(),
+                        ));
                     }
-                    if !partition_by.is_empty() { validate_column_list(partition_by, &columns)?; }
+                    if !partition_by.is_empty() {
+                        validate_column_list(partition_by, &columns)?;
+                    }
                     let partition = if partition_by.is_empty() {
                         String::new()
                     } else {
-                        let names = partition_by.iter().map(|name| {
-                            find_column(&columns, name).map(|i| quote_ident(&columns[i]))
-                        }).collect::<Result<Vec<_>>>()?;
+                        let names = partition_by
+                            .iter()
+                            .map(|name| {
+                                find_column(&columns, name).map(|i| quote_ident(&columns[i]))
+                            })
+                            .collect::<Result<Vec<_>>>()?;
                         format!("PARTITION BY {} ", names.join(", "))
                     };
-                    let mut order_parts = order_by.iter().map(|key| {
-                        let actual = &columns[find_column(&columns, &key.column)?];
-                        Ok(format!("{} {}", quote_ident(actual), if key.descending { "DESC" } else { "ASC" }))
-                    }).collect::<Result<Vec<_>>>()?;
+                    let mut order_parts = order_by
+                        .iter()
+                        .map(|key| {
+                            let actual = &columns[find_column(&columns, &key.column)?];
+                            Ok(format!(
+                                "{} {}",
+                                quote_ident(actual),
+                                if key.descending { "DESC" } else { "ASC" }
+                            ))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
                     // Tie-break order-sensitive functions with the stable row ID.
                     // RANK and DENSE_RANK intentionally retain equal-key ties.
                     if !matches!(*function, WindowFunction::Rank | WindowFunction::DenseRank) {
@@ -819,17 +978,31 @@ impl TransformPipeline {
                         WindowFunction::RowNumber => "ROW_NUMBER()".to_string(),
                         WindowFunction::Rank => "RANK()".to_string(),
                         WindowFunction::DenseRank => "DENSE_RANK()".to_string(),
-                        WindowFunction::Lag | WindowFunction::Lead | WindowFunction::RunningSum
-                        | WindowFunction::MovingAverage | WindowFunction::PercentOfTotal => {
-                            let name = column.as_deref().ok_or_else(|| CellxError::Bridge("이 윈도 함수에는 대상 열이 필요합니다".into()))?;
+                        WindowFunction::Lag
+                        | WindowFunction::Lead
+                        | WindowFunction::RunningSum
+                        | WindowFunction::MovingAverage
+                        | WindowFunction::PercentOfTotal => {
+                            let name = column.as_deref().ok_or_else(|| {
+                                CellxError::Bridge("이 윈도 함수에는 대상 열이 필요합니다".into())
+                            })?;
                             let actual = &columns[find_column(&columns, name)?];
                             let quoted = quote_ident(actual);
                             match function {
                                 WindowFunction::Lag | WindowFunction::Lead => {
                                     if *offset == 0 || *offset > 1_000_000 {
-                                        return Err(CellxError::Bridge("LAG/LEAD 오프셋은 1~1,000,000이어야 합니다".into()));
+                                        return Err(CellxError::Bridge(
+                                            "LAG/LEAD 오프셋은 1~1,000,000이어야 합니다".into(),
+                                        ));
                                     }
-                                    format!("{}({quoted}, {offset})", if *function == WindowFunction::Lag { "LAG" } else { "LEAD" })
+                                    format!(
+                                        "{}({quoted}, {offset})",
+                                        if *function == WindowFunction::Lag {
+                                            "LAG"
+                                        } else {
+                                            "LEAD"
+                                        }
+                                    )
                                 }
                                 WindowFunction::RunningSum => format!("SUM({quoted})"),
                                 WindowFunction::PercentOfTotal => {
@@ -838,7 +1011,9 @@ impl TransformPipeline {
                                 }
                                 WindowFunction::MovingAverage => {
                                     if *offset == 0 || *offset > 100_000 {
-                                        return Err(CellxError::Bridge("이동 평균 구간은 1~100,000이어야 합니다".into()));
+                                        return Err(CellxError::Bridge(
+                                            "이동 평균 구간은 1~100,000이어야 합니다".into(),
+                                        ));
                                     }
                                     format!("AVG({quoted})")
                                 }
@@ -847,13 +1022,20 @@ impl TransformPipeline {
                         }
                     };
                     let frame = match function {
-                        WindowFunction::RunningSum => " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW".to_string(),
-                        WindowFunction::MovingAverage => format!(" ROWS BETWEEN {offset} PRECEDING AND CURRENT ROW"),
+                        WindowFunction::RunningSum => {
+                            " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW".to_string()
+                        }
+                        WindowFunction::MovingAverage => {
+                            format!(" ROWS BETWEEN {offset} PRECEDING AND CURRENT ROW")
+                        }
                         _ => String::new(),
                     };
                     let expression = if *function == WindowFunction::PercentOfTotal {
                         // The whole partition: an ordering would turn the total into a running one.
-                        format!("{percent_value} / NULLIF({target} OVER ({}), 0)", partition.trim_end())
+                        format!(
+                            "{percent_value} / NULLIF({target} OVER ({}), 0)",
+                            partition.trim_end()
+                        )
                     } else {
                         format!("{target} OVER ({partition}ORDER BY {order}{frame})")
                     };
@@ -865,10 +1047,13 @@ impl TransformPipeline {
                 }
                 TransformStep::RemoveDuplicates { columns: keys } => {
                     if keys.is_empty() {
-                        return Err(CellxError::Bridge("중복 제거 기준 열이 비어 있습니다".into()));
+                        return Err(CellxError::Bridge(
+                            "중복 제거 기준 열이 비어 있습니다".into(),
+                        ));
                     }
                     validate_column_list(keys, &columns)?;
-                    let partition = keys.iter()
+                    let partition = keys
+                        .iter()
                         .map(|name| find_column(&columns, name).map(|i| quote_ident(&columns[i])))
                         .collect::<Result<Vec<_>>>()?
                         .join(", ");
@@ -890,7 +1075,11 @@ impl TransformPipeline {
                     let projection = std::iter::once(quote_ident("_rid"))
                         .chain(columns.iter().enumerate().map(|(i, name)| {
                             if i == index {
-                                format!("COALESCE({}, ?) AS {}", quote_ident(name), quote_ident(name))
+                                format!(
+                                    "COALESCE({}, ?) AS {}",
+                                    quote_ident(name),
+                                    quote_ident(name)
+                                )
                             } else {
                                 quote_ident(name)
                             }
@@ -906,7 +1095,11 @@ impl TransformPipeline {
                     let projection = std::iter::once(quote_ident("_rid"))
                         .chain(columns.iter().enumerate().map(|(i, name)| {
                             if i == index {
-                                format!("TRIM(CAST({} AS VARCHAR)) AS {}", quote_ident(name), quote_ident(name))
+                                format!(
+                                    "TRIM(CAST({} AS VARCHAR)) AS {}",
+                                    quote_ident(name),
+                                    quote_ident(name)
+                                )
                             } else {
                                 quote_ident(name)
                             }
@@ -928,12 +1121,18 @@ impl TransformPipeline {
                         .collect::<Vec<_>>();
                     sql = wrap_select(&sql, &projection);
                 }
-                TransformStep::FillDown { columns: filled, up } => {
+                TransformStep::FillDown {
+                    columns: filled,
+                    up,
+                } => {
                     if filled.is_empty() {
                         return Err(CellxError::Bridge("채울 열을 하나 이상 고르세요".into()));
                     }
                     validate_column_list(filled, &columns)?;
-                    let indexes = filled.iter().map(|name| find_column(&columns, name)).collect::<Result<HashSet<_>>>()?;
+                    let indexes = filled
+                        .iter()
+                        .map(|name| find_column(&columns, name))
+                        .collect::<Result<HashSet<_>>>()?;
                     let window = if *up {
                         "first_value({} IGNORE NULLS) OVER (ORDER BY \"_rid\" ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)"
                     } else {
@@ -942,7 +1141,11 @@ impl TransformPipeline {
                     let projection = std::iter::once(quote_ident("_rid"))
                         .chain(columns.iter().enumerate().map(|(i, name)| {
                             if indexes.contains(&i) {
-                                format!("{} AS {}", window.replace("{}", &quote_ident(name)), quote_ident(name))
+                                format!(
+                                    "{} AS {}",
+                                    window.replace("{}", &quote_ident(name)),
+                                    quote_ident(name)
+                                )
                             } else {
                                 quote_ident(name)
                             }
@@ -951,19 +1154,30 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                 }
                 TransformStep::RemoveBlankRows { columns: checked } => {
-                    if !checked.is_empty() { validate_column_list(checked, &columns)?; }
+                    if !checked.is_empty() {
+                        validate_column_list(checked, &columns)?;
+                    }
                     let names = if checked.is_empty() {
                         columns.clone()
                     } else {
-                        checked.iter().map(|name| find_column(&columns, name).map(|i| columns[i].clone())).collect::<Result<Vec<_>>>()?
+                        checked
+                            .iter()
+                            .map(|name| find_column(&columns, name).map(|i| columns[i].clone()))
+                            .collect::<Result<Vec<_>>>()?
                     };
                     if names.is_empty() {
                         return Err(CellxError::Bridge("빈 행을 판단할 열이 없습니다".into()));
                     }
                     // A value counts as blank when it is NULL or its text is only
                     // whitespace; numbers, dates and booleans are never blank.
-                    let blank = names.iter()
-                        .map(|name| format!("COALESCE(TRIM(CAST({} AS VARCHAR)), '') = ''", quote_ident(name)))
+                    let blank = names
+                        .iter()
+                        .map(|name| {
+                            format!(
+                                "COALESCE(TRIM(CAST({} AS VARCHAR)), '') = ''",
+                                quote_ident(name)
+                            )
+                        })
                         .collect::<Vec<_>>()
                         .join(" AND ");
                     sql = format!(
@@ -971,24 +1185,37 @@ impl TransformPipeline {
                         quote_ident("_cellx_step")
                     );
                 }
-                TransformStep::ExtractText { column, extract, as_name } => {
+                TransformStep::ExtractText {
+                    column,
+                    extract,
+                    as_name,
+                } => {
                     let index = find_column(&columns, column)?;
                     let value = format!("CAST({} AS VARCHAR)", quote_ident(&columns[index]));
                     let (part, part_parameters) = extract.sql(&value)?;
                     let mut projection = vec![quote_ident("_rid")];
                     match as_name {
                         Some(as_name) => {
-                            if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
-                                || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                            if as_name.trim().is_empty()
+                                || as_name.eq_ignore_ascii_case("_rid")
+                                || columns
+                                    .iter()
+                                    .any(|name| name.eq_ignore_ascii_case(as_name))
                             {
-                                return Err(CellxError::Bridge(format!("추출 결과 열 이름을 사용할 수 없습니다: {as_name}")));
+                                return Err(CellxError::Bridge(format!(
+                                    "추출 결과 열 이름을 사용할 수 없습니다: {as_name}"
+                                )));
                             }
                             projection.extend(columns.iter().map(|name| quote_ident(name)));
                             projection.push(format!("{part} AS {}", quote_ident(as_name)));
                             columns.push(as_name.clone());
                         }
                         None => projection.extend(columns.iter().enumerate().map(|(i, name)| {
-                            if i == index { format!("{part} AS {}", quote_ident(name)) } else { quote_ident(name) }
+                            if i == index {
+                                format!("{part} AS {}", quote_ident(name))
+                            } else {
+                                quote_ident(name)
+                            }
                         })),
                     }
                     // This step wraps the previous query, so its placeholders
@@ -996,12 +1223,20 @@ impl TransformPipeline {
                     parameters.splice(0..0, part_parameters);
                     sql = wrap_select(&sql, &projection);
                 }
-                TransformStep::ReplaceText { column, find, replace } => {
+                TransformStep::ReplaceText {
+                    column,
+                    find,
+                    replace,
+                } => {
                     let index = find_column(&columns, column)?;
                     let projection = std::iter::once(quote_ident("_rid"))
                         .chain(columns.iter().enumerate().map(|(i, name)| {
                             if i == index {
-                                format!("REPLACE(CAST({} AS VARCHAR), ?, ?) AS {}", quote_ident(name), quote_ident(name))
+                                format!(
+                                    "REPLACE(CAST({} AS VARCHAR), ?, ?) AS {}",
+                                    quote_ident(name),
+                                    quote_ident(name)
+                                )
                             } else {
                                 quote_ident(name)
                             }
@@ -1012,19 +1247,33 @@ impl TransformPipeline {
                     parameters.insert(0, TransformValue::Text(find.clone()));
                     sql = wrap_select(&sql, &projection);
                 }
-                TransformStep::SplitColumn { column, delimiter, output_columns, trim } => {
+                TransformStep::SplitColumn {
+                    column,
+                    delimiter,
+                    output_columns,
+                    trim,
+                } => {
                     if delimiter.is_empty() || delimiter.len() > 256 {
-                        return Err(CellxError::Bridge("분할 구분자는 1~256바이트여야 합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "분할 구분자는 1~256바이트여야 합니다".into(),
+                        ));
                     }
                     if output_columns.len() < 2 || output_columns.len() > 32 {
-                        return Err(CellxError::Bridge("분할 결과 열은 2~32개여야 합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "분할 결과 열은 2~32개여야 합니다".into(),
+                        ));
                     }
                     let source_index = find_column(&columns, column)?;
                     let mut next_columns = columns.clone();
                     next_columns.splice(source_index..=source_index, output_columns.clone());
                     ensure_unique_columns(&next_columns)?;
-                    if next_columns.iter().any(|name| name.eq_ignore_ascii_case("_rid")) {
-                        return Err(CellxError::Bridge("_rid는 결과 열 이름으로 사용할 수 없습니다".into()));
+                    if next_columns
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case("_rid"))
+                    {
+                        return Err(CellxError::Bridge(
+                            "_rid는 결과 열 이름으로 사용할 수 없습니다".into(),
+                        ));
                     }
                     let source_name = &columns[source_index];
                     let mut projection = vec![quote_ident("_rid")];
@@ -1036,8 +1285,13 @@ impl TransformPipeline {
                                     quote_ident(source_name),
                                     output_index + 1
                                 );
-                                let expression = if *trim { format!("TRIM({extracted})") } else { extracted };
-                                projection.push(format!("{expression} AS {}", quote_ident(output_name)));
+                                let expression = if *trim {
+                                    format!("TRIM({extracted})")
+                                } else {
+                                    extracted
+                                };
+                                projection
+                                    .push(format!("{expression} AS {}", quote_ident(output_name)));
                             }
                         } else {
                             projection.push(quote_ident(name));
@@ -1045,24 +1299,39 @@ impl TransformPipeline {
                     }
                     parameters.splice(
                         0..0,
-                        std::iter::repeat(TransformValue::Text(delimiter.clone())).take(output_columns.len()),
+                        std::iter::repeat(TransformValue::Text(delimiter.clone()))
+                            .take(output_columns.len()),
                     );
                     sql = wrap_select(&sql, &projection);
                     columns = next_columns;
                 }
-                TransformStep::MergeColumns { columns: selected, as_name, separator, skip_nulls } => {
+                TransformStep::MergeColumns {
+                    columns: selected,
+                    as_name,
+                    separator,
+                    skip_nulls,
+                } => {
                     validate_column_list(selected, &columns)?;
                     if selected.len() < 2 {
-                        return Err(CellxError::Bridge("결합할 열은 2개 이상 선택해야 합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "결합할 열은 2개 이상 선택해야 합니다".into(),
+                        ));
                     }
-                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
-                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    if as_name.trim().is_empty()
+                        || as_name.eq_ignore_ascii_case("_rid")
+                        || columns
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(as_name))
                     {
-                        return Err(CellxError::Bridge(format!("결합 결과 열 이름을 사용할 수 없습니다: {as_name}")));
+                        return Err(CellxError::Bridge(format!(
+                            "결합 결과 열 이름을 사용할 수 없습니다: {as_name}"
+                        )));
                     }
-                    let expressions = selected.iter()
+                    let expressions = selected
+                        .iter()
                         .map(|name| {
-                            let actual = &columns[find_column(&columns, name).expect("validated column")];
+                            let actual =
+                                &columns[find_column(&columns, name).expect("validated column")];
                             format!("CAST({} AS VARCHAR)", quote_ident(actual))
                         })
                         .collect::<Vec<_>>();
@@ -1070,8 +1339,17 @@ impl TransformPipeline {
                     let expression = if *skip_nulls {
                         concatenated
                     } else {
-                        let null_checks = selected.iter()
-                            .map(|name| format!("{} IS NULL", quote_ident(&columns[find_column(&columns, name).expect("validated column")])) )
+                        let null_checks = selected
+                            .iter()
+                            .map(|name| {
+                                format!(
+                                    "{} IS NULL",
+                                    quote_ident(
+                                        &columns[find_column(&columns, name)
+                                            .expect("validated column")]
+                                    )
+                                )
+                            })
                             .collect::<Vec<_>>()
                             .join(" OR ");
                         format!("CASE WHEN {null_checks} THEN NULL ELSE {concatenated} END")
@@ -1083,15 +1361,25 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
-                TransformStep::UnpivotColumns { columns: selected, name_column, value_column, keep_nulls } => {
+                TransformStep::UnpivotColumns {
+                    columns: selected,
+                    name_column,
+                    value_column,
+                    keep_nulls,
+                } => {
                     validate_column_list(selected, &columns)?;
                     if selected.len() > 1024 {
-                        return Err(CellxError::Bridge("열 피벗 해제는 1,024개 열까지 할 수 있습니다".into()));
+                        return Err(CellxError::Bridge(
+                            "열 피벗 해제는 1,024개 열까지 할 수 있습니다".into(),
+                        ));
                     }
-                    let unpivoted = selected.iter()
+                    let unpivoted = selected
+                        .iter()
                         .map(|name| find_column(&columns, name).expect("validated column"))
                         .collect::<Vec<_>>();
-                    let kept = columns.iter().enumerate()
+                    let kept = columns
+                        .iter()
+                        .enumerate()
                         .filter(|(index, _)| !unpivoted.contains(index))
                         .map(|(_, name)| name.clone())
                         .collect::<Vec<_>>();
@@ -1099,14 +1387,22 @@ impl TransformPipeline {
                     next_columns.push(name_column.clone());
                     next_columns.push(value_column.clone());
                     ensure_unique_columns(&next_columns)?;
-                    if [name_column, value_column].iter().any(|name| name.eq_ignore_ascii_case("_rid")) {
-                        return Err(CellxError::Bridge("_rid는 결과 열 이름으로 사용할 수 없습니다".into()));
+                    if [name_column, value_column]
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case("_rid"))
+                    {
+                        return Err(CellxError::Bridge(
+                            "_rid는 결과 열 이름으로 사용할 수 없습니다".into(),
+                        ));
                     }
                     let source = quote_ident("_cellx_source_rid");
                     let order = quote_ident("_cellx_column_order");
                     let name = quote_ident(name_column);
                     let value = quote_ident(value_column);
-                    let kept_projection = kept.iter().map(|name| quote_ident(name)).collect::<Vec<_>>();
+                    let kept_projection = kept
+                        .iter()
+                        .map(|name| quote_ident(name))
+                        .collect::<Vec<_>>();
                     let mut inner = vec![format!("{} AS {source}", quote_ident("_rid"))];
                     inner.extend(kept_projection.iter().cloned());
                     // Lists unnested in one SELECT advance together, so each output row
@@ -1117,20 +1413,38 @@ impl TransformPipeline {
                     ));
                     inner.push(format!(
                         "unnest([{}]) AS {value}",
-                        unpivoted.iter().map(|&index| {
-                            let column = quote_ident(&columns[index]);
-                            if text_unpivots.contains(&step_index) { format!("CAST({column} AS VARCHAR)") } else { column }
-                        }).collect::<Vec<_>>().join(", ")
+                        unpivoted
+                            .iter()
+                            .map(|&index| {
+                                let column = quote_ident(&columns[index]);
+                                if text_unpivots.contains(&step_index) {
+                                    format!("CAST({column} AS VARCHAR)")
+                                } else {
+                                    column
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ));
                     inner.push(format!(
                         "unnest([{}]) AS {order}",
-                        (1..=unpivoted.len()).map(|k| k.to_string()).collect::<Vec<_>>().join(", ")
+                        (1..=unpivoted.len())
+                            .map(|k| k.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ));
-                    let mut outer = vec![format!("row_number() OVER (ORDER BY {source}, {order}) AS {}", quote_ident("_rid"))];
+                    let mut outer = vec![format!(
+                        "row_number() OVER (ORDER BY {source}, {order}) AS {}",
+                        quote_ident("_rid")
+                    )];
                     outer.extend(kept_projection);
                     outer.push(name.clone());
                     outer.push(value.clone());
-                    let filter = if *keep_nulls { String::new() } else { format!(" WHERE {value} IS NOT NULL") };
+                    let filter = if *keep_nulls {
+                        String::new()
+                    } else {
+                        format!(" WHERE {value} IS NOT NULL")
+                    };
                     sql = format!(
                         "SELECT {} FROM (SELECT {} FROM ({sql}) AS {}) AS {}{filter}",
                         outer.join(", "),
@@ -1140,32 +1454,59 @@ impl TransformPipeline {
                     );
                     parameters.splice(
                         0..0,
-                        unpivoted.iter().map(|&index| TransformValue::Text(columns[index].clone())),
+                        unpivoted
+                            .iter()
+                            .map(|&index| TransformValue::Text(columns[index].clone())),
                     );
                     columns = next_columns;
                 }
-                TransformStep::DatePart { column, part, as_name } => {
+                TransformStep::DatePart {
+                    column,
+                    part,
+                    as_name,
+                } => {
                     let index = find_column(&columns, column)?;
-                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
-                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                    if as_name.trim().is_empty()
+                        || as_name.eq_ignore_ascii_case("_rid")
+                        || columns
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(as_name))
                     {
-                        return Err(CellxError::Bridge(format!("날짜 부분 결과 열 이름을 사용할 수 없습니다: {as_name}")));
+                        return Err(CellxError::Bridge(format!(
+                            "날짜 부분 결과 열 이름을 사용할 수 없습니다: {as_name}"
+                        )));
                     }
-                    let timestamp = format!("TRY_CAST({} AS TIMESTAMP)", quote_ident(&columns[index]));
+                    let timestamp =
+                        format!("TRY_CAST({} AS TIMESTAMP)", quote_ident(&columns[index]));
                     let mut projection = vec![quote_ident("_rid")];
                     projection.extend(columns.iter().map(|name| quote_ident(name)));
-                    projection.push(format!("{} AS {}", part.sql(&timestamp), quote_ident(as_name)));
+                    projection.push(format!(
+                        "{} AS {}",
+                        part.sql(&timestamp),
+                        quote_ident(as_name)
+                    ));
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
-                TransformStep::ConditionalColumn { as_name, rules, default } => {
-                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
-                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                TransformStep::ConditionalColumn {
+                    as_name,
+                    rules,
+                    default,
+                } => {
+                    if as_name.trim().is_empty()
+                        || as_name.eq_ignore_ascii_case("_rid")
+                        || columns
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(as_name))
                     {
-                        return Err(CellxError::Bridge(format!("조건 열 이름을 사용할 수 없습니다: {as_name}")));
+                        return Err(CellxError::Bridge(format!(
+                            "조건 열 이름을 사용할 수 없습니다: {as_name}"
+                        )));
                     }
                     if rules.is_empty() {
-                        return Err(CellxError::Bridge("조건 열에 조건이 하나 이상 필요합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "조건 열에 조건이 하나 이상 필요합니다".into(),
+                        ));
                     }
                     let values = rules.iter().map(|rule| &rule.value).chain(default.iter());
                     let (result_type, values) = conditional_values(values)?;
@@ -1173,7 +1514,8 @@ impl TransformPipeline {
                     let mut inner_parameters = Vec::new();
                     let mut case = String::from("CASE");
                     for rule in rules {
-                        let condition = compile_predicate(&rule.condition, &columns, &mut inner_parameters)?;
+                        let condition =
+                            compile_predicate(&rule.condition, &columns, &mut inner_parameters)?;
                         inner_parameters.push(values.next().expect("one value per rule"));
                         case.push_str(&format!(" WHEN {condition} THEN CAST(? AS {result_type})"));
                     }
@@ -1193,14 +1535,27 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
-                TransformStep::ComputedColumn { as_name, left, operator, right, round } => {
-                    if as_name.trim().is_empty() || as_name.eq_ignore_ascii_case("_rid")
-                        || columns.iter().any(|name| name.eq_ignore_ascii_case(as_name))
+                TransformStep::ComputedColumn {
+                    as_name,
+                    left,
+                    operator,
+                    right,
+                    round,
+                } => {
+                    if as_name.trim().is_empty()
+                        || as_name.eq_ignore_ascii_case("_rid")
+                        || columns
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(as_name))
                     {
-                        return Err(CellxError::Bridge(format!("계산 열 이름을 사용할 수 없습니다: {as_name}")));
+                        return Err(CellxError::Bridge(format!(
+                            "계산 열 이름을 사용할 수 없습니다: {as_name}"
+                        )));
                     }
                     if round.is_some_and(|digits| !(-15..=15).contains(&digits)) {
-                        return Err(CellxError::Bridge("반올림 자릿수는 -15부터 15까지입니다".into()));
+                        return Err(CellxError::Bridge(
+                            "반올림 자릿수는 -15부터 15까지입니다".into(),
+                        ));
                     }
                     let value = operator.sql(&left.sql(&columns)?, &right.sql(&columns)?);
                     // A result too large for a DOUBLE is infinite in DuckDB;
@@ -1216,26 +1571,44 @@ impl TransformPipeline {
                     sql = wrap_select(&sql, &projection);
                     columns.push(as_name.clone());
                 }
-                TransformStep::PivotColumn { column, values, value_column, function } => {
+                TransformStep::PivotColumn {
+                    column,
+                    values,
+                    value_column,
+                    function,
+                } => {
                     let pivot = find_column(&columns, column)?;
-                    let value_index = value_column.as_deref().map(|name| find_column(&columns, name)).transpose()?;
+                    let value_index = value_column
+                        .as_deref()
+                        .map(|name| find_column(&columns, name))
+                        .transpose()?;
                     if value_index == Some(pivot) {
-                        return Err(CellxError::Bridge("피벗할 열과 값 열은 달라야 합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "피벗할 열과 값 열은 달라야 합니다".into(),
+                        ));
                     }
                     if value_index.is_none() && *function != AggregateFunction::Count {
-                        return Err(CellxError::Bridge("개수 외 집계에는 값 열이 필요합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "개수 외 집계에는 값 열이 필요합니다".into(),
+                        ));
                     }
                     if values.is_empty() || values.len() > 1024 {
-                        return Err(CellxError::Bridge("새 열로 만들 값은 1개부터 1,024개까지입니다".into()));
+                        return Err(CellxError::Bridge(
+                            "새 열로 만들 값은 1개부터 1,024개까지입니다".into(),
+                        ));
                     }
-                    let kept = columns.iter().enumerate()
+                    let kept = columns
+                        .iter()
+                        .enumerate()
                         .filter(|(index, _)| *index != pivot && Some(*index) != value_index)
                         .map(|(_, name)| name.clone())
                         .collect::<Vec<_>>();
                     let mut next_columns = kept.clone();
                     for value in values {
                         if value.trim().is_empty() || value.eq_ignore_ascii_case("_rid") {
-                            return Err(CellxError::Bridge(format!("피벗 값을 열 이름으로 사용할 수 없습니다: {value:?}")));
+                            return Err(CellxError::Bridge(format!(
+                                "피벗 값을 열 이름으로 사용할 수 없습니다: {value:?}"
+                            )));
                         }
                         next_columns.push(value.clone());
                     }
@@ -1253,12 +1626,21 @@ impl TransformPipeline {
                             Some(target) => function.sql(target),
                             None => "COUNT(*)".to_string(),
                         };
-                        projection.push(format!("{aggregate} FILTER (WHERE {key} = ?) AS {}", quote_ident(value)));
+                        projection.push(format!(
+                            "{aggregate} FILTER (WHERE {key} = ?) AS {}",
+                            quote_ident(value)
+                        ));
                     }
                     let group_sql = if kept.is_empty() {
                         String::new()
                     } else {
-                        format!(" GROUP BY {}", kept.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", "))
+                        format!(
+                            " GROUP BY {}",
+                            kept.iter()
+                                .map(|name| quote_ident(name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
                     };
                     sql = format!(
                         "SELECT {} FROM (SELECT * FROM ({sql}) AS {} WHERE {key} IN ({})) AS {}{group_sql}",
@@ -1269,17 +1651,31 @@ impl TransformPipeline {
                     );
                     // Placeholders in text order: the FILTER values, then the
                     // inner query's (already collected), then the IN list.
-                    let mut ordered = values.iter().map(|value| TransformValue::Text(value.clone())).collect::<Vec<_>>();
+                    let mut ordered = values
+                        .iter()
+                        .map(|value| TransformValue::Text(value.clone()))
+                        .collect::<Vec<_>>();
                     ordered.append(&mut parameters);
-                    ordered.extend(values.iter().map(|value| TransformValue::Text(value.clone())));
+                    ordered.extend(
+                        values
+                            .iter()
+                            .map(|value| TransformValue::Text(value.clone())),
+                    );
                     parameters = ordered;
                     columns = next_columns;
                 }
-                TransformStep::GroupBy { columns: groups, aggregates } => {
+                TransformStep::GroupBy {
+                    columns: groups,
+                    aggregates,
+                } => {
                     if groups.is_empty() && aggregates.is_empty() {
-                        return Err(CellxError::Bridge("그룹 기준 또는 집계 항목이 필요합니다".into()));
+                        return Err(CellxError::Bridge(
+                            "그룹 기준 또는 집계 항목이 필요합니다".into(),
+                        ));
                     }
-                    if !groups.is_empty() { validate_column_list(groups, &columns)?; }
+                    if !groups.is_empty() {
+                        validate_column_list(groups, &columns)?;
+                    }
                     let mut output = groups.clone();
                     let mut projection = Vec::with_capacity(groups.len() + aggregates.len() + 1);
                     projection.push(format!("row_number() OVER () AS {}", quote_ident("_rid")));
@@ -1290,8 +1686,14 @@ impl TransformPipeline {
                         if aggregate.as_name.trim().is_empty() {
                             return Err(CellxError::InvalidName(aggregate.as_name.clone()));
                         }
-                        if output.iter().any(|name| name.eq_ignore_ascii_case(&aggregate.as_name)) {
-                            return Err(CellxError::Bridge(format!("집계 결과 열 이름이 중복됩니다: {}", aggregate.as_name)));
+                        if output
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(&aggregate.as_name))
+                        {
+                            return Err(CellxError::Bridge(format!(
+                                "집계 결과 열 이름이 중복됩니다: {}",
+                                aggregate.as_name
+                            )));
                         }
                         let expression = match (&aggregate.function, &aggregate.column) {
                             (AggregateFunction::Count, None) => "COUNT(*)".to_string(),
@@ -1299,13 +1701,23 @@ impl TransformPipeline {
                                 let actual = &columns[find_column(&columns, column)?];
                                 aggregate.function.sql(&quote_ident(actual))
                             }
-                            _ => return Err(CellxError::Bridge("COUNT(*) 외 집계에는 대상 열이 필요합니다".into())),
+                            _ => {
+                                return Err(CellxError::Bridge(
+                                    "COUNT(*) 외 집계에는 대상 열이 필요합니다".into(),
+                                ))
+                            }
                         };
-                        projection.push(format!("{expression} AS {}", quote_ident(&aggregate.as_name)));
+                        projection.push(format!(
+                            "{expression} AS {}",
+                            quote_ident(&aggregate.as_name)
+                        ));
                         output.push(aggregate.as_name.clone());
                     }
-                    let group_columns = groups.iter()
-                        .map(|name| find_column(&columns, name).map(|index| quote_ident(&columns[index])))
+                    let group_columns = groups
+                        .iter()
+                        .map(|name| {
+                            find_column(&columns, name).map(|index| quote_ident(&columns[index]))
+                        })
                         .collect::<Result<Vec<_>>>()?;
                     let group_sql = if group_columns.is_empty() {
                         String::new()
@@ -1347,9 +1759,17 @@ impl TransformPipeline {
 /// (`previous`, whose visible columns are `columns`) as the CTE `input`, then
 /// the user's statement wrapped unchanged. The statement goes on its own lines
 /// so a trailing `--` comment cannot swallow the closing parenthesis.
-pub(crate) fn sql_step_query(previous: &str, columns: &[String], statement: &str) -> Result<String> {
+pub(crate) fn sql_step_query(
+    previous: &str,
+    columns: &[String],
+    statement: &str,
+) -> Result<String> {
     let statement = crate::sql_guard::trim_statement(statement)?;
-    let visible = columns.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", ");
+    let visible = columns
+        .iter()
+        .map(|name| quote_ident(name))
+        .collect::<Vec<_>>()
+        .join(", ");
     Ok(format!(
         "WITH input AS (SELECT {visible} FROM ({previous}) AS {}) SELECT * FROM (\n{statement}\n) AS {}",
         quote_ident("_cellx_input"),
@@ -1372,8 +1792,11 @@ pub(crate) fn check_sql_step_columns(columns: &[String]) -> Result<()> {
 }
 
 fn check_new_column(columns: &[String], name: &str) -> Result<()> {
-    if name.trim().is_empty() || name.eq_ignore_ascii_case("_rid")
-        || columns.iter().any(|existing| existing.eq_ignore_ascii_case(name))
+    if name.trim().is_empty()
+        || name.eq_ignore_ascii_case("_rid")
+        || columns
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
     {
         return Err(CellxError::InvalidName(name.to_string()));
     }
@@ -1394,11 +1817,7 @@ fn identity_projection(columns: &[String], rename: Option<(usize, &String)>) -> 
     for (index, column) in columns.iter().enumerate() {
         match rename {
             Some((target, name)) if target == index => {
-                projection.push(format!(
-                    "{} AS {}",
-                    quote_ident(column),
-                    quote_ident(name)
-                ));
+                projection.push(format!("{} AS {}", quote_ident(column), quote_ident(name)));
             }
             _ => projection.push(quote_ident(column)),
         }
@@ -1406,7 +1825,12 @@ fn identity_projection(columns: &[String], rename: Option<(usize, &String)>) -> 
     projection
 }
 
-fn cast_projection(columns: &[String], target_index: usize, target: CastType, invalid_to_null: bool) -> Vec<String> {
+fn cast_projection(
+    columns: &[String],
+    target_index: usize,
+    target: CastType,
+    invalid_to_null: bool,
+) -> Vec<String> {
     let mut projection = Vec::with_capacity(columns.len() + 1);
     projection.push(quote_ident("_rid"));
     for (index, column) in columns.iter().enumerate() {
@@ -1432,13 +1856,24 @@ fn conditional_values<'a>(
     values: impl Iterator<Item = &'a TransformValue>,
 ) -> Result<(&'static str, Vec<TransformValue>)> {
     let values = values.cloned().collect::<Vec<_>>();
-    if values.iter().any(|value| matches!(value, TransformValue::Number(number) if !number.is_finite())) {
-        return Err(CellxError::Bridge("조건 열 숫자는 유한한 값이어야 합니다".into()));
+    if values
+        .iter()
+        .any(|value| matches!(value, TransformValue::Number(number) if !number.is_finite()))
+    {
+        return Err(CellxError::Bridge(
+            "조건 열 숫자는 유한한 값이어야 합니다".into(),
+        ));
     }
-    if values.iter().all(|value| matches!(value, TransformValue::Number(_))) {
+    if values
+        .iter()
+        .all(|value| matches!(value, TransformValue::Number(_)))
+    {
         return Ok(("DOUBLE", values));
     }
-    if values.iter().all(|value| matches!(value, TransformValue::Boolean(_))) {
+    if values
+        .iter()
+        .all(|value| matches!(value, TransformValue::Boolean(_)))
+    {
         return Ok(("BOOLEAN", values));
     }
     let text = values
@@ -1446,7 +1881,9 @@ fn conditional_values<'a>(
         .map(|value| match value {
             TransformValue::Text(text) => TransformValue::Text(text),
             TransformValue::Number(number) => TransformValue::Text(number.to_string()),
-            TransformValue::Boolean(flag) => TransformValue::Text(if flag { "TRUE" } else { "FALSE" }.into()),
+            TransformValue::Boolean(flag) => {
+                TransformValue::Text(if flag { "TRUE" } else { "FALSE" }.into())
+            }
         })
         .collect();
     Ok(("VARCHAR", text))
@@ -1521,11 +1958,19 @@ fn compile_predicate(
                 if *negated { "NOT " } else { "" }
             ))
         }
-        FilterExpr::TextMatch { column, mode, text, case_sensitive } => {
+        FilterExpr::TextMatch {
+            column,
+            mode,
+            text,
+            case_sensitive,
+        } => {
             if text.is_empty() {
                 return Err(CellxError::Bridge("찾을 텍스트가 비어 있습니다".into()));
             }
-            let mut value = format!("CAST({} AS VARCHAR)", quote_ident(&columns[find_column(columns, column)?]));
+            let mut value = format!(
+                "CAST({} AS VARCHAR)",
+                quote_ident(&columns[find_column(columns, column)?])
+            );
             let mut pattern = "?".to_string();
             if !case_sensitive {
                 value = format!("lower({value})");
@@ -1534,7 +1979,9 @@ fn compile_predicate(
             parameters.push(TransformValue::Text(text.clone()));
             Ok(match mode {
                 TextMatchMode::Contains => format!("contains({value}, {pattern})"),
-                TextMatchMode::NotContains => format!("coalesce(NOT contains({value}, {pattern}), TRUE)"),
+                TextMatchMode::NotContains => {
+                    format!("coalesce(NOT contains({value}, {pattern}), TRUE)")
+                }
                 TextMatchMode::StartsWith => format!("starts_with({value}, {pattern})"),
                 TextMatchMode::EndsWith => format!("suffix({value}, {pattern})"),
             })
@@ -1609,7 +2056,10 @@ mod tests {
         assert!(!plan.sql.contains("Seoul"));
         assert!(plan.sql.contains("CAST(\"amount\" AS DOUBLE)"));
         assert!(plan.sql.contains("\"_rid\" ASC"));
-        assert_eq!(plan.parameters, vec![TransformValue::Text("Seoul' OR 1=1 --".into())]);
+        assert_eq!(
+            plan.parameters,
+            vec![TransformValue::Text("Seoul' OR 1=1 --".into())]
+        );
         assert_eq!(plan.output_columns, vec!["region", "amount"]);
     }
 
@@ -1619,20 +2069,43 @@ mod tests {
             source_table: "orders".into(),
             steps: vec![
                 TransformStep::Skip { rows: 2 },
-                TransformStep::AddIndex { as_name: "Index".into(), start: 1, increment: 1 },
-                TransformStep::DuplicateColumn { column: "Region".into(), as_name: "region copy".into() },
+                TransformStep::AddIndex {
+                    as_name: "Index".into(),
+                    start: 1,
+                    increment: 1,
+                },
+                TransformStep::DuplicateColumn {
+                    column: "Region".into(),
+                    as_name: "region copy".into(),
+                },
             ],
         };
         let plan = pipeline.compile(&schema()).unwrap();
         assert!(plan.sql.contains("OFFSET 2"));
         assert!(plan.sql.contains("row_number() OVER (ORDER BY \"_rid\")"));
-        assert_eq!(plan.output_columns, ["region", "amount", "order date", "Index", "region copy"]);
+        assert_eq!(
+            plan.output_columns,
+            ["region", "amount", "order date", "Index", "region copy"]
+        );
         for bad in [
-            TransformStep::AddIndex { as_name: "AMOUNT".into(), start: 0, increment: 1 },
-            TransformStep::DuplicateColumn { column: "missing".into(), as_name: "x".into() },
-            TransformStep::DuplicateColumn { column: "region".into(), as_name: "_rid".into() },
+            TransformStep::AddIndex {
+                as_name: "AMOUNT".into(),
+                start: 0,
+                increment: 1,
+            },
+            TransformStep::DuplicateColumn {
+                column: "missing".into(),
+                as_name: "x".into(),
+            },
+            TransformStep::DuplicateColumn {
+                column: "region".into(),
+                as_name: "_rid".into(),
+            },
         ] {
-            let pipeline = TransformPipeline { source_table: "orders".into(), steps: vec![bad] };
+            let pipeline = TransformPipeline {
+                source_table: "orders".into(),
+                steps: vec![bad],
+            };
             assert!(pipeline.compile(&schema()).is_err());
         }
     }
@@ -1658,7 +2131,9 @@ mod tests {
             }],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("PARTITION BY \"region\" ORDER BY \"_rid\" ASC"));
+        assert!(plan
+            .sql
+            .contains("PARTITION BY \"region\" ORDER BY \"_rid\" ASC"));
         assert!(plan.sql.contains("WHERE \"_cellx_dedup_rank\" = 1"));
         assert_eq!(plan.output_columns, schema());
     }
@@ -1694,8 +2169,10 @@ mod tests {
             ],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.find("COALESCE(\"region\", ?)").unwrap()
-            < plan.sql.find("COALESCE(\"amount\", ?)").unwrap());
+        assert!(
+            plan.sql.find("COALESCE(\"region\", ?)").unwrap()
+                < plan.sql.find("COALESCE(\"amount\", ?)").unwrap()
+        );
         assert_eq!(
             plan.parameters,
             vec![
@@ -1792,10 +2269,14 @@ mod tests {
     fn trim_column_wraps_only_the_selected_column_and_preserves_row_identity() {
         let pipeline = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::TrimColumn { column: "region".into() }],
+            steps: vec![TransformStep::TrimColumn {
+                column: "region".into(),
+            }],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("TRIM(CAST(\"region\" AS VARCHAR)) AS \"region\""));
+        assert!(plan
+            .sql
+            .contains("TRIM(CAST(\"region\" AS VARCHAR)) AS \"region\""));
         assert!(plan.sql.contains("\"_rid\""));
         assert_eq!(plan.parameters, Vec::<TransformValue>::new());
         assert_eq!(plan.output_columns, schema());
@@ -1821,13 +2302,18 @@ mod tests {
             ],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("REPLACE(CAST(\"region\" AS VARCHAR), ?, ?)"));
+        assert!(plan
+            .sql
+            .contains("REPLACE(CAST(\"region\" AS VARCHAR), ?, ?)"));
         assert!(!plan.sql.contains("Seoul"));
-        assert_eq!(plan.parameters, vec![
-            TransformValue::Text("Seoul'".into()),
-            TransformValue::Text("Busan".into()),
-            TransformValue::Text("Seoul".into()),
-        ]);
+        assert_eq!(
+            plan.parameters,
+            vec![
+                TransformValue::Text("Seoul'".into()),
+                TransformValue::Text("Busan".into()),
+                TransformValue::Text("Seoul".into()),
+            ]
+        );
         assert_eq!(plan.output_columns, schema());
     }
 
@@ -1852,14 +2338,22 @@ mod tests {
             ],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("string_split(CAST(\"region\" AS VARCHAR), ?)"));
+        assert!(plan
+            .sql
+            .contains("string_split(CAST(\"region\" AS VARCHAR), ?)"));
         assert!(plan.sql.contains("TRIM(list_extract"));
-        assert_eq!(plan.parameters, vec![
-            TransformValue::Text("|".into()),
-            TransformValue::Text("|".into()),
-            TransformValue::Text("Seoul".into()),
-        ]);
-        assert_eq!(plan.output_columns, vec!["city", "district", "amount", "order date"]);
+        assert_eq!(
+            plan.parameters,
+            vec![
+                TransformValue::Text("|".into()),
+                TransformValue::Text("|".into()),
+                TransformValue::Text("Seoul".into()),
+            ]
+        );
+        assert_eq!(
+            plan.output_columns,
+            vec!["city", "district", "amount", "order date"]
+        );
     }
 
     #[test]
@@ -1874,10 +2368,17 @@ mod tests {
             }],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("CASE WHEN \"region\" IS NULL OR \"order date\" IS NULL THEN NULL"));
-        assert!(plan.sql.contains("concat_ws(?, CAST(\"region\" AS VARCHAR), CAST(\"order date\" AS VARCHAR))"));
+        assert!(plan
+            .sql
+            .contains("CASE WHEN \"region\" IS NULL OR \"order date\" IS NULL THEN NULL"));
+        assert!(plan.sql.contains(
+            "concat_ws(?, CAST(\"region\" AS VARCHAR), CAST(\"order date\" AS VARCHAR))"
+        ));
         assert_eq!(plan.parameters, vec![TransformValue::Text(" / ".into())]);
-        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "label"]);
+        assert_eq!(
+            plan.output_columns,
+            vec!["region", "amount", "order date", "label"]
+        );
     }
 
     #[test]
@@ -1892,12 +2393,24 @@ mod tests {
             }],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("unnest([CAST(? AS VARCHAR), CAST(? AS VARCHAR)]) AS \"attribute\""));
-        assert!(plan.sql.contains("unnest([\"amount\", \"order date\"]) AS \"value\""));
-        assert!(plan.sql.contains("ORDER BY \"_cellx_source_rid\", \"_cellx_column_order\""));
+        assert!(plan
+            .sql
+            .contains("unnest([CAST(? AS VARCHAR), CAST(? AS VARCHAR)]) AS \"attribute\""));
+        assert!(plan
+            .sql
+            .contains("unnest([\"amount\", \"order date\"]) AS \"value\""));
+        assert!(plan
+            .sql
+            .contains("ORDER BY \"_cellx_source_rid\", \"_cellx_column_order\""));
         assert!(plan.sql.ends_with("WHERE \"value\" IS NOT NULL"));
         // Names come from the schema's spelling, not the request's.
-        assert_eq!(plan.parameters, vec![TransformValue::Text("amount".into()), TransformValue::Text("order date".into())]);
+        assert_eq!(
+            plan.parameters,
+            vec![
+                TransformValue::Text("amount".into()),
+                TransformValue::Text("order date".into())
+            ]
+        );
         assert_eq!(plan.output_columns, vec!["region", "attribute", "value"]);
 
         let keep = TransformPipeline {
@@ -1925,12 +2438,24 @@ mod tests {
         };
         assert!(make(vec![], "k", "v").compile(&schema()).is_err());
         assert!(make(vec!["missing"], "k", "v").compile(&schema()).is_err());
-        assert!(make(vec!["amount"], "region", "v").compile(&schema()).is_err(), "clashes with a kept column");
-        assert!(make(vec!["amount"], "k", "K").compile(&schema()).is_err(), "name and value columns clash");
-        assert!(make(vec!["amount"], "_rid", "v").compile(&schema()).is_err());
+        assert!(
+            make(vec!["amount"], "region", "v")
+                .compile(&schema())
+                .is_err(),
+            "clashes with a kept column"
+        );
+        assert!(
+            make(vec!["amount"], "k", "K").compile(&schema()).is_err(),
+            "name and value columns clash"
+        );
+        assert!(make(vec!["amount"], "_rid", "v")
+            .compile(&schema())
+            .is_err());
         assert!(make(vec!["amount"], " ", "v").compile(&schema()).is_err());
         // The unpivoted column's own name may be reused for the output.
-        assert!(make(vec!["amount"], "k", "amount").compile(&schema()).is_ok());
+        assert!(make(vec!["amount"], "k", "amount")
+            .compile(&schema())
+            .is_ok());
     }
 
     #[test]
@@ -1938,24 +2463,55 @@ mod tests {
         let pipeline = TransformPipeline {
             source_table: "orders".into(),
             steps: vec![
-                TransformStep::DatePart { column: "order date".into(), part: DatePartKind::YearMonth, as_name: "month".into() },
-                TransformStep::DatePart { column: "order date".into(), part: DatePartKind::Weekday, as_name: "weekday".into() },
+                TransformStep::DatePart {
+                    column: "order date".into(),
+                    part: DatePartKind::YearMonth,
+                    as_name: "month".into(),
+                },
+                TransformStep::DatePart {
+                    column: "order date".into(),
+                    part: DatePartKind::Weekday,
+                    as_name: "weekday".into(),
+                },
             ],
         };
         let plan = pipeline.compile(&schema()).unwrap();
-        assert!(plan.sql.contains("strftime(TRY_CAST(\"order date\" AS TIMESTAMP), '%Y-%m') AS \"month\""));
-        assert!(plan.sql.contains("(dayofweek(TRY_CAST(\"order date\" AS TIMESTAMP)) + 1) AS \"weekday\""));
+        assert!(plan
+            .sql
+            .contains("strftime(TRY_CAST(\"order date\" AS TIMESTAMP), '%Y-%m') AS \"month\""));
+        assert!(plan
+            .sql
+            .contains("(dayofweek(TRY_CAST(\"order date\" AS TIMESTAMP)) + 1) AS \"weekday\""));
         assert!(plan.parameters.is_empty());
-        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "month", "weekday"]);
+        assert_eq!(
+            plan.output_columns,
+            vec!["region", "amount", "order date", "month", "weekday"]
+        );
         let clash = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::DatePart { column: "order date".into(), part: DatePartKind::Year, as_name: "Amount".into() }],
+            steps: vec![TransformStep::DatePart {
+                column: "order date".into(),
+                part: DatePartKind::Year,
+                as_name: "Amount".into(),
+            }],
         };
         assert!(clash.compile(&schema()).is_err());
         let json = serde_json::to_string(&pipeline.steps[0]).unwrap();
-        assert_eq!(json, r#"{"type":"date_part","column":"order date","part":"year_month","as_name":"month"}"#);
-        let old: TransformStep = serde_json::from_str(r#"{"type":"unpivot_columns","columns":["a"],"name_column":"k","value_column":"v"}"#).unwrap();
-        assert!(matches!(old, TransformStep::UnpivotColumns { keep_nulls: false, .. }));
+        assert_eq!(
+            json,
+            r#"{"type":"date_part","column":"order date","part":"year_month","as_name":"month"}"#
+        );
+        let old: TransformStep = serde_json::from_str(
+            r#"{"type":"unpivot_columns","columns":["a"],"name_column":"k","value_column":"v"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            old,
+            TransformStep::UnpivotColumns {
+                keep_nulls: false,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1963,22 +2519,28 @@ mod tests {
         let invalid_split = TransformPipeline {
             source_table: "orders".into(),
             steps: vec![TransformStep::SplitColumn {
-                column: "region".into(), delimiter: "".into(),
-                output_columns: vec!["city".into(), "district".into()], trim: false,
+                column: "region".into(),
+                delimiter: "".into(),
+                output_columns: vec!["city".into(), "district".into()],
+                trim: false,
             }],
         };
         let duplicate_split = TransformPipeline {
             source_table: "orders".into(),
             steps: vec![TransformStep::SplitColumn {
-                column: "region".into(), delimiter: "|".into(),
-                output_columns: vec!["amount".into(), "district".into()], trim: false,
+                column: "region".into(),
+                delimiter: "|".into(),
+                output_columns: vec!["amount".into(), "district".into()],
+                trim: false,
             }],
         };
         let invalid_merge = TransformPipeline {
             source_table: "orders".into(),
             steps: vec![TransformStep::MergeColumns {
-                columns: vec!["region".into()], as_name: "label".into(),
-                separator: " ".into(), skip_nulls: true,
+                columns: vec!["region".into()],
+                as_name: "label".into(),
+                separator: " ".into(),
+                skip_nulls: true,
             }],
         };
         assert!(invalid_split.compile(&schema()).is_err());
@@ -1990,12 +2552,16 @@ mod tests {
     fn rejects_trim_and_replace_steps_for_unknown_columns() {
         let trim = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::TrimColumn { column: "missing".into() }],
+            steps: vec![TransformStep::TrimColumn {
+                column: "missing".into(),
+            }],
         };
         let replace = TransformPipeline {
             source_table: "orders".into(),
             steps: vec![TransformStep::ReplaceText {
-                column: "missing".into(), find: "a".into(), replace: "b".into(),
+                column: "missing".into(),
+                find: "a".into(),
+                replace: "b".into(),
             }],
         };
         assert!(trim.compile(&schema()).is_err());
@@ -2010,17 +2576,25 @@ mod tests {
         )]);
         let all = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+            steps: vec![TransformStep::Union {
+                table: "archive".into(),
+                all: true,
+            }],
         };
         let plan = all.compile_with_schemas(&schema(), &schemas).unwrap();
         assert!(plan.sql.contains("UNION ALL"));
-        assert!(plan.sql.contains("row_number() OVER (ORDER BY \"_cellx_side\", \"_cellx_order\") AS \"_rid\""));
+        assert!(plan.sql.contains(
+            "row_number() OVER (ORDER BY \"_cellx_side\", \"_cellx_order\") AS \"_rid\""
+        ));
         assert_eq!(plan.output_columns, schema());
         assert_eq!(all.required_join_tables(), vec!["archive"]);
 
         let distinct = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::Union { table: "archive".into(), all: false }],
+            steps: vec![TransformStep::Union {
+                table: "archive".into(),
+                all: false,
+            }],
         };
         let plan = distinct.compile_with_schemas(&schema(), &schemas).unwrap();
         assert!(plan.sql.contains("QUALIFY row_number() OVER (PARTITION BY"));
@@ -2035,7 +2609,10 @@ mod tests {
                     function: WindowFunction::RunningSum,
                     column: Some("amount".into()),
                     partition_by: vec!["region".into()],
-                    order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                    order_by: vec![SortKey {
+                        column: "order date".into(),
+                        descending: false,
+                    }],
                     offset: 0,
                     as_name: "running_amount".into(),
                 },
@@ -2043,7 +2620,10 @@ mod tests {
                     function: WindowFunction::Lag,
                     column: Some("amount".into()),
                     partition_by: vec!["region".into()],
-                    order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                    order_by: vec![SortKey {
+                        column: "order date".into(),
+                        descending: false,
+                    }],
                     offset: 2,
                     as_name: "previous_amount".into(),
                 },
@@ -2051,7 +2631,10 @@ mod tests {
                     function: WindowFunction::MovingAverage,
                     column: Some("amount".into()),
                     partition_by: vec![],
-                    order_by: vec![SortKey { column: "order date".into(), descending: true }],
+                    order_by: vec![SortKey {
+                        column: "order date".into(),
+                        descending: true,
+                    }],
                     offset: 3,
                     as_name: "moving_average".into(),
                 },
@@ -2059,7 +2642,10 @@ mod tests {
                     function: WindowFunction::DenseRank,
                     column: None,
                     partition_by: vec!["region".into()],
-                    order_by: vec![SortKey { column: "amount".into(), descending: true }],
+                    order_by: vec![SortKey {
+                        column: "amount".into(),
+                        descending: true,
+                    }],
                     offset: 0,
                     as_name: "region_rank".into(),
                 },
@@ -2070,17 +2656,34 @@ mod tests {
         assert!(plan.sql.contains("LAG(\"amount\", 2) OVER"));
         assert!(plan.sql.contains("AVG(\"amount\") OVER (ORDER BY \"order date\" DESC, \"_rid\" ASC ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)"));
         assert!(plan.sql.contains("DENSE_RANK() OVER"));
-        assert_eq!(plan.output_columns, vec!["region", "amount", "order date", "running_amount", "previous_amount", "moving_average", "region_rank"]);
+        assert_eq!(
+            plan.output_columns,
+            vec![
+                "region",
+                "amount",
+                "order date",
+                "running_amount",
+                "previous_amount",
+                "moving_average",
+                "region_rank"
+            ]
+        );
     }
 
     #[test]
     fn union_and_window_reject_invalid_schemas_and_definitions() {
         let mismatched = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::Union { table: "archive".into(), all: true }],
+            steps: vec![TransformStep::Union {
+                table: "archive".into(),
+                all: true,
+            }],
         };
-        let bad_schema = HashMap::from([("archive".to_string(), vec!["region".into(), "other".into()])]);
-        assert!(mismatched.compile_with_schemas(&schema(), &bad_schema).is_err());
+        let bad_schema =
+            HashMap::from([("archive".to_string(), vec!["region".into(), "other".into()])]);
+        assert!(mismatched
+            .compile_with_schemas(&schema(), &bad_schema)
+            .is_err());
 
         let no_order = TransformPipeline {
             source_table: "orders".into(),
@@ -2099,7 +2702,10 @@ mod tests {
                 function: WindowFunction::Lag,
                 column: Some("amount".into()),
                 partition_by: vec![],
-                order_by: vec![SortKey { column: "order date".into(), descending: false }],
+                order_by: vec![SortKey {
+                    column: "order date".into(),
+                    descending: false,
+                }],
                 offset: 0,
                 as_name: "previous".into(),
             }],
@@ -2110,7 +2716,10 @@ mod tests {
                 function: WindowFunction::Rank,
                 column: None,
                 partition_by: vec![],
-                order_by: vec![SortKey { column: "amount".into(), descending: false }],
+                order_by: vec![SortKey {
+                    column: "amount".into(),
+                    descending: false,
+                }],
                 offset: 0,
                 as_name: "amount".into(),
             }],
@@ -2122,13 +2731,29 @@ mod tests {
 
     #[test]
     fn sql_step_compiles_only_with_probed_columns() {
-        let step: TransformStep = serde_json::from_str(r#"{"type":"sql","sql":"SELECT region FROM input"}"#).unwrap();
-        assert_eq!(step, TransformStep::Sql { sql: "SELECT region FROM input".into(), tables: Vec::new() });
+        let step: TransformStep =
+            serde_json::from_str(r#"{"type":"sql","sql":"SELECT region FROM input"}"#).unwrap();
+        assert_eq!(
+            step,
+            TransformStep::Sql {
+                sql: "SELECT region FROM input".into(),
+                tables: Vec::new()
+            }
+        );
         let pipeline = TransformPipeline {
             source_table: "orders".into(),
             steps: vec![
-                TransformStep::Join { table: "regions".into(), left_column: "region".into(), right_column: "region".into(), kind: JoinKind::Left, suffix: "_r".into() },
-                TransformStep::Sql { sql: "SELECT * FROM input JOIN managers USING (region)".into(), tables: vec!["managers".into()] },
+                TransformStep::Join {
+                    table: "regions".into(),
+                    left_column: "region".into(),
+                    right_column: "region".into(),
+                    kind: JoinKind::Left,
+                    suffix: "_r".into(),
+                },
+                TransformStep::Sql {
+                    sql: "SELECT * FROM input JOIN managers USING (region)".into(),
+                    tables: vec!["managers".into()],
+                },
             ],
         };
         assert_eq!(pipeline.required_join_tables(), vec!["regions", "managers"]);
@@ -2136,18 +2761,33 @@ mod tests {
 
         let only_sql = TransformPipeline {
             source_table: "orders".into(),
-            steps: vec![TransformStep::Sql { sql: "SELECT region AS r FROM input -- note".into(), tables: Vec::new() }],
+            steps: vec![TransformStep::Sql {
+                sql: "SELECT region AS r FROM input -- note".into(),
+                tables: Vec::new(),
+            }],
         };
         let error = only_sql.compile(&schema()).unwrap_err();
         assert!(error.to_string().contains("SQL 단계의 열을 알 수 없습니다"));
         let probed = HashMap::from([(0, vec!["r".to_string()])]);
-        let plan = only_sql.compile_with_options(&schema(), &HashMap::new(), &HashSet::new(), &probed).unwrap();
+        let plan = only_sql
+            .compile_with_options(&schema(), &HashMap::new(), &HashSet::new(), &probed)
+            .unwrap();
         assert_eq!(plan.output_columns, vec!["r"]);
         assert!(plan.sql.contains("WITH input AS (SELECT"), "{}", plan.sql);
-        assert!(plan.sql.contains("-- note\n)"), "the statement ends on its own line: {}", plan.sql);
-        for bad in [vec!["_RID".to_string()], vec!["a".into(), "A".into()], vec![]] {
+        assert!(
+            plan.sql.contains("-- note\n)"),
+            "the statement ends on its own line: {}",
+            plan.sql
+        );
+        for bad in [
+            vec!["_RID".to_string()],
+            vec!["a".into(), "A".into()],
+            vec![],
+        ] {
             let probed = HashMap::from([(0, bad)]);
-            assert!(only_sql.compile_with_options(&schema(), &HashMap::new(), &HashSet::new(), &probed).is_err());
+            assert!(only_sql
+                .compile_with_options(&schema(), &HashMap::new(), &HashSet::new(), &probed)
+                .is_err());
         }
     }
 }

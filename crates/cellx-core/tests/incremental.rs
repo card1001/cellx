@@ -8,7 +8,11 @@ fn snapshot(wb: &Workbook, rows: i32, cols: i32) -> Vec<String> {
     for sheet in 0..2 {
         for r in 1..=rows {
             for c in 1..=cols {
-                out.push(wb.model().get_formatted_cell_value(sheet, r, c).unwrap_or_default());
+                out.push(
+                    wb.model()
+                        .get_formatted_cell_value(sheet, r, c)
+                        .unwrap_or_default(),
+                );
             }
         }
     }
@@ -22,7 +26,13 @@ fn check(wb: &mut Workbook, what: &str) {
     let full = snapshot(wb, 30, 8);
     for (i, (a, b)) in partial.iter().zip(&full).enumerate() {
         let (sheet, rest) = (i / 240, i % 240);
-        assert_eq!(a, b, "{what}: sheet {sheet} row {} col {}", rest / 8 + 1, rest % 8 + 1);
+        assert_eq!(
+            a,
+            b,
+            "{what}: sheet {sheet} row {} col {}",
+            rest / 8 + 1,
+            rest % 8 + 1
+        );
     }
 }
 
@@ -34,7 +44,15 @@ fn book() -> Workbook {
         cells.push((r, 1, format!("{}", r * 3 % 7)));
         cells.push((r, 2, format!("=A{r}*2")));
         // A chain through the rows: each depends on the one above.
-        cells.push((r, 3, if r == 1 { "=B1".to_string() } else { format!("=C{}+B{r}", r - 1) }));
+        cells.push((
+            r,
+            3,
+            if r == 1 {
+                "=B1".to_string()
+            } else {
+                format!("=C{}+B{r}", r - 1)
+            },
+        ));
         cells.push((r, 4, format!("=SUM($A$1:A{r})")));
         cells.push((r, 5, format!("=IF(C{r}>50,\"큼\",\"작음\")")));
     }
@@ -66,7 +84,10 @@ fn edits_match_full_recalculation() {
     check(&mut wb, "start");
 
     wb.set_input(0, 5, 1, "100").unwrap();
-    assert!(wb.last_recalc.evaluated.is_some(), "an edit should be incremental");
+    assert!(
+        wb.last_recalc.evaluated.is_some(),
+        "an edit should be incremental"
+    );
     check(&mut wb, "value at the top of a chain");
 
     wb.set_input(0, 20, 1, "1").unwrap();
@@ -97,7 +118,16 @@ fn edits_match_full_recalculation() {
     check(&mut wb, "whole-column range");
 
     // Clearing.
-    wb.clear_contents(0, cellx_core::workbook::CellRange { r0: 2, c0: 1, r1: 4, c1: 1 }).unwrap();
+    wb.clear_contents(
+        0,
+        cellx_core::workbook::CellRange {
+            r0: 2,
+            c0: 1,
+            r1: 4,
+            c1: 1,
+        },
+    )
+    .unwrap();
     check(&mut wb, "clear contents");
 
     // Undo and redo go through the same path.
@@ -122,7 +152,15 @@ fn edits_match_full_recalculation() {
 #[test]
 fn cycles_made_and_broken() {
     let mut wb = Workbook::new().unwrap();
-    wb.set_inputs(0, &[(1, 1, "=B1".into()), (1, 2, "1".into()), (1, 3, "=A1+1".into())]).unwrap();
+    wb.set_inputs(
+        0,
+        &[
+            (1, 1, "=B1".into()),
+            (1, 2, "1".into()),
+            (1, 3, "=A1+1".into()),
+        ],
+    )
+    .unwrap();
     wb.set_input(0, 1, 2, "=A1").unwrap();
     let shown = |wb: &Workbook, c| wb.model().get_formatted_cell_value(0, 1, c).unwrap();
     assert_eq!(shown(&wb, 1), "#CIRC!");
@@ -145,7 +183,18 @@ fn only_dependents_are_evaluated() {
     assert_eq!(wb.last_recalc.evaluated, Some(1));
     assert_eq!(wb.model().get_formatted_cell_value(0, 7, 2).unwrap(), "2");
     // Formatting alone evaluates nothing but volatile formulas.
-    wb.set_style(0, cellx_core::workbook::CellRange { r0: 1, c0: 1, r1: 5, c1: 1 }, "font.b", "true").unwrap();
+    wb.set_style(
+        0,
+        cellx_core::workbook::CellRange {
+            r0: 1,
+            c0: 1,
+            r1: 5,
+            c1: 1,
+        },
+        "font.b",
+        "true",
+    )
+    .unwrap();
     assert_eq!(wb.last_recalc.evaluated, Some(0));
 }
 
@@ -191,13 +240,23 @@ fn lookups_through_the_index_match_excel() {
         ("=HLOOKUP(\"y\",D1:G2,2,FALSE)", "20"),
         ("=VLOOKUP(2.5,B1:B8,1,TRUE)", "2"),
     ];
-    cells.extend([(1, 4, "x".into()), (1, 5, "y".into()), (1, 6, "y".into()), (2, 4, "10".into()), (2, 5, "20".into()), (2, 6, "30".into())]);
+    cells.extend([
+        (1, 4, "x".into()),
+        (1, 5, "y".into()),
+        (1, 6, "y".into()),
+        (2, 4, "10".into()),
+        (2, 5, "20".into()),
+        (2, 6, "30".into()),
+    ]);
     for (i, (f, _)) in formulas.iter().enumerate() {
         cells.push((20 + i as i32, 1, f.to_string()));
     }
     wb.set_inputs(0, &cells).unwrap();
     for (i, (f, want)) in formulas.iter().enumerate() {
-        let got = wb.model().get_formatted_cell_value(0, 20 + i as i32, 1).unwrap();
+        let got = wb
+            .model()
+            .get_formatted_cell_value(0, 20 + i as i32, 1)
+            .unwrap();
         assert_eq!(&got, want, "{f}");
     }
     // The index lives for one pass only: a changed key is found next time.
@@ -229,8 +288,17 @@ fn inserted_rows_move_references_like_excel() {
         (5, 3, "=COUNTIF(A1:A5,\">2\")".into()),
     ];
     wb.set_inputs(0, &cells).unwrap();
-    wb.set_inputs(1, &[(1, 1, "=Sheet1!A4+Sheet1!$A$2".into()), (2, 1, "=SUM(Sheet1!A1:A5)".into())]).unwrap();
-    let before: Vec<String> = (1..=8).map(|r| wb.model().get_formatted_cell_value(0, r, 2).unwrap()).collect();
+    wb.set_inputs(
+        1,
+        &[
+            (1, 1, "=Sheet1!A4+Sheet1!$A$2".into()),
+            (2, 1, "=SUM(Sheet1!A1:A5)".into()),
+        ],
+    )
+    .unwrap();
+    let before: Vec<String> = (1..=8)
+        .map(|r| wb.model().get_formatted_cell_value(0, r, 2).unwrap())
+        .collect();
 
     wb.insert_rows(0, 3, 2).unwrap();
     let input = |wb: &Workbook, s, r, c| wb.input(s, r, c).unwrap();
@@ -248,9 +316,18 @@ fn inserted_rows_move_references_like_excel() {
     assert_eq!(input(&wb, 1, 1, 1), "=Sheet1!A6+Sheet1!$A$2");
     assert_eq!(input(&wb, 1, 2, 1), "=SUM(Sheet1!A1:A7)");
     // Same values, shifted.
-    assert_eq!(wb.model().get_formatted_cell_value(0, 1, 2).unwrap(), before[0]);
-    assert_eq!(wb.model().get_formatted_cell_value(0, 6, 2).unwrap(), before[3]);
-    assert_eq!(wb.model().get_formatted_cell_value(0, 7, 2).unwrap(), before[4]);
+    assert_eq!(
+        wb.model().get_formatted_cell_value(0, 1, 2).unwrap(),
+        before[0]
+    );
+    assert_eq!(
+        wb.model().get_formatted_cell_value(0, 6, 2).unwrap(),
+        before[3]
+    );
+    assert_eq!(
+        wb.model().get_formatted_cell_value(0, 7, 2).unwrap(),
+        before[4]
+    );
     check(&mut wb, "after fast insert");
 
     wb.undo().unwrap();
@@ -264,7 +341,8 @@ fn inserted_rows_move_references_like_excel() {
 fn deleted_rows_move_references_like_excel() {
     let mut wb = Workbook::new().unwrap();
     wb.add_sheet().unwrap();
-    let mut cells: Vec<(i32, i32, String)> = (1..=8).map(|r| (r, 1, format!("{}", r * 10))).collect();
+    let mut cells: Vec<(i32, i32, String)> =
+        (1..=8).map(|r| (r, 1, format!("{}", r * 10))).collect();
     cells.extend([
         (1, 2, "=A8".to_string()),
         (1, 3, "=SUM(A1:A8)".to_string()),
@@ -280,7 +358,11 @@ fn deleted_rows_move_references_like_excel() {
     let input = |wb: &Workbook, s, r, c| wb.input(s, r, c).unwrap();
     assert_eq!(input(&wb, 0, 1, 2), "=A6");
     assert_eq!(input(&wb, 0, 1, 3), "=SUM(A1:A6)");
-    assert!(input(&wb, 0, 1, 4).contains("#REF!"), "{}", input(&wb, 0, 1, 4));
+    assert!(
+        input(&wb, 0, 1, 4).contains("#REF!"),
+        "{}",
+        input(&wb, 0, 1, 4)
+    );
     assert_eq!(input(&wb, 0, 1, 5), "=$A$4*2");
     assert_eq!(input(&wb, 0, 1, 6), "=SUM(A:A)");
     assert_eq!(input(&wb, 0, 5, 2), "=A1+A5");
@@ -288,7 +370,10 @@ fn deleted_rows_move_references_like_excel() {
     assert_eq!(input(&wb, 0, 3, 1), "50");
     assert_eq!(input(&wb, 1, 1, 1), "=Sheet1!A6");
     let v = |wb: &Workbook, r, c| wb.model().get_formatted_cell_value(0, r, c).unwrap();
-    assert_eq!((v(&wb, 1, 2), v(&wb, 1, 3), v(&wb, 1, 5)), ("80".into(), "290".into(), "120".into()));
+    assert_eq!(
+        (v(&wb, 1, 2), v(&wb, 1, 3), v(&wb, 1, 5)),
+        ("80".into(), "290".into(), "120".into())
+    );
     check(&mut wb, "after delete");
     wb.undo().unwrap();
     assert_eq!(input(&wb, 0, 1, 4), "=A3");
@@ -308,12 +393,18 @@ fn hiding_rows_updates_subtotal_incrementally() {
     let v = |wb: &Workbook, r| wb.model().get_formatted_cell_value(0, r, 1).unwrap();
     assert_eq!(v(&wb, 12), "55");
     wb.set_hidden(0, Axis::Row, 2, 4, true).unwrap();
-    assert!(wb.last_recalc.evaluated.is_some(), "hiding rows should be incremental");
+    assert!(
+        wb.last_recalc.evaluated.is_some(),
+        "hiding rows should be incremental"
+    );
     assert_eq!((v(&wb, 12), v(&wb, 13)), ("46".into(), "55".into()));
     check(&mut wb, "rows hidden");
     // Undo goes the same way, and so does a plain edit after it.
     wb.undo().unwrap();
-    assert!(wb.last_recalc.evaluated.is_some(), "undo should be incremental");
+    assert!(
+        wb.last_recalc.evaluated.is_some(),
+        "undo should be incremental"
+    );
     assert_eq!(v(&wb, 12), "55");
     wb.set_input(0, 1, 1, "100").unwrap();
     assert_eq!((v(&wb, 12), v(&wb, 14)), ("154".into(), "308".into()));
@@ -340,18 +431,62 @@ fn sorting_moves_whole_cells() {
     ];
     wb.set_inputs(0, &cells).unwrap();
     // A style on an empty cell travels with its row too.
-    wb.set_style(0, CellRange { r0: 2, c0: 3, r1: 2, c1: 3 }, "font.b", "true").unwrap();
-    wb.set_style(0, CellRange { r0: 3, c0: 3, r1: 3, c1: 3 }, "font.i", "true").unwrap();
-    let full = CellRange { r0: 1, c0: 1, r1: 4, c1: 3 };
+    wb.set_style(
+        0,
+        CellRange {
+            r0: 2,
+            c0: 3,
+            r1: 2,
+            c1: 3,
+        },
+        "font.b",
+        "true",
+    )
+    .unwrap();
+    wb.set_style(
+        0,
+        CellRange {
+            r0: 3,
+            c0: 3,
+            r1: 3,
+            c1: 3,
+        },
+        "font.i",
+        "true",
+    )
+    .unwrap();
+    let full = CellRange {
+        r0: 1,
+        c0: 1,
+        r1: 4,
+        c1: 3,
+    };
     let exact = |wb: &Workbook, r, c| match wb.model().get_cell_value_by_index(0, r, c).unwrap() {
         ironcalc_base::cell::CellValue::Number(n) => n,
         other => panic!("{other:?}"),
     };
     let before = exact(&wb, 2, 3);
-    wb.sort_range(0, full, &[SortKey { col: 1, descending: false }], false).unwrap();
+    wb.sort_range(
+        0,
+        full,
+        &[SortKey {
+            col: 1,
+            descending: false,
+        }],
+        false,
+    )
+    .unwrap();
     let input = |wb: &Workbook, r, c| wb.input(0, r, c).unwrap();
     let shown = |wb: &Workbook, r, c| wb.model().get_formatted_cell_value(0, r, c).unwrap();
-    assert_eq!((input(&wb, 1, 1), input(&wb, 2, 1), input(&wb, 3, 1), input(&wb, 4, 1)), ("1".into(), "2".into(), "2".into(), "3".into()));
+    assert_eq!(
+        (
+            input(&wb, 1, 1),
+            input(&wb, 2, 1),
+            input(&wb, 3, 1),
+            input(&wb, 4, 1)
+        ),
+        ("1".into(), "2".into(), "2".into(), "3".into())
+    );
     // Relative references move with the row, absolute ones stay.
     assert_eq!(input(&wb, 1, 2), "=A1*10+$D$1");
     assert_eq!(input(&wb, 4, 2), "=A4*10+$D$1");
@@ -365,7 +500,10 @@ fn sorting_moves_whole_cells() {
     assert!(wb.model().get_style_for_cell(0, 2, 3).unwrap().font.i);
     check(&mut wb, "after sort");
     wb.undo().unwrap();
-    assert_eq!((input(&wb, 1, 1), input(&wb, 3, 2)), ("3".into(), "=A1+A3".into()));
+    assert_eq!(
+        (input(&wb, 1, 1), input(&wb, 3, 2)),
+        ("3".into(), "=A1+A3".into())
+    );
     assert!(wb.model().get_style_for_cell(0, 2, 3).unwrap().font.b);
     check(&mut wb, "undo sort");
     wb.redo().unwrap();
@@ -375,7 +513,10 @@ fn sorting_moves_whole_cells() {
     // Remove duplicates by column A: rows with 2 keep the first.
     let result = wb.remove_duplicates(0, full, &[1], false).unwrap();
     assert_eq!((result.removed, result.remaining), (1, 3));
-    assert_eq!((input(&wb, 3, 1), input(&wb, 4, 1), input(&wb, 4, 2)), ("3".into(), "".into(), "".into()));
+    assert_eq!(
+        (input(&wb, 3, 1), input(&wb, 4, 1), input(&wb, 4, 2)),
+        ("3".into(), "".into(), "".into())
+    );
     check(&mut wb, "after remove duplicates");
     wb.undo().unwrap();
     assert_eq!(input(&wb, 4, 1), "3");
@@ -386,8 +527,30 @@ fn sorting_with_an_array_formula_goes_the_text_way() {
     use cellx_core::datatools::SortKey;
     use cellx_core::workbook::CellRange;
     let mut wb = Workbook::new().unwrap();
-    wb.set_inputs(0, &[(1, 1, "2".into()), (2, 1, "1".into()), (1, 2, "=SEQUENCE(2)".into())]).unwrap();
-    wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 2, c1: 1 }, &[SortKey { col: 1, descending: false }], false).unwrap();
+    wb.set_inputs(
+        0,
+        &[
+            (1, 1, "2".into()),
+            (2, 1, "1".into()),
+            (1, 2, "=SEQUENCE(2)".into()),
+        ],
+    )
+    .unwrap();
+    wb.sort_range(
+        0,
+        CellRange {
+            r0: 1,
+            c0: 1,
+            r1: 2,
+            c1: 1,
+        },
+        &[SortKey {
+            col: 1,
+            descending: false,
+        }],
+        false,
+    )
+    .unwrap();
     assert_eq!(wb.input(0, 1, 1).unwrap(), "1");
     check(&mut wb, "sort next to a spill");
 }
@@ -408,7 +571,8 @@ fn columns_inserted_and_deleted_move_references_like_excel() {
         (2, 5, "=A1+C1".into()),
     ];
     wb.set_inputs(0, &cells).unwrap();
-    wb.set_inputs(1, &[(1, 1, "=Sheet1!C1+Sheet1!$D$1".into())]).unwrap();
+    wb.set_inputs(1, &[(1, 1, "=Sheet1!C1+Sheet1!$D$1".into())])
+        .unwrap();
     let input = |wb: &Workbook, s, r, c| wb.input(s, r, c).unwrap();
     wb.insert_columns(0, 2, 2).unwrap();
     assert_eq!(input(&wb, 0, 2, 1), "=F1");
@@ -426,7 +590,11 @@ fn columns_inserted_and_deleted_move_references_like_excel() {
     wb.delete_columns(0, 3, 1).unwrap();
     assert_eq!(input(&wb, 0, 2, 1), "=C1");
     assert_eq!(input(&wb, 0, 2, 2), "=SUM(A1:C1)");
-    assert!(input(&wb, 0, 2, 4).contains("#REF!"), "{}", input(&wb, 0, 2, 4));
+    assert!(
+        input(&wb, 0, 2, 4).contains("#REF!"),
+        "{}",
+        input(&wb, 0, 2, 4)
+    );
     assert_eq!(input(&wb, 0, 2, 3), "=SUM(1:1)");
     assert!(input(&wb, 1, 1, 1).contains("#REF!"));
     check(&mut wb, "column deleted");
@@ -462,7 +630,10 @@ fn spilled_arrays_recalculate_incrementally() {
     // A value the sort reads (the filter keeps its size): readers of the area follow.
     let st = wb.set_input(0, 3, 1, "8").unwrap();
     check(&mut wb, "sorted value changed");
-    assert!(st.evaluated.is_some(), "an edit inside the sort's inputs stays incremental");
+    assert!(
+        st.evaluated.is_some(),
+        "an edit inside the sort's inputs stays incremental"
+    );
     // A value nothing spilled reads: only its own readers run.
     let st = wb.set_input(0, 3, 2, "30").unwrap();
     check(&mut wb, "unrelated value changed");
@@ -473,8 +644,20 @@ fn spilled_arrays_recalculate_incrementally() {
     // Something typed into an area blocks it; clearing it frees it again.
     wb.set_input(0, 2, 7, "x").unwrap();
     check(&mut wb, "blocked");
-    assert_eq!(wb.model().get_formatted_cell_value(0, 1, 6).unwrap(), "#SPILL!");
-    wb.clear_contents(0, cellx_core::workbook::CellRange { r0: 2, c0: 7, r1: 2, c1: 7 }).unwrap();
+    assert_eq!(
+        wb.model().get_formatted_cell_value(0, 1, 6).unwrap(),
+        "#SPILL!"
+    );
+    wb.clear_contents(
+        0,
+        cellx_core::workbook::CellRange {
+            r0: 2,
+            c0: 7,
+            r1: 2,
+            c1: 7,
+        },
+    )
+    .unwrap();
     check(&mut wb, "freed");
     assert_eq!(wb.model().get_formatted_cell_value(0, 3, 7).unwrap(), "6");
     // A new array, then an array that stops spilling.
@@ -507,7 +690,9 @@ fn random_edits_next_to_arrays_match_full_recalculation() {
     check(&mut wb, "start");
     let mut seed: u64 = 12345;
     let mut next = |m: u64| {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (seed >> 33) % m
     };
     for i in 0..150 {
@@ -520,7 +705,13 @@ fn random_edits_next_to_arrays_match_full_recalculation() {
             _ => format!("{}", next(9)),
         };
         wb.set_input(0, row, col, &input).unwrap();
-        check(&mut wb, &format!("edit {i}: {}{row} = {input}", ["", "A", "B", "C", "D", "E", "F", "G"][col as usize]));
+        check(
+            &mut wb,
+            &format!(
+                "edit {i}: {}{row} = {input}",
+                ["", "A", "B", "C", "D", "E", "F", "G"][col as usize]
+            ),
+        );
     }
 }
 
@@ -531,15 +722,42 @@ fn clear_whole_columns_and_sheet() {
     use cellx_core::workbook::CellRange;
     let mut wb = book();
     let start = std::time::Instant::now();
-    wb.clear_contents(0, CellRange { r0: 1, c0: 1, r1: 1_048_576, c1: 1 }).unwrap();
+    wb.clear_contents(
+        0,
+        CellRange {
+            r0: 1,
+            c0: 1,
+            r1: 1_048_576,
+            c1: 1,
+        },
+    )
+    .unwrap();
     check(&mut wb, "clear column A");
     wb.undo().unwrap();
     check(&mut wb, "undo clear column A");
-    wb.clear_all(0, CellRange { r0: 1, c0: 2, r1: 1_048_576, c1: 3 }).unwrap();
+    wb.clear_all(
+        0,
+        CellRange {
+            r0: 1,
+            c0: 2,
+            r1: 1_048_576,
+            c1: 3,
+        },
+    )
+    .unwrap();
     check(&mut wb, "clear all B:C");
     wb.undo().unwrap();
     check(&mut wb, "undo clear all B:C");
-    wb.clear_contents(0, CellRange { r0: 1, c0: 1, r1: 1_048_576, c1: 16_384 }).unwrap();
+    wb.clear_contents(
+        0,
+        CellRange {
+            r0: 1,
+            c0: 1,
+            r1: 1_048_576,
+            c1: 16_384,
+        },
+    )
+    .unwrap();
     check(&mut wb, "clear sheet");
     wb.undo().unwrap();
     check(&mut wb, "undo clear sheet");

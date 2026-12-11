@@ -2,8 +2,8 @@
 //! CellX calculation engine computes, cell by cell.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -61,7 +61,9 @@ pub fn collect_files(inputs: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
@@ -70,7 +72,10 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
-            && !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("~$"))
+            && !p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("~$"))
         {
             out.push(p);
         }
@@ -95,11 +100,16 @@ pub fn functions_in(formula: &str) -> Vec<String> {
             continue;
         }
         let start = i;
-        while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '.') {
+        while i < chars.len()
+            && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '.')
+        {
             i += 1;
         }
         if i < chars.len() && chars[i] == '(' {
-            let name: String = chars[start..i].iter().collect::<String>().to_ascii_uppercase();
+            let name: String = chars[start..i]
+                .iter()
+                .collect::<String>()
+                .to_ascii_uppercase();
             let name = name
                 .trim_start_matches("_XLFN.")
                 .trim_start_matches("_XLWS.")
@@ -204,11 +214,20 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
             } else if depends_on_volatile(&evaluated, cell.index, cell.row, cell.column) {
                 volatile += 1;
             }
-            if examples.len() < std::env::var("CELLX_EXAMPLES").ok().and_then(|v| v.parse().ok()).unwrap_or(5) {
-                let col = ironcalc_base::expressions::utils::number_to_column(cell.column).unwrap_or_default();
+            if examples.len()
+                < std::env::var("CELLX_EXAMPLES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(5)
+            {
+                let col = ironcalc_base::expressions::utils::number_to_column(cell.column)
+                    .unwrap_or_default();
                 examples.push(format!(
                     "{}!{}{}  {}  Excel={}  CellX={}",
-                    sheet_names.get(cell.index as usize).cloned().unwrap_or_default(),
+                    sheet_names
+                        .get(cell.index as usize)
+                        .cloned()
+                        .unwrap_or_default(),
                     col,
                     cell.row,
                     formula,
@@ -218,7 +237,17 @@ fn check_file(path: &Path, functions: &mut BTreeMap<String, FunctionStat>) -> Fi
             }
         }
     }
-    FileResult { file, formula_cells, mismatches, volatile, not_excel, load_ms, eval_ms, error: None, examples }
+    FileResult {
+        file,
+        formula_cells,
+        mismatches,
+        volatile,
+        not_excel,
+        load_ms,
+        eval_ms,
+        error: None,
+        examples,
+    }
 }
 
 const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDBETWEEN", "RANDARRAY"];
@@ -233,8 +262,13 @@ fn depends_on_volatile(model: &ironcalc_base::Model, sheet: u32, row: i32, col: 
         if seen.len() > 5_000 || !seen.insert((s, r, c)) {
             continue;
         }
-        let Ok(Some(formula)) = model.get_cell_formula(s, r, c) else { continue };
-        if functions_in(&formula).iter().any(|f| VOLATILE.contains(&f.as_str())) {
+        let Ok(Some(formula)) = model.get_cell_formula(s, r, c) else {
+            continue;
+        };
+        if functions_in(&formula)
+            .iter()
+            .any(|f| VOLATILE.contains(&f.as_str()))
+        {
             return true;
         }
         for area in model.cell_precedents(s, r, c) {
@@ -291,7 +325,10 @@ pub fn run_one(path: &Path) {
             error: r.error,
             examples: r.examples,
         },
-        functions: local.into_iter().map(|(k, v)| (k, (v.cells, v.mismatches))).collect(),
+        functions: local
+            .into_iter()
+            .map(|(k, v)| (k, (v.cells, v.mismatches)))
+            .collect(),
     };
     println!("{}", serde_json::to_string(&out).unwrap_or_default());
 }
@@ -319,7 +356,12 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
     let mut results = Vec::new();
     let total = files.len();
     for (i, path) in files.into_iter().enumerate() {
-        eprint!("\r[{}/{}] {}", i + 1, total, path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+        eprint!(
+            "\r[{}/{}] {}",
+            i + 1,
+            total,
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("")
+        );
         let child = Command::new(&exe)
             .arg("compat-one")
             .arg(&path)
@@ -330,7 +372,10 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {
-                results.push(failed(&path, format!("검사 프로세스를 시작하지 못했습니다: {e}")));
+                results.push(failed(
+                    &path,
+                    format!("검사 프로세스를 시작하지 못했습니다: {e}"),
+                ));
                 continue;
             }
         };
@@ -380,8 +425,14 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
                     examples: r.examples,
                 });
             }
-            (None, _) => results.push(failed(&path, format!("{}초 안에 끝나지 않았습니다", timeout.as_secs()))),
-            (Some(s), Err(_)) => results.push(failed(&path, format!("계산 엔진이 이 파일에서 중단되었습니다 ({s})"))),
+            (None, _) => results.push(failed(
+                &path,
+                format!("{}초 안에 끝나지 않았습니다", timeout.as_secs()),
+            )),
+            (Some(s), Err(_)) => results.push(failed(
+                &path,
+                format!("계산 엔진이 이 파일에서 중단되었습니다 ({s})"),
+            )),
         }
     }
     eprintln!();
@@ -400,12 +451,25 @@ pub fn run(inputs: &[PathBuf], timeout: Duration) -> Report {
     } else {
         1.0 - (mismatches - volatile - not_excel) as f64 / comparable as f64
     };
-    Report { files: results, functions, formula_cells, mismatches, match_rate, volatile, not_excel, comparable_match_rate }
+    Report {
+        files: results,
+        functions,
+        formula_cells,
+        mismatches,
+        match_rate,
+        volatile,
+        not_excel,
+        comparable_match_rate,
+    }
 }
 
 pub fn print(report: &Report, verbose: bool) {
     let failed: Vec<&FileResult> = report.files.iter().filter(|f| f.error.is_some()).collect();
-    println!("파일 {}개 (열기 실패 {}개)", report.files.len(), failed.len());
+    println!(
+        "파일 {}개 (열기 실패 {}개)",
+        report.files.len(),
+        failed.len()
+    );
     println!(
         "수식 셀 {}개, 불일치 {}개, 일치율 {:.2}%",
         report.formula_cells,
@@ -418,8 +482,11 @@ pub fn print(report: &Report, verbose: bool) {
         report.not_excel,
         report.comparable_match_rate * 100.0
     );
-    let mut worst: Vec<(&String, &FunctionStat)> =
-        report.functions.iter().filter(|(_, s)| s.mismatches > 0).collect();
+    let mut worst: Vec<(&String, &FunctionStat)> = report
+        .functions
+        .iter()
+        .filter(|(_, s)| s.mismatches > 0)
+        .collect();
     worst.sort_by(|a, b| b.1.mismatches.cmp(&a.1.mismatches));
     if !worst.is_empty() {
         println!("\n불일치가 많은 함수:");
@@ -438,21 +505,28 @@ pub fn print(report: &Report, verbose: bool) {
     slow.sort_by(|a, b| (b.load_ms + b.eval_ms).total_cmp(&(a.load_ms + a.eval_ms)));
     println!("\n오래 걸린 파일 (열기 / 전체 재계산):");
     for f in slow.iter().take(5) {
-        println!("  {:>9.1} ms / {:>9.1} ms  {}", f.load_ms, f.eval_ms, f.file);
+        println!(
+            "  {:>9.1} ms / {:>9.1} ms  {}",
+            f.load_ms, f.eval_ms, f.file
+        );
     }
     if verbose {
         println!("\n파일별 호환성:");
         let mut per_file: Vec<&FileResult> = report.files.iter().collect();
         per_file.sort_by(|a, b| {
             let rate = |f: &FileResult| {
-                if f.formula_cells == 0 { 1.0 } else {
+                if f.formula_cells == 0 {
+                    1.0
+                } else {
                     1.0 - f.mismatches as f64 / f.formula_cells as f64
                 }
             };
             rate(a).total_cmp(&rate(b))
         });
         for f in per_file {
-            let rate = if f.formula_cells == 0 { 100.0 } else {
+            let rate = if f.formula_cells == 0 {
+                100.0
+            } else {
                 (1.0 - f.mismatches as f64 / f.formula_cells as f64) * 100.0
             };
             println!(
@@ -481,7 +555,9 @@ mod tests {
     #[test]
     fn per_file_match_rate_handles_empty_and_mismatching_files() {
         let rate = |cells: u64, mismatches: u64| {
-            if cells == 0 { 100.0 } else {
+            if cells == 0 {
+                100.0
+            } else {
                 (1.0 - mismatches as f64 / cells as f64) * 100.0
             }
         };

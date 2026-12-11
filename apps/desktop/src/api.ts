@@ -907,18 +907,22 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 
 // 검토 → 통합 문서 비교·수식 감사 (docs/design/workbook-compare.md, compare_commands.rs)
 export type DiffKind = "added" | "removed" | "value_changed" | "formula_changed" | "formula_to_constant" | "constant_to_formula" | "format_changed";
-export interface CompareCellSide { row: number; input: string; value: string }
+export interface CompareCellSide { row: number; col: number; input: string; value: string }
 export interface CellDiff { kind: DiffKind; col: number; cell: string; old?: CompareCellSide; new?: CompareCellSide; format?: string[]; impact?: number }
 export interface DiffCounts {
   added: number; removed: number; values: number; formulas: number; formula_to_constant: number;
   constant_to_formula: number; formats: number; inserted_rows: number; deleted_rows: number;
+  inserted_cols: number; deleted_cols: number; rules: number;
 }
 export interface SheetDiff {
   name: string; status: "same" | "changed" | "added" | "removed"; old_index?: number; new_index?: number;
-  inserted_rows: number[]; deleted_rows: number[]; aligned: boolean; row_runs: [number, number, number][];
+  inserted_rows: number[]; deleted_rows: number[]; inserted_cols: number[]; deleted_cols: number[]; aligned: boolean;
+  row_runs: [number, number, number][]; col_runs: [number, number, number][];
   counts: DiffCounts; cells: CellDiff[];
 }
-export interface CompareReport { sheets: SheetDiff[]; counts: DiffCounts; truncated: boolean }
+export type RuleKind = "name" | "validation" | "conditional_format";
+export interface RuleDiff { kind: RuleKind; change: "added" | "removed" | "changed"; sheet?: string; old?: { range: string; rule: string }; new?: { range: string; rule: string } }
+export interface CompareReport { sheets: SheetDiff[]; rules: RuleDiff[]; counts: DiffCounts; truncated: boolean }
 export interface WindowCell { input: string; text: string }
 export type FindingKind = "ref_error" | "missing_sheet" | "error_value" | "external_link" | "blank_reference" | "constant_in_formula_run" | "inconsistent_formula";
 export interface AuditFinding { kind: FindingKind; sheet: number; sheet_name: string; row: number; col: number; cell: string; input: string; detail: string }

@@ -40,12 +40,17 @@ fn refers_to(formula: &str, name: &str) -> bool {
     let name = name.to_lowercase();
     let quoted = format!("'{}'!", name.replace('\'', "''"));
     // `Sheet1:Sheet3!A1` also refers to its first sheet.
-    [quoted, format!("{name}!"), format!("{name}:")].iter().any(|pattern| {
-        text.match_indices(pattern.as_str()).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
-            pattern.starts_with('\'') || !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\'' | ']' | '$'))
+    [quoted, format!("{name}!"), format!("{name}:")]
+        .iter()
+        .any(|pattern| {
+            text.match_indices(pattern.as_str()).any(|(at, _)| {
+                let before = text[..at].chars().next_back();
+                pattern.starts_with('\'')
+                    || !before.is_some_and(|c| {
+                        c.is_alphanumeric() || matches!(c, '_' | '.' | '\'' | ']' | '$')
+                    })
+            })
         })
-    })
 }
 
 fn value(wb: &Workbook, sheet: u32, row: i32, col: i32) -> Result<Value> {
@@ -79,12 +84,22 @@ fn formulas(wb: &Workbook, keep: &BTreeSet<String>) -> Result<Vec<Formula>> {
             continue;
         }
         for (row, col, cell) in ws.sheet_data.cells() {
-            let Some(text) = wb.model().get_cell_formula(sheet, row, col)? else { continue };
+            let Some(text) = wb.model().get_cell_formula(sheet, row, col)? else {
+                continue;
+            };
             let (width, height) = match &*cell {
                 Cell::ArrayFormula { r, .. } => (r.0.max(1), r.1.max(1)),
                 _ => (1, 1),
             };
-            let mut f = Formula { sheet: ws.name.clone(), row, col, width, height, text, values: Vec::new() };
+            let mut f = Formula {
+                sheet: ws.name.clone(),
+                row,
+                col,
+                width,
+                height,
+                text,
+                values: Vec::new(),
+            };
             f.values = current(wb, sheet, &f)?;
             out.push(f);
         }
@@ -93,10 +108,18 @@ fn formulas(wb: &Workbook, keep: &BTreeSet<String>) -> Result<Vec<Formula>> {
 }
 
 fn freeze(wb: &mut Workbook, f: &Formula) -> Result<()> {
-    let Some(sheet) = wb.sheet_names().iter().position(|s| *s == f.sheet) else { return Ok(()) };
+    let Some(sheet) = wb.sheet_names().iter().position(|s| *s == f.sheet) else {
+        return Ok(());
+    };
     let sheet = sheet as u32;
     let model = wb.model_mut();
-    model.range_clear_contents(&Area { sheet, row: f.row, column: f.col, width: f.width, height: f.height })?;
+    model.range_clear_contents(&Area {
+        sheet,
+        row: f.row,
+        column: f.col,
+        width: f.width,
+        height: f.height,
+    })?;
     let mut values = f.values.iter();
     for r in f.row..f.row + f.height {
         for c in f.col..f.col + f.width {
@@ -119,11 +142,20 @@ impl Workbook {
         let all = self.sheet_names();
         let mut keep = BTreeSet::new();
         for name in names {
-            let found = all.iter().find(|s| *s == name).or_else(|| all.iter().find(|s| s.to_lowercase() == name.to_lowercase()));
-            keep.insert(found.ok_or_else(|| CellxError::Calc(format!("시트가 없습니다: {name}")))?.clone());
+            let found = all
+                .iter()
+                .find(|s| *s == name)
+                .or_else(|| all.iter().find(|s| s.to_lowercase() == name.to_lowercase()));
+            keep.insert(
+                found
+                    .ok_or_else(|| CellxError::Calc(format!("시트가 없습니다: {name}")))?
+                    .clone(),
+            );
         }
         if keep.is_empty() {
-            return Err(CellxError::Calc("내보낼 시트를 하나 이상 골라야 합니다".into()));
+            return Err(CellxError::Calc(
+                "내보낼 시트를 하나 이상 골라야 합니다".into(),
+            ));
         }
         if keep.len() == all.len() {
             return self.xlsx_bytes();
@@ -132,25 +164,39 @@ impl Workbook {
         let refers = |text: &str| gone.iter().any(|name| refers_to(text, name));
 
         let bytes = self.xlsx_bytes()?;
-        let mut copy = Workbook::from_model(model_from_xlsx_bytes(&bytes, "report")?, DataStore::open_in_memory()?, None)?;
+        let mut copy = Workbook::from_model(
+            model_from_xlsx_bytes(&bytes, "report")?,
+            DataStore::open_in_memory()?,
+            None,
+        )?;
         copy.import_extras(&bytes);
         copy.book_protection = None;
         let before = formulas(&copy, &keep)?;
 
         // What refers to a sheet that is going away.
         copy.charts.retain(|c| !refers(&c.range));
-        copy.pivots.retain(|p| !matches!(&p.source, PivotSource::Range { range } if refers(range)));
-        copy.validations.retain(|v| !refers(&v.formula1) && !refers(&v.formula2));
+        copy.pivots
+            .retain(|p| !matches!(&p.source, PivotSource::Range { range } if refers(range)));
+        copy.validations
+            .retain(|v| !refers(&v.formula1) && !refers(&v.formula2));
         for group in &mut copy.sparklines {
             group.items.retain(|s| !refers(&s.range));
         }
         copy.sparklines.retain(|g| !g.items.is_empty());
         {
             let book = &mut copy.model_mut().workbook;
-            let gone_ids: Vec<u32> = book.worksheets.iter().filter(|w| gone.contains(&w.name)).map(|w| w.sheet_id).collect();
-            book.defined_names.retain(|n| !n.sheet_id.is_some_and(|id| gone_ids.contains(&id)) && !refers(&n.formula));
+            let gone_ids: Vec<u32> = book
+                .worksheets
+                .iter()
+                .filter(|w| gone.contains(&w.name))
+                .map(|w| w.sheet_id)
+                .collect();
+            book.defined_names.retain(|n| {
+                !n.sheet_id.is_some_and(|id| gone_ids.contains(&id)) && !refers(&n.formula)
+            });
             for ws in &mut book.worksheets {
-                ws.conditional_formatting.retain(|f| !refers(&format!("{f:?}")));
+                ws.conditional_formatting
+                    .retain(|f| !refers(&format!("{f:?}")));
             }
         }
         for index in (0..all.len()).rev() {
@@ -166,8 +212,14 @@ impl Workbook {
             copy.recalc()?;
             let mut changed = Vec::new();
             for f in &before {
-                let Some(sheet) = copy.sheet_names().iter().position(|s| *s == f.sheet) else { continue };
-                let broken = if by_text { refers(&f.text) } else { current(&copy, sheet as u32, f)? != f.values };
+                let Some(sheet) = copy.sheet_names().iter().position(|s| *s == f.sheet) else {
+                    continue;
+                };
+                let broken = if by_text {
+                    refers(&f.text)
+                } else {
+                    current(&copy, sheet as u32, f)? != f.values
+                };
                 if broken {
                     changed.push(f);
                 }
@@ -179,7 +231,13 @@ impl Workbook {
         copy.recalc()?;
 
         // Excel needs one visible sheet, and opens on the selected one.
-        let states: Vec<bool> = copy.model().workbook.worksheets.iter().map(|w| w.state == SheetState::Visible).collect();
+        let states: Vec<bool> = copy
+            .model()
+            .workbook
+            .worksheets
+            .iter()
+            .map(|w| w.state == SheetState::Visible)
+            .collect();
         let first = states.iter().position(|v| *v).unwrap_or(0);
         if !states.iter().any(|v| *v) {
             copy.um.unhide_sheet(0)?;
@@ -217,9 +275,12 @@ mod tests {
         wb.set_input(0, 4, 1, "=INDIRECT(\"자료!A1\")+1").unwrap();
         wb.set_input(0, 5, 1, "=SEQUENCE(2)*자료!A1").unwrap();
 
-        let bytes = wb.xlsx_bytes_of_sheets(std::slice::from_ref(&first)).unwrap();
+        let bytes = wb
+            .xlsx_bytes_of_sheets(std::slice::from_ref(&first))
+            .unwrap();
         let model = model_from_xlsx_bytes(&bytes, "o").unwrap();
-        let mut out = Workbook::from_model(model, DataStore::open_in_memory().unwrap(), None).unwrap();
+        let mut out =
+            Workbook::from_model(model, DataStore::open_in_memory().unwrap(), None).unwrap();
         out.recalc().unwrap();
 
         assert_eq!(out.sheet_names(), vec![first]);

@@ -57,7 +57,9 @@ pub enum RefreshPlan {
     All,
     None,
     /// These connections (ids), in the project's order.
-    Only { connectors: Vec<String> },
+    Only {
+        connectors: Vec<String>,
+    },
 }
 
 /// What a failed refresh does to the run.
@@ -128,7 +130,9 @@ pub enum ReportOutput {
 impl ReportOutput {
     pub fn path(&self) -> &str {
         match self {
-            ReportOutput::Workbook { path, .. } | ReportOutput::DataSheet { path, .. } | ReportOutput::SheetCsv { path, .. } => path,
+            ReportOutput::Workbook { path, .. }
+            | ReportOutput::DataSheet { path, .. }
+            | ReportOutput::SheetCsv { path, .. } => path,
         }
     }
 
@@ -221,7 +225,15 @@ pub enum Weekday {
 impl Weekday {
     /// Monday is 0.
     pub fn from_index(index: u32) -> Weekday {
-        [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat, Weekday::Sun][(index % 7) as usize]
+        [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+            Weekday::Sat,
+            Weekday::Sun,
+        ][(index % 7) as usize]
     }
 
     pub fn short(self) -> &'static str {
@@ -291,13 +303,22 @@ pub struct SpecProblem {
 }
 
 fn problem(field: impl Into<String>, message: impl Into<String>) -> SpecProblem {
-    SpecProblem { field: field.into(), message: message.into() }
+    SpecProblem {
+        field: field.into(),
+        message: message.into(),
+    }
 }
 
 /// Characters that cannot be in a file name on one of the systems.
 fn file_name_safe(text: &str) -> String {
     text.chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -305,13 +326,21 @@ fn file_name_safe(text: &str) -> String {
 /// `{mm}`, `{dd}`, `{weekday}` (mon...), `{report}`, `{project}`. A relative
 /// result is taken from `base` (the project's folder). An unknown `{...}`,
 /// or a `{` without its `}`, is an error.
-pub fn expand_path(template: &str, stamp: &PathStamp, report: &str, project: &str, base: &Path) -> Result<PathBuf, String> {
+pub fn expand_path(
+    template: &str,
+    stamp: &PathStamp,
+    report: &str,
+    project: &str,
+    base: &Path,
+) -> Result<PathBuf, String> {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
-        let close = after.find('}').ok_or_else(|| format!("경로 틀의 '{{'가 닫히지 않았습니다: {template}"))?;
+        let close = after
+            .find('}')
+            .ok_or_else(|| format!("경로 틀의 '{{'가 닫히지 않았습니다: {template}"))?;
         let key = &after[..close];
         let value = match key {
             "date" => format!("{:04}-{:02}-{:02}", stamp.year, stamp.month, stamp.day),
@@ -332,7 +361,11 @@ pub fn expand_path(template: &str, stamp: &PathStamp, report: &str, project: &st
         return Err("출력 경로가 비어 있습니다".into());
     }
     let path = PathBuf::from(out);
-    Ok(if path.is_absolute() { path } else { base.join(path) })
+    Ok(if path.is_absolute() {
+        path
+    } else {
+        base.join(path)
+    })
 }
 
 /// For comparing paths: the same file whether written `a/../b` or `B` (on a
@@ -353,7 +386,13 @@ fn path_key(path: &Path) -> String {
 
 fn valid_time(text: &str) -> bool {
     let b = text.as_bytes();
-    if b.len() != 5 || b[2] != b':' || !b.iter().enumerate().all(|(i, c)| i == 2 || c.is_ascii_digit()) {
+    if b.len() != 5
+        || b[2] != b':'
+        || !b
+            .iter()
+            .enumerate()
+            .all(|(i, c)| i == 2 || c.is_ascii_digit())
+    {
         return false;
     }
     let h = (b[0] - b'0') * 10 + (b[1] - b'0');
@@ -373,7 +412,14 @@ fn valid_encoding(name: &str, csv: bool) -> bool {
 }
 
 /// A sample moment for checking templates and comparing output paths.
-const SAMPLE_STAMP: PathStamp = PathStamp { year: 2026, month: 1, day: 2, hour: 7, minute: 0, weekday: Weekday::Fri };
+const SAMPLE_STAMP: PathStamp = PathStamp {
+    year: 2026,
+    month: 1,
+    day: 2,
+    hour: 7,
+    minute: 0,
+    weekday: Weekday::Fri,
+};
 
 impl ReportSpec {
     /// Indexes into `pipelines`, each after the pipelines whose results it
@@ -395,11 +441,19 @@ impl ReportSpec {
                     .unwrap_or_default()
             })
             .collect();
-        let outputs: Vec<String> = self.pipelines.iter().map(|r| r.output_table.to_lowercase()).collect();
+        let outputs: Vec<String> = self
+            .pipelines
+            .iter()
+            .map(|r| r.output_table.to_lowercase())
+            .collect();
         let n = self.pipelines.len();
         // deps[i]: the runs whose output run i reads.
         let deps: Vec<Vec<usize>> = (0..n)
-            .map(|i| (0..n).filter(|&j| j != i && inputs[i].contains(&outputs[j])).collect())
+            .map(|i| {
+                (0..n)
+                    .filter(|&j| j != i && inputs[i].contains(&outputs[j]))
+                    .collect()
+            })
             .collect();
         let mut done = vec![false; n];
         let mut order = Vec::with_capacity(n);
@@ -411,8 +465,14 @@ impl ReportSpec {
                     order.push(i);
                 }
                 None => {
-                    let stuck: Vec<&str> = (0..n).filter(|&i| !done[i]).map(|i| self.pipelines[i].pipeline_id.as_str()).collect();
-                    return Err(format!("정리 파이프라인이 서로의 결과를 원본으로 씁니다: {}", stuck.join(", ")));
+                    let stuck: Vec<&str> = (0..n)
+                        .filter(|&i| !done[i])
+                        .map(|i| self.pipelines[i].pipeline_id.as_str())
+                        .collect();
+                    return Err(format!(
+                        "정리 파이프라인이 서로의 결과를 원본으로 씁니다: {}",
+                        stuck.join(", ")
+                    ));
                 }
             }
         }
@@ -424,9 +484,9 @@ impl ReportSpec {
         match &self.refresh {
             RefreshPlan::All => (0..connectors.len()).collect(),
             RefreshPlan::None => Vec::new(),
-            RefreshPlan::Only { connectors: ids } => {
-                (0..connectors.len()).filter(|&i| ids.iter().any(|id| *id == connectors[i].id)).collect()
-            }
+            RefreshPlan::Only { connectors: ids } => (0..connectors.len())
+                .filter(|&i| ids.iter().any(|id| *id == connectors[i].id))
+                .collect(),
         }
     }
 
@@ -450,19 +510,37 @@ impl ReportSpec {
         project: Option<&Path>,
     ) -> Vec<SpecProblem> {
         let mut out = Vec::new();
-        if self.id.is_empty() || self.id.len() > 64 || !self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            out.push(problem("id", "보고서 id는 1~64자의 영문·숫자·'-'·'_'만 쓸 수 있습니다"));
+        if self.id.is_empty()
+            || self.id.len() > 64
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            out.push(problem(
+                "id",
+                "보고서 id는 1~64자의 영문·숫자·'-'·'_'만 쓸 수 있습니다",
+            ));
         }
         if self.name.trim().is_empty() {
             out.push(problem("name", "보고서 이름이 비어 있습니다"));
         }
 
         // Data sheets that exist once the refresh and pipelines are done.
-        let mut tables: HashSet<String> = wb.data().table_names().unwrap_or_default().into_iter().map(|t| t.to_lowercase()).collect();
+        let mut tables: HashSet<String> = wb
+            .data()
+            .table_names()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| t.to_lowercase())
+            .collect();
         if let RefreshPlan::Only { connectors: ids } = &self.refresh {
             for (i, id) in ids.iter().enumerate() {
                 if !connectors.iter().any(|c| c.id == *id) {
-                    out.push(problem(format!("refresh.connectors[{i}]"), format!("저장된 연결이 없습니다: {id}")));
+                    out.push(problem(
+                        format!("refresh.connectors[{i}]"),
+                        format!("저장된 연결이 없습니다: {id}"),
+                    ));
                 }
             }
         }
@@ -474,18 +552,36 @@ impl ReportSpec {
         for (i, run) in self.pipelines.iter().enumerate() {
             let field = format!("pipelines[{i}]");
             if !is_valid_table_name(&run.output_table) {
-                out.push(problem(&field, format!("결과 표 이름을 쓸 수 없습니다: {}", run.output_table)));
+                out.push(problem(
+                    &field,
+                    format!("결과 표 이름을 쓸 수 없습니다: {}", run.output_table),
+                ));
             }
             if !seen_outputs.insert(run.output_table.to_lowercase()) {
-                out.push(problem(&field, format!("두 정리 파이프라인이 같은 결과 표에 씁니다: {}", run.output_table)));
+                out.push(problem(
+                    &field,
+                    format!(
+                        "두 정리 파이프라인이 같은 결과 표에 씁니다: {}",
+                        run.output_table
+                    ),
+                ));
             }
             match pipelines.iter().find(|p| p.id == run.pipeline_id) {
-                None => out.push(problem(&field, format!("저장된 정리 파이프라인이 없습니다: {}", run.pipeline_id))),
+                None => out.push(problem(
+                    &field,
+                    format!("저장된 정리 파이프라인이 없습니다: {}", run.pipeline_id),
+                )),
                 Some(p) => {
                     let mut inputs = p.pipeline.required_join_tables();
                     inputs.push(p.pipeline.source_table.clone());
-                    if inputs.iter().any(|t| t.eq_ignore_ascii_case(&run.output_table)) {
-                        out.push(problem(&field, "결과 표가 그 파이프라인의 원본(또는 조인·UNION 입력)과 같습니다"));
+                    if inputs
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case(&run.output_table))
+                    {
+                        out.push(problem(
+                            &field,
+                            "결과 표가 그 파이프라인의 원본(또는 조인·UNION 입력)과 같습니다",
+                        ));
                     }
                 }
             }
@@ -497,7 +593,10 @@ impl ReportSpec {
                 inputs.push(p.pipeline.source_table.clone());
                 for t in inputs {
                     if !tables.contains(&t.to_lowercase()) {
-                        out.push(problem(format!("pipelines[{i}]"), format!("원본 데이터 시트가 없습니다: {t}")));
+                        out.push(problem(
+                            format!("pipelines[{i}]"),
+                            format!("원본 데이터 시트가 없습니다: {t}"),
+                        ));
                     }
                 }
             }
@@ -507,17 +606,29 @@ impl ReportSpec {
         }
 
         if self.outputs.is_empty() && !self.save_project {
-            out.push(problem("outputs", "출력도 프로젝트 저장도 없어 실행할 일이 없습니다"));
+            out.push(problem(
+                "outputs",
+                "출력도 프로젝트 저장도 없어 실행할 일이 없습니다",
+            ));
         }
         let sheets = wb.sheet_names();
-        let project_name = project.and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let base = project.and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default();
+        let project_name = project
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let base = project
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let mut forbidden: Vec<(String, String)> = Vec::new();
         if let Some(p) = project {
             forbidden.push((path_key(p), "프로젝트 파일 자신에는 쓸 수 없습니다".into()));
         }
         for c in connectors.iter().filter(|c| c.source_type == "local_file") {
-            forbidden.push((path_key(Path::new(&c.path)), format!("연결 '{}'의 원본 파일에는 쓸 수 없습니다", c.name)));
+            forbidden.push((
+                path_key(Path::new(&c.path)),
+                format!("연결 '{}'의 원본 파일에는 쓸 수 없습니다", c.name),
+            ));
         }
         let mut seen_paths: Vec<String> = Vec::new();
         for (i, output) in self.outputs.iter().enumerate() {
@@ -529,24 +640,40 @@ impl ReportSpec {
                             out.push(problem(&field, "내보낼 시트를 하나 이상 고르세요"));
                         }
                         for sheet in picked {
-                            if !sheets.iter().any(|s| s.to_lowercase() == sheet.to_lowercase()) {
+                            if !sheets
+                                .iter()
+                                .any(|s| s.to_lowercase() == sheet.to_lowercase())
+                            {
                                 out.push(problem(&field, format!("시트가 없습니다: {sheet}")));
                             }
                         }
                     }
                 }
-                ReportOutput::DataSheet { table, format, encoding, .. } => {
+                ReportOutput::DataSheet {
+                    table,
+                    format,
+                    encoding,
+                    ..
+                } => {
                     if !tables.contains(&table.to_lowercase()) {
                         out.push(problem(&field, format!("데이터 시트가 없습니다: {table}")));
                     }
                     if let Some(e) = encoding {
                         if *format != DataFormat::Csv || !valid_encoding(e, false) {
-                            out.push(problem(&field, format!("이 형식에 쓸 수 없는 인코딩입니다: {e}")));
+                            out.push(problem(
+                                &field,
+                                format!("이 형식에 쓸 수 없는 인코딩입니다: {e}"),
+                            ));
                         }
                     }
                 }
-                ReportOutput::SheetCsv { sheet, encoding, .. } => {
-                    if !sheets.iter().any(|s| s.eq_ignore_ascii_case(sheet) || s == sheet) {
+                ReportOutput::SheetCsv {
+                    sheet, encoding, ..
+                } => {
+                    if !sheets
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(sheet) || s == sheet)
+                    {
                         out.push(problem(&field, format!("시트가 없습니다: {sheet}")));
                     }
                     if let Some(e) = encoding {
@@ -556,7 +683,13 @@ impl ReportSpec {
                     }
                 }
             }
-            let path = match expand_path(output.path(), &SAMPLE_STAMP, &self.name, &project_name, &base) {
+            let path = match expand_path(
+                output.path(),
+                &SAMPLE_STAMP,
+                &self.name,
+                &project_name,
+                &base,
+            ) {
                 Ok(p) => p,
                 Err(e) => {
                     out.push(problem(format!("{field}.path"), e));
@@ -565,14 +698,20 @@ impl ReportSpec {
             };
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
             if !ext.eq_ignore_ascii_case(output.extension()) {
-                out.push(problem(format!("{field}.path"), format!("이 출력은 확장자가 .{}여야 합니다", output.extension())));
+                out.push(problem(
+                    format!("{field}.path"),
+                    format!("이 출력은 확장자가 .{}여야 합니다", output.extension()),
+                ));
             }
             let key = path_key(&path);
             if let Some((_, why)) = forbidden.iter().find(|(k, _)| *k == key) {
                 out.push(problem(format!("{field}.path"), why.clone()));
             }
             if seen_paths.contains(&key) {
-                out.push(problem(format!("{field}.path"), "두 출력이 같은 파일에 씁니다"));
+                out.push(problem(
+                    format!("{field}.path"),
+                    "두 출력이 같은 파일에 씁니다",
+                ));
             }
             seen_paths.push(key);
         }
@@ -583,18 +722,27 @@ impl ReportSpec {
             }
             for t in &schedule.times {
                 if !valid_time(t) {
-                    out.push(problem("schedule.times", format!("시각은 HH:MM 형식이어야 합니다: {t}")));
+                    out.push(problem(
+                        "schedule.times",
+                        format!("시각은 HH:MM 형식이어야 합니다: {t}"),
+                    ));
                 }
             }
             if let Repeat::Weekly { days } = &schedule.repeat {
                 if days.is_empty() {
-                    out.push(problem("schedule.repeat", "매주 예약에는 요일이 하나 이상 있어야 합니다"));
+                    out.push(problem(
+                        "schedule.repeat",
+                        "매주 예약에는 요일이 하나 이상 있어야 합니다",
+                    ));
                 }
             }
         }
         if let Some(w) = &self.notify.webhook {
             if w.credential_ref.trim().is_empty() {
-                out.push(problem("notify.webhook", "웹후크 주소의 자격 증명 키가 비어 있습니다"));
+                out.push(problem(
+                    "notify.webhook",
+                    "웹후크 주소의 자격 증명 키가 비어 있습니다",
+                ));
             }
         }
         out
@@ -607,7 +755,10 @@ pub fn duplicate_ids(reports: &[ReportSpec]) -> Vec<String> {
     for r in reports {
         *seen.entry(r.id.as_str()).or_insert(0) += 1;
     }
-    seen.into_iter().filter(|(_, n)| *n > 1).map(|(id, _)| id.to_string()).collect()
+    seen.into_iter()
+        .filter(|(_, n)| *n > 1)
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
 
 fn canonical_json(value: &serde_json::Value, out: &mut String) {
@@ -653,7 +804,10 @@ mod tests {
         SavedPipeline {
             id: id.into(),
             name: id.into(),
-            pipeline: TransformPipeline { source_table: source.into(), steps: Vec::new() },
+            pipeline: TransformPipeline {
+                source_table: source.into(),
+                steps: Vec::new(),
+            },
             last_incremental_source_rid: None,
             incremental_output_table: None,
             incremental_source_signature: None,
@@ -663,7 +817,9 @@ mod tests {
 
     #[test]
     fn defaults_fill_a_short_definition() {
-        let s = spec(r#"{"id":"daily","name":"매일","outputs":[{"kind":"workbook","path":"out.xlsx"}]}"#);
+        let s = spec(
+            r#"{"id":"daily","name":"매일","outputs":[{"kind":"workbook","path":"out.xlsx"}]}"#,
+        );
         assert_eq!(s.refresh, RefreshPlan::All);
         assert_eq!(s.on_refresh_error, OnError::Fail);
         assert_eq!(s.quality, QualityPolicy::Warn);
@@ -671,41 +827,76 @@ mod tests {
         assert_eq!(s.outputs[0].overwrite(), Overwrite::Replace);
         let back: ReportSpec = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
-        let only = spec(r#"{"id":"a","name":"a","refresh":{"mode":"only","connectors":["c1"]},
-            "schedule":{"repeat":{"kind":"weekly","days":["mon","fri"]},"times":["07:00"]}}"#);
-        assert_eq!(only.refresh, RefreshPlan::Only { connectors: vec!["c1".into()] });
-        assert!(matches!(&only.schedule.as_ref().unwrap().repeat, Repeat::Weekly { days } if days == &[Weekday::Mon, Weekday::Fri]));
+        let only = spec(
+            r#"{"id":"a","name":"a","refresh":{"mode":"only","connectors":["c1"]},
+            "schedule":{"repeat":{"kind":"weekly","days":["mon","fri"]},"times":["07:00"]}}"#,
+        );
+        assert_eq!(
+            only.refresh,
+            RefreshPlan::Only {
+                connectors: vec!["c1".into()]
+            }
+        );
+        assert!(
+            matches!(&only.schedule.as_ref().unwrap().repeat, Repeat::Weekly { days } if days == &[Weekday::Mon, Weekday::Fri])
+        );
     }
 
     #[test]
     fn path_templates() {
-        let stamp = PathStamp { year: 2026, month: 12, day: 7, hour: 7, minute: 5, weekday: Weekday::Mon };
+        let stamp = PathStamp {
+            year: 2026,
+            month: 12,
+            day: 7,
+            hour: 7,
+            minute: 5,
+            weekday: Weekday::Mon,
+        };
         let base = Path::new("/data/reports");
         assert_eq!(
             expand_path("out/매출_{date}_{time}.xlsx", &stamp, "r", "p", base).unwrap(),
             PathBuf::from("/data/reports/out/매출_2026-12-07_0705.xlsx")
         );
         assert_eq!(
-            expand_path("/tmp/{yyyy}/{mm}/{dd}-{weekday}-{report}-{project}.csv", &stamp, "a/b:c", "매출", base).unwrap(),
+            expand_path(
+                "/tmp/{yyyy}/{mm}/{dd}-{weekday}-{report}-{project}.csv",
+                &stamp,
+                "a/b:c",
+                "매출",
+                base
+            )
+            .unwrap(),
             PathBuf::from("/tmp/2026/12/07-mon-a_b_c-매출.csv")
         );
-        assert!(expand_path("{month}.csv", &stamp, "r", "p", base).unwrap_err().contains("{month}"));
+        assert!(expand_path("{month}.csv", &stamp, "r", "p", base)
+            .unwrap_err()
+            .contains("{month}"));
         assert!(expand_path("{date.csv", &stamp, "r", "p", base).is_err());
         assert!(expand_path("  ", &stamp, "r", "p", base).is_err());
     }
 
     #[test]
     fn pipelines_run_after_the_pipelines_they_read() {
-        let s = spec(r#"{"id":"a","name":"a","pipelines":[
+        let s = spec(
+            r#"{"id":"a","name":"a","pipelines":[
             {"pipeline_id":"summary","output_table":"orders_sum"},
             {"pipeline_id":"clean","output_table":"orders_clean"},
-            {"pipeline_id":"other","output_table":"misc"}]}"#);
-        let list = [saved("summary", "orders_clean"), saved("clean", "orders"), saved("other", "misc_src")];
+            {"pipeline_id":"other","output_table":"misc"}]}"#,
+        );
+        let list = [
+            saved("summary", "orders_clean"),
+            saved("clean", "orders"),
+            saved("other", "misc_src"),
+        ];
         assert_eq!(s.pipeline_order(&list).unwrap(), vec![1, 0, 2]);
 
-        let cyc = spec(r#"{"id":"a","name":"a","pipelines":[
-            {"pipeline_id":"x","output_table":"tx"},{"pipeline_id":"y","output_table":"ty"}]}"#);
-        let e = cyc.pipeline_order(&[saved("x", "ty"), saved("y", "tx")]).unwrap_err();
+        let cyc = spec(
+            r#"{"id":"a","name":"a","pipelines":[
+            {"pipeline_id":"x","output_table":"tx"},{"pipeline_id":"y","output_table":"ty"}]}"#,
+        );
+        let e = cyc
+            .pipeline_order(&[saved("x", "ty"), saved("y", "tx")])
+            .unwrap_err();
         assert!(e.contains("x, y"), "{e}");
     }
 
@@ -714,9 +905,11 @@ mod tests {
         use crate::transform::TransformStep;
         // `report` reads `orders_clean` only inside its SQL step, so it runs
         // after `clean`, which writes that sheet, though written first.
-        let s = spec(r#"{"id":"a","name":"a","pipelines":[
+        let s = spec(
+            r#"{"id":"a","name":"a","pipelines":[
             {"pipeline_id":"report","output_table":"report_out"},
-            {"pipeline_id":"clean","output_table":"orders_clean"}]}"#);
+            {"pipeline_id":"clean","output_table":"orders_clean"}]}"#,
+        );
         let mut report = saved("report", "customers");
         report.pipeline.steps.push(TransformStep::Sql {
             sql: "SELECT c.*, o.total FROM input c JOIN orders_clean o USING (id)".into(),
@@ -725,15 +918,27 @@ mod tests {
         let list = [report.clone(), saved("clean", "orders")];
         assert_eq!(s.pipeline_order(&list).unwrap(), vec![1, 0]);
         // Without the clean pipeline the SQL step's sheet must already exist.
-        let alone = spec(r#"{"id":"a","name":"a","pipelines":[{"pipeline_id":"report","output_table":"report_out"}]}"#);
+        let alone = spec(
+            r#"{"id":"a","name":"a","pipelines":[{"pipeline_id":"report","output_table":"report_out"}]}"#,
+        );
         let mut wb = Workbook::new().unwrap();
-        wb.data().create_table_from_sql("customers", "SELECT 1 AS id").unwrap();
+        wb.data()
+            .create_table_from_sql("customers", "SELECT 1 AS id")
+            .unwrap();
         let problems = alone.validate(&mut wb, &[report.clone()], &[], None);
-        assert!(problems.iter().any(|p| p.message.contains("Orders_Clean")), "{problems:?}");
+        assert!(
+            problems.iter().any(|p| p.message.contains("Orders_Clean")),
+            "{problems:?}"
+        );
         // A SQL step may not write the sheet it reads.
-        let onto = spec(r#"{"id":"a","name":"a","pipelines":[{"pipeline_id":"report","output_table":"orders_clean"}]}"#);
+        let onto = spec(
+            r#"{"id":"a","name":"a","pipelines":[{"pipeline_id":"report","output_table":"orders_clean"}]}"#,
+        );
         let problems = onto.validate(&mut wb, &[report], &[], None);
-        assert!(problems.iter().any(|p| p.message.contains("결과 표가")), "{problems:?}");
+        assert!(
+            problems.iter().any(|p| p.message.contains("결과 표가")),
+            "{problems:?}"
+        );
     }
 
     #[test]
@@ -749,7 +954,9 @@ mod tests {
     #[test]
     fn validation_finds_each_problem() {
         let mut wb = Workbook::new().unwrap();
-        wb.data().create_table_from_sql("orders", "SELECT 1 AS id").unwrap();
+        wb.data()
+            .create_table_from_sql("orders", "SELECT 1 AS id")
+            .unwrap();
         let pipelines = [saved("clean", "orders"), saved("loop", "orders_clean")];
         let connectors = [SavedConnector {
             id: "c1".into(),
@@ -777,7 +984,10 @@ mod tests {
                        {{"kind":"sheet_csv","sheet":"{sheet}","path":"out/s.csv"}}],
             "schedule":{{"repeat":{{"kind":"daily"}},"times":["07:00","23:59"]}}}}"#
         ));
-        assert_eq!(good.validate(&mut wb, &pipelines, &connectors, Some(project)), vec![]);
+        assert_eq!(
+            good.validate(&mut wb, &pipelines, &connectors, Some(project)),
+            vec![]
+        );
 
         let bad = spec(
             r#"{"id":"bad id","name":" ","refresh":{"mode":"only","connectors":["nope"]},
@@ -793,15 +1003,24 @@ mod tests {
             "schedule":{"repeat":{"kind":"weekly","days":[]},"times":["7:00","24:00"]}}"#,
         );
         let problems = bad.validate(&mut wb, &pipelines, &connectors, Some(project));
-        let text: Vec<String> = problems.iter().map(|p| format!("{}: {}", p.field, p.message)).collect();
-        let has = |field: &str, part: &str| text.iter().any(|t| t.starts_with(&format!("{field}: ")) && t.contains(part));
+        let text: Vec<String> = problems
+            .iter()
+            .map(|p| format!("{}: {}", p.field, p.message))
+            .collect();
+        let has = |field: &str, part: &str| {
+            text.iter()
+                .any(|t| t.starts_with(&format!("{field}: ")) && t.contains(part))
+        };
         assert!(has("id", "영문"), "{text:#?}");
         assert!(has("name", "비어"));
         assert!(has("refresh.connectors[0]", "nope"));
         assert!(has("pipelines[0]", "원본"));
         assert!(has("pipelines[1]", "missing"));
         assert!(has("pipelines[2]", "같은 결과 표"));
-        assert!(has("pipelines[2]", "원본 데이터 시트가 없습니다: orders_clean"));
+        assert!(has(
+            "pipelines[2]",
+            "원본 데이터 시트가 없습니다: orders_clean"
+        ));
         assert!(has("outputs[0].path", ".xlsx"));
         assert!(has("outputs[0].path", "프로젝트 파일"));
         assert!(has("outputs[1].path", "{when}"));
@@ -810,7 +1029,10 @@ mod tests {
         assert!(has("outputs[3]", "없는 시트"));
         assert!(has("outputs[3].path", "원본 파일"));
         assert!(has("outputs[4]", "시트가 없습니다: x"));
-        assert!(has("outputs[4].path", "같은 파일"), "a.xlsx and ./A.xlsx are one file");
+        assert!(
+            has("outputs[4].path", "같은 파일"),
+            "a.xlsx and ./A.xlsx are one file"
+        );
         assert!(has("outputs[5]", "인코딩"));
         assert!(has("schedule.times", "7:00") && has("schedule.times", "24:00"));
         assert!(has("schedule.repeat", "요일"));

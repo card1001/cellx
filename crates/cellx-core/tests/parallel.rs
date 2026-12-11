@@ -7,7 +7,11 @@ fn values(wb: &Workbook, rows: i32, cols: i32) -> Vec<String> {
     for s in 0..2 {
         for r in 1..=rows {
             for c in 1..=cols {
-                out.push(wb.model().get_formatted_cell_value(s, r, c).unwrap_or_default());
+                out.push(
+                    wb.model()
+                        .get_formatted_cell_value(s, r, c)
+                        .unwrap_or_default(),
+                );
             }
         }
     }
@@ -34,7 +38,15 @@ fn book_with(threads: usize, linked: bool) -> Workbook {
     }
     // A chain, a lookup over a whole column, a volatile formula and a defined-name-free INDIRECT.
     for r in 1..=200 {
-        cells.push((r, 7, if r == 1 { "=C1".into() } else { format!("=G{}+C{r}", r - 1) }));
+        cells.push((
+            r,
+            7,
+            if r == 1 {
+                "=C1".into()
+            } else {
+                format!("=G{}+C{r}", r - 1)
+            },
+        ));
     }
     if linked {
         cells.push((1, 8, "=SUM(D:D)".into()));
@@ -47,7 +59,14 @@ fn book_with(threads: usize, linked: bool) -> Workbook {
     }
     cells.push((5, 8, "=H3+G200".into()));
     wb.set_inputs(0, &cells).unwrap();
-    wb.set_inputs(1, &[(1, 1, "=Sheet1!H5*2".into()), (2, 1, "=SUM(Sheet1!C1:C100)".into())]).unwrap();
+    wb.set_inputs(
+        1,
+        &[
+            (1, 1, "=Sheet1!H5*2".into()),
+            (2, 1, "=SUM(Sheet1!C1:C100)".into()),
+        ],
+    )
+    .unwrap();
     wb
 }
 
@@ -68,7 +87,10 @@ fn threads_change_nothing() {
         wb.recalc().unwrap();
     }
     assert_eq!(values(&one, 300, 8), values(&four, 300, 8));
-    assert_eq!(one.model().get_formatted_cell_value(1, 1, 1).unwrap(), four.model().get_formatted_cell_value(1, 1, 1).unwrap());
+    assert_eq!(
+        one.model().get_formatted_cell_value(1, 1, 1).unwrap(),
+        four.model().get_formatted_cell_value(1, 1, 1).unwrap()
+    );
 }
 
 #[test]
@@ -100,7 +122,11 @@ fn heavy_formulas_timing() {
             cells.push((r, 2, format!("{}", (r * 7) % 13)));
         }
         for r in 1..=25000 {
-            cells.push((r, 4, format!("=SUMPRODUCT(($A$1:$A$3000={})*$B$1:$B$3000)+{}", r % 50, r)));
+            cells.push((
+                r,
+                4,
+                format!("=SUMPRODUCT(($A$1:$A$3000={})*$B$1:$B$3000)+{}", r % 50, r),
+            ));
         }
         wb.set_inputs(0, &cells).unwrap();
         let mut times = Vec::new();
@@ -109,6 +135,9 @@ fn heavy_formulas_timing() {
             wb.recalc().unwrap();
             times.push(t.elapsed().as_millis());
         }
-        println!("threads {threads}: full recalc {times:?} ms, used {}", wb.model().last_evaluation_threads());
+        println!(
+            "threads {threads}: full recalc {times:?} ms, used {}",
+            wb.model().last_evaluation_threads()
+        );
     }
 }

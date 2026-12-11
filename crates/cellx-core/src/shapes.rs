@@ -116,10 +116,20 @@ impl Shape {
                 k if k.is_line() => None,
                 _ => Some("#4472C4".into()),
             },
-            line: Some(if text_box { "#BFBFBF".into() } else if kind.is_line() { "#4472C4".into() } else { "#2F528F".into() }),
+            line: Some(if text_box {
+                "#BFBFBF".into()
+            } else if kind.is_line() {
+                "#4472C4".into()
+            } else {
+                "#2F528F".into()
+            }),
             line_width: if kind.is_line() { 1.5 } else { 1.0 },
             text: String::new(),
-            text_color: if text_box { "#000000".into() } else { "#FFFFFF".into() },
+            text_color: if text_box {
+                "#000000".into()
+            } else {
+                "#FFFFFF".into()
+            },
             font_size: 11.0,
             bold: false,
             align: if text_box { "l".into() } else { "ctr".into() },
@@ -131,18 +141,34 @@ impl Shape {
 
     /// The `<xdr:sp>` element of the shape.
     pub(crate) fn sp_xml(&self, id: u32, cx: i64, cy: i64) -> String {
-        let color = |c: &str| format!(r#"<a:srgbClr val="{}"/>"#, c.trim_start_matches('#').to_uppercase());
+        let color = |c: &str| {
+            format!(
+                r#"<a:srgbClr val="{}"/>"#,
+                c.trim_start_matches('#').to_uppercase()
+            )
+        };
         let fill = match &self.fill {
             Some(c) if !self.kind.is_line() => format!("<a:solidFill>{}</a:solidFill>", color(c)),
             _ => "<a:noFill/>".into(),
         };
         let width = (self.line_width * EMU_PER_PX) as i64;
-        let head = if self.kind == ShapeKind::Arrow { r#"<a:tailEnd type="triangle"/>"# } else { "" };
+        let head = if self.kind == ShapeKind::Arrow {
+            r#"<a:tailEnd type="triangle"/>"#
+        } else {
+            ""
+        };
         let line = match &self.line {
-            Some(c) => format!(r#"<a:ln w="{width}"><a:solidFill>{}</a:solidFill>{head}</a:ln>"#, color(c)),
+            Some(c) => format!(
+                r#"<a:ln w="{width}"><a:solidFill>{}</a:solidFill>{head}</a:ln>"#,
+                color(c)
+            ),
             None => "<a:ln><a:noFill/></a:ln>".into(),
         };
-        let flips = format!("{}{}", if self.flip_h { r#" flipH="1""# } else { "" }, if self.flip_v { r#" flipV="1""# } else { "" });
+        let flips = format!(
+            "{}{}",
+            if self.flip_h { r#" flipH="1""# } else { "" },
+            if self.flip_v { r#" flipV="1""# } else { "" }
+        );
         let body = if self.kind.is_line() {
             String::new()
         } else {
@@ -173,7 +199,11 @@ impl Shape {
                 }
             )
         };
-        let tx_box = if self.kind == ShapeKind::TextBox { r#" txBox="1""# } else { "" };
+        let tx_box = if self.kind == ShapeKind::TextBox {
+            r#" txBox="1""#
+        } else {
+            ""
+        };
         format!(
             r#"<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvSpPr{tx_box}/></xdr:nvSpPr><xdr:spPr><a:xfrm{flips}><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="{}"><a:avLst/></a:prstGeom>{fill}{line}</xdr:spPr>{body}</xdr:sp>"#,
             esc(&self.name),
@@ -220,15 +250,31 @@ fn scheme(name: &str) -> Option<&'static str> {
 /// The color of an element holding `<a:srgbClr>` or `<a:schemeClr>` (with
 /// `lumMod`/`lumOff` approximated, enough for Excel's default shapes).
 fn color_of(node: roxmltree::Node) -> Option<String> {
-    let c = node.children().find(|n| n.has_tag_name("srgbClr") || n.has_tag_name("schemeClr"))?;
-    let base = if c.has_tag_name("srgbClr") { format!("#{}", c.attribute("val")?.to_uppercase()) } else { scheme(c.attribute("val")?)?.to_string() };
-    let num = |tag: &str| c.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.attribute("val")).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100_000.0);
+    let c = node
+        .children()
+        .find(|n| n.has_tag_name("srgbClr") || n.has_tag_name("schemeClr"))?;
+    let base = if c.has_tag_name("srgbClr") {
+        format!("#{}", c.attribute("val")?.to_uppercase())
+    } else {
+        scheme(c.attribute("val")?)?.to_string()
+    };
+    let num = |tag: &str| {
+        c.children()
+            .find(|n| n.has_tag_name(tag))
+            .and_then(|n| n.attribute("val"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100_000.0)
+    };
     let (m, o) = (num("lumMod").unwrap_or(1.0), num("lumOff").unwrap_or(0.0));
     if m == 1.0 && o == 0.0 {
         return Some(base);
     }
     let v = u32::from_str_radix(base.trim_start_matches('#'), 16).ok()?;
-    let ch = |s: u32| (((v >> s) & 0xFF) as f64 * m + 255.0 * o).clamp(0.0, 255.0).round() as u32;
+    let ch = |s: u32| {
+        (((v >> s) & 0xFF) as f64 * m + 255.0 * o)
+            .clamp(0.0, 255.0)
+            .round() as u32
+    };
     Some(format!("#{:02X}{:02X}{:02X}", ch(16), ch(8), ch(0)))
 }
 
@@ -239,24 +285,40 @@ fn child<'a, 'i>(n: roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Nod
 pub(crate) fn read_sp(sp: roxmltree::Node) -> Option<ImportedShape> {
     let sppr = child(sp, "spPr")?;
     let preset = child(sppr, "prstGeom").and_then(|g| g.attribute("prst"))?;
-    let text_box = sp.descendants().any(|n| n.has_tag_name("cNvSpPr") && n.attribute("txBox") == Some("1"));
-    let mut kind = if text_box { ShapeKind::TextBox } else { ShapeKind::from_preset(preset)? };
+    let text_box = sp
+        .descendants()
+        .any(|n| n.has_tag_name("cNvSpPr") && n.attribute("txBox") == Some("1"));
+    let mut kind = if text_box {
+        ShapeKind::TextBox
+    } else {
+        ShapeKind::from_preset(preset)?
+    };
     let style = child(sp, "style");
     let style_color = |tag: &str| style.and_then(|s| child(s, tag)).and_then(color_of);
     let fill = if child(sppr, "noFill").is_some() {
         None
     } else {
-        child(sppr, "solidFill").and_then(color_of).or_else(|| style_color("fillRef"))
+        child(sppr, "solidFill")
+            .and_then(color_of)
+            .or_else(|| style_color("fillRef"))
     };
     let ln = child(sppr, "ln");
     let line = match ln {
         Some(l) if child(l, "noFill").is_some() => None,
-        Some(l) => child(l, "solidFill").and_then(color_of).or_else(|| style_color("lnRef")),
+        Some(l) => child(l, "solidFill")
+            .and_then(color_of)
+            .or_else(|| style_color("lnRef")),
         None => style_color("lnRef"),
     };
-    let line_width = ln.and_then(|l| l.attribute("w")).and_then(|w| w.parse::<f64>().ok()).map(|w| w / EMU_PER_PX);
+    let line_width = ln
+        .and_then(|l| l.attribute("w"))
+        .and_then(|w| w.parse::<f64>().ok())
+        .map(|w| w / EMU_PER_PX);
     let arrow = ln.is_some_and(|l| {
-        l.children().any(|e| (e.has_tag_name("tailEnd") || e.has_tag_name("headEnd")) && e.attribute("type").is_some_and(|t| t != "none"))
+        l.children().any(|e| {
+            (e.has_tag_name("tailEnd") || e.has_tag_name("headEnd"))
+                && e.attribute("type").is_some_and(|t| t != "none")
+        })
     });
     if kind == ShapeKind::Line && arrow {
         kind = ShapeKind::Arrow;
@@ -268,25 +330,52 @@ pub(crate) fn read_sp(sp: roxmltree::Node) -> Option<ImportedShape> {
         .map(|b| {
             b.children()
                 .filter(|p| p.has_tag_name("p"))
-                .map(|p| p.descendants().filter(|t| t.has_tag_name("t")).filter_map(|t| t.text()).collect::<String>())
+                .map(|p| {
+                    p.descendants()
+                        .filter(|t| t.has_tag_name("t"))
+                        .filter_map(|t| t.text())
+                        .collect::<String>()
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         })
         .unwrap_or_default();
-    let rpr = body.and_then(|b| b.descendants().find(|n| n.has_tag_name("rPr") || n.has_tag_name("endParaRPr")));
+    let rpr = body.and_then(|b| {
+        b.descendants()
+            .find(|n| n.has_tag_name("rPr") || n.has_tag_name("endParaRPr"))
+    });
     Some(ImportedShape {
         kind,
-        name: sp.descendants().find(|n| n.has_tag_name("cNvPr")).and_then(|n| n.attribute("name")).unwrap_or("").to_string(),
+        name: sp
+            .descendants()
+            .find(|n| n.has_tag_name("cNvPr"))
+            .and_then(|n| n.attribute("name"))
+            .unwrap_or("")
+            .to_string(),
         fill,
         line,
         line_width,
         arrow,
         text,
-        text_color: rpr.and_then(|r| child(r, "solidFill")).and_then(color_of).or_else(|| style_color("fontRef")),
-        font_size: rpr.and_then(|r| r.attribute("sz")).and_then(|s| s.parse::<f64>().ok()).map(|s| s / 100.0),
-        bold: rpr.and_then(|r| r.attribute("b")).is_some_and(|b| b == "1" || b == "true"),
-        align: body.and_then(|b| b.descendants().find(|n| n.has_tag_name("pPr"))).and_then(|p| p.attribute("algn")).map(str::to_string),
-        valign: body.and_then(|b| child(b, "bodyPr")).and_then(|b| b.attribute("anchor")).map(str::to_string),
+        text_color: rpr
+            .and_then(|r| child(r, "solidFill"))
+            .and_then(color_of)
+            .or_else(|| style_color("fontRef")),
+        font_size: rpr
+            .and_then(|r| r.attribute("sz"))
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|s| s / 100.0),
+        bold: rpr
+            .and_then(|r| r.attribute("b"))
+            .is_some_and(|b| b == "1" || b == "true"),
+        align: body
+            .and_then(|b| b.descendants().find(|n| n.has_tag_name("pPr")))
+            .and_then(|p| p.attribute("algn"))
+            .map(str::to_string),
+        valign: body
+            .and_then(|b| child(b, "bodyPr"))
+            .and_then(|b| b.attribute("anchor"))
+            .map(str::to_string),
         flip_h: flag("flipH"),
         flip_v: flag("flipV"),
     })
@@ -294,11 +383,20 @@ pub(crate) fn read_sp(sp: roxmltree::Node) -> Option<ImportedShape> {
 
 impl Workbook {
     pub fn shapes(&self, sheet: u32) -> Vec<Shape> {
-        self.shapes.iter().filter(|s| s.sheet == sheet).cloned().collect()
+        self.shapes
+            .iter()
+            .filter(|s| s.sheet == sheet)
+            .cloned()
+            .collect()
     }
 
     fn object_guard(&self, sheet: u32, anchor: &Anchor) -> Result<()> {
-        let at = CellRange { r0: anchor.row, c0: anchor.col, r1: anchor.row, c1: anchor.col };
+        let at = CellRange {
+            r0: anchor.row,
+            c0: anchor.col,
+            r1: anchor.row,
+            c1: anchor.col,
+        };
         self.guard(sheet, at, crate::sheetopts::Guard::Objects)
     }
 
@@ -309,12 +407,25 @@ impl Workbook {
             k if k.is_line() => (160.0, 0.0),
             _ => (120.0, 80.0),
         };
-        let anchor = Anchor { row, col, dx: 0.0, dy: 0.0, width, height };
+        let anchor = Anchor {
+            row,
+            col,
+            dx: 0.0,
+            dy: 0.0,
+            width,
+            height,
+        };
         self.object_guard(sheet, &anchor)?;
         let id = self.next_object_id;
         self.next_object_id += 1;
         let number = self.shapes.iter().filter(|s| s.sheet == sheet).count() + 1;
-        let shape = Shape::new(id, sheet, kind, anchor, format!("{} {number}", kind.label()));
+        let shape = Shape::new(
+            id,
+            sheet,
+            kind,
+            anchor,
+            format!("{} {number}", kind.label()),
+        );
         let start = self.begin();
         self.shapes.push(shape.clone());
         self.commit(start)?;
@@ -323,7 +434,12 @@ impl Workbook {
 
     /// Moves, resizes, restyles or retypes the text of a shape.
     pub fn update_shape(&mut self, shape: Shape) -> Result<()> {
-        let old = self.shapes.iter().find(|s| s.id == shape.id).cloned().ok_or_else(|| CellxError::Calc("도형이 없습니다".into()))?;
+        let old = self
+            .shapes
+            .iter()
+            .find(|s| s.id == shape.id)
+            .cloned()
+            .ok_or_else(|| CellxError::Calc("도형이 없습니다".into()))?;
         self.object_guard(old.sheet, &old.anchor)?;
         let min = if shape.kind.is_line() { 0.0 } else { 4.0 };
         let fixed = Shape {
@@ -365,8 +481,18 @@ impl Workbook {
             .iter()
             .map(|s| {
                 let (from, to) = self.to_marker(s.sheet, &s.anchor);
-                let (cx, cy) = ((s.anchor.width * EMU_PER_PX) as i64, (s.anchor.height * EMU_PER_PX) as i64);
-                (s.sheet, ShapeXml { from, to, sp: s.sp_xml(0, cx, cy) })
+                let (cx, cy) = (
+                    (s.anchor.width * EMU_PER_PX) as i64,
+                    (s.anchor.height * EMU_PER_PX) as i64,
+                );
+                (
+                    s.sheet,
+                    ShapeXml {
+                        from,
+                        to,
+                        sp: s.sp_xml(0, cx, cy),
+                    },
+                )
             })
             .collect()
     }
@@ -377,18 +503,39 @@ impl Workbook {
             let dx = from.col_off as f64 / EMU_PER_PX;
             let dy = from.row_off as f64 / EMU_PER_PX;
             let (width, height) = match (ext, to) {
-                (Some((cx, cy)), _) if cx > 0 || cy > 0 => (cx as f64 / EMU_PER_PX, cy as f64 / EMU_PER_PX),
+                (Some((cx, cy)), _) if cx > 0 || cy > 0 => {
+                    (cx as f64 / EMU_PER_PX, cy as f64 / EMU_PER_PX)
+                }
                 (_, Some(to)) => (
-                    ((from.col + 1)..=to.col).map(|c| self.col_px(sheet, c)).sum::<f64>() - dx + to.col_off as f64 / EMU_PER_PX,
-                    ((from.row + 1)..=to.row).map(|r| self.row_px(sheet, r)).sum::<f64>() - dy + to.row_off as f64 / EMU_PER_PX,
+                    ((from.col + 1)..=to.col)
+                        .map(|c| self.col_px(sheet, c))
+                        .sum::<f64>()
+                        - dx
+                        + to.col_off as f64 / EMU_PER_PX,
+                    ((from.row + 1)..=to.row)
+                        .map(|r| self.row_px(sheet, r))
+                        .sum::<f64>()
+                        - dy
+                        + to.row_off as f64 / EMU_PER_PX,
                 ),
                 _ => (120.0, 80.0),
             };
             let id = self.next_object_id;
             self.next_object_id += 1;
-            let anchor = Anchor { row: from.row + 1, col: from.col + 1, dx, dy, width: width.max(0.0), height: height.max(0.0) };
+            let anchor = Anchor {
+                row: from.row + 1,
+                col: from.col + 1,
+                dx,
+                dy,
+                width: width.max(0.0),
+                height: height.max(0.0),
+            };
             let number = self.shapes.iter().filter(|s| s.sheet == sheet).count() + 1;
-            let name = if sp.name.is_empty() { format!("{} {number}", sp.kind.label()) } else { sp.name.clone() };
+            let name = if sp.name.is_empty() {
+                format!("{} {number}", sp.kind.label())
+            } else {
+                sp.name.clone()
+            };
             let mut shape = Shape::new(id, sheet, sp.kind, anchor, name);
             shape.fill = if sp.kind.is_line() { None } else { sp.fill };
             shape.line = sp.line;
@@ -406,7 +553,10 @@ impl Workbook {
             if let Some(a) = sp.align.filter(|a| ["l", "ctr", "r"].contains(&a.as_str())) {
                 shape.align = a;
             }
-            if let Some(v) = sp.valign.filter(|a| ["t", "ctr", "b"].contains(&a.as_str())) {
+            if let Some(v) = sp
+                .valign
+                .filter(|a| ["t", "ctr", "b"].contains(&a.as_str()))
+            {
                 shape.valign = v;
             }
             shape.flip_h = sp.flip_h;
@@ -443,9 +593,18 @@ mod tests {
         let back = Workbook::open_xlsx(&path).unwrap();
         let s = back.shapes(0);
         assert_eq!(s.len(), 3);
-        assert_eq!((s[0].kind, s[0].text.as_str(), s[0].bold, s[0].anchor.row), (ShapeKind::TextBox, "메모\n두 번째 & <줄>", true, 4));
-        assert_eq!((s[1].kind, s[1].flip_v, s[1].anchor.height), (ShapeKind::Arrow, true, 0.0));
-        assert_eq!((s[2].kind, s[2].fill.as_deref(), s[2].text.as_str()), (ShapeKind::Ellipse, Some("#FF0000"), "원"));
+        assert_eq!(
+            (s[0].kind, s[0].text.as_str(), s[0].bold, s[0].anchor.row),
+            (ShapeKind::TextBox, "메모\n두 번째 & <줄>", true, 4)
+        );
+        assert_eq!(
+            (s[1].kind, s[1].flip_v, s[1].anchor.height),
+            (ShapeKind::Arrow, true, 0.0)
+        );
+        assert_eq!(
+            (s[2].kind, s[2].fill.as_deref(), s[2].text.as_str()),
+            (ShapeKind::Ellipse, Some("#FF0000"), "원")
+        );
         assert!((s[0].anchor.width - 160.0).abs() < 0.5);
         // Undo takes a shape away again.
         let mut wb = back;

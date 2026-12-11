@@ -185,7 +185,10 @@ pub fn criterion_sql(col: &ColumnInfo, criterion: &Scalar) -> (String, Vec<Value
         Scalar::Number(n) => numeric_compare(col, Op::Eq, *n),
         Scalar::Bool(b) => {
             if col.kind == ColumnKind::Bool {
-                (format!("{} = ?", quote_ident(&col.name)), vec![Value::Boolean(*b)])
+                (
+                    format!("{} = ?", quote_ident(&col.name)),
+                    vec![Value::Boolean(*b)],
+                )
             } else {
                 ("FALSE".into(), vec![])
             }
@@ -214,18 +217,24 @@ pub fn criterion_sql(col: &ColumnInfo, criterion: &Scalar) -> (String, Vec<Value
             let text = text_expr(col);
             // Text with no cased letters (Korean, digits, symbols) needs no lower(): comparing
             // the raw column keeps the comparison case-insensitive and is much faster.
-            let caseless = col.kind == ColumnKind::Text && rest.to_lowercase() == rest.to_uppercase();
+            let caseless =
+                col.kind == ColumnKind::Text && rest.to_lowercase() == rest.to_uppercase();
             let raw = quote_ident(&col.name);
             match op {
                 Op::Eq | Op::Ne => {
                     let (pred, param) = match (wildcard_to_like(rest), caseless) {
-                        (Some(pattern), true) => (format!("{raw} LIKE ? ESCAPE '\\'"), Value::Text(pattern)),
+                        (Some(pattern), true) => {
+                            (format!("{raw} LIKE ? ESCAPE '\\'"), Value::Text(pattern))
+                        }
                         (Some(pattern), false) => (
                             format!("{text} LIKE lower(?) ESCAPE '\\'"),
                             Value::Text(pattern),
                         ),
                         (None, true) => (format!("{raw} = ?"), Value::Text(unescape_tilde(rest))),
-                        (None, false) => (format!("{text} = lower(?)"), Value::Text(unescape_tilde(rest))),
+                        (None, false) => (
+                            format!("{text} = lower(?)"),
+                            Value::Text(unescape_tilde(rest)),
+                        ),
                     };
                     if op == Op::Eq {
                         (pred, vec![param])
@@ -248,19 +257,29 @@ mod tests {
     use super::*;
 
     fn col(name: &str, kind: ColumnKind) -> ColumnInfo {
-        ColumnInfo { name: name.into(), sql_type: String::new(), kind }
+        ColumnInfo {
+            name: name.into(),
+            sql_type: String::new(),
+            kind,
+        }
     }
 
     #[test]
     fn operators_and_numbers() {
-        let (sql, p) = criterion_sql(&col("amount", ColumnKind::Number), &Scalar::Text(">=100".into()));
+        let (sql, p) = criterion_sql(
+            &col("amount", ColumnKind::Number),
+            &Scalar::Text(">=100".into()),
+        );
         assert_eq!(sql, "CAST(\"amount\" AS DOUBLE) >= ?");
         assert_eq!(p, vec![Value::Double(100.0)]);
     }
 
     #[test]
     fn wildcards_become_like() {
-        let (sql, p) = criterion_sql(&col("name", ColumnKind::Text), &Scalar::Text("*카드*".into()));
+        let (sql, p) = criterion_sql(
+            &col("name", ColumnKind::Text),
+            &Scalar::Text("*카드*".into()),
+        );
         assert!(sql.contains("LIKE"));
         assert_eq!(p, vec![Value::Text("%카드%".into())]);
         let (_, p) = criterion_sql(&col("name", ColumnKind::Text), &Scalar::Text("a~*b".into()));
@@ -269,7 +288,10 @@ mod tests {
 
     #[test]
     fn not_equal_includes_blanks() {
-        let (sql, _) = criterion_sql(&col("status", ColumnKind::Text), &Scalar::Text("<>취소".into()));
+        let (sql, _) = criterion_sql(
+            &col("status", ColumnKind::Text),
+            &Scalar::Text("<>취소".into()),
+        );
         assert!(sql.starts_with("(\"status\" IS NULL OR NOT"));
     }
 
@@ -277,13 +299,22 @@ mod tests {
     fn date_text_is_a_serial() {
         assert_eq!(parse_date_serial("2026-01-01"), Some(46023.0));
         assert_eq!(parse_date_serial("1900-03-01"), Some(61.0));
-        let (_, p) = criterion_sql(&col("d", ColumnKind::Date), &Scalar::Text(">=2026-01-01".into()));
+        let (_, p) = criterion_sql(
+            &col("d", ColumnKind::Date),
+            &Scalar::Text(">=2026-01-01".into()),
+        );
         assert_eq!(p, vec![Value::Double(46023.0)]);
     }
 
     #[test]
     fn rejects_impossible_gregorian_dates() {
-        for date in ["2026-02-29", "2026-02-31", "2026-04-31", "2026-13-01", "0000-01-01"] {
+        for date in [
+            "2026-02-29",
+            "2026-02-31",
+            "2026-04-31",
+            "2026-13-01",
+            "0000-01-01",
+        ] {
             assert_eq!(parse_date_serial(date), None, "{date}");
         }
         assert!(parse_date_serial("2024-02-29").is_some());
