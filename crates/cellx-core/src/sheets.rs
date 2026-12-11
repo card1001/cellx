@@ -23,10 +23,7 @@ pub struct SheetTab {
 /// A theme color slot as an RGB color, for tabs colored in Excel with a theme color.
 fn theme_rgb(slot: i32) -> &'static str {
     // Office theme: lt1, dk1, lt2, dk2, accent1..6.
-    const OFFICE: [&str; 10] = [
-        "#FFFFFF", "#000000", "#E7E6E6", "#44546A", "#4472C4", "#ED7D31", "#A5A5A5", "#FFC000",
-        "#5B9BD5", "#70AD47",
-    ];
+    const OFFICE: [&str; 10] = ["#FFFFFF", "#000000", "#E7E6E6", "#44546A", "#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47"];
     OFFICE.get(slot as usize).copied().unwrap_or("#808080")
 }
 
@@ -40,11 +37,7 @@ impl Workbook {
                 name: w.get_name(),
                 hidden: w.state != SheetState::Visible,
                 color: match &w.color {
-                    Color::Rgb(rgb) => Some(if rgb.starts_with('#') {
-                        rgb.clone()
-                    } else {
-                        format!("#{rgb}")
-                    }),
+                    Color::Rgb(rgb) => Some(if rgb.starts_with('#') { rgb.clone() } else { format!("#{rgb}") }),
                     Color::Theme(slot, _) => Some(theme_rgb(*slot).to_string()),
                     Color::None => None,
                 },
@@ -55,10 +48,7 @@ impl Workbook {
     /// Renumbers everything CellX keeps per sheet: sheet `i` becomes `map(i)`.
     fn remap_sheets(&mut self, map: impl Fn(u32) -> u32) {
         let bridges = std::mem::take(&mut self.bridges);
-        self.bridges = bridges
-            .into_iter()
-            .map(|((s, r, c), b)| ((map(s), r, c), b))
-            .collect();
+        self.bridges = bridges.into_iter().map(|((s, r, c), b)| ((map(s), r, c), b)).collect();
         for x in &mut self.charts {
             x.sheet = map(x.sheet);
         }
@@ -89,14 +79,8 @@ impl Workbook {
         for x in &mut self.validations {
             x.sheet = map(x.sheet);
         }
-        self.outline_rows = std::mem::take(&mut self.outline_rows)
-            .into_iter()
-            .map(|((s, i), l)| ((map(s), i), l))
-            .collect();
-        self.outline_cols = std::mem::take(&mut self.outline_cols)
-            .into_iter()
-            .map(|((s, i), l)| ((map(s), i), l))
-            .collect();
+        self.outline_rows = std::mem::take(&mut self.outline_rows).into_iter().map(|((s, i), l)| ((map(s), i), l)).collect();
+        self.outline_cols = std::mem::take(&mut self.outline_cols).into_iter().map(|((s, i), l)| ((map(s), i), l)).collect();
         for x in &mut self.protections {
             x.sheet = map(x.sheet);
         }
@@ -110,31 +94,16 @@ impl Workbook {
 
     /// Copies what CellX keeps for sheet `from` to sheet `to` (a fresh copy of it).
     fn copy_sheet_state(&mut self, from: u32, to: u32) {
-        let copied: Vec<_> = self
-            .bridges
-            .iter()
-            .filter(|((s, _, _), _)| *s == from)
-            .map(|((_, r, c), b)| ((to, *r, *c), b.clone()))
-            .collect();
+        let copied: Vec<_> = self.bridges.iter().filter(|((s, _, _), _)| *s == from).map(|((_, r, c), b)| ((to, *r, *c), b.clone())).collect();
         self.bridges.extend(copied);
-        let charts: Vec<_> = self
-            .charts
-            .iter()
-            .filter(|c| c.sheet == from)
-            .cloned()
-            .collect();
+        let charts: Vec<_> = self.charts.iter().filter(|c| c.sheet == from).cloned().collect();
         for mut c in charts {
             c.id = self.next_object_id;
             self.next_object_id += 1;
             c.sheet = to;
             self.charts.push(c);
         }
-        let pictures: Vec<_> = self
-            .pictures
-            .iter()
-            .filter(|p| p.sheet == from)
-            .cloned()
-            .collect();
+        let pictures: Vec<_> = self.pictures.iter().filter(|p| p.sheet == from).cloned().collect();
         for mut p in pictures {
             p.id = self.next_object_id;
             self.next_object_id += 1;
@@ -145,17 +114,8 @@ impl Workbook {
         }
         // Sparklines of the copy show the copy's own data, as in Excel.
         let names = self.sheet_names();
-        let prefix = |i: u32| {
-            names
-                .get(i as usize)
-                .map(|n| format!("{}!", crate::workbook::quote_sheet(n)))
-        };
-        let groups: Vec<_> = self
-            .sparklines
-            .iter()
-            .filter(|g| g.sheet == from)
-            .cloned()
-            .collect();
+        let prefix = |i: u32| names.get(i as usize).map(|n| format!("{}!", crate::workbook::quote_sheet(n)));
+        let groups: Vec<_> = self.sparklines.iter().filter(|g| g.sheet == from).cloned().collect();
         for mut g in groups {
             g.id = self.next_object_id;
             self.next_object_id += 1;
@@ -169,77 +129,35 @@ impl Workbook {
             }
             self.sparklines.push(g);
         }
-        let shapes: Vec<_> = self
-            .shapes
-            .iter()
-            .filter(|p| p.sheet == from)
-            .cloned()
-            .collect();
+        let shapes: Vec<_> = self.shapes.iter().filter(|p| p.sheet == from).cloned().collect();
         for mut p in shapes {
             p.id = self.next_object_id;
             self.next_object_id += 1;
             p.sheet = to;
             self.shapes.push(p);
         }
-        let filters: Vec<_> = self
-            .filters
-            .iter()
-            .filter(|f| f.sheet == from)
-            .cloned()
-            .collect();
+        let filters: Vec<_> = self.filters.iter().filter(|f| f.sheet == from).cloned().collect();
         self.filters.extend(filters.into_iter().map(|mut f| {
             f.sheet = to;
             f
         }));
-        let validations: Vec<_> = self
-            .validations
-            .iter()
-            .filter(|v| v.sheet == from)
-            .cloned()
-            .collect();
-        self.validations
-            .extend(validations.into_iter().map(|mut v| {
-                v.sheet = to;
-                v
-            }));
-        let rows: Vec<_> = self
-            .outline_rows
-            .iter()
-            .filter(|((s, _), _)| *s == from)
-            .map(|((_, i), l)| ((to, *i), *l))
-            .collect();
+        let validations: Vec<_> = self.validations.iter().filter(|v| v.sheet == from).cloned().collect();
+        self.validations.extend(validations.into_iter().map(|mut v| {
+            v.sheet = to;
+            v
+        }));
+        let rows: Vec<_> = self.outline_rows.iter().filter(|((s, _), _)| *s == from).map(|((_, i), l)| ((to, *i), *l)).collect();
         self.outline_rows.extend(rows);
-        let cols: Vec<_> = self
-            .outline_cols
-            .iter()
-            .filter(|((s, _), _)| *s == from)
-            .map(|((_, i), l)| ((to, *i), *l))
-            .collect();
+        let cols: Vec<_> = self.outline_cols.iter().filter(|((s, _), _)| *s == from).map(|((_, i), l)| ((to, *i), *l)).collect();
         self.outline_cols.extend(cols);
-        let protections: Vec<_> = self
-            .protections
-            .iter()
-            .filter(|p| p.sheet == from)
-            .cloned()
-            .collect();
-        self.protections
-            .extend(protections.into_iter().map(|mut p| {
-                p.sheet = to;
-                p
-            }));
-        let unlocked: Vec<_> = self
-            .unlocked
-            .iter()
-            .filter(|(s, _)| *s == from)
-            .map(|(_, r)| (to, *r))
-            .collect();
+        let protections: Vec<_> = self.protections.iter().filter(|p| p.sheet == from).cloned().collect();
+        self.protections.extend(protections.into_iter().map(|mut p| {
+            p.sheet = to;
+            p
+        }));
+        let unlocked: Vec<_> = self.unlocked.iter().filter(|(s, _)| *s == from).map(|(_, r)| (to, *r)).collect();
         self.unlocked.extend(unlocked);
-        let pages: Vec<_> = self
-            .page_setups
-            .iter()
-            .filter(|p| p.sheet == from)
-            .cloned()
-            .collect();
+        let pages: Vec<_> = self.page_setups.iter().filter(|p| p.sheet == from).cloned().collect();
         self.page_setups.extend(pages.into_iter().map(|mut p| {
             p.sheet = to;
             p
@@ -290,11 +208,7 @@ impl Workbook {
         // Excel starts at (2).
         let copy = sheet + 1;
         let base = self.sheet_names()[sheet as usize].clone();
-        let taken: Vec<String> = self
-            .sheet_names()
-            .iter()
-            .map(|n| n.to_uppercase())
-            .collect();
+        let taken: Vec<String> = self.sheet_names().iter().map(|n| n.to_uppercase()).collect();
         let name = (2..)
             .map(|n| {
                 let suffix = format!(" ({n})");
@@ -344,15 +258,8 @@ impl Workbook {
         self.book_guard()?;
         self.check_sheet(sheet)?;
         let tabs = self.sheet_tabs();
-        if hidden
-            && tabs
-                .iter()
-                .enumerate()
-                .all(|(i, t)| i as u32 == sheet || t.hidden)
-        {
-            return Err(CellxError::Calc(
-                "통합 문서에는 표시되는 시트가 하나 이상 있어야 합니다".into(),
-            ));
+        if hidden && tabs.iter().enumerate().all(|(i, t)| i as u32 == sheet || t.hidden) {
+            return Err(CellxError::Calc("통합 문서에는 표시되는 시트가 하나 이상 있어야 합니다".into()));
         }
         let start = self.begin();
         if hidden {
@@ -385,22 +292,8 @@ mod tests {
     #[test]
     fn move_keeps_formulas_and_objects_with_their_sheet() {
         let mut wb = three();
-        wb.set_page_setup(crate::sheetopts::PageSetup {
-            landscape: true,
-            ..crate::sheetopts::PageSetup::new(2)
-        })
-        .unwrap();
-        wb.add_chart(
-            2,
-            crate::extras::ChartKind::Column,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 1,
-                c1: 1,
-            },
-        )
-        .unwrap();
+        wb.set_page_setup(crate::sheetopts::PageSetup { landscape: true, ..crate::sheetopts::PageSetup::new(2) }).unwrap();
+        wb.add_chart(2, crate::extras::ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }).unwrap();
         wb.move_sheet(2, 0).unwrap();
         assert_eq!(wb.sheet_names(), vec!["Sheet3", "Sheet1", "Sheet2"]);
         assert_eq!(wb.input(1, 2, 1).unwrap(), "=Sheet3!A1+A1");
@@ -416,43 +309,18 @@ mod tests {
     #[test]
     fn copy_makes_an_excel_style_copy() {
         let mut wb = three();
-        wb.set_page_setup(crate::sheetopts::PageSetup {
-            print_area: Some(CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 3,
-                c1: 2,
-            }),
-            ..crate::sheetopts::PageSetup::new(0)
-        })
-        .unwrap();
+        wb.set_page_setup(crate::sheetopts::PageSetup { print_area: Some(CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }), ..crate::sheetopts::PageSetup::new(0) }).unwrap();
         let png = crate::pictures::tests_png();
         wb.add_picture(0, 2, 2, png).unwrap();
         let at = wb.copy_sheet(0, 3).unwrap();
         assert_eq!(at, 3);
-        assert_eq!(
-            wb.sheet_names(),
-            vec!["Sheet1", "Sheet2", "Sheet3", "Sheet1 (2)"]
-        );
+        assert_eq!(wb.sheet_names(), vec!["Sheet1", "Sheet2", "Sheet3", "Sheet1 (2)"]);
         assert_eq!(wb.input(3, 2, 1).unwrap(), "=Sheet3!A1+A1");
-        assert_eq!(
-            wb.page_setup(3).print_area,
-            Some(CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 3,
-                c1: 2
-            })
-        );
+        assert_eq!(wb.page_setup(3).print_area, Some(CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }));
         let (a, b) = (wb.pictures(0), wb.pictures(3));
         assert_eq!((a.len(), b.len()), (1, 1));
         assert_ne!(a[0].id, b[0].id);
-        assert_eq!(
-            b[0].anchor,
-            Anchor {
-                ..a[0].anchor.clone()
-            }
-        );
+        assert_eq!(b[0].anchor, Anchor { ..a[0].anchor.clone() });
         wb.undo().unwrap();
         assert_eq!(wb.sheet_names().len(), 3);
         assert!(wb.pictures(3).is_empty());
@@ -462,30 +330,14 @@ mod tests {
     fn margins_paper_size_and_scale_round_trip() {
         use crate::sheetopts::{PageMargins, PageSetup};
         let mut wb = three();
-        let m = PageMargins {
-            left: 0.25,
-            right: 0.25,
-            top: 1.0,
-            bottom: 0.5,
-            header: 0.1,
-            footer: 0.2,
-        };
-        wb.set_page_setup(PageSetup {
-            margins: Some(m),
-            paper_size: Some(1),
-            scale: Some(85),
-            ..PageSetup::new(1)
-        })
-        .unwrap();
+        let m = PageMargins { left: 0.25, right: 0.25, top: 1.0, bottom: 0.5, header: 0.1, footer: 0.2 };
+        wb.set_page_setup(PageSetup { margins: Some(m), paper_size: Some(1), scale: Some(85), ..PageSetup::new(1) }).unwrap();
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("margins.xlsx");
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         let p = back.page_setup(1);
-        assert_eq!(
-            (p.margins, p.paper_size, p.scale),
-            (Some(m), Some(1), Some(85))
-        );
+        assert_eq!((p.margins, p.paper_size, p.scale), (Some(m), Some(1), Some(85)));
         assert!(back.page_setup(0).is_default());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -497,25 +349,15 @@ mod tests {
             crate::ooxml::parse_page(doc.root_element(), 0, false)
         };
         // Excel's 「좁게」 margins on Letter at 70%.
-        let p = read(
-            r#"<worksheet><pageMargins left="0.25" right="0.25" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="1" scale="70" orientation="portrait"/></worksheet>"#,
-        );
+        let p = read(r#"<worksheet><pageMargins left="0.25" right="0.25" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="1" scale="70" orientation="portrait"/></worksheet>"#);
         assert_eq!(p.margins.map(|m| (m.left, m.top)), Some((0.25, 0.75)));
         assert_eq!((p.paper_size, p.scale), (Some(1), Some(70)));
         // Excel's defaults stay unset, so the sheet keeps no page setup.
-        let p = read(
-            r#"<worksheet><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="9" scale="100"/></worksheet>"#,
-        );
+        let p = read(r#"<worksheet><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="9" scale="100"/></worksheet>"#);
         assert!(p.is_default());
         // Scale is ignored when the sheet fits to pages.
-        let doc = roxmltree::Document::parse(
-            r#"<worksheet><pageSetup scale="50" fitToHeight="0"/></worksheet>"#,
-        )
-        .unwrap();
-        assert_eq!(
-            crate::ooxml::parse_page(doc.root_element(), 0, true).scale,
-            None
-        );
+        let doc = roxmltree::Document::parse(r#"<worksheet><pageSetup scale="50" fitToHeight="0"/></worksheet>"#).unwrap();
+        assert_eq!(crate::ooxml::parse_page(doc.root_element(), 0, true).scale, None);
     }
 
     #[test]
@@ -524,22 +366,14 @@ mod tests {
         wb.set_sheet_color(1, Some("#ff0000".into())).unwrap();
         wb.set_sheet_hidden(2, true).unwrap();
         wb.set_page_setup(crate::sheetopts::PageSetup {
-            print_area: Some(CellRange {
-                r0: 2,
-                c0: 1,
-                r1: 9,
-                c1: 4,
-            }),
+            print_area: Some(CellRange { r0: 2, c0: 1, r1: 9, c1: 4 }),
             header: ["".into(), "&A 보고서".into(), "".into()],
             footer: ["&D".into(), "".into(), "&P / &N 쪽".into()],
             ..crate::sheetopts::PageSetup::new(0)
         })
         .unwrap();
         assert!(wb.set_sheet_hidden(0, true).is_ok());
-        assert!(
-            wb.set_sheet_hidden(1, true).is_err(),
-            "the last visible sheet stays"
-        );
+        assert!(wb.set_sheet_hidden(1, true).is_err(), "the last visible sheet stays");
         wb.set_sheet_hidden(0, false).unwrap();
         let dir = std::env::temp_dir().join(format!("cellx-tabs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -550,23 +384,10 @@ mod tests {
         assert_eq!(tabs[1].color.as_deref(), Some("#FF0000"));
         assert!(tabs[2].hidden && !tabs[0].hidden);
         let p = back.page_setup(0);
-        assert_eq!(
-            p.print_area,
-            Some(CellRange {
-                r0: 2,
-                c0: 1,
-                r1: 9,
-                c1: 4
-            })
-        );
+        assert_eq!(p.print_area, Some(CellRange { r0: 2, c0: 1, r1: 9, c1: 4 }));
         assert_eq!(p.header[1], "&A 보고서");
         assert_eq!(p.footer, ["&D".to_string(), "".into(), "&P / &N 쪽".into()]);
-        assert!(back
-            .model()
-            .workbook
-            .defined_names
-            .iter()
-            .all(|d| !d.name.starts_with("_xlnm")));
+        assert!(back.model().workbook.defined_names.iter().all(|d| !d.name.starts_with("_xlnm")));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -578,13 +399,7 @@ mod tests {
         assert_eq!(code, "&L&D&RA && B &P/&N");
         assert_eq!(parse_header_footer(&code), parts);
         // Excel's formatting codes are dropped.
-        assert_eq!(
-            parse_header_footer(r#"&C&"맑은 고딕,굵게"&14제목&B!"#)[1],
-            "제목!"
-        );
-        assert_eq!(
-            render_header_footer("A && B &P/&N", 2, 5, "f", "s", "d", "t"),
-            "A & B 2/5"
-        );
+        assert_eq!(parse_header_footer(r#"&C&"맑은 고딕,굵게"&14제목&B!"#)[1], "제목!");
+        assert_eq!(render_header_footer("A && B &P/&N", 2, 5, "f", "s", "d", "t"), "A & B 2/5");
     }
 }

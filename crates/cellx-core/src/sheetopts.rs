@@ -37,10 +37,7 @@ pub const TABLE_STYLES: [&str; 10] = [
 ];
 
 pub fn table_palette(name: &str) -> TablePalette {
-    let p = |h: Option<&'static str>,
-             f: Option<&'static str>,
-             s: Option<&'static str>,
-             b: Option<&'static str>| TablePalette {
+    let p = |h: Option<&'static str>, f: Option<&'static str>, s: Option<&'static str>, b: Option<&'static str>| TablePalette {
         header_fill: h,
         header_font: f,
         stripe: s,
@@ -130,8 +127,7 @@ pub enum Guard {
     Objects,
 }
 
-const PROTECTED: &str =
-    "변경하려는 셀이 보호된 시트에 있습니다. 변경하려면 검토 탭에서 시트 보호를 해제하세요.";
+const PROTECTED: &str = "변경하려는 셀이 보호된 시트에 있습니다. 변경하려면 검토 탭에서 시트 보호를 해제하세요.";
 
 /// Excel's sheet password hash (the one in xlsx `sheetProtection/@password`).
 pub fn excel_password_hash(password: &str) -> String {
@@ -204,14 +200,7 @@ pub struct PageMargins {
 
 impl PageMargins {
     /// Excel's 「보통」 margins.
-    pub const NORMAL: PageMargins = PageMargins {
-        left: 0.7,
-        right: 0.7,
-        top: 0.75,
-        bottom: 0.75,
-        header: 0.3,
-        footer: 0.3,
-    };
+    pub const NORMAL: PageMargins = PageMargins { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 };
 }
 
 impl PageSetup {
@@ -316,15 +305,7 @@ pub fn parse_header_footer(code: &str) -> [String; 3] {
 }
 
 /// What a header or footer part shows on page `page` of `pages`.
-pub fn render_header_footer(
-    part: &str,
-    page: usize,
-    pages: usize,
-    file: &str,
-    sheet: &str,
-    date: &str,
-    time: &str,
-) -> String {
+pub fn render_header_footer(part: &str, page: usize, pages: usize, file: &str, sheet: &str, date: &str, time: &str) -> String {
     let mut out = String::new();
     let mut it = part.chars().peekable();
     while let Some(c) = it.next() {
@@ -372,11 +353,7 @@ impl Workbook {
             name: t.name.clone(),
             sheet,
             range: CellRange { r0, c0, r1, c1 },
-            style: t
-                .style_info
-                .name
-                .clone()
-                .unwrap_or_else(|| "TableStyleMedium2".into()),
+            style: t.style_info.name.clone().unwrap_or_else(|| "TableStyleMedium2".into()),
             stripes: t.style_info.show_row_stripes,
             header: t.header_row_count > 0,
             totals: t.totals_row_count > 0,
@@ -385,48 +362,28 @@ impl Workbook {
     }
 
     pub fn tables_on(&self, sheet: u32) -> Vec<TableView> {
-        let mut v: Vec<TableView> = self
-            .model()
-            .workbook
-            .tables
-            .values()
-            .filter_map(|t| self.table_view(t))
-            .filter(|t| t.sheet == sheet)
-            .collect();
+        let mut v: Vec<TableView> = self.model().workbook.tables.values().filter_map(|t| self.table_view(t)).filter(|t| t.sheet == sheet).collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v
     }
 
     pub fn table_at(&self, sheet: u32, row: i32, col: i32) -> Option<TableView> {
-        self.tables_on(sheet)
-            .into_iter()
-            .find(|t| t.range.contains(row, col))
+        self.tables_on(sheet).into_iter().find(|t| t.range.contains(row, col))
     }
 
     fn next_table_name(&self) -> String {
         let tables = &self.model().workbook.tables;
-        (1..)
-            .map(|i| format!("표{i}"))
-            .find(|n| !tables.keys().any(|k| k.eq_ignore_ascii_case(n)))
-            .unwrap_or_else(|| "표".into())
+        (1..).map(|i| format!("표{i}")).find(|n| !tables.keys().any(|k| k.eq_ignore_ascii_case(n))).unwrap_or_else(|| "표".into())
     }
 
     /// 표 서식 (Ctrl+T): makes `range` an Excel table with filter buttons.
-    pub fn create_table(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        has_header: bool,
-        style: &str,
-    ) -> Result<TableView> {
+    pub fn create_table(&mut self, sheet: u32, range: CellRange, has_header: bool, style: &str) -> Result<TableView> {
         self.guard(sheet, range, Guard::FormatCells)?;
         let mut r = range.normalized();
         if r.r0 == r.r1 && r.c0 == r.c1 {
             r = self.current_region(sheet, r.r0, r.c0)?;
         }
-        if self.tables_on(sheet).iter().any(|t| {
-            !(t.range.r1 < r.r0 || t.range.r0 > r.r1 || t.range.c1 < r.c0 || t.range.c0 > r.c1)
-        }) {
+        if self.tables_on(sheet).iter().any(|t| !(t.range.r1 < r.r0 || t.range.r0 > r.r1 || t.range.c1 < r.c0 || t.range.c0 > r.c1)) {
             return Err(CellxError::Calc("표는 다른 표와 겹칠 수 없습니다".into()));
         }
         let start = self.begin();
@@ -442,11 +399,7 @@ impl Workbook {
         let mut names: Vec<String> = Vec::new();
         for (i, c) in (r.c0..=r.c1).enumerate() {
             let raw = self.model().get_formatted_cell_value(sheet, r.r0, c)?;
-            let mut n = if raw.trim().is_empty() {
-                format!("열{}", i + 1)
-            } else {
-                raw.trim().to_string()
-            };
+            let mut n = if raw.trim().is_empty() { format!("열{}", i + 1) } else { raw.trim().to_string() };
             let base = n.clone();
             let mut k = 2;
             while names.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
@@ -460,9 +413,7 @@ impl Workbook {
         }
         let name = self.next_table_name();
         if self.data().has_table(&name) {
-            return Err(CellxError::Calc(format!(
-                "데이터 시트와 같은 이름은 쓸 수 없습니다: {name}"
-            )));
+            return Err(CellxError::Calc(format!("데이터 시트와 같은 이름은 쓸 수 없습니다: {name}")));
         }
         let sheet_name = self.sheet_names()[sheet as usize].clone();
         let table = Table {
@@ -478,11 +429,7 @@ impl Workbook {
             columns: names
                 .iter()
                 .enumerate()
-                .map(|(i, n)| TableColumn {
-                    id: i as u32 + 1,
-                    name: n.clone(),
-                    ..TableColumn::default()
-                })
+                .map(|(i, n)| TableColumn { id: i as u32 + 1, name: n.clone(), ..TableColumn::default() })
                 .collect(),
             style_info: TableStyleInfo {
                 name: Some(style.to_string()),
@@ -496,15 +443,10 @@ impl Workbook {
         self.model_mut().workbook.tables.insert(name.clone(), table);
         self.model_mut().refresh_parser_tables();
         if !self.filters.iter().any(|f| f.sheet == sheet) {
-            self.filters.push(AutoFilter {
-                sheet,
-                range: r,
-                columns: Vec::new(),
-            });
+            self.filters.push(AutoFilter { sheet, range: r, columns: Vec::new() });
         }
         self.commit(start)?;
-        self.table_at(sheet, r.r0, r.c0)
-            .ok_or_else(|| CellxError::Calc("표를 만들지 못했습니다".into()))
+        self.table_at(sheet, r.r0, r.c0).ok_or_else(|| CellxError::Calc("표를 만들지 못했습니다".into()))
     }
 
     /// 표 디자인: name, style, banded rows, total row.
@@ -516,25 +458,14 @@ impl Workbook {
             .get(&u.name)
             .cloned()
             .ok_or_else(|| CellxError::Calc(format!("표가 없습니다: {}", u.name)))?;
-        let view = self
-            .table_view(&t)
-            .ok_or_else(|| CellxError::Calc("표의 시트를 찾을 수 없습니다".into()))?;
+        let view = self.table_view(&t).ok_or_else(|| CellxError::Calc("표의 시트를 찾을 수 없습니다".into()))?;
         let sheet = view.sheet;
         let new_name = u.new_name.trim();
         if new_name.is_empty() {
             return Err(CellxError::Calc("표 이름을 입력하세요".into()));
         }
-        if !new_name.eq_ignore_ascii_case(&u.name)
-            && self
-                .model()
-                .workbook
-                .tables
-                .keys()
-                .any(|k| k.eq_ignore_ascii_case(new_name))
-        {
-            return Err(CellxError::Calc(format!(
-                "이미 있는 표 이름입니다: {new_name}"
-            )));
+        if !new_name.eq_ignore_ascii_case(&u.name) && self.model().workbook.tables.keys().any(|k| k.eq_ignore_ascii_case(new_name)) {
+            return Err(CellxError::Calc(format!("이미 있는 표 이름입니다: {new_name}")));
         }
         let start = self.begin();
         let mut t2 = t.clone();
@@ -551,13 +482,7 @@ impl Workbook {
             self.write_input(sheet, r.r1, r.c0, "요약", true)?;
             let last = t.columns.last().map(|c| c.name.clone()).unwrap_or_default();
             if r.c1 > r.c0 {
-                self.write_input(
-                    sheet,
-                    r.r1,
-                    r.c1,
-                    &format!("=SUBTOTAL(109,{}[{}])", t.name, last),
-                    true,
-                )?;
+                self.write_input(sheet, r.r1, r.c1, &format!("=SUBTOTAL(109,{}[{}])", t.name, last), true)?;
             }
             t2.totals_row_count = 1;
             if let Some(c) = t2.columns.first_mut() {
@@ -569,15 +494,7 @@ impl Workbook {
                 }
             }
         } else if !u.totals && view.totals {
-            self.um.range_clear_contents(
-                &CellRange {
-                    r0: r.r1,
-                    c0: r.c0,
-                    r1: r.r1,
-                    c1: r.c1,
-                }
-                .area(sheet),
-            )?;
+            self.um.range_clear_contents(&CellRange { r0: r.r1, c0: r.c0, r1: r.r1, c1: r.c1 }.area(sheet))?;
             r.r1 -= 1;
             t2.totals_row_count = 0;
             for c in &mut t2.columns {
@@ -595,8 +512,7 @@ impl Workbook {
         wb.tables.remove(&u.name);
         wb.tables.insert(t2.name.clone(), t2);
         // Formulas and slicers that use the table follow its new name and size, as in Excel.
-        self.model_mut()
-            .restructure(renamed.then_some((u.name.as_str(), new_name)), None);
+        self.model_mut().restructure(renamed.then_some((u.name.as_str(), new_name)), None);
         if renamed {
             for s in &mut self.slicers {
                 if s.table.eq_ignore_ascii_case(&u.name) {
@@ -604,63 +520,34 @@ impl Workbook {
                 }
             }
         }
-        if let Some(f) = self
-            .filters
-            .iter_mut()
-            .find(|f| f.sheet == sheet && f.range.r0 == r.r0 && f.range.c0 == r.c0)
-        {
+        if let Some(f) = self.filters.iter_mut().find(|f| f.sheet == sheet && f.range.r0 == r.r0 && f.range.c0 == r.c0) {
             // Filters cover the data, not the total row.
-            f.range = CellRange {
-                r1: if u.totals { r.r1 - 1 } else { r.r1 },
-                ..r
-            };
+            f.range = CellRange { r1: if u.totals { r.r1 - 1 } else { r.r1 }, ..r };
         }
         self.commit(start)
     }
 
     /// 범위로 변환: the table goes, its look stays as ordinary formatting.
     pub fn convert_table_to_range(&mut self, name: &str) -> Result<RecalcStats> {
-        let t = self
-            .model()
-            .workbook
-            .tables
-            .get(name)
-            .cloned()
-            .ok_or_else(|| CellxError::Calc(format!("표가 없습니다: {name}")))?;
-        let view = self
-            .table_view(&t)
-            .ok_or_else(|| CellxError::Calc("표의 시트를 찾을 수 없습니다".into()))?;
+        let t = self.model().workbook.tables.get(name).cloned().ok_or_else(|| CellxError::Calc(format!("표가 없습니다: {name}")))?;
+        let view = self.table_view(&t).ok_or_else(|| CellxError::Calc("표의 시트를 찾을 수 없습니다".into()))?;
         let start = self.begin();
         let pal = table_palette(&view.style);
         let r = view.range;
         let sheet = view.sheet;
-        let header = CellRange {
-            r0: r.r0,
-            c0: r.c0,
-            r1: r.r0,
-            c1: r.c1,
-        };
+        let header = CellRange { r0: r.r0, c0: r.c0, r1: r.r0, c1: r.c1 };
         if let Some(f) = pal.header_fill {
-            self.um
-                .update_range_style(&header.area(sheet), "fill.fg_color", f)?;
+            self.um.update_range_style(&header.area(sheet), "fill.fg_color", f)?;
         }
         if let Some(f) = pal.header_font {
-            self.um
-                .update_range_style(&header.area(sheet), "font.color", f)?;
+            self.um.update_range_style(&header.area(sheet), "font.color", f)?;
         }
-        self.um
-            .update_range_style(&header.area(sheet), "font.b", "true")?;
+        self.um.update_range_style(&header.area(sheet), "font.b", "true")?;
         if let (Some(s), true) = (pal.stripe, view.stripes) {
             let mut row = r.r0 + 1;
             while row <= r.r1 - view.totals as i32 {
-                let band = CellRange {
-                    r0: row,
-                    c0: r.c0,
-                    r1: row,
-                    c1: r.c1,
-                };
-                self.um
-                    .update_range_style(&band.area(sheet), "fill.fg_color", s)?;
+                let band = CellRange { r0: row, c0: r.c0, r1: row, c1: r.c1 };
+                self.um.update_range_style(&band.area(sheet), "fill.fg_color", s)?;
                 row += 2;
             }
         }
@@ -669,23 +556,14 @@ impl Workbook {
         // its slicers go.
         self.pending_formulas = self.model_mut().restructure_logged(None, Some(name));
         self.slicers.retain(|s| !s.table.eq_ignore_ascii_case(name));
-        self.filters
-            .retain(|f| !(f.sheet == sheet && f.range.r0 == r.r0 && f.range.c0 == r.c0));
+        self.filters.retain(|f| !(f.sheet == sheet && f.range.r0 == r.r0 && f.range.c0 == r.c0));
         self.um.set_rows_hidden(sheet, r.r0, r.r1, false)?;
         self.commit(start)
     }
 
     /// The table look of a cell, under its own formatting.
-    pub(crate) fn table_style_for(
-        &self,
-        tables: &[TableView],
-        row: i32,
-        col: i32,
-        cs: &mut CellStyle,
-    ) {
-        let Some(t) = tables.iter().find(|t| t.range.contains(row, col)) else {
-            return;
-        };
+    pub(crate) fn table_style_for(&self, tables: &[TableView], row: i32, col: i32, cs: &mut CellStyle) {
+        let Some(t) = tables.iter().find(|t| t.range.contains(row, col)) else { return };
         let pal = table_palette(&t.style);
         let header = t.header && row == t.range.r0;
         let total = t.totals && row == t.range.r1;
@@ -698,18 +576,12 @@ impl Workbook {
             }
             cs.bold = true;
             if pal.header_fill.is_none() && cs.border_bottom.is_none() {
-                cs.border_bottom = Some(BorderView {
-                    style: "thin".into(),
-                    color: "#000000".into(),
-                });
+                cs.border_bottom = Some(BorderView { style: "thin".into(), color: "#000000".into() });
             }
         } else if total {
             cs.bold = true;
             if cs.border_top.is_none() {
-                cs.border_top = Some(BorderView {
-                    style: "double".into(),
-                    color: pal.header_fill.unwrap_or("#000000").into(),
-                });
+                cs.border_top = Some(BorderView { style: "double".into(), color: pal.header_fill.unwrap_or("#000000").into() });
             }
         } else {
             let band = (row - t.range.r0 - t.header as i32) % 2 == 0;
@@ -720,28 +592,20 @@ impl Workbook {
         if let Some(b) = pal.border {
             for side in [&mut cs.border_top, &mut cs.border_bottom] {
                 if side.is_none() {
-                    *side = Some(BorderView {
-                        style: "thin".into(),
-                        color: b.into(),
-                    });
+                    *side = Some(BorderView { style: "thin".into(), color: b.into() });
                 }
             }
         }
     }
 
     pub(crate) fn shift_tables(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        let name = self
-            .sheet_names()
-            .get(sheet as usize)
-            .cloned()
-            .unwrap_or_default();
+        let name = self.sheet_names().get(sheet as usize).cloned().unwrap_or_default();
         let mut changed = false;
         for t in self.model_mut().workbook.tables.values_mut() {
             if t.sheet_name != name {
                 continue;
             }
-            let moved =
-                refs::shift_refs(&format!("={}", t.reference), &name, &name, axis, at, count);
+            let moved = refs::shift_refs(&format!("={}", t.reference), &name, &name, axis, at, count);
             let moved = moved.trim_start_matches('=').to_string();
             if moved != t.reference && !moved.contains("#REF!") {
                 t.reference = moved;
@@ -761,9 +625,7 @@ impl Workbook {
         if input.is_empty() || !self.input(sheet, row, col).unwrap_or_default().is_empty() {
             return false;
         }
-        let Some(name) = self.sheet_names().get(sheet as usize).cloned() else {
-            return false;
-        };
+        let Some(name) = self.sheet_names().get(sheet as usize).cloned() else { return false };
         enum Grow {
             Row,
             Column,
@@ -776,22 +638,14 @@ impl Workbook {
             let r = CellRange { r0, c0, r1, c1 };
             if t.totals_row_count == 0 && row == r.r1 + 1 && (r.c0..=r.c1).contains(&col) {
                 Some((t.name.clone(), r, Grow::Row))
-            } else if col == r.c1 + 1
-                && (r.r0..=r.r1 - t.totals_row_count as i32).contains(&row)
-                && self.input(sheet, r.r0, col).unwrap_or_default().is_empty()
-            {
+            } else if col == r.c1 + 1 && (r.r0..=r.r1 - t.totals_row_count as i32).contains(&row) && self.input(sheet, r.r0, col).unwrap_or_default().is_empty() {
                 Some((t.name.clone(), r, Grow::Column))
             } else {
                 None
             }
         });
-        let Some((table, old, how)) = grown else {
-            return false;
-        };
-        let filter = self
-            .filters
-            .iter()
-            .position(|f| f.sheet == sheet && f.range.r0 == old.r0 && f.range.c0 == old.c0);
+        let Some((table, old, how)) = grown else { return false };
+        let filter = self.filters.iter().position(|f| f.sheet == sheet && f.range.r0 == old.r0 && f.range.c0 == old.c0);
         match how {
             Grow::Row => {
                 let range = CellRange { r1: row, ..old };
@@ -803,17 +657,11 @@ impl Workbook {
                 }
                 self.model_mut().restructure(None, None);
                 // 계산된 열: columns where every data row has the same formula follow into the new row.
-                let header = self
-                    .model()
-                    .workbook
-                    .tables
-                    .get(&table)
-                    .map_or(1, |t| t.header_row_count as i32);
+                let header = self.model().workbook.tables.get(&table).map_or(1, |t| t.header_row_count as i32);
                 for c in old.c0..=old.c1 {
                     if c != col && self.calculated_column(sheet, old.r0 + header, old.r1, c) {
                         let above = self.input(sheet, old.r1, c).unwrap_or_default();
-                        let _ =
-                            self.write_input(sheet, row, c, &refs::offset_refs(&above, 1, 0), true);
+                        let _ = self.write_input(sheet, row, c, &refs::offset_refs(&above, 1, 0), true);
                     }
                 }
             }
@@ -821,19 +669,10 @@ impl Workbook {
                 let range = CellRange { c1: col, ..old };
                 let header_name = {
                     let t = &self.model().workbook.tables[&table];
-                    let taken: Vec<String> =
-                        t.columns.iter().map(|c| c.name.to_lowercase()).collect();
-                    let base = if row == old.r0 {
-                        input.to_string()
-                    } else {
-                        "열".to_string()
-                    };
+                    let taken: Vec<String> = t.columns.iter().map(|c| c.name.to_lowercase()).collect();
+                    let base = if row == old.r0 { input.to_string() } else { "열".to_string() };
                     let mut n = 1;
-                    let mut name = if row == old.r0 {
-                        base.clone()
-                    } else {
-                        format!("{base}{n}")
-                    };
+                    let mut name = if row == old.r0 { base.clone() } else { format!("{base}{n}") };
                     while taken.contains(&name.to_lowercase()) {
                         n += 1;
                         name = format!("{base}{n}");
@@ -843,11 +682,7 @@ impl Workbook {
                 if let Some(t) = self.model_mut().workbook.tables.get_mut(&table) {
                     t.reference = range_a1(range);
                     let id = t.columns.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-                    t.columns.push(TableColumn {
-                        id,
-                        name: header_name.clone(),
-                        ..TableColumn::default()
-                    });
+                    t.columns.push(TableColumn { id, name: header_name.clone(), ..TableColumn::default() });
                 }
                 if let Some(f) = filter {
                     self.filters[f].range.c1 = self.filters[f].range.c1.max(col);
@@ -863,9 +698,7 @@ impl Workbook {
 
     /// Whether rows `r0..=r1` of column `col` all hold one formula (a 계산된 열).
     fn calculated_column(&self, sheet: u32, r0: i32, r1: i32, col: i32) -> bool {
-        let Ok(ws) = self.model().workbook.worksheet(sheet) else {
-            return false;
-        };
+        let Ok(ws) = self.model().workbook.worksheet(sheet) else { return false };
         let f = |r: i32| ws.cell(r, col).and_then(|c| c.get_formula());
         r1 >= r0 && f(r0).is_some() && (r0..=r1).all(|r| f(r) == f(r0))
     }
@@ -876,16 +709,12 @@ impl Workbook {
         if !input.starts_with('=') {
             return;
         }
-        let Some(t) = self.table_at(sheet, row, col) else {
-            return;
-        };
+        let Some(t) = self.table_at(sheet, row, col) else { return };
         let (first, last) = (t.range.r0 + t.header as i32, t.range.r1 - t.totals as i32);
         if row < first || row > last || first == last {
             return;
         }
-        if (first..=last)
-            .any(|r| r != row && !self.input(sheet, r, col).unwrap_or_default().is_empty())
-        {
+        if (first..=last).any(|r| r != row && !self.input(sheet, r, col).unwrap_or_default().is_empty()) {
             return;
         }
         for r in (first..=last).filter(|r| *r != row) {
@@ -903,30 +732,16 @@ impl Workbook {
         }
         let t = self.table_at(sheet, row, col)?;
         let (first, last) = (t.range.r0 + t.header as i32, t.range.r1 - t.totals as i32);
-        if row < first
-            || row > last
-            || first == last
-            || self.calculated_column(sheet, first, last, col)
-        {
+        if row < first || row > last || first == last || self.calculated_column(sheet, first, last, col) {
             return None;
         }
-        Some(CellRange {
-            r0: first,
-            c0: col,
-            r1: last,
-            c1: col,
-        })
+        Some(CellRange { r0: first, c0: col, r1: last, c1: col })
     }
 
     /// Fills the table column at (`row`, `col`) with that cell's formula,
     /// replacing the values and other formulas there (one undo step): Excel's
     /// 'Overwrite all cells in this column with this formula'.
-    pub fn overwrite_calculated_column(
-        &mut self,
-        sheet: u32,
-        row: i32,
-        col: i32,
-    ) -> Result<RecalcStats> {
+    pub fn overwrite_calculated_column(&mut self, sheet: u32, row: i32, col: i32) -> Result<RecalcStats> {
         let Some(range) = self.calculated_column_offer(sheet, row, col) else {
             return Ok(RecalcStats::default());
         };
@@ -950,21 +765,11 @@ impl Workbook {
             protected: p.is_some(),
             has_password: p.is_some_and(|p| p.password_hash.is_some()),
             options: p.map(|p| p.options.clone()).unwrap_or_default(),
-            unlocked: self
-                .unlocked
-                .iter()
-                .filter(|(s, _)| *s == sheet)
-                .map(|(_, r)| *r)
-                .collect(),
+            unlocked: self.unlocked.iter().filter(|(s, _)| *s == sheet).map(|(_, r)| *r).collect(),
         }
     }
 
-    pub fn protect_sheet(
-        &mut self,
-        sheet: u32,
-        password: Option<&str>,
-        options: ProtectOptions,
-    ) -> Result<()> {
+    pub fn protect_sheet(&mut self, sheet: u32, password: Option<&str>, options: ProtectOptions) -> Result<()> {
         let start = self.begin();
         self.protections.retain(|p| p.sheet != sheet);
         self.protections.push(SheetProtection {
@@ -980,9 +785,7 @@ impl Workbook {
         if let Some(p) = self.protections.iter().find(|p| p.sheet == sheet) {
             if let Some(h) = &p.password_hash {
                 let given = password.map(excel_password_hash);
-                let same = |a: &str, b: &str| {
-                    u32::from_str_radix(a, 16).ok() == u32::from_str_radix(b, 16).ok()
-                };
+                let same = |a: &str, b: &str| u32::from_str_radix(a, 16).ok() == u32::from_str_radix(b, 16).ok();
                 if given.as_deref().map(|g| same(g, h)) != Some(true) {
                     return Err(CellxError::Calc("암호가 올바르지 않습니다.".into()));
                 }
@@ -995,12 +798,7 @@ impl Workbook {
     }
 
     /// 셀 서식 → 보호 → 잠금: locked cells cannot change once the sheet is protected.
-    pub fn set_locked(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        locked: bool,
-    ) -> Result<RecalcStats> {
+    pub fn set_locked(&mut self, sheet: u32, range: CellRange, locked: bool) -> Result<RecalcStats> {
         self.guard(sheet, range, Guard::FormatCells)?;
         let r = range.normalized();
         let start = self.begin();
@@ -1022,17 +820,12 @@ impl Workbook {
     }
 
     pub fn is_locked(&self, sheet: u32, row: i32, col: i32) -> bool {
-        !self
-            .unlocked
-            .iter()
-            .any(|(s, r)| *s == sheet && r.contains(row, col))
+        !self.unlocked.iter().any(|(s, r)| *s == sheet && r.contains(row, col))
     }
 
     /// Refuses an edit the protection of `sheet` does not allow.
     pub(crate) fn guard(&self, sheet: u32, range: CellRange, what: Guard) -> Result<()> {
-        let Some(p) = self.protections.iter().find(|p| p.sheet == sheet) else {
-            return Ok(());
-        };
+        let Some(p) = self.protections.iter().find(|p| p.sheet == sheet) else { return Ok(()) };
         let o = &p.options;
         let allowed = match what {
             Guard::Content => {
@@ -1041,9 +834,7 @@ impl Workbook {
                 if area <= 200_000 {
                     (r.r0..=r.r1).all(|row| (r.c0..=r.c1).all(|c| !self.is_locked(sheet, row, c)))
                 } else {
-                    self.unlocked.iter().any(|(s, u)| {
-                        *s == sheet && u.contains(r.r0, r.c0) && u.contains(r.r1, r.c1)
-                    })
+                    self.unlocked.iter().any(|(s, u)| *s == sheet && u.contains(r.r0, r.c0) && u.contains(r.r1, r.c1))
                 }
             }
             Guard::FormatCells => o.format_cells,
@@ -1069,56 +860,29 @@ impl Workbook {
             if *s != sheet {
                 continue;
             }
-            let (a, b) = if axis == Axis::Row {
-                (&mut r.r0, &mut r.r1)
-            } else {
-                (&mut r.c0, &mut r.c1)
-            };
+            let (a, b) = if axis == Axis::Row { (&mut r.r0, &mut r.r1) } else { (&mut r.c0, &mut r.c1) };
             let na = shift_index(*a, at, count).unwrap_or(at);
-            let nb = shift_index(*b, at, count)
-                .unwrap_or(at + count.min(0) + 0)
-                .max(na.min(*b));
+            let nb = shift_index(*b, at, count).unwrap_or(at + count.min(0) + 0).max(na.min(*b));
             *a = na;
             *b = nb.max(na);
         }
         for p in self.page_setups.iter_mut().filter(|p| p.sheet == sheet) {
             if let Some(a) = p.print_area {
-                let (lo, hi) = if axis == Axis::Row {
-                    (a.r0, a.r1)
-                } else {
-                    (a.c0, a.c1)
-                };
+                let (lo, hi) = if axis == Axis::Row { (a.r0, a.r1) } else { (a.c0, a.c1) };
                 // The area grows with rows inserted inside it and shrinks with rows deleted.
                 let nlo = shift_index(lo, at, count).unwrap_or(at);
-                let nhi = shift_index(hi, at, count)
-                    .unwrap_or(at + count.min(0))
-                    .max(nlo);
+                let nhi = shift_index(hi, at, count).unwrap_or(at + count.min(0)).max(nlo);
                 let gone = count < 0 && lo >= at && hi < at - count;
                 p.print_area = if gone {
                     None
                 } else if axis == Axis::Row {
-                    Some(CellRange {
-                        r0: nlo,
-                        r1: nhi,
-                        ..a
-                    })
+                    Some(CellRange { r0: nlo, r1: nhi, ..a })
                 } else {
-                    Some(CellRange {
-                        c0: nlo,
-                        c1: nhi,
-                        ..a
-                    })
+                    Some(CellRange { c0: nlo, c1: nhi, ..a })
                 };
             }
-            let list = if axis == Axis::Row {
-                &mut p.row_breaks
-            } else {
-                &mut p.col_breaks
-            };
-            *list = list
-                .iter()
-                .filter_map(|b| shift_index(*b, at, count))
-                .collect();
+            let list = if axis == Axis::Row { &mut p.row_breaks } else { &mut p.col_breaks };
+            *list = list.iter().filter_map(|b| shift_index(*b, at, count)).collect();
             if axis == Axis::Row {
                 if let Some((a, b)) = p.title_rows {
                     p.title_rows = match (shift_index(a, at, count), shift_index(b, at, count)) {
@@ -1154,11 +918,7 @@ impl Workbook {
     // ------------------------------------------------------------ page setup
 
     pub fn page_setup(&self, sheet: u32) -> PageSetup {
-        self.page_setups
-            .iter()
-            .find(|p| p.sheet == sheet)
-            .cloned()
-            .unwrap_or_else(|| PageSetup::new(sheet))
+        self.page_setups.iter().find(|p| p.sheet == sheet).cloned().unwrap_or_else(|| PageSetup::new(sheet))
     }
 
     pub fn set_page_setup(&mut self, setup: PageSetup) -> Result<()> {
@@ -1208,35 +968,15 @@ impl Workbook {
     /// Evaluates a custom validation formula for an entry, as if typed in the cell:
     /// the entry goes into the cell and the formula into a scratch cell, both without
     /// history, and both are put back afterwards.
-    pub(crate) fn custom_rule_holds(
-        &mut self,
-        sheet: u32,
-        row: i32,
-        col: i32,
-        input: &str,
-        v: &Validation,
-    ) -> bool {
-        let Some((_, r0, c0, _, _)) = v.range.split_whitespace().next().and_then(parse_range)
-        else {
-            return true;
-        };
-        let formula = refs::offset_refs(
-            &format!("={}", v.formula1.trim_start_matches('=')),
-            row - r0,
-            col - c0,
-        );
+    pub(crate) fn custom_rule_holds(&mut self, sheet: u32, row: i32, col: i32, input: &str, v: &Validation) -> bool {
+        let Some((_, r0, c0, _, _)) = v.range.split_whitespace().next().and_then(parse_range) else { return true };
+        let formula = refs::offset_refs(&format!("={}", v.formula1.trim_start_matches('=')), row - r0, col - c0);
         let original = self.input(sheet, row, col).unwrap_or_default();
         let (sr, sc) = (refs::LAST_ROW, refs::LAST_COL);
         let scratch_original = self.input(sheet, sr, sc).unwrap_or_default();
         let mut ok = true;
-        if self
-            .model_mut()
-            .set_user_input(sheet, row, col, input.to_string())
-            .is_ok()
-            && self
-                .model_mut()
-                .set_user_input(sheet, sr, sc, formula)
-                .is_ok()
+        if self.model_mut().set_user_input(sheet, row, col, input.to_string()).is_ok()
+            && self.model_mut().set_user_input(sheet, sr, sc, formula).is_ok()
         {
             self.model_mut().evaluate();
             ok = match self.value(sheet, sr, sc) {
@@ -1247,15 +987,7 @@ impl Workbook {
         }
         let restore = |wb: &mut Workbook, r: i32, c: i32, text: &str| {
             if text.is_empty() {
-                let _ = wb.model_mut().range_clear_contents(
-                    &CellRange {
-                        r0: r,
-                        c0: c,
-                        r1: r,
-                        c1: c,
-                    }
-                    .area(sheet),
-                );
+                let _ = wb.model_mut().range_clear_contents(&CellRange { r0: r, c0: c, r1: r, c1: c }.area(sheet));
             } else {
                 let _ = wb.model_mut().set_user_input(sheet, r, c, text.to_string());
             }
@@ -1263,11 +995,7 @@ impl Workbook {
         restore(self, sr, sc, &scratch_original);
         // Bridge cells hold their result formula in the model, the rest their input.
         let model_original = if self.bridges.contains_key(&(sheet, row, col)) {
-            self.model()
-                .get_cell_formula(sheet, row, col)
-                .ok()
-                .flatten()
-                .unwrap_or(original)
+            self.model().get_cell_formula(sheet, row, col).ok().flatten().unwrap_or(original)
         } else {
             original
         };
@@ -1279,13 +1007,7 @@ impl Workbook {
 
 /// `A1` names for xlsx.
 pub fn a1(r: CellRange) -> String {
-    format!(
-        "{}{}:{}{}",
-        column_name(r.c0),
-        r.r0,
-        column_name(r.c1),
-        r.r1
-    )
+    format!("{}{}:{}{}", column_name(r.c0), r.r0, column_name(r.c1), r.r1)
 }
 
 #[cfg(test)]
@@ -1295,12 +1017,7 @@ mod tests {
 
     fn book() -> Workbook {
         let mut wb = Workbook::new().unwrap();
-        let rows = [
-            ["지역", "금액"],
-            ["서울", "100"],
-            ["부산", "50"],
-            ["대구", "70"],
-        ];
+        let rows = [["지역", "금액"], ["서울", "100"], ["부산", "50"], ["대구", "70"]];
         let mut cells = Vec::new();
         for (i, r) in rows.iter().enumerate() {
             for (j, v) in r.iter().enumerate() {
@@ -1315,18 +1032,7 @@ mod tests {
     #[test]
     fn a_table_name_alone_is_its_data() {
         let mut wb = book();
-        wb.create_table(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 4,
-                c1: 2,
-            },
-            true,
-            "TableStyleMedium2",
-        )
-        .unwrap();
+        wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }, true, "TableStyleMedium2").unwrap();
         let other = wb.add_sheet().unwrap();
         wb.set_input(other, 1, 1, "=SUM(INDEX(표1,0,2))").unwrap();
         wb.set_input(other, 2, 1, "=ROWS(표1)").unwrap();
@@ -1341,52 +1047,22 @@ mod tests {
     fn structured_refs_stay_as_written_and_follow_the_table() {
         let mut wb = book();
         wb.set_input(0, 1, 3, "두배").unwrap();
-        wb.create_table(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 4,
-                c1: 3,
-            },
-            true,
-            "TableStyleMedium2",
-        )
-        .unwrap();
+        wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }, true, "TableStyleMedium2").unwrap();
         let other = wb.add_sheet().unwrap();
         wb.set_input(other, 1, 1, "=SUM(표1[금액])").unwrap();
         wb.set_input(0, 2, 3, "=[@금액]*2").unwrap();
-        wb.set_input(0, 1, 5, "=COUNTA(표1[[#Headers],[지역]:[금액]])")
-            .unwrap();
+        wb.set_input(0, 1, 5, "=COUNTA(표1[[#Headers],[지역]:[금액]])").unwrap();
         assert_eq!(wb.input(other, 1, 1).unwrap(), "=SUM(표1[금액])");
         assert_eq!(wb.input(0, 2, 3).unwrap(), "=표1[@금액]*2");
         assert_eq!(wb.value(other, 1, 1).unwrap(), Scalar::Number(220.0));
         assert_eq!(wb.value(0, 2, 3).unwrap(), Scalar::Number(200.0));
         assert_eq!(wb.value(0, 1, 5).unwrap(), Scalar::Number(2.0));
         // [@금액] copied down keeps meaning "this row".
-        wb.fill_range_with(
-            0,
-            CellRange {
-                r0: 3,
-                c0: 3,
-                r1: 4,
-                c1: 3,
-            },
-            "=[@금액]*2",
-        )
-        .unwrap();
+        wb.fill_range_with(0, CellRange { r0: 3, c0: 3, r1: 4, c1: 3 }, "=[@금액]*2").unwrap();
         assert_eq!(wb.value(0, 4, 3).unwrap(), Scalar::Number(140.0));
         // Typing under the table makes the table bigger, and the formulas follow.
         wb.set_input(0, 5, 2, "30").unwrap();
-        assert_eq!(
-            wb.table_at(0, 5, 1).unwrap().range,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 5,
-                c1: 3
-            }
-        );
+        assert_eq!(wb.table_at(0, 5, 1).unwrap().range, CellRange { r0: 1, c0: 1, r1: 5, c1: 3 });
         assert_eq!(wb.value(other, 1, 1).unwrap(), Scalar::Number(250.0));
         // Rows inserted inside the table grow it too.
         wb.insert_rows(0, 3, 1).unwrap();
@@ -1394,14 +1070,8 @@ mod tests {
         assert_eq!(wb.value(other, 1, 1).unwrap(), Scalar::Number(255.0));
         assert_eq!(wb.input(other, 1, 1).unwrap(), "=SUM(표1[금액])");
         // Renaming the table renames it in formulas on every sheet; undo brings it back.
-        wb.update_table(&TableUpdate {
-            name: "표1".into(),
-            new_name: "매출".into(),
-            style: "TableStyleMedium2".into(),
-            stripes: true,
-            totals: false,
-        })
-        .unwrap();
+        wb.update_table(&TableUpdate { name: "표1".into(), new_name: "매출".into(), style: "TableStyleMedium2".into(), stripes: true, totals: false })
+            .unwrap();
         assert_eq!(wb.input(other, 1, 1).unwrap(), "=SUM(매출[금액])");
         assert_eq!(wb.value(other, 1, 1).unwrap(), Scalar::Number(255.0));
         wb.undo().unwrap();
@@ -1415,11 +1085,7 @@ mod tests {
             let f = std::fs::File::open(&path).unwrap();
             let mut z = zip::ZipArchive::new(f).unwrap();
             let mut x = String::new();
-            std::io::Read::read_to_string(
-                &mut z.by_name("xl/worksheets/sheet1.xml").unwrap(),
-                &mut x,
-            )
-            .unwrap();
+            std::io::Read::read_to_string(&mut z.by_name("xl/worksheets/sheet1.xml").unwrap(), &mut x).unwrap();
             x
         };
         assert!(sheet1.contains("표1[[#This Row],[금액]]*2"), "{sheet1}");
@@ -1452,30 +1118,11 @@ mod tests {
     #[test]
     fn tables_grow_sideways_and_calculated_columns_fill() {
         let mut wb = book();
-        wb.create_table(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 4,
-                c1: 2,
-            },
-            true,
-            "TableStyleMedium2",
-        )
-        .unwrap();
+        wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }, true, "TableStyleMedium2").unwrap();
         // Typing right of the table adds a column with an Excel-style header.
         wb.set_input(0, 2, 3, "=[@금액]*2").unwrap();
         let t = wb.table_at(0, 1, 1).unwrap();
-        assert_eq!(
-            t.range,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 4,
-                c1: 3
-            }
-        );
+        assert_eq!(t.range, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 });
         assert_eq!(t.columns.last().unwrap(), "열1");
         assert_eq!(wb.input(0, 1, 3).unwrap(), "열1");
         // …and the formula fills the whole (empty) column: a calculated column.
@@ -1486,10 +1133,7 @@ mod tests {
         assert_eq!(wb.value(0, 5, 3).unwrap(), Scalar::Number(60.0));
         // A header typed next to the table names the new column.
         wb.set_input(0, 1, 4, "비고").unwrap();
-        assert_eq!(
-            wb.table_at(0, 1, 1).unwrap().columns.last().unwrap(),
-            "비고"
-        );
+        assert_eq!(wb.table_at(0, 1, 1).unwrap().columns.last().unwrap(), "비고");
         // One undo takes the whole step back.
         wb.undo().unwrap();
         assert_eq!(wb.table_at(0, 1, 1).unwrap().range.c1, 3);
@@ -1498,18 +1142,7 @@ mod tests {
     #[test]
     fn a_formula_can_overwrite_a_table_column_with_values() {
         let mut wb = book();
-        wb.create_table(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 4,
-                c1: 2,
-            },
-            true,
-            "TableStyleMedium2",
-        )
-        .unwrap();
+        wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }, true, "TableStyleMedium2").unwrap();
         wb.set_input(0, 1, 3, "비고").unwrap();
         wb.set_input(0, 3, 3, "메모").unwrap();
         // A column with values does not become a calculated column by itself…
@@ -1517,20 +1150,8 @@ mod tests {
         assert_eq!(wb.input(0, 3, 3).unwrap(), "메모");
         assert_eq!(wb.input(0, 4, 3).unwrap(), "");
         // …Excel offers to overwrite it (AutoCorrect Options).
-        assert_eq!(
-            wb.calculated_column_offer(0, 2, 3),
-            Some(CellRange {
-                r0: 2,
-                c0: 3,
-                r1: 4,
-                c1: 3
-            })
-        );
-        assert_eq!(
-            wb.calculated_column_offer(0, 3, 3),
-            None,
-            "a value, not a formula"
-        );
+        assert_eq!(wb.calculated_column_offer(0, 2, 3), Some(CellRange { r0: 2, c0: 3, r1: 4, c1: 3 }));
+        assert_eq!(wb.calculated_column_offer(0, 3, 3), None, "a value, not a formula");
         assert_eq!(wb.calculated_column_offer(0, 1, 3), None, "the header");
         wb.overwrite_calculated_column(0, 2, 3).unwrap();
         assert_eq!(wb.value(0, 3, 3).unwrap(), Scalar::Number(100.0));
@@ -1553,75 +1174,32 @@ mod tests {
     #[test]
     fn tables_with_structured_refs_and_totals() {
         let mut wb = book();
-        let t = wb
-            .create_table(
-                0,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 1,
-                    c1: 1,
-                },
-                true,
-                "TableStyleMedium2",
-            )
-            .unwrap();
+        let t = wb.create_table(0, CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }, true, "TableStyleMedium2").unwrap();
         assert_eq!(t.name, "표1");
-        assert_eq!(
-            t.range,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 4,
-                c1: 2
-            }
-        );
+        assert_eq!(t.range, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 });
         wb.set_input(0, 6, 1, "=SUM(표1[금액])").unwrap();
         assert_eq!(wb.value(0, 6, 1).unwrap(), Scalar::Number(220.0));
         // Table look: header fill, banded rows.
         let vp = wb.viewport(0, 1, 1, 4, 2).unwrap();
-        let fill = |r: i32| {
-            vp.cells
-                .iter()
-                .find(|c| c.row == r && c.col == 2)
-                .and_then(|c| c.style.as_ref())
-                .and_then(|s| s.fill.clone())
-        };
+        let fill = |r: i32| vp.cells.iter().find(|c| c.row == r && c.col == 2).and_then(|c| c.style.as_ref()).and_then(|s| s.fill.clone());
         assert_eq!(fill(1).as_deref(), Some("#4472C4"));
         assert_eq!(fill(2).as_deref(), Some("#D9E1F2"));
         assert_eq!(fill(3), None);
-        wb.update_table(&TableUpdate {
-            name: "표1".into(),
-            new_name: "매출".into(),
-            style: "TableStyleMedium7".into(),
-            stripes: true,
-            totals: true,
-        })
-        .unwrap();
+        wb.update_table(&TableUpdate { name: "표1".into(), new_name: "매출".into(), style: "TableStyleMedium7".into(), stripes: true, totals: true })
+            .unwrap();
         // IronCalc keeps structured references as the ranges they stand for.
         assert_eq!(wb.value(0, 6, 1).unwrap(), Scalar::Number(220.0));
         assert_eq!(wb.model().get_formatted_cell_value(0, 5, 2).unwrap(), "220");
         // Rows inserted above move the table.
         wb.insert_rows(0, 1, 2).unwrap();
-        assert_eq!(
-            wb.table_at(0, 3, 1).unwrap().range,
-            CellRange {
-                r0: 3,
-                c0: 1,
-                r1: 7,
-                c1: 2
-            }
-        );
+        assert_eq!(wb.table_at(0, 3, 1).unwrap().range, CellRange { r0: 3, c0: 1, r1: 7, c1: 2 });
         // xlsx keeps the table.
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("t.xlsx");
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         let bt = back.table_at(0, 3, 1).unwrap();
-        assert_eq!(
-            (bt.name.as_str(), bt.style.as_str(), bt.totals),
-            ("매출", "TableStyleMedium7", true)
-        );
+        assert_eq!((bt.name.as_str(), bt.style.as_str(), bt.totals), ("매출", "TableStyleMedium7", true));
         assert!(back.auto_filter(0).is_some());
         wb.convert_table_to_range("매출").unwrap();
         assert!(wb.tables_on(0).is_empty());
@@ -1630,42 +1208,12 @@ mod tests {
     #[test]
     fn protection_blocks_locked_cells() {
         let mut wb = book();
-        wb.set_locked(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 2,
-                r1: 4,
-                c1: 2,
-            },
-            false,
-        )
-        .unwrap();
-        wb.protect_sheet(
-            0,
-            Some("abc"),
-            ProtectOptions {
-                format_columns: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        wb.set_locked(0, CellRange { r0: 2, c0: 2, r1: 4, c1: 2 }, false).unwrap();
+        wb.protect_sheet(0, Some("abc"), ProtectOptions { format_columns: true, ..Default::default() }).unwrap();
         assert!(wb.set_input(0, 2, 1, "x").is_err());
         assert!(wb.set_input(0, 2, 2, "5").is_ok());
         assert!(wb.insert_rows(0, 1, 1).is_err());
-        assert!(wb
-            .set_style(
-                0,
-                CellRange {
-                    r0: 2,
-                    c0: 2,
-                    r1: 2,
-                    c1: 2
-                },
-                "font.b",
-                "true"
-            )
-            .is_err());
+        assert!(wb.set_style(0, CellRange { r0: 2, c0: 2, r1: 2, c1: 2 }, "font.b", "true").is_err());
         assert!(wb.set_column_width(0, 1, 1, 100.0).is_ok());
         assert!(wb.unprotect_sheet(0, Some("nope")).is_err());
         wb.unprotect_sheet(0, Some("abc")).unwrap();
@@ -1691,16 +1239,7 @@ mod tests {
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         let p = back.page_setup(0);
-        assert_eq!(
-            (
-                p.landscape,
-                p.fit,
-                p.gridlines,
-                p.title_rows,
-                p.row_breaks.clone()
-            ),
-            (true, FitMode::Width, true, Some((1, 1)), vec![4])
-        );
+        assert_eq!((p.landscape, p.fit, p.gridlines, p.title_rows, p.row_breaks.clone()), (true, FitMode::Width, true, Some((1, 1)), vec![4]));
         assert!(back.names().is_empty());
     }
 
@@ -1725,17 +1264,7 @@ mod tests {
             error_title: String::new(),
             error_message: String::new(),
         };
-        wb.set_validation(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 1,
-                r1: 10,
-                c1: 1,
-            },
-            v,
-        )
-        .unwrap();
+        wb.set_validation(0, CellRange { r0: 2, c0: 1, r1: 10, c1: 1 }, v).unwrap();
         assert!(wb.validate_input(0, 5, 1, "서울").is_some());
         assert!(wb.validate_input(0, 5, 1, "광주").is_none());
         assert_eq!(wb.input(0, 5, 1).unwrap(), "");

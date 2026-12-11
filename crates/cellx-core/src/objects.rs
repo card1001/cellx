@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::data::quote_ident;
 use crate::error::{CellxError, Result};
 use crate::extras::{
-    chart_data, default_series_in_rows, model_field, parse_model_field, parse_range, Aggregate,
-    Anchor, Chart, ChartData, ChartKind, DateGroup, PivotDef, PivotSource, PivotValue,
+    chart_data, default_series_in_rows, model_field, parse_model_field, parse_range, Aggregate, Anchor, Chart,
+    ChartData, ChartKind, DateGroup, PivotDef, PivotSource, PivotValue,
 };
 use crate::ooxml::{self, ChartXml, Marker, MemoXml, SheetParts, EMU_PER_PX};
 use crate::refs::{self, column_name, Axis};
@@ -89,13 +89,7 @@ pub(crate) fn range_a1(r: CellRange) -> String {
     if r.r0 == r.r1 && r.c0 == r.c1 {
         format!("{}{}", column_name(r.c0), r.r0)
     } else {
-        format!(
-            "{}{}:{}{}",
-            column_name(r.c0),
-            r.r0,
-            column_name(r.c1),
-            r.r1
-        )
+        format!("{}{}:{}{}", column_name(r.c0), r.r0, column_name(r.c1), r.r1)
     }
 }
 
@@ -109,9 +103,7 @@ fn value_input(v: &Scalar) -> String {
         Scalar::Text(t) => {
             let upper = t.to_ascii_uppercase();
             let risky = t.starts_with(['=', '+', '-', '\'', '#'])
-                || t.chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_digit() || c == '.')
+                || t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '.')
                 || upper == "TRUE"
                 || upper == "FALSE"
                 || t.ends_with('%');
@@ -151,9 +143,7 @@ pub(crate) fn key_text(s: &Scalar) -> String {
 }
 
 fn author_name() -> String {
-    std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "CellX".into())
+    std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "CellX".into())
 }
 
 impl Workbook {
@@ -269,11 +259,7 @@ impl Workbook {
         };
         for p in &mut self.pictures {
             if p.sheet == sheet {
-                let v = if axis == Axis::Row {
-                    &mut p.anchor.row
-                } else {
-                    &mut p.anchor.col
-                };
+                let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
             }
         }
@@ -284,11 +270,7 @@ impl Workbook {
             if t.sheet != sheet {
                 return true;
             }
-            let (a, b) = if row_axis {
-                (&mut t.range.r0, &mut t.range.r1)
-            } else {
-                (&mut t.range.c0, &mut t.range.c1)
-            };
+            let (a, b) = if row_axis { (&mut t.range.r0, &mut t.range.r1) } else { (&mut t.range.c0, &mut t.range.c1) };
             match (mv(*a), mv(*b)) {
                 (Some(x), Some(y)) => {
                     *a = x;
@@ -316,32 +298,20 @@ impl Workbook {
         }
         for p in &mut self.slicers {
             if p.sheet == sheet {
-                let v = if axis == Axis::Row {
-                    &mut p.anchor.row
-                } else {
-                    &mut p.anchor.col
-                };
+                let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
             }
         }
         for p in &mut self.shapes {
             if p.sheet == sheet {
-                let v = if axis == Axis::Row {
-                    &mut p.anchor.row
-                } else {
-                    &mut p.anchor.col
-                };
+                let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
             }
         }
         for c in &mut self.charts {
             c.range = shift_range(&c.range, c.sheet);
             if c.sheet == sheet {
-                let v = if axis == Axis::Row {
-                    &mut c.anchor.row
-                } else {
-                    &mut c.anchor.col
-                };
+                let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
             }
         }
@@ -351,11 +321,7 @@ impl Workbook {
                 *range = shift_range(range, p.sheet);
             }
             if p.sheet == sheet {
-                let v = if axis == Axis::Row {
-                    &mut p.row
-                } else {
-                    &mut p.col
-                };
+                let v = if axis == Axis::Row { &mut p.row } else { &mut p.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
             }
         }
@@ -390,9 +356,7 @@ impl Workbook {
         if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
             let old = std::mem::take(&mut ws.comments);
             for mut c in old {
-                let Some((r, col)) = parse_cell_ref(&c.cell_ref) else {
-                    continue;
-                };
+                let Some((r, col)) = parse_cell_ref(&c.cell_ref) else { continue };
                 let moved = if axis == Axis::Row {
                     shift_index(r, at, count).map(|r| (r, col))
                 } else {
@@ -415,24 +379,13 @@ impl Workbook {
             .iter()
             .filter_map(|c| {
                 let (row, col) = parse_cell_ref(&c.cell_ref)?;
-                Some(Memo {
-                    row,
-                    col,
-                    text: c.text.clone(),
-                    author: c.author_name.clone(),
-                })
+                Some(Memo { row, col, text: c.text.clone(), author: c.author_name.clone() })
             })
             .collect())
     }
 
     /// Adds, changes (`Some`) or deletes (`None`) the memo of a cell.
-    pub fn set_memo(
-        &mut self,
-        sheet: u32,
-        row: i32,
-        col: i32,
-        text: Option<&str>,
-    ) -> Result<RecalcStats> {
+    pub fn set_memo(&mut self, sheet: u32, row: i32, col: i32, text: Option<&str>) -> Result<RecalcStats> {
         let start = self.begin();
         let cell_ref = format!("{}{}", column_name(col), row);
         let author = author_name();
@@ -442,10 +395,7 @@ impl Workbook {
             .worksheets
             .get_mut(sheet as usize)
             .ok_or_else(|| CellxError::Calc("시트가 없습니다".into()))?;
-        let at = ws
-            .comments
-            .iter()
-            .position(|c| parse_cell_ref(&c.cell_ref) == Some((row, col)));
+        let at = ws.comments.iter().position(|c| parse_cell_ref(&c.cell_ref) == Some((row, col)));
         match (text, at) {
             (Some(t), Some(i)) => ws.comments[i].text = t.to_string(),
             (Some(t), None) => ws.comments.push(Comment {
@@ -466,9 +416,8 @@ impl Workbook {
     pub fn clear_memos(&mut self, sheet: u32, range: CellRange) -> Result<RecalcStats> {
         let start = self.begin();
         if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
-            ws.comments.retain(|c| {
-                !parse_cell_ref(&c.cell_ref).is_some_and(|(r, col)| range.contains(r, col))
-            });
+            ws.comments
+                .retain(|c| !parse_cell_ref(&c.cell_ref).is_some_and(|(r, col)| range.contains(r, col)));
         }
         self.commit(start)
     }
@@ -476,11 +425,7 @@ impl Workbook {
     // ------------------------------------------------------------ charts
 
     pub fn charts(&self, sheet: u32) -> Vec<Chart> {
-        self.charts
-            .iter()
-            .filter(|c| c.sheet == sheet)
-            .cloned()
-            .collect()
+        self.charts.iter().filter(|c| c.sheet == sheet).cloned().collect()
     }
 
     /// Inserts a chart of `range` next to it (삽입 → 차트), 480×288 px like Excel's default.
@@ -502,14 +447,7 @@ impl Workbook {
             secondary_axis_min: None,
             secondary_axis_max: None,
             show_hidden: false,
-            anchor: Anchor {
-                row: r.r0,
-                col: r.c1 + 2,
-                dx: 0.0,
-                dy: 0.0,
-                width: 480.0,
-                height: 288.0,
-            },
+            anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         };
         let start = self.begin();
@@ -520,57 +458,25 @@ impl Workbook {
 
     pub fn update_chart(&mut self, chart: Chart) -> Result<()> {
         if parse_range(&chart.range).is_none() {
-            return Err(CellxError::Calc(format!(
-                "데이터 범위가 올바르지 않습니다: {}",
-                chart.range
-            )));
+            return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
         }
         let resolved = self.resolve_chart(&chart)?;
         if chart.series_kinds.len() > resolved.series.len() {
-            return Err(CellxError::Calc(
-                "계열별 차트 설정 개수가 데이터 계열 수보다 많습니다".into(),
-            ));
+            return Err(CellxError::Calc("계열별 차트 설정 개수가 데이터 계열 수보다 많습니다".into()));
         }
         let mut seen = std::collections::HashSet::new();
-        if chart
-            .secondary_axis_series
-            .iter()
-            .any(|i| *i >= resolved.series.len() || !seen.insert(*i))
-        {
-            return Err(CellxError::Calc(
-                "보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into(),
-            ));
+        if chart.secondary_axis_series.iter().any(|i| *i >= resolved.series.len() || !seen.insert(*i)) {
+            return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
-        let has_combo = chart
-            .series_kinds
-            .iter()
-            .flatten()
-            .any(|kind| *kind != chart.kind);
+        let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
-            let supported = |kind: ChartKind| {
-                matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area)
-            };
-            if !supported(chart.kind)
-                || chart
-                    .series_kinds
-                    .iter()
-                    .flatten()
-                    .any(|kind| !supported(*kind))
-            {
-                return Err(CellxError::Calc(
-                    "복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into(),
-                ));
+            let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
+            if !supported(chart.kind) || chart.series_kinds.iter().flatten().any(|kind| !supported(*kind)) {
+                return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
             }
         }
-        if !chart.secondary_axis_series.is_empty()
-            && matches!(
-                chart.kind,
-                ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar
-            )
-        {
-            return Err(CellxError::Calc(
-                "현재 차트 종류에서는 보조축을 사용할 수 없습니다".into(),
-            ));
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar) {
+            return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
         }
         if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
             || chart.secondary_axis_max.is_some_and(|v| !v.is_finite())
@@ -581,12 +487,7 @@ impl Workbook {
         let start = self.begin();
         match self.charts.iter_mut().find(|c| c.id == chart.id) {
             // The file's own chart part stays with it (the frontend does not see it).
-            Some(c) => {
-                *c = Chart {
-                    original: c.original.take().or(chart.original.clone()),
-                    ..chart
-                }
-            }
+            Some(c) => *c = Chart { original: c.original.take().or(chart.original.clone()), ..chart },
             None => return Err(CellxError::Calc("차트가 없습니다".into())),
         }
         self.commit(start)?;
@@ -619,9 +520,8 @@ impl Workbook {
     }
 
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
-        let (sheet_name, r0, c0, r1, c1) = parse_range(&c.range).ok_or_else(|| {
-            CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", c.range))
-        })?;
+        let (sheet_name, r0, c0, r1, c1) =
+            parse_range(&c.range).ok_or_else(|| CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", c.range)))?;
         let sheet = self.sheet_index(sheet_name.as_deref(), c.sheet)?;
         // Whole columns/rows: keep to the used part.
         let (last_row, last_col) = self.dimensions(sheet)?;
@@ -634,10 +534,7 @@ impl Workbook {
             (r0, c0, r1, c1),
             c.series_in_rows,
             |r, col| self.value(sheet, r, col).unwrap_or(Scalar::Empty),
-            |r, col| {
-                m.get_formatted_cell_value(sheet, r, col)
-                    .unwrap_or_default()
-            },
+            |r, col| m.get_formatted_cell_value(sheet, r, col).unwrap_or_default(),
         ))
     }
 
@@ -685,12 +582,7 @@ impl Workbook {
             if let Ok(memos) = self.memos(i as u32) {
                 p.memos = memos
                     .into_iter()
-                    .map(|m| MemoXml {
-                        row: m.row,
-                        col: m.col,
-                        text: m.text,
-                        author: m.author,
-                    })
+                    .map(|m| MemoXml { row: m.row, col: m.col, text: m.text, author: m.author })
                     .collect();
             }
         }
@@ -704,12 +596,7 @@ impl Workbook {
                 p.cols = ws.cols.clone();
             }
             p.protection = self.protections.iter().find(|x| x.sheet == sheet).cloned();
-            p.unlocked = self
-                .unlocked
-                .iter()
-                .filter(|(s, _)| *s == sheet)
-                .map(|(_, r)| *r)
-                .collect();
+            p.unlocked = self.unlocked.iter().filter(|(s, _)| *s == sheet).map(|(_, r)| *r).collect();
             p.page = self.page_setups.iter().find(|x| x.sheet == sheet).cloned();
             p.tab_color = self
                 .model()
@@ -720,28 +607,17 @@ impl Workbook {
                 .filter(|c| *c != ironcalc_base::types::Color::None);
             let filter = self.filters.iter().find(|f| f.sheet == sheet).cloned();
             let names = self.sheet_names();
-            let mut tables: Vec<ironcalc_base::types::Table> = self
-                .model()
-                .workbook
-                .tables
-                .values()
-                .filter(|t| names.get(i) == Some(&t.sheet_name))
-                .cloned()
-                .collect();
+            let mut tables: Vec<ironcalc_base::types::Table> =
+                self.model().workbook.tables.values().filter(|t| names.get(i) == Some(&t.sheet_name)).cloned().collect();
             tables.sort_by(|a, b| a.name.cmp(&b.name));
             let mut claimed = false;
             for t in tables {
                 // A filter over the table's data belongs to the table in xlsx.
                 let owns = filter.as_ref().is_some_and(|f| {
-                    parse_range(&t.reference).is_some_and(|(_, r0, c0, _, c1)| {
-                        f.range.r0 == r0 && f.range.c0 == c0 && f.range.c1 == c1
-                    })
+                    parse_range(&t.reference).is_some_and(|(_, r0, c0, _, c1)| f.range.r0 == r0 && f.range.c0 == c0 && f.range.c1 == c1)
                 });
                 claimed |= owns;
-                p.tables.push(ooxml::TableXml {
-                    table: t,
-                    filter: if owns { filter.clone() } else { None },
-                });
+                p.tables.push(ooxml::TableXml { table: t, filter: if owns { filter.clone() } else { None } });
             }
             if !claimed {
                 p.filter = filter;
@@ -779,20 +655,12 @@ impl Workbook {
             }
         }
         for c in &self.charts {
-            let Ok(data) = self.resolve_chart(c) else {
-                continue;
-            };
-            let Some(p) = parts.get_mut(c.sheet as usize) else {
-                continue;
-            };
+            let Ok(data) = self.resolve_chart(c) else { continue };
+            let Some(p) = parts.get_mut(c.sheet as usize) else { continue };
             let (from, to) = self.to_marker(c.sheet, &c.anchor);
             let own = names.get(c.sheet as usize).cloned().unwrap_or_default();
             p.charts.push(ChartXml {
-                original: c
-                    .original
-                    .as_ref()
-                    .filter(|o| o.0.signature == c.signature(&own))
-                    .map(|o| o.0.clone()),
+                original: c.original.as_ref().filter(|o| o.0.signature == c.signature(&own)).map(|o| o.0.clone()),
                 trendline: c.trendline,
                 kind: c.kind,
                 series_kinds: c.series_kinds.clone(),
@@ -820,17 +688,19 @@ impl Workbook {
         self.import_book(xlsx);
         self.external_links = ooxml::read_external_links(xlsx);
         self.power_query_parts = crate::powerquery::read_power_query_parts(xlsx);
-        self.model_mut().external_books =
-            std::sync::Arc::new(ooxml::external_books(&self.external_links));
+        self.model_mut().external_books = std::sync::Arc::new(ooxml::external_books(&self.external_links));
         self.import_pivot_tables(xlsx);
         self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
         // CellX writes these names itself on save.
-        self.model_mut().workbook.defined_names.retain(|d| {
-            !d.name.eq_ignore_ascii_case("_xlnm._FilterDatabase")
-                && !d.name.eq_ignore_ascii_case("_xlnm.Print_Titles")
-                && !d.name.eq_ignore_ascii_case("_xlnm.Print_Area")
-                && crate::book::wvu_name(&d.name).is_none()
-        });
+        self.model_mut()
+            .workbook
+            .defined_names
+            .retain(|d| {
+                !d.name.eq_ignore_ascii_case("_xlnm._FilterDatabase")
+                    && !d.name.eq_ignore_ascii_case("_xlnm.Print_Titles")
+                    && !d.name.eq_ignore_ascii_case("_xlnm.Print_Area")
+                    && crate::book::wvu_name(&d.name).is_none()
+            });
         for o in ooxml::read_sheet_options(xlsx) {
             let sheet = o.sheet as u32;
             for (r, l) in o.outline_rows {
@@ -842,8 +712,7 @@ impl Workbook {
             if let Some(p) = o.protection {
                 self.protections.push(p);
             }
-            self.unlocked
-                .extend(o.unlocked.into_iter().map(|r| (sheet, r)));
+            self.unlocked.extend(o.unlocked.into_iter().map(|r| (sheet, r)));
             if let Some(p) = o.page {
                 self.page_setups.push(p);
             }
@@ -862,34 +731,16 @@ impl Workbook {
         }
         // Table filters (inside the table part) become the sheet's AutoFilter.
         let names = self.sheet_names();
-        let tables: Vec<ironcalc_base::types::Table> =
-            self.model().workbook.tables.values().cloned().collect();
+        let tables: Vec<ironcalc_base::types::Table> = self.model().workbook.tables.values().cloned().collect();
         for t in tables {
-            let Some(sheet) = names
-                .iter()
-                .position(|n| *n == t.sheet_name)
-                .map(|i| i as u32)
-            else {
-                continue;
-            };
+            let Some(sheet) = names.iter().position(|n| *n == t.sheet_name).map(|i| i as u32) else { continue };
             if !t.has_filters || self.filters.iter().any(|f| f.sheet == sheet) {
                 continue;
             }
             if let Some((_, r0, c0, r1, c1)) = parse_range(&t.reference) {
-                let range = CellRange {
-                    r0,
-                    c0,
-                    r1: r1 - t.totals_row_count as i32,
-                    c1,
-                };
-                let columns = ooxml::read_table_filter(xlsx, &t.name)
-                    .map(|f| f.columns)
-                    .unwrap_or_default();
-                self.filters.push(crate::datatools::AutoFilter {
-                    sheet,
-                    range,
-                    columns,
-                });
+                let range = CellRange { r0, c0, r1: r1 - t.totals_row_count as i32, c1 };
+                let columns = ooxml::read_table_filter(xlsx, &t.name).map(|f| f.columns).unwrap_or_default();
+                self.filters.push(crate::datatools::AutoFilter { sheet, range, columns });
             }
         }
         self.model_mut().refresh_parser_tables();
@@ -898,11 +749,7 @@ impl Workbook {
                 self.filters.retain(|x| x.sheet != f.sheet);
                 self.filters.push(f);
             }
-            self.validations.extend(
-                validations
-                    .into_iter()
-                    .filter(|v| v.kind != crate::datatools::ValidationKind::Any),
-            );
+            self.validations.extend(validations.into_iter().filter(|v| v.kind != crate::datatools::ValidationKind::Any));
         }
     }
 
@@ -914,16 +761,8 @@ impl Workbook {
             let mut sheet_name: Option<String> = None;
             let mut bounds: Option<(i32, i32, i32, i32)> = None;
             let mut rows_wise = false;
-            for (i, f) in ic
-                .values
-                .iter()
-                .chain(ic.categories.iter())
-                .chain(ic.names.iter())
-                .enumerate()
-            {
-                let Some((sn, r0, c0, r1, c1)) = parse_range(f) else {
-                    continue;
-                };
+            for (i, f) in ic.values.iter().chain(ic.categories.iter()).chain(ic.names.iter()).enumerate() {
+                let Some((sn, r0, c0, r1, c1)) = parse_range(f) else { continue };
                 if i == 0 {
                     rows_wise = r0 == r1 && c1 > c0;
                     sheet_name = sn.clone();
@@ -933,9 +772,7 @@ impl Workbook {
                     Some((a, b, c, d)) => (a.min(r0), b.min(c0), c.max(r1), d.max(c1)),
                 });
             }
-            let Some((r0, c0, r1, c1)) = bounds else {
-                continue;
-            };
+            let Some((r0, c0, r1, c1)) = bounds else { continue };
             let own = names.get(ic.sheet).cloned().unwrap_or_default();
             let a1 = range_a1(CellRange { r0, c0, r1, c1 });
             let range = match &sheet_name {
@@ -947,15 +784,9 @@ impl Workbook {
             let (width, height) = match (ic.ext, ic.to) {
                 (Some((cx, cy)), _) if cx > 0 => (cx as f64 / EMU_PER_PX, cy as f64 / EMU_PER_PX),
                 (_, Some(to)) => {
-                    let w: f64 = ((ic.from.col + 1)..=to.col)
-                        .map(|c| self.col_px(sheet, c))
-                        .sum::<f64>()
-                        - dx
+                    let w: f64 = ((ic.from.col + 1)..=to.col).map(|c| self.col_px(sheet, c)).sum::<f64>() - dx
                         + to.col_off as f64 / EMU_PER_PX;
-                    let h: f64 = ((ic.from.row + 1)..=to.row)
-                        .map(|r| self.row_px(sheet, r))
-                        .sum::<f64>()
-                        - dy
+                    let h: f64 = ((ic.from.row + 1)..=to.row).map(|r| self.row_px(sheet, r)).sum::<f64>() - dy
                         + to.row_off as f64 / EMU_PER_PX;
                     (w, h)
                 }
@@ -989,13 +820,7 @@ impl Workbook {
             };
             if let Some(xml) = ic.raw {
                 let signature = chart.signature(&own);
-                chart.original = Some(crate::extras::ChartOriginal(std::sync::Arc::new(
-                    crate::extras::OriginalChart {
-                        xml,
-                        parts: ic.parts,
-                        signature,
-                    },
-                )));
+                chart.original = Some(crate::extras::ChartOriginal(std::sync::Arc::new(crate::extras::OriginalChart { xml, parts: ic.parts, signature })));
             }
             self.charts.push(chart);
         }
@@ -1007,16 +832,10 @@ impl Workbook {
         Ok(self.um.get_conditional_formatting_list(sheet)?)
     }
 
-    pub fn add_conditional_format(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        rule: CfRuleInput,
-    ) -> Result<RecalcStats> {
+    pub fn add_conditional_format(&mut self, sheet: u32, range: CellRange, rule: CfRuleInput) -> Result<RecalcStats> {
         self.guard(sheet, range, crate::sheetopts::Guard::FormatCells)?;
         let start = self.begin();
-        self.um
-            .add_conditional_formatting(sheet, &range_a1(range), rule)?;
+        self.um.add_conditional_formatting(sheet, &range_a1(range), rule)?;
         self.commit(start)
     }
 
@@ -1027,11 +846,7 @@ impl Workbook {
     }
 
     /// 규칙 지우기: rules that lie inside `range` (or the whole sheet when `None`).
-    pub fn clear_conditional_formats(
-        &mut self,
-        sheet: u32,
-        range: Option<CellRange>,
-    ) -> Result<RecalcStats> {
+    pub fn clear_conditional_formats(&mut self, sheet: u32, range: Option<CellRange>) -> Result<RecalcStats> {
         let start = self.begin();
         let mut doomed: Vec<usize> = self
             .um
@@ -1040,9 +855,7 @@ impl Workbook {
             .filter(|v| match range {
                 None => true,
                 Some(sel) => v.range.split_whitespace().all(|part| {
-                    parse_range(part).is_some_and(|(_, r0, c0, r1, c1)| {
-                        sel.contains(r0, c0) && sel.contains(r1, c1)
-                    })
+                    parse_range(part).is_some_and(|(_, r0, c0, r1, c1)| sel.contains(r0, c0) && sel.contains(r1, c1))
                 }),
             })
             .map(|v| v.index)
@@ -1057,13 +870,7 @@ impl Workbook {
     // ------------------------------------------------------------ paste special
 
     /// 선택하여 붙여넣기 of what was last copied in CellX.
-    pub fn paste_special(
-        &mut self,
-        sheet: u32,
-        at_row: i32,
-        at_col: i32,
-        opts: PasteSpecial,
-    ) -> Result<RecalcStats> {
+    pub fn paste_special(&mut self, sheet: u32, at_row: i32, at_col: i32, opts: PasteSpecial) -> Result<RecalcStats> {
         let stored = self
             .clipboard
             .take()
@@ -1087,20 +894,9 @@ impl Workbook {
         let src_sheet = stored.clip.sheet();
         let data = stored.clip.data();
         let (h, w) = (sr1 - sr0 + 1, sc1 - sc0 + 1);
-        let place = |dr: i32, dc: i32| {
-            if opts.transpose {
-                (at_row + dc, at_col + dr)
-            } else {
-                (at_row + dr, at_col + dc)
-            }
-        };
+        let place = |dr: i32, dc: i32| if opts.transpose { (at_row + dc, at_col + dr) } else { (at_row + dr, at_col + dc) };
         let (th, tw) = if opts.transpose { (w, h) } else { (h, w) };
-        let target = CellRange {
-            r0: at_row,
-            c0: at_col,
-            r1: at_row + th - 1,
-            c1: at_col + tw - 1,
-        };
+        let target = CellRange { r0: at_row, c0: at_col, r1: at_row + th - 1, c1: at_col + tw - 1 };
 
         struct Src {
             dr: i32,
@@ -1140,10 +936,7 @@ impl Workbook {
             }
             return self.commit(start);
         }
-        let contents = matches!(
-            opts.what,
-            PasteWhat::All | PasteWhat::Formulas | PasteWhat::Values
-        );
+        let contents = matches!(opts.what, PasteWhat::All | PasteWhat::Formulas | PasteWhat::Values);
         let formats = matches!(opts.what, PasteWhat::All | PasteWhat::Formats);
         if contents {
             for s in &cells {
@@ -1172,19 +965,9 @@ impl Workbook {
                         PasteOp::None => unreachable!(),
                     };
                     let old = self.input(sheet, tr, tc)?;
-                    let operand = if input.starts_with('=') {
-                        format!("({})", &input[1..])
-                    } else {
-                        input.clone()
-                    };
+                    let operand = if input.starts_with('=') { format!("({})", &input[1..]) } else { input.clone() };
                     input = if old.starts_with('=') || input.starts_with('=') {
-                        let left = if old.is_empty() {
-                            "0".into()
-                        } else if let Some(f) = old.strip_prefix('=') {
-                            format!("({f})")
-                        } else {
-                            old
-                        };
+                        let left = if old.is_empty() { "0".into() } else if let Some(f) = old.strip_prefix('=') { format!("({f})") } else { old };
                         format!("={left}{sym}{operand}")
                     } else {
                         let a = match self.value(sheet, tr, tc)? {
@@ -1211,8 +994,7 @@ impl Workbook {
             }
         }
         if formats {
-            let mut styles: Vec<Vec<Style>> =
-                vec![vec![Style::default(); tw as usize]; th as usize];
+            let mut styles: Vec<Vec<Style>> = vec![vec![Style::default(); tw as usize]; th as usize];
             let mut any_blank_skip = false;
             for s in &cells {
                 let (tr, tc) = place(s.dr, s.dc);
@@ -1230,8 +1012,7 @@ impl Workbook {
                 for s in &cells {
                     if s.text.is_empty() {
                         let (tr, tc) = place(s.dr, s.dc);
-                        styles[(tr - at_row) as usize][(tc - at_col) as usize] =
-                            self.um.get_cell_style(sheet, tr, tc)?;
+                        styles[(tr - at_row) as usize][(tc - at_col) as usize] = self.um.get_cell_style(sheet, tr, tc)?;
                     }
                 }
             }
@@ -1244,19 +1025,9 @@ impl Workbook {
     // ------------------------------------------------------------ pivot tables
 
     /// Field names of a pivot source (the header row of a range, or a data sheet's columns).
-    pub fn pivot_fields(
-        &mut self,
-        source: &PivotSource,
-        default_sheet: u32,
-    ) -> Result<Vec<String>> {
+    pub fn pivot_fields(&mut self, source: &PivotSource, default_sheet: u32) -> Result<Vec<String>> {
         match source {
-            PivotSource::Table { name } => Ok(self
-                .data()
-                .table_info(name)?
-                .columns
-                .into_iter()
-                .map(|c| c.name)
-                .collect()),
+            PivotSource::Table { name } => Ok(self.data().table_info(name)?.columns.into_iter().map(|c| c.name).collect()),
             PivotSource::Model => {
                 // Every data sheet's columns as `table[column]`.
                 let mut out = Vec::new();
@@ -1266,9 +1037,8 @@ impl Workbook {
                 Ok(out)
             }
             PivotSource::Range { range } => {
-                let (sn, r0, c0, _, c1) = parse_range(range).ok_or_else(|| {
-                    CellxError::Calc(format!("범위가 올바르지 않습니다: {range}"))
-                })?;
+                let (sn, r0, c0, _, c1) =
+                    parse_range(range).ok_or_else(|| CellxError::Calc(format!("범위가 올바르지 않습니다: {range}")))?;
                 let sheet = self.sheet_index(sn.as_deref(), default_sheet)?;
                 let (_, last_col) = self.dimensions(sheet)?;
                 Ok(header_names(self, sheet, r0, c0, c1.min(last_col.max(c0))))
@@ -1281,9 +1051,7 @@ impl Workbook {
     }
 
     pub(crate) fn set_pivots(&mut self, pivots: Vec<PivotDef>) {
-        self.next_object_id = self
-            .next_object_id
-            .max(pivots.iter().map(|p| p.id + 1).max().unwrap_or(1));
+        self.next_object_id = self.next_object_id.max(pivots.iter().map(|p| p.id + 1).max().unwrap_or(1));
         self.pivots = pivots;
         for k in 0..self.pivots.len() {
             let layout = self.pivot_layout(&self.pivots[k]).map(std::sync::Arc::new);
@@ -1308,16 +1076,10 @@ impl Workbook {
     /// Creates (or with an existing id, changes) a pivot table and writes it out.
     pub fn save_pivot(&mut self, mut def: PivotDef, new_sheet: bool) -> Result<PivotDef> {
         if def.values.is_empty() && def.rows.is_empty() && def.columns.is_none() {
-            return Err(CellxError::Calc(
-                "행, 열 또는 값에 필드를 하나 이상 넣으세요".into(),
-            ));
+            return Err(CellxError::Calc("행, 열 또는 값에 필드를 하나 이상 넣으세요".into()));
         }
-        if def.values.iter().any(|v| v.measure.is_some())
-            && !matches!(def.source, PivotSource::Model)
-        {
-            return Err(CellxError::Bridge(
-                "측정값은 데이터 모델 피벗에서만 쓸 수 있습니다".into(),
-            ));
+        if def.values.iter().any(|v| v.measure.is_some()) && !matches!(def.source, PivotSource::Model) {
+            return Err(CellxError::Bridge("측정값은 데이터 모델 피벗에서만 쓸 수 있습니다".into()));
         }
         if matches!(def.source, PivotSource::Model) {
             // Fields as the data sheets spell their names; measures as saved.
@@ -1360,14 +1122,8 @@ impl Workbook {
         if let PivotSource::Range { range } = &def.source {
             // Pivot sources always name their sheet so they survive moves.
             if !range.contains('!') {
-                let name = self
-                    .sheet_names()
-                    .get(def.sheet as usize)
-                    .cloned()
-                    .unwrap_or_default();
-                def.source = PivotSource::Range {
-                    range: format!("{}!{range}", quote_sheet(&name)),
-                };
+                let name = self.sheet_names().get(def.sheet as usize).cloned().unwrap_or_default();
+                def.source = PivotSource::Range { range: format!("{}!{range}", quote_sheet(&name)) };
             }
         }
         if def.id == 0 {
@@ -1408,12 +1164,7 @@ impl Workbook {
         let start = self.begin();
         if let Some(p) = self.pivots.iter().find(|p| p.id == id).cloned() {
             if p.extent.0 > 0 {
-                let area = CellRange {
-                    r0: p.row,
-                    c0: p.col,
-                    r1: p.row + p.extent.0 - 1,
-                    c1: p.col + p.extent.1 - 1,
-                };
+                let area = CellRange { r0: p.row, c0: p.col, r1: p.row + p.extent.0 - 1, c1: p.col + p.extent.1 - 1 };
                 self.um.range_clear_all(&area.area(p.sheet))?;
             }
             self.pivots.retain(|x| x.id != id);
@@ -1444,59 +1195,27 @@ impl Workbook {
             }
         }
         if rows > 0 && cols > 0 {
-            let header = CellRange {
-                r0: def.row,
-                c0: def.col,
-                r1: def.row + grid.header_rows - 1,
-                c1: def.col + cols - 1,
-            };
-            self.um
-                .update_range_style(&header.area(def.sheet), "fill.fg_color", "#DDEBF7")?;
-            self.um
-                .update_range_style(&header.area(def.sheet), "font.b", "true")?;
+            let header = CellRange { r0: def.row, c0: def.col, r1: def.row + grid.header_rows - 1, c1: def.col + cols - 1 };
+            self.um.update_range_style(&header.area(def.sheet), "fill.fg_color", "#DDEBF7")?;
+            self.um.update_range_style(&header.area(def.sheet), "font.b", "true")?;
             if grid.total_row {
-                let t = CellRange {
-                    r0: def.row + rows - 1,
-                    c0: def.col,
-                    r1: def.row + rows - 1,
-                    c1: def.col + cols - 1,
-                };
-                self.um
-                    .update_range_style(&t.area(def.sheet), "fill.fg_color", "#DDEBF7")?;
-                self.um
-                    .update_range_style(&t.area(def.sheet), "font.b", "true")?;
+                let t = CellRange { r0: def.row + rows - 1, c0: def.col, r1: def.row + rows - 1, c1: def.col + cols - 1 };
+                self.um.update_range_style(&t.area(def.sheet), "fill.fg_color", "#DDEBF7")?;
+                self.um.update_range_style(&t.area(def.sheet), "font.b", "true")?;
             }
-            let body = CellRange {
-                r0: def.row + grid.header_rows,
-                c0: def.col + grid.label_cols,
-                r1: def.row + rows - 1,
-                c1: def.col + cols - 1,
-            };
+            let body = CellRange { r0: def.row + grid.header_rows, c0: def.col + grid.label_cols, r1: def.row + rows - 1, c1: def.col + cols - 1 };
             if body.r1 >= body.r0 && body.c1 >= body.c0 {
-                let all_whole = grid
-                    .cells
-                    .iter()
-                    .skip(grid.header_rows as usize)
-                    .flat_map(|r| r.iter())
-                    .all(|v| match v {
-                        Scalar::Number(n) => n.fract() == 0.0,
-                        _ => true,
-                    });
+                let all_whole = grid.cells.iter().skip(grid.header_rows as usize).flat_map(|r| r.iter()).all(|v| match v {
+                    Scalar::Number(n) => n.fract() == 0.0,
+                    _ => true,
+                });
                 let fmt = if all_whole { "#,##0" } else { "#,##0.00" };
-                self.um
-                    .update_range_style(&body.area(def.sheet), "num_fmt", fmt)?;
+                self.um.update_range_style(&body.area(def.sheet), "num_fmt", fmt)?;
             }
         }
         def.extent = (rows, cols);
         def.excel_items = None;
-        let text = |r: i32, c: i32| {
-            key_text(
-                grid.cells
-                    .get(r as usize)
-                    .and_then(|row| row.get(c as usize))
-                    .unwrap_or(&Scalar::Empty),
-            )
-        };
+        let text = |r: i32, c: i32| key_text(grid.cells.get(r as usize).and_then(|row| row.get(c as usize)).unwrap_or(&Scalar::Empty));
         def.lookup = crate::pivotxml::cellx_layout(def, text).map(std::sync::Arc::new);
         Ok(())
     }
@@ -1510,9 +1229,7 @@ impl Workbook {
                 self.load_range_table(range, def.sheet)?;
                 (quote_ident(PIVOT_TABLE), true)
             }
-            PivotSource::Model if def.values.iter().any(|v| v.measure.is_some()) => {
-                return self.measure_pivot(def)
-            }
+            PivotSource::Model if def.values.iter().any(|v| v.measure.is_some()) => return self.measure_pivot(def),
             PivotSource::Model => {
                 let parts = self.model_pivot_sources(def)?;
                 return self.pivot_query(def, &parts);
@@ -1520,39 +1237,28 @@ impl Workbook {
         };
         if def.values.iter().any(|v| v.measure.is_some()) {
             if temp {
-                let _ = self
-                    .data()
-                    .execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+                let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
             }
-            return Err(CellxError::Bridge(
-                "측정값은 데이터 모델 피벗에서만 쓸 수 있습니다".into(),
-            ));
+            return Err(CellxError::Bridge("측정값은 데이터 모델 피벗에서만 쓸 수 있습니다".into()));
         }
         if def.values.iter().any(|v| v.agg == Aggregate::CountDistinct) {
             if temp {
-                let _ = self
-                    .data()
-                    .execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+                let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
             }
-            return Err(CellxError::Calc(
-                "고유 개수는 데이터 모델 피벗에서만 쓸 수 있습니다".into(),
-            ));
+            return Err(CellxError::Calc("고유 개수는 데이터 모델 피벗에서만 쓸 수 있습니다".into()));
         }
         let all: Vec<usize> = (0..def.values.len()).collect();
         let result = self
             .pivot_source(def, &table)
             .and_then(|source| self.pivot_query(def, &[(source, all)]));
         if temp {
-            let _ = self
-                .data()
-                .execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+            let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
         }
         result
     }
 
     fn load_range_table(&mut self, range: &str, default_sheet: u32) -> Result<()> {
-        let (sn, r0, c0, r1, c1) = parse_range(range)
-            .ok_or_else(|| CellxError::Calc(format!("범위가 올바르지 않습니다: {range}")))?;
+        let (sn, r0, c0, r1, c1) = parse_range(range).ok_or_else(|| CellxError::Calc(format!("범위가 올바르지 않습니다: {range}")))?;
         let sheet = self.sheet_index(sn.as_deref(), default_sheet)?;
         let (last_row, last_col) = self.dimensions(sheet)?;
         let (r1, c1) = (r1.min(last_row.max(r0)), c1.min(last_col.max(c0)));
@@ -1560,9 +1266,7 @@ impl Workbook {
         let width = names.len();
         let mut rows: Vec<Vec<Scalar>> = Vec::new();
         for r in (r0 + 1)..=r1 {
-            let row: Vec<Scalar> = (c0..=c1)
-                .map(|c| self.value(sheet, r, c).unwrap_or(Scalar::Empty))
-                .collect();
+            let row: Vec<Scalar> = (c0..=c1).map(|c| self.value(sheet, r, c).unwrap_or(Scalar::Empty)).collect();
             if row.iter().all(|v| matches!(v, Scalar::Empty)) {
                 continue;
             }
@@ -1584,13 +1288,7 @@ impl Workbook {
         let cols: Vec<String> = names
             .iter()
             .zip(&numeric)
-            .map(|(n, num)| {
-                format!(
-                    "{} {}",
-                    quote_ident(n),
-                    if *num { "DOUBLE" } else { "VARCHAR" }
-                )
-            })
+            .map(|(n, num)| format!("{} {}", quote_ident(n), if *num { "DOUBLE" } else { "VARCHAR" }))
             .collect();
         let t = quote_ident(PIVOT_TABLE);
         let mut sql = format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", "));
@@ -1633,28 +1331,13 @@ impl Workbook {
                 continue;
             }
             let f = quote_ident(&filter.field);
-            let list = filter
-                .values
-                .iter()
-                .map(|v| text(v))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let list = filter.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
             conditions.push(format!("COALESCE(CAST({f} AS VARCHAR), '') IN ({list})"));
         }
-        let replace = if replace.is_empty() {
-            String::new()
-        } else {
-            format!(" REPLACE ({})", replace.join(", "))
-        };
-        let filtered = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", conditions.join(" AND "))
-        };
+        let replace = if replace.is_empty() { String::new() } else { format!(" REPLACE ({})", replace.join(", ")) };
+        let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
         // Filters see the original values (a date filter lists dates, not groups).
-        Ok(format!(
-            "(SELECT *{replace} FROM {table}{filtered}) AS _pivot_source"
-        ))
+        Ok(format!("(SELECT *{replace} FROM {table}{filtered}) AS _pivot_source"))
     }
 
     /// The distinct values of a pivot field as filters compare them, for the
@@ -1676,9 +1359,7 @@ impl Workbook {
                     1000,
                 )
                 .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect())?;
-            if !values.iter().any(String::is_empty)
-                && self.model_has_unmatched(def, &table, &column)?
-            {
+            if !values.iter().any(String::is_empty) && self.model_has_unmatched(def, &table, &column)? {
                 values.insert(0, String::new());
                 values.truncate(1000);
             }
@@ -1698,9 +1379,7 @@ impl Workbook {
             .rows(&format!("SELECT DISTINCT COALESCE(CAST({f} AS VARCHAR), '') AS v FROM {table} ORDER BY v LIMIT 1000"), &[], 1000)
             .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect());
         if temp {
-            let _ = self
-                .data()
-                .execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+            let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
         }
         result
     }
@@ -1708,37 +1387,18 @@ impl Workbook {
     /// Whether joining a base table (the tables of the pivot's values, or every
     /// many side while it has none) to `table` leaves `column` blank in some row.
     fn model_has_unmatched(&mut self, def: &PivotDef, table: &str, column: &str) -> Result<bool> {
-        let mut bases: Vec<String> = def
-            .values
-            .iter()
-            .filter_map(|v| parse_model_field(&v.field))
-            .map(|(t, _)| t)
-            .collect();
+        let mut bases: Vec<String> = def.values.iter().filter_map(|v| parse_model_field(&v.field)).map(|(t, _)| t).collect();
         if bases.is_empty() {
-            bases = self
-                .data_model()
-                .relationships
-                .iter()
-                .map(|r| r.from_table.clone())
-                .collect();
+            bases = self.data_model().relationships.iter().map(|r| r.from_table.clone()).collect();
         }
         for base in bases {
             if base.eq_ignore_ascii_case(table) {
                 continue;
             }
             // A table that does not reach the field's table adds no blanks.
-            let Ok(plan) = self.model_join(&base, &[table]) else {
-                continue;
-            };
+            let Ok(plan) = self.model_join(&base, &[table]) else { continue };
             let col = plan.column_sql(table, column).expect("joined table");
-            let (_, rows, _) = self.data().rows(
-                &format!(
-                    "SELECT 1 FROM {} WHERE {col} IS NULL LIMIT 1",
-                    plan.from_sql()
-                ),
-                &[],
-                1,
-            )?;
+            let (_, rows, _) = self.data().rows(&format!("SELECT 1 FROM {} WHERE {col} IS NULL LIMIT 1", plan.from_sql()), &[], 1)?;
             if !rows.is_empty() {
                 return Ok(true);
             }
@@ -1753,19 +1413,10 @@ impl Workbook {
     fn model_pivot_sources(&mut self, def: &PivotDef) -> Result<Vec<(String, Vec<usize>)>> {
         // Fields that slice the values: every query must reach their tables.
         let mut slicers: Vec<&String> = def.rows.iter().chain(def.columns.iter()).collect();
-        slicers.extend(
-            def.filters
-                .iter()
-                .filter(|f| !f.values.is_empty())
-                .map(|f| &f.field),
-        );
+        slicers.extend(def.filters.iter().filter(|f| !f.values.is_empty()).map(|f| &f.field));
         slicers.extend(def.date_groups.iter().map(|g| &g.field));
         let mut columns: HashMap<String, (String, String)> = HashMap::new();
-        for f in slicers
-            .iter()
-            .copied()
-            .chain(def.values.iter().map(|v| &v.field))
-        {
+        for f in slicers.iter().copied().chain(def.values.iter().map(|v| &v.field)) {
             if !columns.contains_key(f) {
                 let tc = self.model_column(f)?;
                 columns.insert(f.clone(), tc);
@@ -1794,10 +1445,7 @@ impl Workbook {
             // all of them (a field's own table first, then the many sides).
             let mut candidates = dims.clone();
             for r in &self.data_model().relationships {
-                if !candidates
-                    .iter()
-                    .any(|c| c.eq_ignore_ascii_case(&r.from_table))
-                {
+                if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&r.from_table)) {
                     candidates.push(r.from_table.clone());
                 }
             }
@@ -1814,8 +1462,7 @@ impl Workbook {
                 }
             }
             if plans.is_empty() {
-                return Err(first_err
-                    .unwrap_or_else(|| CellxError::Calc("피벗에 넣을 필드가 없습니다".into())));
+                return Err(first_err.unwrap_or_else(|| CellxError::Calc("피벗에 넣을 필드가 없습니다".into())));
             }
         } else {
             for (base, idx) in bases {
@@ -1838,12 +1485,7 @@ impl Workbook {
             let mut select: Vec<String> = Vec::new();
             let mut seen: HashSet<&str> = HashSet::new();
             let value_fields = idx.iter().map(|&i| &def.values[i].field);
-            for f in def
-                .rows
-                .iter()
-                .chain(def.columns.iter())
-                .chain(value_fields)
-            {
+            for f in def.rows.iter().chain(def.columns.iter()).chain(value_fields) {
                 if !seen.insert(f.as_str()) {
                     continue;
                 }
@@ -1859,30 +1501,11 @@ impl Workbook {
             }
             let mut conditions = Vec::new();
             for filter in def.filters.iter().filter(|f| !f.values.is_empty()) {
-                let list = filter
-                    .values
-                    .iter()
-                    .map(|v| text(v))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                conditions.push(format!(
-                    "COALESCE(CAST({} AS VARCHAR), '') IN ({list})",
-                    col(&filter.field)
-                ));
+                let list = filter.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
+                conditions.push(format!("COALESCE(CAST({} AS VARCHAR), '') IN ({list})", col(&filter.field)));
             }
-            let filtered = if conditions.is_empty() {
-                String::new()
-            } else {
-                format!(" WHERE {}", conditions.join(" AND "))
-            };
-            out.push((
-                format!(
-                    "(SELECT {} FROM {}{filtered}) AS _pivot_source",
-                    select.join(", "),
-                    plan.from_sql()
-                ),
-                idx,
-            ));
+            let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
+            out.push((format!("(SELECT {} FROM {}{filtered}) AS _pivot_source", select.join(", "), plan.from_sql()), idx));
         }
         Ok(out)
     }
@@ -1896,25 +1519,13 @@ impl Workbook {
         let mut slicers = Vec::new();
         for f in def.rows.iter().chain(def.columns.iter()) {
             let (table, column) = self.model_column(f)?;
-            let group = def
-                .date_groups
-                .iter()
-                .find(|g| g.field == *f)
-                .map(|g| g.group);
-            slicers.push(Slicer {
-                table,
-                column,
-                group,
-            });
+            let group = def.date_groups.iter().find(|g| g.field == *f).map(|g| g.group);
+            slicers.push(Slicer { table, column, group });
         }
         let mut outer = Vec::new();
         for f in def.filters.iter().filter(|f| !f.values.is_empty()) {
             let (table, column) = self.model_column(&f.field)?;
-            outer.push(OuterFilter {
-                table,
-                column,
-                values: f.values.clone(),
-            });
+            outer.push(OuterFilter { table, column, values: f.values.clone() });
         }
         let mut prog = Program::default();
         for v in &def.values {
@@ -1934,36 +1545,17 @@ impl Workbook {
                 }
             }
         }
-        let m = self.evaluate_program(
-            &prog,
-            &slicers,
-            def.rows.len(),
-            def.columns.is_some(),
-            &outer,
-        )?;
-        self.pivot_layout_grid(
-            def,
-            m.row_keys,
-            m.col_keys,
-            m.cells,
-            m.row_totals,
-            m.col_totals,
-            m.grand,
-        )
+        let m = self.evaluate_program(&prog, &slicers, def.rows.len(), def.columns.is_some(), &outer)?;
+        self.pivot_layout_grid(def, m.row_keys, m.col_keys, m.cells, m.row_totals, m.col_totals, m.grand)
     }
 
     /// The data sheet and column of a data model field (`table[column]`),
     /// spelled as the data sheet spells them.
     fn model_column(&mut self, field: &str) -> Result<(String, String)> {
         let (table, column) = parse_model_field(field).ok_or_else(|| {
-            CellxError::Calc(format!(
-                "데이터 모델 피벗의 필드는 표[열] 모양이어야 합니다: {field}"
-            ))
+            CellxError::Calc(format!("데이터 모델 피벗의 필드는 표[열] 모양이어야 합니다: {field}"))
         })?;
-        let table = self
-            .data()
-            .canonical_table(&table)
-            .ok_or(CellxError::UnknownTable(table))?;
+        let table = self.data().canonical_table(&table).ok_or(CellxError::UnknownTable(table))?;
         let info = self.data().table_info(&table)?;
         let column = info
             .columns
@@ -2008,10 +1600,7 @@ impl Workbook {
             let (aggs, slots): (Vec<String>, Vec<usize>) = if def.values.is_empty() {
                 (vec!["COUNT(*)".to_string()], vec![0])
             } else {
-                (
-                    idx.iter().map(|&i| agg_sql(&def.values[i])).collect(),
-                    idx.clone(),
-                )
+                (idx.iter().map(|&i| agg_sql(&def.values[i])).collect(), idx.clone())
             };
             let rows = self.pivot_rows(&q, nr, has_c, &aggs.join(", "), table)?;
             for row in rows {
@@ -2020,19 +1609,13 @@ impl Workbook {
                     _ => 0,
                 };
                 let rk: Vec<Scalar> = row[..nr].to_vec();
-                let ck = if has_c {
-                    row[nr].clone()
-                } else {
-                    Scalar::Empty
-                };
+                let ck = if has_c { row[nr].clone() } else { Scalar::Empty };
                 let vals: Vec<Scalar> = row[nf + 1..].to_vec();
                 let r_grouped = g & all_r == 0;
                 let c_grouped = has_c && g & c_bit == 0;
                 match (nr > 0 && r_grouped, c_grouped) {
                     (true, true) => {
-                        let slot = cells
-                            .entry((id(&rk), key_text(&ck)))
-                            .or_insert_with(|| vec![Scalar::Empty; nv]);
+                        let slot = cells.entry((id(&rk), key_text(&ck))).or_insert_with(|| vec![Scalar::Empty; nv]);
                         place(slot, &slots, vals);
                     }
                     (true, false) => {
@@ -2053,22 +1636,13 @@ impl Workbook {
                 }
             }
         }
-        self.pivot_layout_grid(
-            def, row_keys, col_keys, cells, row_totals, col_totals, grand,
-        )
+        self.pivot_layout_grid(def, row_keys, col_keys, cells, row_totals, col_totals, grand)
     }
 
     /// One pivot query: GROUPING SETS give the cells, row and column totals
     /// and the grand total. Each row is the fields, the grouping id, then the
     /// aggregates.
-    fn pivot_rows(
-        &mut self,
-        q: &[String],
-        nr: usize,
-        has_c: bool,
-        aggs_sql: &str,
-        table: &str,
-    ) -> Result<Vec<Vec<Scalar>>> {
+    fn pivot_rows(&mut self, q: &[String], nr: usize, has_c: bool, aggs_sql: &str, table: &str) -> Result<Vec<Vec<Scalar>>> {
         let fields = q;
         let rset = q[..nr].join(", ");
         let mut sets = Vec::new();
@@ -2082,16 +1656,8 @@ impl Workbook {
             sets.push(format!("({rset})"));
         }
         sets.push("()".into());
-        let grouping = if fields.is_empty() {
-            "0".to_string()
-        } else {
-            format!("GROUPING({})", q.join(", "))
-        };
-        let select_fields = if q.is_empty() {
-            String::new()
-        } else {
-            format!("{}, ", q.join(", "))
-        };
+        let grouping = if fields.is_empty() { "0".to_string() } else { format!("GROUPING({})", q.join(", ")) };
+        let select_fields = if q.is_empty() { String::new() } else { format!("{}, ", q.join(", ")) };
         let sql = format!(
             "SELECT {select_fields}{grouping} AS _g, {aggs_sql} FROM {table} GROUP BY GROUPING SETS ({})",
             sets.join(", ")
@@ -2116,27 +1682,18 @@ impl Workbook {
         let nv = def.values.len().max(1);
         let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
         row_keys.sort_by(|a, b| {
-            a.iter()
-                .zip(b.iter())
-                .map(|(x, y)| compare_keys(x, y))
-                .find(|o| *o != Ordering::Equal)
-                .unwrap_or(Ordering::Equal)
+            a.iter().zip(b.iter()).map(|(x, y)| compare_keys(x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         });
         col_keys.sort_by(compare_keys);
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
         if let Some(sort) = def.sort.filter(|s| s.value < nv) {
-            let total =
-                |k: &Vec<Scalar>| match row_totals.get(&id(k)).and_then(|v| v.get(sort.value)) {
-                    Some(Scalar::Number(n)) => *n,
-                    _ => f64::NEG_INFINITY,
-                };
+            let total = |k: &Vec<Scalar>| match row_totals.get(&id(k)).and_then(|v| v.get(sort.value)) {
+                Some(Scalar::Number(n)) => *n,
+                _ => f64::NEG_INFINITY,
+            };
             row_keys.sort_by(|a, b| {
                 let o = total(a).partial_cmp(&total(b)).unwrap_or(Ordering::Equal);
-                if sort.descending {
-                    o.reverse()
-                } else {
-                    o
-                }
+                if sort.descending { o.reverse() } else { o }
             });
         }
         if let Some(top) = def.top.filter(|t| *t > 0) {
@@ -2158,117 +1715,57 @@ impl Workbook {
             cap[0] = text(if nv == 1 { &labels[0] } else { "값" });
             cap.push(text("열 레이블"));
             out.push(cap);
-            let mut head: Vec<Scalar> = if nr > 0 {
-                def.rows.iter().map(|r| text(&def.field_label(r))).collect()
-            } else {
-                vec![Scalar::Empty]
-            };
+            let mut head: Vec<Scalar> =
+                if nr > 0 { def.rows.iter().map(|r| text(&def.field_label(r))).collect() } else { vec![Scalar::Empty] };
             for ck in &col_keys {
                 for l in &labels {
-                    head.push(if nv == 1 {
-                        Scalar::Text(key_text(ck))
-                    } else {
-                        text(&format!("{} - {l}", key_text(ck)))
-                    });
+                    head.push(if nv == 1 { Scalar::Text(key_text(ck)) } else { text(&format!("{} - {l}", key_text(ck))) });
                 }
             }
             for l in &labels {
-                head.push(if nv == 1 {
-                    text("총합계")
-                } else {
-                    text(&format!("전체 {l}"))
-                });
+                head.push(if nv == 1 { text("총합계") } else { text(&format!("전체 {l}")) });
             }
             out.push(head);
             header_rows = 2;
             if nr > 0 {
                 for rk in &row_keys {
-                    let mut line: Vec<Scalar> = rk
-                        .iter()
-                        .map(|k| {
-                            if matches!(k, Scalar::Empty) {
-                                text("(비어 있음)")
-                            } else {
-                                k.clone()
-                            }
-                        })
-                        .collect();
+                    let mut line: Vec<Scalar> = rk.iter().map(|k| if matches!(k, Scalar::Empty) { text("(비어 있음)") } else { k.clone() }).collect();
                     for ck in &col_keys {
                         match cells.get(&(id(rk), key_text(ck))) {
                             Some(v) => line.extend(v.iter().cloned()),
                             None => line.extend(std::iter::repeat_n(Scalar::Empty, nv)),
                         }
                     }
-                    line.extend(
-                        row_totals
-                            .get(&id(rk))
-                            .cloned()
-                            .unwrap_or_else(|| vec![Scalar::Empty; nv]),
-                    );
+                    line.extend(row_totals.get(&id(rk)).cloned().unwrap_or_else(|| vec![Scalar::Empty; nv]));
                     out.push(line);
                 }
             }
             let mut total = vec![Scalar::Empty; label_cols];
             total[0] = text(if nr > 0 { "총합계" } else { &labels[0] });
             for ck in &col_keys {
-                total.extend(
-                    col_totals
-                        .get(&key_text(ck))
-                        .cloned()
-                        .unwrap_or_else(|| vec![Scalar::Empty; nv]),
-                );
+                total.extend(col_totals.get(&key_text(ck)).cloned().unwrap_or_else(|| vec![Scalar::Empty; nv]));
             }
             total.extend(grand.iter().cloned());
             out.push(total);
         } else {
-            let mut head: Vec<Scalar> = if nr > 0 {
-                def.rows.iter().map(|r| text(&def.field_label(r))).collect()
-            } else {
-                vec![]
-            };
+            let mut head: Vec<Scalar> =
+                if nr > 0 { def.rows.iter().map(|r| text(&def.field_label(r))).collect() } else { vec![] };
             head.extend(labels.iter().map(|l| text(l)));
             out.push(head);
             header_rows = 1;
             for rk in &row_keys {
-                let mut line: Vec<Scalar> = rk
-                    .iter()
-                    .map(|k| {
-                        if matches!(k, Scalar::Empty) {
-                            text("(비어 있음)")
-                        } else {
-                            k.clone()
-                        }
-                    })
-                    .collect();
-                line.extend(
-                    row_totals
-                        .get(&id(rk))
-                        .cloned()
-                        .unwrap_or_else(|| vec![Scalar::Empty; nv]),
-                );
+                let mut line: Vec<Scalar> = rk.iter().map(|k| if matches!(k, Scalar::Empty) { text("(비어 있음)") } else { k.clone() }).collect();
+                line.extend(row_totals.get(&id(rk)).cloned().unwrap_or_else(|| vec![Scalar::Empty; nv]));
                 out.push(line);
             }
-            let mut total = if nr > 0 {
-                vec![Scalar::Empty; nr]
-            } else {
-                vec![]
-            };
+            let mut total = if nr > 0 { vec![Scalar::Empty; nr] } else { vec![] };
             if nr > 0 {
                 total[0] = text("총합계");
             }
             total.extend(grand.iter().cloned());
             out.push(total);
         }
-        Ok(PivotGrid {
-            cells: out,
-            header_rows,
-            label_cols: if nr == 0 && !has_c {
-                0
-            } else {
-                label_cols as i32
-            },
-            total_row: true,
-        })
+        Ok(PivotGrid { cells: out, header_rows, label_cols: if nr == 0 && !has_c { 0 } else { label_cols as i32 }, total_row: true })
     }
 }
 
@@ -2283,9 +1780,7 @@ pub(crate) fn date_group_sql(f: &str, group: DateGroup) -> String {
     );
     match group {
         DateGroup::Year => format!("CAST(year({d}) AS VARCHAR)"),
-        DateGroup::Quarter => {
-            format!("CAST(year({d}) AS VARCHAR) || '-Q' || CAST(quarter({d}) AS VARCHAR)")
-        }
+        DateGroup::Quarter => format!("CAST(year({d}) AS VARCHAR) || '-Q' || CAST(quarter({d}) AS VARCHAR)"),
         DateGroup::Month => format!("printf('%02d', month({d}))"),
         DateGroup::YearMonth => format!("strftime({d}, '%Y-%m')"),
     }
@@ -2301,9 +1796,7 @@ fn agg_sql(v: &PivotValue) -> String {
         Aggregate::Max => format!("MAX(TRY_CAST({f} AS DOUBLE))"),
         Aggregate::Min => format!("MIN(TRY_CAST({f} AS DOUBLE))"),
         // DAX DISTINCTCOUNT: the blank value counts as one more.
-        Aggregate::CountDistinct => {
-            format!("(COUNT(DISTINCT {f}) + MAX(CASE WHEN {f} IS NULL THEN 1 ELSE 0 END))")
-        }
+        Aggregate::CountDistinct => format!("(COUNT(DISTINCT {f}) + MAX(CASE WHEN {f} IS NULL THEN 1 ELSE 0 END))"),
     }
 }
 
@@ -2314,28 +1807,15 @@ struct PivotGrid {
     total_row: bool,
 }
 
-pub(crate) fn header_names_pub(
-    wb: &Workbook,
-    sheet: u32,
-    row: i32,
-    c0: i32,
-    c1: i32,
-) -> Vec<String> {
+pub(crate) fn header_names_pub(wb: &Workbook, sheet: u32, row: i32, c0: i32, c1: i32) -> Vec<String> {
     header_names(wb, sheet, row, c0, c1)
 }
 
 fn header_names(wb: &Workbook, sheet: u32, row: i32, c0: i32, c1: i32) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for c in c0..=c1 {
-        let raw = wb
-            .model()
-            .get_formatted_cell_value(sheet, row, c)
-            .unwrap_or_default();
-        let mut name = if raw.trim().is_empty() {
-            format!("열{}", c - c0 + 1)
-        } else {
-            raw.trim().to_string()
-        };
+        let raw = wb.model().get_formatted_cell_value(sheet, row, c).unwrap_or_default();
+        let mut name = if raw.trim().is_empty() { format!("열{}", c - c0 + 1) } else { raw.trim().to_string() };
         let base = name.clone();
         let mut n = 2;
         while names.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
@@ -2355,30 +1835,8 @@ pub(crate) mod tests {
     fn imported_chart_formatting_is_kept_until_the_chart_changes() {
         use std::io::{Read, Write};
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(
-            0,
-            &[
-                (1, 1, "a".into()),
-                (1, 2, "b".into()),
-                (2, 1, "x".into()),
-                (2, 2, "1".into()),
-                (3, 1, "y".into()),
-                (3, 2, "3".into()),
-            ],
-        )
-        .unwrap();
-        let c = wb
-            .add_chart(
-                0,
-                ChartKind::Line,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 3,
-                    c1: 2,
-                },
-            )
-            .unwrap();
+        wb.set_inputs(0, &[(1, 1, "a".into()), (1, 2, "b".into()), (2, 1, "x".into()), (2, 2, "1".into()), (3, 1, "y".into()), (3, 2, "3".into())]).unwrap();
+        let c = wb.add_chart(0, ChartKind::Line, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }).unwrap();
         let mut c2 = c.clone();
         c2.trendline = true;
         wb.update_chart(c2).unwrap();
@@ -2395,32 +1853,17 @@ pub(crate) mod tests {
             let mut data = Vec::new();
             f.read_to_end(&mut data).unwrap();
             if name == "xl/charts/chart1.xml" {
-                data = String::from_utf8(data)
-                    .unwrap()
-                    .replace(
-                        "<c:roundedCorners val=\"0\"/>",
-                        "<c:roundedCorners val=\"0\"/><c:style val=\"42\"/>",
-                    )
-                    .into_bytes();
+                data = String::from_utf8(data).unwrap().replace("<c:roundedCorners val=\"0\"/>", "<c:roundedCorners val=\"0\"/><c:style val=\"42\"/>").into_bytes();
             }
             if name == "[Content_Types].xml" {
                 data = String::from_utf8(data).unwrap().replace("</Types>", "<Override PartName=\"/xl/charts/style1.xml\" ContentType=\"application/vnd.ms-office.chartstyle+xml\"/></Types>").into_bytes();
             }
-            out.start_file(name, zip::write::SimpleFileOptions::default())
-                .unwrap();
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             out.write_all(&data).unwrap();
         }
-        out.start_file(
-            "xl/charts/style1.xml",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
+        out.start_file("xl/charts/style1.xml", zip::write::SimpleFileOptions::default()).unwrap();
         out.write_all(b"<cs:chartStyle xmlns:cs=\"http://schemas.microsoft.com/office/drawing/2012/chartStyle\" id=\"227\"/>").unwrap();
-        out.start_file(
-            "xl/charts/_rels/chart1.xml.rels",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
+        out.start_file("xl/charts/_rels/chart1.xml.rels", zip::write::SimpleFileOptions::default()).unwrap();
         out.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style1.xml"/></Relationships>"#).unwrap();
         let patched = out.finish().unwrap().into_inner();
         std::fs::write(&path, patched).unwrap();
@@ -2443,14 +1886,7 @@ pub(crate) mod tests {
         assert!(x.contains("c:style val=\"42\""));
         let rels = chart_part(&p2, "xl/charts/_rels/chart1.xml.rels").unwrap();
         assert!(rels.contains("chartStyle"));
-        let style = rels
-            .split("Target=\"")
-            .nth(1)
-            .unwrap()
-            .split('"')
-            .next()
-            .unwrap()
-            .to_string();
+        let style = rels.split("Target=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         assert!(chart_part(&p2, &format!("xl/charts/{style}")).is_some());
         // Changing what it shows writes CellX's own chart.
         let mut titled = moved;
@@ -2458,9 +1894,7 @@ pub(crate) mod tests {
         back.update_chart(titled).unwrap();
         back.save_xlsx(&p2).unwrap();
         let x = chart_part(&p2, "xl/charts/chart1.xml").unwrap();
-        assert!(
-            !x.contains("c:style val=\"42\"") && x.contains("매출") && x.contains("c:trendline")
-        );
+        assert!(!x.contains("c:style val=\"42\"") && x.contains("매출") && x.contains("c:trendline"));
     }
     use crate::extras::PivotValue;
 
@@ -2500,54 +1934,19 @@ pub(crate) mod tests {
         let mut wb = Workbook::new().unwrap();
         wb.set_input(0, 1, 1, "2").unwrap();
         wb.set_input(0, 1, 2, "=A1*10").unwrap();
-        wb.copy(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 1,
-                c1: 2,
-            },
-            false,
-        )
-        .unwrap();
-        let opts = PasteSpecial {
-            what: PasteWhat::Values,
-            op: PasteOp::None,
-            skip_blanks: false,
-            transpose: true,
-        };
+        wb.copy(0, CellRange { r0: 1, c0: 1, r1: 1, c1: 2 }, false).unwrap();
+        let opts = PasteSpecial { what: PasteWhat::Values, op: PasteOp::None, skip_blanks: false, transpose: true };
         wb.paste_special(0, 3, 1, opts).unwrap();
         assert_eq!(wb.input(0, 3, 1).unwrap(), "2");
         assert_eq!(wb.input(0, 4, 1).unwrap(), "20");
         // Formulas transposed move their references to the new place.
-        let opts = PasteSpecial {
-            what: PasteWhat::Formulas,
-            op: PasteOp::None,
-            skip_blanks: false,
-            transpose: true,
-        };
+        let opts = PasteSpecial { what: PasteWhat::Formulas, op: PasteOp::None, skip_blanks: false, transpose: true };
         wb.paste_special(0, 3, 3, opts).unwrap();
         assert_eq!(wb.input(0, 4, 3).unwrap(), "=C3*10");
         // Multiply: target 5 × copied 2.
         wb.set_input(0, 6, 1, "5").unwrap();
-        wb.copy(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 1,
-                c1: 1,
-            },
-            false,
-        )
-        .unwrap();
-        let opts = PasteSpecial {
-            what: PasteWhat::Values,
-            op: PasteOp::Multiply,
-            skip_blanks: false,
-            transpose: false,
-        };
+        wb.copy(0, CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }, false).unwrap();
+        let opts = PasteSpecial { what: PasteWhat::Values, op: PasteOp::Multiply, skip_blanks: false, transpose: false };
         wb.paste_special(0, 6, 1, opts).unwrap();
         assert_eq!(wb.value(0, 6, 1).unwrap(), Scalar::Number(10.0));
     }
@@ -2557,16 +1956,10 @@ pub(crate) mod tests {
         let mut wb = sample();
         let def = PivotDef {
             id: 0,
-            source: PivotSource::Range {
-                range: "A1:C5".into(),
-            },
+            source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue {
-                field: "금액".into(),
-                agg: Aggregate::Sum,
-                measure: None,
-            }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -2598,16 +1991,10 @@ pub(crate) mod tests {
         let mut wb = sample();
         let def = PivotDef {
             id: 0,
-            source: PivotSource::Range {
-                range: "A1:C5".into(),
-            },
+            source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue {
-                field: "금액".into(),
-                agg: Aggregate::Sum,
-                measure: None,
-            }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -2653,52 +2040,24 @@ pub(crate) mod tests {
         use ironcalc_base::{PivotLayout, PivotLine};
         let line = |offset: i32, items: &[(&str, &str)]| PivotLine {
             offset,
-            items: items
-                .iter()
-                .map(|(f, i)| (f.to_string(), i.to_string()))
-                .collect(),
+            items: items.iter().map(|(f, i)| (f.to_string(), i.to_string())).collect(),
             data: None,
         };
         // POI 54436.xlsx: compact form, one row field, cells as Excel left them.
         let mut wb = Workbook::new().unwrap();
         let cells = [
-            (1, 1, "Category"),
-            (1, 2, "Score"),
-            (2, 1, "Category 1"),
-            (2, 2, "2"),
-            (3, 1, "Category 2"),
-            (3, 2, "3"),
-            (4, 1, "Category 1"),
-            (4, 2, "4"),
-            (8, 1, "Row Labels"),
-            (8, 2, "Sum of Score"),
-            (9, 1, "Category 1"),
-            (9, 2, "6"),
-            (10, 1, "Category 2"),
-            (10, 2, "3"),
-            (11, 1, "Grand Total"),
-            (11, 2, "9"),
+            (1, 1, "Category"), (1, 2, "Score"),
+            (2, 1, "Category 1"), (2, 2, "2"), (3, 1, "Category 2"), (3, 2, "3"), (4, 1, "Category 1"), (4, 2, "4"),
+            (8, 1, "Row Labels"), (8, 2, "Sum of Score"),
+            (9, 1, "Category 1"), (9, 2, "6"), (10, 1, "Category 2"), (10, 2, "3"), (11, 1, "Grand Total"), (11, 2, "9"),
         ];
-        wb.set_inputs(
-            0,
-            &cells
-                .iter()
-                .map(|(r, c, v)| (*r, *c, v.to_string()))
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
+        wb.set_inputs(0, &cells.iter().map(|(r, c, v)| (*r, *c, v.to_string())).collect::<Vec<_>>()).unwrap();
         wb.set_pivots(vec![PivotDef {
             id: 1,
-            source: PivotSource::Range {
-                range: "Sheet1!A1:B4".into(),
-            },
+            source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
             rows: vec!["Category".into()],
             columns: None,
-            values: vec![PivotValue {
-                field: "Score".into(),
-                agg: Aggregate::Sum,
-                measure: None,
-            }],
+            values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 8,
             col: 1,
@@ -2711,32 +2070,15 @@ pub(crate) mod tests {
                 data_fields: vec![vec!["Sum of Score".into(), "Score".into()]],
                 row_fields: vec!["Category".into()],
                 column_fields: Vec::new(),
-                rows: vec![
-                    line(1, &[("Category", "Category 1")]),
-                    line(2, &[("Category", "Category 2")]),
-                    line(3, &[]),
-                ],
+                rows: vec![line(1, &[("Category", "Category 1")]), line(2, &[("Category", "Category 2")]), line(3, &[])],
                 columns: vec![line(1, &[])],
                 date_groups: Vec::new(),
             }),
             lookup: None,
         }]);
-        wb.set_input(
-            0,
-            13,
-            1,
-            r#"=GETPIVOTDATA("Sum of Score",A8, "Category", "Category 1")"#,
-        )
-        .unwrap();
-        wb.set_input(0, 14, 1, r#"=GETPIVOTDATA("Score",B10)"#)
-            .unwrap();
-        wb.set_input(
-            0,
-            15,
-            1,
-            r#"=GETPIVOTDATA("Sum of Score",A8,"Category","Grand Total")"#,
-        )
-        .unwrap();
+        wb.set_input(0, 13, 1, r#"=GETPIVOTDATA("Sum of Score",A8, "Category", "Category 1")"#).unwrap();
+        wb.set_input(0, 14, 1, r#"=GETPIVOTDATA("Score",B10)"#).unwrap();
+        wb.set_input(0, 15, 1, r#"=GETPIVOTDATA("Sum of Score",A8,"Category","Grand Total")"#).unwrap();
         assert_eq!(wb.value(0, 13, 1).unwrap(), Scalar::Number(6.0));
         assert_eq!(wb.value(0, 14, 1).unwrap(), Scalar::Number(9.0));
         assert_eq!(wb.value(0, 15, 1).unwrap(), Scalar::Error("#REF!".into()));
@@ -2744,8 +2086,7 @@ pub(crate) mod tests {
         wb.insert_rows(0, 1, 1).unwrap();
         assert_eq!(wb.value(0, 14, 1).unwrap(), Scalar::Number(6.0));
         // A project keeps Excel's items: the cells are still Excel's.
-        let pivots: Vec<PivotDef> =
-            serde_json::from_str(&serde_json::to_string(&wb.pivots()).unwrap()).unwrap();
+        let pivots: Vec<PivotDef> = serde_json::from_str(&serde_json::to_string(&wb.pivots()).unwrap()).unwrap();
         assert!(pivots[0].lookup.is_none() && pivots[0].excel_items.is_some());
         wb.set_pivots(pivots);
         assert!(wb.pivots()[0].lookup.is_some());
@@ -2755,42 +2096,20 @@ pub(crate) mod tests {
     #[test]
     fn pivots_filter_group_dates_and_keep_the_top_rows() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(
-            0,
-            &[
-                (1, 1, "지역".into()),
-                (1, 2, "날짜".into()),
-                (1, 3, "금액".into()),
-                (2, 1, "서울".into()),
-                (2, 2, "2026-01-15".into()),
-                (2, 3, "100".into()),
-                (3, 1, "서울".into()),
-                (3, 2, "2026-02-10".into()),
-                (3, 3, "50".into()),
-                (4, 1, "부산".into()),
-                (4, 2, "2026-01-20".into()),
-                (4, 3, "70".into()),
-                (5, 1, "대구".into()),
-                (5, 2, "2026-04-01".into()),
-                (5, 3, "30".into()),
-                (6, 1, "제주".into()),
-                (6, 2, "2026-04-05".into()),
-                (6, 3, "500".into()),
-            ],
-        )
-        .unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "지역".into()), (1, 2, "날짜".into()), (1, 3, "금액".into()),
+            (2, 1, "서울".into()), (2, 2, "2026-01-15".into()), (2, 3, "100".into()),
+            (3, 1, "서울".into()), (3, 2, "2026-02-10".into()), (3, 3, "50".into()),
+            (4, 1, "부산".into()), (4, 2, "2026-01-20".into()), (4, 3, "70".into()),
+            (5, 1, "대구".into()), (5, 2, "2026-04-01".into()), (5, 3, "30".into()),
+            (6, 1, "제주".into()), (6, 2, "2026-04-05".into()), (6, 3, "500".into()),
+        ]).unwrap();
         let base = |rows: Vec<String>, col: i32| PivotDef {
             id: 0,
-            source: PivotSource::Range {
-                range: "A1:C6".into(),
-            },
+            source: PivotSource::Range { range: "A1:C6".into() },
             rows,
             columns: None,
-            values: vec![PivotValue {
-                field: "금액".into(),
-                agg: Aggregate::Sum,
-                measure: None,
-            }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
             sheet: 0,
             row: 1,
             col,
@@ -2803,53 +2122,24 @@ pub(crate) mod tests {
             lookup: None,
         };
         let grid = |wb: &Workbook, col: i32, rows: i32| -> Vec<(String, Scalar)> {
-            (1..=rows)
-                .map(|r| {
-                    (
-                        wb.value(0, r, col).unwrap().display(),
-                        wb.value(0, r, col + 1).unwrap(),
-                    )
-                })
-                .collect()
+            (1..=rows).map(|r| (wb.value(0, r, col).unwrap().display(), wb.value(0, r, col + 1).unwrap())).collect()
         };
 
         let mut by_quarter = base(vec!["날짜".into()], 6);
-        by_quarter.date_groups = vec![crate::extras::PivotDateGroup {
-            field: "날짜".into(),
-            group: crate::extras::DateGroup::Quarter,
-        }];
+        by_quarter.date_groups = vec![crate::extras::PivotDateGroup { field: "날짜".into(), group: crate::extras::DateGroup::Quarter }];
         let by_quarter = wb.save_pivot(by_quarter, false).unwrap();
         let q = grid(&wb, 6, by_quarter.extent.0);
-        assert!(
-            q.contains(&("2026-Q1".into(), Scalar::Number(220.0))),
-            "{q:?}"
-        );
-        assert!(
-            q.contains(&("2026-Q2".into(), Scalar::Number(530.0))),
-            "{q:?}"
-        );
+        assert!(q.contains(&("2026-Q1".into(), Scalar::Number(220.0))), "{q:?}");
+        assert!(q.contains(&("2026-Q2".into(), Scalar::Number(530.0))), "{q:?}");
         // GETPIVOTDATA finds a quarter by a date in it.
-        wb.set_input(
-            0,
-            20,
-            1,
-            r#"=GETPIVOTDATA("금액",F1,"날짜",DATE(2026,5,10))"#,
-        )
-        .unwrap();
-        wb.set_input(0, 21, 1, r#"=GETPIVOTDATA("금액",F1,"날짜","2026-Q1")"#)
-            .unwrap();
+        wb.set_input(0, 20, 1, r#"=GETPIVOTDATA("금액",F1,"날짜",DATE(2026,5,10))"#).unwrap();
+        wb.set_input(0, 21, 1, r#"=GETPIVOTDATA("금액",F1,"날짜","2026-Q1")"#).unwrap();
         assert_eq!(wb.value(0, 20, 1).unwrap(), Scalar::Number(530.0));
         assert_eq!(wb.value(0, 21, 1).unwrap(), Scalar::Number(220.0));
 
         let mut top = base(vec!["지역".into()], 10);
-        top.filters = vec![crate::extras::PivotFilter {
-            field: "지역".into(),
-            values: vec!["서울".into(), "부산".into(), "제주".into()],
-        }];
-        top.sort = Some(crate::extras::PivotSort {
-            value: 0,
-            descending: true,
-        });
+        top.filters = vec![crate::extras::PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into(), "제주".into()] }];
+        top.sort = Some(crate::extras::PivotSort { value: 0, descending: true });
         top.top = Some(2);
         let top = wb.save_pivot(top, false).unwrap();
         let t = grid(&wb, 10, top.extent.0);
@@ -2857,20 +2147,10 @@ pub(crate) mod tests {
         let seoul = labels.iter().position(|l| *l == "서울").unwrap();
         let jeju = labels.iter().position(|l| *l == "제주").unwrap();
         assert!(jeju < seoul, "sorted by total, largest first: {t:?}");
-        assert!(
-            !labels.contains(&"부산") && !labels.contains(&"대구"),
-            "top 2 of the filtered rows: {t:?}"
-        );
-        assert_eq!(
-            t.last().unwrap().1,
-            Scalar::Number(720.0),
-            "the grand total covers the filtered rows: {t:?}"
-        );
+        assert!(!labels.contains(&"부산") && !labels.contains(&"대구"), "top 2 of the filtered rows: {t:?}");
+        assert_eq!(t.last().unwrap().1, Scalar::Number(720.0), "the grand total covers the filtered rows: {t:?}");
 
-        assert_eq!(
-            wb.pivot_field_values(&top, "지역").unwrap(),
-            vec!["대구", "부산", "서울", "제주"]
-        );
+        assert_eq!(wb.pivot_field_values(&top, "지역").unwrap(), vec!["대구", "부산", "서울", "제주"]);
         assert!(wb.data().table_names().unwrap().is_empty());
     }
 
@@ -2887,42 +2167,21 @@ pub(crate) mod tests {
                (5, NULL, 'p2', 4.0, '2026-05-01')) AS t(sid, cid, pid, amount, day)",
         )
         .unwrap();
-        d.create_table_from_sql(
-            "customers",
-            "SELECT * FROM (VALUES (10, '서울'), (11, '부산'), (12, '서울')) AS t(cid, region)",
-        )
-        .unwrap();
-        d.create_table_from_sql(
-            "products",
-            "SELECT * FROM (VALUES ('p1', 'A'), ('p2', 'B')) AS t(pid, category)",
-        )
-        .unwrap();
-        wb.add_relationship("sales", "cid", "customers", "cid")
+        d.create_table_from_sql("customers", "SELECT * FROM (VALUES (10, '서울'), (11, '부산'), (12, '서울')) AS t(cid, region)")
             .unwrap();
-        wb.add_relationship("sales", "pid", "products", "pid")
-            .unwrap();
+        d.create_table_from_sql("products", "SELECT * FROM (VALUES ('p1', 'A'), ('p2', 'B')) AS t(pid, category)").unwrap();
+        wb.add_relationship("sales", "cid", "customers", "cid").unwrap();
+        wb.add_relationship("sales", "pid", "products", "pid").unwrap();
         wb
     }
 
-    pub(crate) fn model_pivot(
-        rows: &[&str],
-        columns: Option<&str>,
-        values: &[(&str, Aggregate)],
-        col: i32,
-    ) -> PivotDef {
+    pub(crate) fn model_pivot(rows: &[&str], columns: Option<&str>, values: &[(&str, Aggregate)], col: i32) -> PivotDef {
         PivotDef {
             id: 0,
             source: PivotSource::Model,
             rows: rows.iter().map(|r| r.to_string()).collect(),
             columns: columns.map(str::to_string),
-            values: values
-                .iter()
-                .map(|(f, agg)| PivotValue {
-                    field: f.to_string(),
-                    agg: *agg,
-                    measure: None,
-                })
-                .collect(),
+            values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg, measure: None }).collect(),
             sheet: 0,
             row: 1,
             col,
@@ -2938,11 +2197,7 @@ pub(crate) mod tests {
 
     fn cells(wb: &Workbook, p: &PivotDef) -> Vec<Vec<String>> {
         (0..p.extent.0)
-            .map(|r| {
-                (0..p.extent.1)
-                    .map(|c| wb.value(p.sheet, p.row + r, p.col + c).unwrap().display())
-                    .collect()
-            })
+            .map(|r| (0..p.extent.1).map(|c| wb.value(p.sheet, p.row + r, p.col + c).unwrap().display()).collect())
             .collect()
     }
 
@@ -2951,47 +2206,27 @@ pub(crate) mod tests {
         use crate::extras::{model_field, parse_model_field};
         let tc = |t: &str, c: &str| Some((t.to_string(), c.to_string()));
         assert_eq!(parse_model_field("sales[amount]"), tc("sales", "amount"));
-        assert_eq!(
-            parse_model_field(" '판매 표'[금액] "),
-            tc("판매 표", "금액")
-        );
+        assert_eq!(parse_model_field(" '판매 표'[금액] "), tc("판매 표", "금액"));
         assert_eq!(parse_model_field("'it''s'[a]]b]"), tc("it's", "a]b"));
-        for bad in [
-            "amount",
-            "sales[]",
-            "[amount]",
-            "sales[a]b]",
-            "'sales[amount]",
-            "sales[amount",
-        ] {
+        for bad in ["amount", "sales[]", "[amount]", "sales[a]b]", "'sales[amount]", "sales[amount"] {
             assert_eq!(parse_model_field(bad), None, "{bad}");
         }
         assert_eq!(model_field("sales", "amount"), "sales[amount]");
         assert_eq!(model_field("판매_2", "금액"), "판매_2[금액]");
         assert_eq!(model_field("it's x", "a]b"), "'it''s x'[a]]b]");
-        assert_eq!(
-            parse_model_field(&model_field("it's x", "a]b")),
-            tc("it's x", "a]b")
-        );
+        assert_eq!(parse_model_field(&model_field("it's x", "a]b")), tc("it's x", "a]b"));
     }
 
     #[test]
     fn model_pivot_merges_queries_per_base_table() {
         let mut wb = model_book();
         let fields = wb.pivot_fields(&PivotSource::Model, 0).unwrap();
-        assert!(
-            fields.contains(&"customers[region]".to_string())
-                && fields.contains(&"sales[amount]".to_string())
-        );
+        assert!(fields.contains(&"customers[region]".to_string()) && fields.contains(&"sales[amount]".to_string()));
         // Sales values and a customers value side by side: two queries, one row per region of either.
         let p = model_pivot(
             &["customers[region]"],
             None,
-            &[
-                ("sales[amount]", Aggregate::Sum),
-                ("sales[cid]", Aggregate::CountDistinct),
-                ("Customers[CID]", Aggregate::Count),
-            ],
+            &[("sales[amount]", Aggregate::Sum), ("sales[cid]", Aggregate::CountDistinct), ("Customers[CID]", Aggregate::Count)],
             1,
         );
         let p = wb.save_pivot(p, false).unwrap();
@@ -2999,12 +2234,7 @@ pub(crate) mod tests {
             cells(&wb, &p),
             vec![
                 // Two `cid` columns from different tables keep their table in the heading.
-                vec![
-                    "region",
-                    "합계 : amount",
-                    "고유 개수 : sales[cid]",
-                    "개수 : customers[cid]"
-                ],
+                vec!["region", "합계 : amount", "고유 개수 : sales[cid]", "개수 : customers[cid]"],
                 vec!["부산", "1", "1", "1"],
                 vec!["서울", "12", "1", "2"],
                 // Sales whose customer is missing (99) or empty: their own item.
@@ -3014,8 +2244,7 @@ pub(crate) mod tests {
             ]
         );
         // GETPIVOTDATA finds fields by their column name.
-        wb.set_input(0, 30, 1, r#"=GETPIVOTDATA("amount",A1,"region","서울")"#)
-            .unwrap();
+        wb.set_input(0, 30, 1, r#"=GETPIVOTDATA("amount",A1,"region","서울")"#).unwrap();
         assert_eq!(wb.value(0, 30, 1).unwrap(), Scalar::Number(12.0));
 
         // Rows and a column from two dimension tables, counted over the fact table that reaches both.
@@ -3039,173 +2268,66 @@ pub(crate) mod tests {
         let mut wb = model_book();
         // sales has an unknown customer and a blank one: the list offers the blank item.
         let p = model_pivot(&[], None, &[("sales[amount]", Aggregate::Sum)], 1);
-        assert_eq!(
-            wb.pivot_field_values(&p, "customers[region]").unwrap(),
-            vec!["", "부산", "서울"]
-        );
+        assert_eq!(wb.pivot_field_values(&p, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
         let none = model_pivot(&[], None, &[], 1);
-        assert_eq!(
-            wb.pivot_field_values(&none, "customers[region]").unwrap(),
-            vec!["", "부산", "서울"]
-        );
+        assert_eq!(wb.pivot_field_values(&none, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
         // Every sale has a product, and a value of the field's own table adds nothing.
-        assert_eq!(
-            wb.pivot_field_values(&p, "products[category]").unwrap(),
-            vec!["A", "B"]
-        );
+        assert_eq!(wb.pivot_field_values(&p, "products[category]").unwrap(), vec!["A", "B"]);
         let own = model_pivot(&[], None, &[("customers[cid]", Aggregate::Count)], 1);
-        assert_eq!(
-            wb.pivot_field_values(&own, "customers[region]").unwrap(),
-            vec!["부산", "서울"]
-        );
+        assert_eq!(wb.pivot_field_values(&own, "customers[region]").unwrap(), vec!["부산", "서울"]);
     }
 
     #[test]
     fn model_pivot_refuses_fields_a_value_cannot_reach() {
         let mut wb = model_book();
         // customers cannot reach products (relationships lead from sales).
-        let p = model_pivot(
-            &["products[category]"],
-            None,
-            &[
-                ("sales[amount]", Aggregate::Sum),
-                ("customers[cid]", Aggregate::Count),
-            ],
-            1,
-        );
+        let p = model_pivot(&["products[category]"], None, &[("sales[amount]", Aggregate::Sum), ("customers[cid]", Aggregate::Count)], 1);
         let e = wb.save_pivot(p, false).unwrap_err().to_string();
-        assert!(
-            e.contains("닿지 않습니다") && e.contains("customers"),
-            "{e}"
-        );
+        assert!(e.contains("닿지 않습니다") && e.contains("customers"), "{e}");
         // A filter on an unreachable table fails too.
-        let mut p = model_pivot(
-            &["customers[region]"],
-            None,
-            &[("customers[cid]", Aggregate::Count)],
-            1,
-        );
-        p.filters = vec![crate::extras::PivotFilter {
-            field: "products[category]".into(),
-            values: vec!["A".into()],
-        }];
-        assert!(wb
-            .save_pivot(p, false)
-            .unwrap_err()
-            .to_string()
-            .contains("닿지 않습니다"));
+        let mut p = model_pivot(&["customers[region]"], None, &[("customers[cid]", Aggregate::Count)], 1);
+        p.filters = vec![crate::extras::PivotFilter { field: "products[category]".into(), values: vec!["A".into()] }];
+        assert!(wb.save_pivot(p, false).unwrap_err().to_string().contains("닿지 않습니다"));
         // Fields must be table[column] and exist.
         let p = model_pivot(&["region"], None, &[("sales[amount]", Aggregate::Sum)], 1);
-        assert!(wb
-            .save_pivot(p, false)
-            .unwrap_err()
-            .to_string()
-            .contains("표[열]"));
-        let p = model_pivot(
-            &["customers[nope]"],
-            None,
-            &[("sales[amount]", Aggregate::Sum)],
-            1,
-        );
-        assert!(matches!(
-            wb.save_pivot(p, false),
-            Err(CellxError::UnknownColumn(_))
-        ));
+        assert!(wb.save_pivot(p, false).unwrap_err().to_string().contains("표[열]"));
+        let p = model_pivot(&["customers[nope]"], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        assert!(matches!(wb.save_pivot(p, false), Err(CellxError::UnknownColumn(_))));
         let p = model_pivot(&["nope[x]"], None, &[("sales[amount]", Aggregate::Sum)], 1);
-        assert!(matches!(
-            wb.save_pivot(p, false),
-            Err(CellxError::UnknownTable(_))
-        ));
+        assert!(matches!(wb.save_pivot(p, false), Err(CellxError::UnknownTable(_))));
         assert!(wb.pivots().is_empty());
         // Distinct count belongs to data model pivots.
-        wb.set_inputs(
-            0,
-            &[(1, 1, "k".into()), (2, 1, "a".into()), (3, 1, "a".into())],
-        )
-        .unwrap();
+        wb.set_inputs(0, &[(1, 1, "k".into()), (2, 1, "a".into()), (3, 1, "a".into())]).unwrap();
         let mut p = model_pivot(&[], None, &[("k", Aggregate::CountDistinct)], 1);
-        p.source = PivotSource::Range {
-            range: "A1:A3".into(),
-        };
-        assert!(wb
-            .save_pivot(p, false)
-            .unwrap_err()
-            .to_string()
-            .contains("데이터 모델"));
+        p.source = PivotSource::Range { range: "A1:A3".into() };
+        assert!(wb.save_pivot(p, false).unwrap_err().to_string().contains("데이터 모델"));
     }
 
     #[test]
     fn model_pivot_keeps_filters_date_groups_sorting_and_top() {
         let mut wb = model_book();
-        let mut p = model_pivot(
-            &["sales[day]"],
-            None,
-            &[("sales[amount]", Aggregate::Sum)],
-            1,
-        );
-        p.date_groups = vec![crate::extras::PivotDateGroup {
-            field: "sales[day]".into(),
-            group: DateGroup::YearMonth,
-        }];
-        p.filters = vec![crate::extras::PivotFilter {
-            field: "products[category]".into(),
-            values: vec!["A".into()],
-        }];
+        let mut p = model_pivot(&["sales[day]"], None, &[("sales[amount]", Aggregate::Sum)], 1);
+        p.date_groups = vec![crate::extras::PivotDateGroup { field: "sales[day]".into(), group: DateGroup::YearMonth }];
+        p.filters = vec![crate::extras::PivotFilter { field: "products[category]".into(), values: vec!["A".into()] }];
         let p = wb.save_pivot(p, false).unwrap();
         assert_eq!(
             cells(&wb, &p),
-            vec![
-                vec!["day", "합계 : amount"],
-                vec!["2026-01", "7"],
-                vec!["2026-04", "1"],
-                vec!["총합계", "8"]
-            ]
+            vec![vec!["day", "합계 : amount"], vec!["2026-01", "7"], vec!["2026-04", "1"], vec!["총합계", "8"]]
         );
         // Sorted by the total, smallest first, and the top one kept; the grand total covers the filtered rows.
         let mut p2 = p.clone();
-        p2.sort = Some(crate::extras::PivotSort {
-            value: 0,
-            descending: false,
-        });
+        p2.sort = Some(crate::extras::PivotSort { value: 0, descending: false });
         p2.top = Some(1);
         let p2 = wb.save_pivot(p2, false).unwrap();
-        assert_eq!(
-            cells(&wb, &p2),
-            vec![
-                vec!["day", "합계 : amount"],
-                vec!["2026-04", "1"],
-                vec!["총합계", "8"]
-            ]
-        );
+        assert_eq!(cells(&wb, &p2), vec![vec!["day", "합계 : amount"], vec!["2026-04", "1"], vec!["총합계", "8"]]);
         // An empty filter value picks the sales whose customer is missing.
-        let mut p3 = model_pivot(
-            &["products[category]"],
-            None,
-            &[("sales[amount]", Aggregate::Sum)],
-            10,
-        );
-        p3.filters = vec![crate::extras::PivotFilter {
-            field: "customers[region]".into(),
-            values: vec!["".into()],
-        }];
+        let mut p3 = model_pivot(&["products[category]"], None, &[("sales[amount]", Aggregate::Sum)], 10);
+        p3.filters = vec![crate::extras::PivotFilter { field: "customers[region]".into(), values: vec!["".into()] }];
         let p3 = wb.save_pivot(p3, false).unwrap();
-        assert_eq!(
-            cells(&wb, &p3),
-            vec![
-                vec!["category", "합계 : amount"],
-                vec!["A", "2"],
-                vec!["B", "4"],
-                vec!["총합계", "6"]
-            ]
-        );
-        assert_eq!(
-            wb.pivot_field_values(&p3, "customers[region]").unwrap(),
-            vec!["", "부산", "서울"]
-        );
+        assert_eq!(cells(&wb, &p3), vec![vec!["category", "합계 : amount"], vec!["A", "2"], vec!["B", "4"], vec!["총합계", "6"]]);
+        assert_eq!(wb.pivot_field_values(&p3, "customers[region]").unwrap(), vec!["", "부산", "서울"]);
         // Refreshing after the dimension table changes reads it again.
-        wb.data()
-            .execute_internal("UPDATE customers SET region = '대구' WHERE cid = 11")
-            .unwrap();
+        wb.data().execute_internal("UPDATE customers SET region = '대구' WHERE cid = 11").unwrap();
         wb.refresh_pivots().unwrap();
         let p = wb.pivots().into_iter().find(|x| x.col == 10).unwrap();
         assert_eq!(cells(&wb, &p)[3], vec!["총합계", "6"]);
@@ -3214,36 +2336,13 @@ pub(crate) mod tests {
     #[test]
     fn combo_chart_and_secondary_axis_round_trip_through_xlsx() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(
-            0,
-            &[
-                (1, 1, "월".into()),
-                (1, 2, "매출".into()),
-                (1, 3, "이익률".into()),
-                (2, 1, "1월".into()),
-                (2, 2, "1200".into()),
-                (2, 3, "12".into()),
-                (3, 1, "2월".into()),
-                (3, 2, "1500".into()),
-                (3, 3, "15".into()),
-                (4, 1, "3월".into()),
-                (4, 2, "1800".into()),
-                (4, 3, "18".into()),
-            ],
-        )
-        .unwrap();
-        let mut chart = wb
-            .add_chart(
-                0,
-                ChartKind::Column,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 4,
-                    c1: 3,
-                },
-            )
-            .unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "월".into()), (1, 2, "매출".into()), (1, 3, "이익률".into()),
+            (2, 1, "1월".into()), (2, 2, "1200".into()), (2, 3, "12".into()),
+            (3, 1, "2월".into()), (3, 2, "1500".into()), (3, 3, "15".into()),
+            (4, 1, "3월".into()), (4, 2, "1800".into()), (4, 3, "18".into()),
+        ]).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }).unwrap();
         chart.series_kinds = vec![None, Some(ChartKind::Line)];
         chart.secondary_axis_series = vec![1];
         chart.secondary_axis_min = Some(0.0);
@@ -3279,44 +2378,14 @@ pub(crate) mod tests {
     #[test]
     fn combo_series_keep_their_order_and_the_secondary_axis_has_its_own_category_axis() {
         let mut wb = Workbook::new().unwrap();
-        wb.set_inputs(
-            0,
-            &[
-                (1, 1, "월".into()),
-                (1, 2, "매출".into()),
-                (1, 3, "이익률".into()),
-                (1, 4, "비용".into()),
-                (2, 1, "1월".into()),
-                (2, 2, "1200".into()),
-                (2, 3, "12".into()),
-                (2, 4, "900".into()),
-                (3, 1, "2월".into()),
-                (3, 2, "1500".into()),
-                (3, 3, "15".into()),
-                (3, 4, "1000".into()),
-                (4, 1, "3월".into()),
-                (4, 2, "1800".into()),
-                (4, 3, "18".into()),
-                (4, 4, "1100".into()),
-                (5, 1, "4월".into()),
-                (5, 2, "1700".into()),
-                (5, 3, "16".into()),
-                (5, 4, "1050".into()),
-            ],
-        )
-        .unwrap();
-        let mut chart = wb
-            .add_chart(
-                0,
-                ChartKind::Column,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 5,
-                    c1: 4,
-                },
-            )
-            .unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "월".into()), (1, 2, "매출".into()), (1, 3, "이익률".into()), (1, 4, "비용".into()),
+            (2, 1, "1월".into()), (2, 2, "1200".into()), (2, 3, "12".into()), (2, 4, "900".into()),
+            (3, 1, "2월".into()), (3, 2, "1500".into()), (3, 3, "15".into()), (3, 4, "1000".into()),
+            (4, 1, "3월".into()), (4, 2, "1800".into()), (4, 3, "18".into()), (4, 4, "1100".into()),
+            (5, 1, "4월".into()), (5, 2, "1700".into()), (5, 3, "16".into()), (5, 4, "1050".into()),
+        ]).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 5, c1: 4 }).unwrap();
         assert!(!chart.series_in_rows, "three series, one per column");
         // The middle series is the odd one out, so the file groups it after the other two.
         chart.series_kinds = vec![None, Some(ChartKind::Line), None];
@@ -3327,10 +2396,7 @@ pub(crate) mod tests {
         let path = dir.join("combo-order.xlsx");
         wb.save_xlsx(&path).unwrap();
         let imported = crate::ooxml::read_charts(&std::fs::read(&path).unwrap());
-        assert_eq!(
-            imported[0].series_kinds,
-            vec![None, Some(ChartKind::Line), None]
-        );
+        assert_eq!(imported[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
         assert_eq!(imported[0].secondary_axis_series, vec![1]);
         let xml = imported[0].raw.as_deref().unwrap();
         assert!(xml.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
@@ -3340,53 +2406,26 @@ pub(crate) mod tests {
 
         let reopened = Workbook::open_xlsx(&path).unwrap();
         let charts = reopened.charts(0);
-        assert_eq!(
-            charts[0].series_kinds,
-            vec![None, Some(ChartKind::Line), None]
-        );
+        assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
         assert_eq!(charts[0].secondary_axis_series, vec![1]);
     }
 
     #[test]
     fn charts_leave_out_hidden_rows_and_columns() {
         let mut wb = Workbook::new().unwrap();
-        let rows = [
-            ["", "x", "y"],
-            ["a", "1", "2"],
-            ["b", "3", "4"],
-            ["c", "5", "6"],
-        ];
-        let cells: Vec<_> = rows
-            .iter()
-            .enumerate()
-            .flat_map(|(i, r)| {
-                r.iter()
-                    .enumerate()
-                    .map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string()))
-            })
+        let rows = [["", "x", "y"], ["a", "1", "2"], ["b", "3", "4"], ["c", "5", "6"]];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
             .collect();
         wb.set_inputs(0, &cells).unwrap();
-        let chart = wb
-            .add_chart(
-                0,
-                ChartKind::Column,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 4,
-                    c1: 3,
-                },
-            )
-            .unwrap();
+        let chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }).unwrap();
         assert!(!chart.show_hidden);
         let data = wb.chart_data(chart.id).unwrap();
         assert_eq!((data.hidden_series.len(), data.hidden_points.len()), (0, 0));
 
         // Row 3 ("b") and column C ("y") hidden: Excel draws neither.
-        wb.set_hidden(0, crate::refs::Axis::Row, 3, 3, true)
-            .unwrap();
-        wb.set_hidden(0, crate::refs::Axis::Column, 3, 3, true)
-            .unwrap();
+        wb.set_hidden(0, crate::refs::Axis::Row, 3, 3, true).unwrap();
+        wb.set_hidden(0, crate::refs::Axis::Column, 3, 3, true).unwrap();
         let data = wb.chart_data(chart.id).unwrap();
         assert_eq!(data.categories, vec!["a", "b", "c"]);
         assert_eq!(data.hidden_points, vec![1]);
@@ -3396,28 +2435,18 @@ pub(crate) mod tests {
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("hidden.xlsx");
         wb.save_xlsx(&path).unwrap();
-        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0]
-            .raw
-            .clone()
-            .unwrap();
+        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0].raw.clone().unwrap();
         assert!(xml.contains(r#"<c:plotVisOnly val="1"/>"#));
         assert!(xml.contains(r#"<c:ptCount val="3"/>"#));
 
         // 숨겨진 셀 데이터 표시: everything drawn, kept through xlsx.
-        wb.update_chart(Chart {
-            show_hidden: true,
-            ..chart.clone()
-        })
-        .unwrap();
+        wb.update_chart(Chart { show_hidden: true, ..chart.clone() }).unwrap();
         let data = wb.chart_data(chart.id).unwrap();
         assert_eq!((data.hidden_series.len(), data.hidden_points.len()), (0, 0));
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         assert!(back.charts(0)[0].show_hidden);
-        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0]
-            .raw
-            .clone()
-            .unwrap();
+        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0].raw.clone().unwrap();
         assert!(xml.contains(r#"<c:plotVisOnly val="0"/>"#));
         let data = back.chart_data(back.charts(0)[0].id).unwrap();
         assert!(data.hidden_series.is_empty() && data.hidden_points.is_empty());
@@ -3426,18 +2455,7 @@ pub(crate) mod tests {
     #[test]
     fn charts_round_trip_through_xlsx() {
         let mut wb = sample();
-        let chart = wb
-            .add_chart(
-                0,
-                ChartKind::Column,
-                CellRange {
-                    r0: 1,
-                    c0: 2,
-                    r1: 5,
-                    c1: 3,
-                },
-            )
-            .unwrap();
+        let chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 2, r1: 5, c1: 3 }).unwrap();
         let data = wb.chart_data(chart.id).unwrap();
         assert_eq!(data.series.len(), 1);
         assert_eq!(data.series[0].name, "금액");
@@ -3462,54 +2480,17 @@ pub(crate) mod tests {
     #[test]
     #[ignore]
     fn write_sample() {
-        let Ok(path) = std::env::var("CELLX_SAMPLE") else {
-            return;
-        };
+        let Ok(path) = std::env::var("CELLX_SAMPLE") else { return };
         let mut wb = sample();
-        wb.add_chart(
-            0,
-            ChartKind::Column,
-            CellRange {
-                r0: 1,
-                c0: 2,
-                r1: 5,
-                c1: 3,
-            },
-        )
-        .unwrap();
-        let mut line = wb
-            .add_chart(
-                0,
-                ChartKind::Pie,
-                CellRange {
-                    r0: 1,
-                    c0: 2,
-                    r1: 5,
-                    c1: 3,
-                },
-            )
-            .unwrap();
+        wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 2, r1: 5, c1: 3 }).unwrap();
+        let mut line = wb.add_chart(0, ChartKind::Pie, CellRange { r0: 1, c0: 2, r1: 5, c1: 3 }).unwrap();
         line.anchor.row = 17;
         wb.update_chart(line).unwrap();
         wb.set_memo(0, 2, 1, Some("본사 포함")).unwrap();
-        wb.toggle_auto_filter(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 5,
-                c1: 3,
-            },
-        )
-        .unwrap();
+        wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 5, c1: 3 }).unwrap();
         wb.set_filter_column(
             0,
-            crate::datatools::ColumnFilter {
-                col: 1,
-                values: Some(vec!["서울".into()]),
-                conditions: vec![],
-                and: true,
-            },
+            crate::datatools::ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true },
         )
         .unwrap();
         let v = crate::datatools::Validation {
@@ -3529,21 +2510,10 @@ pub(crate) mod tests {
             error_title: String::new(),
             error_message: String::new(),
         };
-        wb.set_validation(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 2,
-                r1: 5,
-                c1: 2,
-            },
-            v,
-        )
-        .unwrap();
+        wb.set_validation(0, CellRange { r0: 2, c0: 2, r1: 5, c1: 2 }, v).unwrap();
         wb.group(0, crate::refs::Axis::Row, 3, 4).unwrap();
         wb.group(0, crate::refs::Axis::Column, 2, 2).unwrap();
-        wb.toggle_group(0, crate::refs::Axis::Row, 3, 1, true)
-            .unwrap();
+        wb.toggle_group(0, crate::refs::Axis::Row, 3, 1, true).unwrap();
         let mut ps = wb.page_setup(0);
         ps.landscape = true;
         ps.fit = crate::sheetopts::FitMode::Width;
@@ -3551,51 +2521,11 @@ pub(crate) mod tests {
         ps.row_breaks = vec![4];
         ps.page_numbers = true;
         wb.set_page_setup(ps).unwrap();
-        wb.set_locked(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 3,
-                r1: 5,
-                c1: 3,
-            },
-            false,
-        )
-        .unwrap();
-        wb.protect_sheet(
-            0,
-            Some("abc"),
-            crate::sheetopts::ProtectOptions {
-                auto_filter: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        wb.set_locked(0, CellRange { r0: 2, c0: 3, r1: 5, c1: 3 }, false).unwrap();
+        wb.protect_sheet(0, Some("abc"), crate::sheetopts::ProtectOptions { auto_filter: true, ..Default::default() }).unwrap();
         wb.add_sheet().unwrap();
-        wb.set_inputs(
-            1,
-            &[
-                (1, 1, "품목".into()),
-                (1, 2, "수량".into()),
-                (2, 1, "사과".into()),
-                (2, 2, "3".into()),
-                (3, 1, "배".into()),
-                (3, 2, "5".into()),
-            ],
-        )
-        .unwrap();
-        wb.create_table(
-            1,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 3,
-                c1: 2,
-            },
-            true,
-            "TableStyleMedium3",
-        )
-        .unwrap();
+        wb.set_inputs(1, &[(1, 1, "품목".into()), (1, 2, "수량".into()), (2, 1, "사과".into()), (2, 2, "3".into()), (3, 1, "배".into()), (3, 2, "5".into())]).unwrap();
+        wb.create_table(1, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }, true, "TableStyleMedium3").unwrap();
         wb.save_xlsx(std::path::Path::new(&path)).unwrap();
     }
 
@@ -3606,25 +2536,9 @@ pub(crate) mod tests {
             r##"{"type":"CellIs","operator":"GreaterThan","formula":"60","formula2":null,"format":{"font":null,"fill":{"color":"#FFC7CE"},"border":null,"num_fmt":null,"alignment":null},"stop_if_true":false}"##,
         )
         .unwrap();
-        wb.add_conditional_format(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 3,
-                r1: 5,
-                c1: 3,
-            },
-            rule,
-        )
-        .unwrap();
+        wb.add_conditional_format(0, CellRange { r0: 2, c0: 3, r1: 5, c1: 3 }, rule).unwrap();
         let vp = wb.viewport(0, 1, 1, 5, 3).unwrap();
-        let fill = |r: i32| {
-            vp.cells
-                .iter()
-                .find(|c| c.row == r && c.col == 3)
-                .and_then(|c| c.style.as_ref())
-                .and_then(|s| s.fill.clone())
-        };
+        let fill = |r: i32| vp.cells.iter().find(|c| c.row == r && c.col == 3).and_then(|c| c.style.as_ref()).and_then(|s| s.fill.clone());
         assert_eq!(fill(2).map(|f| f.to_uppercase()), Some("#FFC7CE".into()));
         assert_eq!(fill(3), None);
         wb.clear_conditional_formats(0, None).unwrap();

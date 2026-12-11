@@ -59,8 +59,7 @@ pub fn analyze_json_in_scope(
     outer: &[&str],
     resolve: impl Fn(&str) -> Option<String>,
 ) -> Result<SqlAnalysis> {
-    let parsed: Value =
-        serde_json::from_str(json).map_err(|e| CellxError::UnsafeSql(e.to_string()))?;
+    let parsed: Value = serde_json::from_str(json).map_err(|e| CellxError::UnsafeSql(e.to_string()))?;
     if parsed.get("error").and_then(Value::as_bool) == Some(true) {
         let message = parsed
             .get("error_message")
@@ -68,30 +67,14 @@ pub fn analyze_json_in_scope(
             .unwrap_or("SELECT 문만 실행할 수 있습니다");
         return Err(CellxError::UnsafeSql(message.to_string()));
     }
-    let statements = parsed
-        .get("statements")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+    let statements = parsed.get("statements").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     match statements.len() {
-        0 => {
-            return Err(CellxError::UnsafeSql(
-                "SELECT 문만 실행할 수 있습니다".into(),
-            ))
-        }
+        0 => return Err(CellxError::UnsafeSql("SELECT 문만 실행할 수 있습니다".into())),
         1 => {}
-        _ => {
-            return Err(CellxError::UnsafeSql(
-                "여러 문장은 실행할 수 없습니다".into(),
-            ))
-        }
+        _ => return Err(CellxError::UnsafeSql("여러 문장은 실행할 수 없습니다".into())),
     }
     let scope = outer.iter().map(|name| name.to_string()).collect();
-    let mut walker = Walker {
-        resolve: &resolve,
-        scope,
-        out: SqlAnalysis::default(),
-    };
+    let mut walker = Walker { resolve: &resolve, scope, out: SqlAnalysis::default() };
     walker.walk(&statements[0])?;
     Ok(walker.out)
 }
@@ -148,9 +131,7 @@ impl<F: Fn(&str) -> Option<String>> Walker<'_, F> {
                     ))
                 }
                 "SHOW_REF" => {
-                    return Err(CellxError::UnsafeSql(
-                        "DESCRIBE·SUMMARIZE·SHOW는 쓸 수 없습니다".into(),
-                    ))
+                    return Err(CellxError::UnsafeSql("DESCRIBE·SUMMARIZE·SHOW는 쓸 수 없습니다".into()))
                 }
                 "BASE_TABLE" => return self.check_base_table(map),
                 _ => {}
@@ -158,9 +139,7 @@ impl<F: Fn(&str) -> Option<String>> Walker<'_, F> {
         }
         if let Some(name) = map.get("function_name").and_then(Value::as_str) {
             if is_forbidden_function(name) {
-                return Err(CellxError::UnsafeSql(format!(
-                    "함수 {name}()은(는) 쓸 수 없습니다"
-                )));
+                return Err(CellxError::UnsafeSql(format!("함수 {name}()은(는) 쓸 수 없습니다")));
             }
         }
         Ok(())
@@ -168,11 +147,7 @@ impl<F: Fn(&str) -> Option<String>> Walker<'_, F> {
 
     fn check_base_table(&mut self, map: &serde_json::Map<String, Value>) -> Result<()> {
         let field = |k: &str| map.get(k).and_then(Value::as_str).unwrap_or("");
-        let (catalog, schema, name) = (
-            field("catalog_name"),
-            field("schema_name"),
-            field("table_name"),
-        );
+        let (catalog, schema, name) = (field("catalog_name"), field("schema_name"), field("table_name"));
         if looks_like_path(name) {
             return Err(CellxError::UnsafeSql(format!(
                 "'{name}'은(는) 데이터 시트가 아닙니다. 파일은 데이터 → 가져오기로 여세요"
@@ -188,24 +163,13 @@ impl<F: Fn(&str) -> Option<String>> Walker<'_, F> {
             || !(schema.is_empty() || schema.eq_ignore_ascii_case("main"))
             || path_len > 2;
         if qualified {
-            let full = [catalog, schema, name]
-                .iter()
-                .filter(|p| !p.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join(".");
-            return Err(CellxError::UnsafeSql(format!(
-                "데이터 시트 이름만 쓸 수 있습니다: {full}"
-            )));
+            let full = [catalog, schema, name].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(".");
+            return Err(CellxError::UnsafeSql(format!("데이터 시트 이름만 쓸 수 있습니다: {full}")));
         }
         if schema.is_empty() && self.scope.iter().any(|c| c.eq_ignore_ascii_case(name)) {
             return Ok(());
         }
-        let canonical = if name.to_ascii_lowercase().starts_with("_cellx_") {
-            None
-        } else {
-            (self.resolve)(name)
-        };
+        let canonical = if name.to_ascii_lowercase().starts_with("_cellx_") { None } else { (self.resolve)(name) };
         match canonical {
             Some(table) => {
                 if !self.out.tables.contains(&table) {
@@ -213,20 +177,14 @@ impl<F: Fn(&str) -> Option<String>> Walker<'_, F> {
                 }
                 Ok(())
             }
-            None => Err(CellxError::UnsafeSql(format!(
-                "데이터 시트 '{name}'가 없습니다"
-            ))),
+            None => Err(CellxError::UnsafeSql(format!("데이터 시트 '{name}'가 없습니다"))),
         }
     }
 }
 
 /// `(name, body)` of each CTE a query node defines, in order.
 fn cte_entries(map: &serde_json::Map<String, Value>) -> Vec<(String, &Value)> {
-    let Some(entries) = map
-        .get("cte_map")
-        .and_then(|c| c.get("map"))
-        .and_then(Value::as_array)
-    else {
+    let Some(entries) = map.get("cte_map").and_then(|c| c.get("map")).and_then(Value::as_array) else {
         return Vec::new();
     };
     entries

@@ -85,11 +85,7 @@ impl DataStore {
                 }
                 ColumnKind::Date | ColumnKind::Timestamp => {
                     let date = c.kind == ColumnKind::Date;
-                    let x = if date {
-                        format!("CAST({q} AS DATE)")
-                    } else {
-                        format!("CAST({q} AS TIMESTAMP)")
-                    };
+                    let x = if date { format!("CAST({q} AS DATE)") } else { format!("CAST({q} AS TIMESTAMP)") };
                     let shown = format!("(CASE WHEN isfinite({x}) THEN year({x}) BETWEEN 1900 AND 9999 ELSE false END)");
                     let serial = if date {
                         format!("CAST(date_diff('day', DATE '1899-12-30', {x}) AS DOUBLE)")
@@ -98,9 +94,7 @@ impl DataStore {
                     };
                     outs.push(if date { Out::Date } else { Out::DateTime });
                     select.push(format!("CASE WHEN {shown} THEN {serial} END"));
-                    select.push(format!(
-                        "CASE WHEN {x} IS NOT NULL AND NOT {shown} THEN CAST({q} AS VARCHAR) END"
-                    ));
+                    select.push(format!("CASE WHEN {x} IS NOT NULL AND NOT {shown} THEN CAST({q} AS VARCHAR) END"));
                 }
                 ColumnKind::Other => {
                     outs.push(Out::Text);
@@ -118,36 +112,25 @@ impl DataStore {
             .compression_level(Some(1));
         // A sheet's XML passes 4 GB only with very wide rows; Zip64 is used
         // only then because older readers reject it needlessly.
-        let large = |rows: u64| {
-            rows.saturating_mul(names.len().max(1) as u64)
-                .saturating_mul(48)
-                > 3_500_000_000
-        };
+        let large = |rows: u64| rows.saturating_mul(names.len().max(1) as u64).saturating_mul(48) > 3_500_000_000;
 
         let base = sheet_base_name(table);
         let mut sheet_names = Vec::new();
         let mut written: u64 = 0;
         let mut in_sheet: u64 = 0;
         let mut row_text = String::new();
-        let open_sheet =
-            |zip: &mut ZipWriter<BufWriter<File>>, index: usize, remaining: u64| -> Result<()> {
-                let rows = remaining.min(rows_per_sheet);
-                zip.start_file(
-                    format!("xl/worksheets/sheet{index}.xml"),
-                    options.large_file(large(rows)),
-                )
+        let open_sheet = |zip: &mut ZipWriter<BufWriter<File>>, index: usize, remaining: u64| -> Result<()> {
+            let rows = remaining.min(rows_per_sheet);
+            zip.start_file(format!("xl/worksheets/sheet{index}.xml"), options.large_file(large(rows)))
                 .map_err(zip_error)?;
-                zip.write_all(sheet_head(&names, &outs).as_bytes())?;
-                Ok(())
-            };
+            zip.write_all(sheet_head(&names, &outs).as_bytes())?;
+            Ok(())
+        };
         sheet_names.push(sheet_name(&base, 1));
         open_sheet(&mut zip, 1, total)?;
 
         self.monitor.check()?;
-        let sql = format!(
-            "SELECT {} FROM {t} {where_clause} {order}",
-            select.join(", ")
-        );
+        let sql = format!("SELECT {} FROM {t} {where_clause} {order}", select.join(", "));
         let mut stmt = self.conn.prepare(&sql)?;
         let stream = stmt.stream_arrow(params_from_iter(params.iter()))?;
         for batch in stream {
@@ -183,10 +166,7 @@ impl DataStore {
                             let a = columns[k].as_ref();
                             if a.is_valid(r) {
                                 if let Some(b) = a.as_boolean_opt() {
-                                    row_text.push_str(&format!(
-                                        "<c r=\"{cell}\" t=\"b\"><v>{}</v></c>",
-                                        u8::from(b.value(r))
-                                    ));
+                                    row_text.push_str(&format!("<c r=\"{cell}\" t=\"b\"><v>{}</v></c>", u8::from(b.value(r))));
                                 }
                             }
                             k += 1;
@@ -204,12 +184,7 @@ impl DataStore {
                                 if n < 61.0 {
                                     n -= 1.0;
                                 }
-                                number_cell(
-                                    &mut row_text,
-                                    &cell,
-                                    n,
-                                    if *out == Out::Date { 1 } else { 2 },
-                                );
+                                number_cell(&mut row_text, &cell, n, if *out == Out::Date { 1 } else { 2 });
                             } else if let Some(s) = str_at(columns[k + 1].as_ref(), r) {
                                 text_cell(&mut row_text, &cell, s);
                             }
@@ -230,10 +205,7 @@ impl DataStore {
             ("[Content_Types].xml", content_types(sheet_names.len())),
             ("_rels/.rels", ROOT_RELS.to_string()),
             ("xl/workbook.xml", workbook_xml(&sheet_names)),
-            (
-                "xl/_rels/workbook.xml.rels",
-                workbook_rels(sheet_names.len()),
-            ),
+            ("xl/_rels/workbook.xml.rels", workbook_rels(sheet_names.len())),
             ("xl/styles.xml", STYLES.to_string()),
         ];
         for (name, body) in parts {
@@ -254,9 +226,7 @@ fn f64_at(a: &dyn Array, r: usize) -> Option<f64> {
     if !a.is_valid(r) {
         return None;
     }
-    let v = a
-        .as_primitive_opt::<duckdb::arrow::datatypes::Float64Type>()?
-        .value(r);
+    let v = a.as_primitive_opt::<duckdb::arrow::datatypes::Float64Type>()?.value(r);
     v.is_finite().then_some(v)
 }
 
@@ -297,11 +267,7 @@ fn text_cell(out: &mut String, cell: &str, text: &str) {
 /// characters XML cannot hold written as Excel's `_xHHHH_` escapes.
 fn push_t(out: &mut String, text: &str) {
     let edge_space = text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace);
-    out.push_str(if edge_space {
-        "<t xml:space=\"preserve\">"
-    } else {
-        "<t>"
-    });
+    out.push_str(if edge_space { "<t xml:space=\"preserve\">" } else { "<t>" });
     for (i, ch) in text.chars().enumerate() {
         if i == MAX_CELL_CHARS {
             break;
@@ -360,21 +326,14 @@ fn sheet_base_name(table: &str) -> String {
 
 /// The name of the `index`th sheet (1-based): `name`, then `name (2)`, …
 fn sheet_name(base: &str, index: usize) -> String {
-    let suffix = if index == 1 {
-        String::new()
-    } else {
-        format!(" ({index})")
-    };
+    let suffix = if index == 1 { String::new() } else { format!(" ({index})") };
     let room = MAX_SHEET_NAME - suffix.chars().count();
     let head: String = base.chars().take(room).collect();
     format!("{head}{suffix}")
 }
 
 fn xml_attr(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 fn sheet_head(names: &[String], outs: &[Out]) -> String {
@@ -393,25 +352,15 @@ fn sheet_head(names: &[String], outs: &[Out]) -> String {
                 Out::DateTime => 19.0,
                 _ => 9.0,
             };
-            let header = name
-                .chars()
-                .map(|c| if c.is_ascii() { 1.0 } else { 2.0 })
-                .sum::<f64>()
-                + 2.0;
+            let header = name.chars().map(|c| if c.is_ascii() { 1.0 } else { 2.0 }).sum::<f64>() + 2.0;
             let width = fit.max(header).min(60.0);
-            s.push_str(&format!(
-                "<col min=\"{n}\" max=\"{n}\" width=\"{width}\" customWidth=\"1\"/>",
-                n = i + 1
-            ));
+            s.push_str(&format!("<col min=\"{n}\" max=\"{n}\" width=\"{width}\" customWidth=\"1\"/>", n = i + 1));
         }
         s.push_str("</cols>");
     }
     s.push_str("<sheetData><row r=\"1\">");
     for (i, name) in names.iter().enumerate() {
-        s.push_str(&format!(
-            "<c r=\"{}1\" s=\"3\" t=\"inlineStr\"><is>",
-            column_letters(i)
-        ));
+        s.push_str(&format!("<c r=\"{}1\" s=\"3\" t=\"inlineStr\"><is>", column_letters(i)));
         push_t(&mut s, name);
         s.push_str("</is></c>");
     }
@@ -451,11 +400,7 @@ fn workbook_xml(names: &[String]) -> String {
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>",
     );
     for (i, name) in names.iter().enumerate() {
-        s.push_str(&format!(
-            "<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>",
-            xml_attr(name),
-            n = i + 1
-        ));
+        s.push_str(&format!("<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>", xml_attr(name), n = i + 1));
     }
     s.push_str("</sheets></workbook>");
     s
@@ -505,10 +450,7 @@ mod tests {
         assert_eq!(column_letters(25), "Z");
         assert_eq!(column_letters(26), "AA");
         assert_eq!(column_letters(16_383), "XFD");
-        assert_eq!(
-            sheet_name(&sheet_base_name("매출/2026:Q1"), 1),
-            "매출2026Q1"
-        );
+        assert_eq!(sheet_name(&sheet_base_name("매출/2026:Q1"), 1), "매출2026Q1");
         let long = "a".repeat(40);
         assert_eq!(sheet_name(&long, 1).len(), 31);
         assert_eq!(sheet_name(&long, 12), format!("{} (12)", "a".repeat(26)));
@@ -518,9 +460,6 @@ mod tests {
     fn text_is_escaped() {
         let mut s = String::new();
         push_t(&mut s, " a<b>&\u{1}_x0041_");
-        assert_eq!(
-            s,
-            "<t xml:space=\"preserve\"> a&lt;b&gt;&amp;_x0001__x005F_x0041_</t>"
-        );
+        assert_eq!(s, "<t xml:space=\"preserve\"> a&lt;b&gt;&amp;_x0001__x005F_x0041_</t>");
     }
 }

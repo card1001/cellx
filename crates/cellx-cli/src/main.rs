@@ -79,11 +79,7 @@ enum Command {
     /// 정해진 행 수(기본 100만·500만·1,000만)로 가져오기·정렬·필터·집계·내보내기를 측정합니다.
     BenchScale {
         /// 쉼표로 구분한 행 수
-        #[arg(
-            long,
-            default_value = "1000000,5000000,10000000",
-            value_delimiter = ','
-        )]
+        #[arg(long, default_value = "1000000,5000000,10000000", value_delimiter = ',')]
         rows: Vec<u64>,
         /// 측정용 CSV를 잠시 만들 폴더
         #[arg(long, default_value = ".")]
@@ -173,13 +169,7 @@ fn main() -> Result<()> {
     }
     match cli.command {
         Command::CompatOne { file } => compat::run_one(&file),
-        Command::Compat {
-            inputs,
-            json,
-            verbose,
-            min_rate,
-            timeout,
-        } => {
+        Command::Compat { inputs, json, verbose, min_rate, timeout } => {
             let report = compat::run(&inputs, std::time::Duration::from_secs(timeout));
             compat::print(&report, verbose);
             if let Some(path) = json {
@@ -188,38 +178,21 @@ fn main() -> Result<()> {
             }
             if let Some(min) = min_rate {
                 if report.match_rate * 100.0 < min {
-                    bail!(
-                        "일치율 {:.2}%가 기준 {min}% 미만입니다",
-                        report.match_rate * 100.0
-                    );
+                    bail!("일치율 {:.2}%가 기준 {min}% 미만입니다", report.match_rate * 100.0);
                 }
             }
         }
         Command::GenData { rows, out } => {
             bench::generate(rows, &out)?;
             let size = std::fs::metadata(&out)?.len();
-            println!(
-                "{} 행, {:.1} MB → {}",
-                rows,
-                size as f64 / 1e6,
-                out.display()
-            );
+            println!("{} 행, {:.1} MB → {}", rows, size as f64 / 1e6, out.display());
         }
         Command::BenchData { csv, runs } => bench::bench_data(&csv, runs)?,
         Command::BenchDataGen { rows, db, runs } => bench::bench_data_generated(rows, &db, runs)?,
-        Command::BenchScale {
-            rows,
-            dir,
-            json,
-            markdown,
-            baseline,
-            tolerance,
-        } => {
+        Command::BenchScale { rows, dir, json, markdown, baseline, tolerance } => {
             let report = bench::bench_scale(&rows, &dir)?;
             let base = match baseline {
-                Some(path) if path.exists() => Some(serde_json::from_slice::<bench::ScaleReport>(
-                    &std::fs::read(&path)?,
-                )?),
+                Some(path) if path.exists() => Some(serde_json::from_slice::<bench::ScaleReport>(&std::fs::read(&path)?)?),
                 _ => None,
             };
             let (md, _) = bench::scale_markdown(&report, base.as_ref(), tolerance);
@@ -235,16 +208,7 @@ fn main() -> Result<()> {
         Command::BenchSheet { rows, dir } => bench::bench_sheet(rows, &dir)?,
         Command::Run { .. } => unreachable!(),
         Command::MakeDemo { csv, out } => bench::make_demo(&csv, &out)?,
-        Command::Compare {
-            old,
-            new,
-            json,
-            limit,
-            no_format,
-            no_align,
-            no_rules,
-            fail_on_diff,
-        } => {
+        Command::Compare { old, new, json, limit, no_format, no_align, no_rules, fail_on_diff } => {
             let opts = cellx_core::compare::CompareOptions {
                 max_diffs: limit,
                 align_rows: !no_align,
@@ -258,16 +222,8 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
         }
-        Command::Audit {
-            file,
-            json,
-            limit,
-            no_blank,
-        } => {
-            let opts = cellx_core::formula_audit::AuditOptions {
-                max_findings: limit,
-                blank_references: !no_blank,
-            };
+        Command::Audit { file, json, limit, no_blank } => {
+            let opts = cellx_core::formula_audit::AuditOptions { max_findings: limit, blank_references: !no_blank };
             inspect::audit(&file, &opts, json.as_deref())?;
         }
         Command::Eval { file, cell } => {
@@ -282,8 +238,7 @@ fn main() -> Result<()> {
                     .sheet_names()
                     .iter()
                     .position(|s| s.eq_ignore_ascii_case(&n))
-                    .ok_or_else(|| anyhow::anyhow!("시트가 없습니다: {n}"))?
-                    as u32,
+                    .ok_or_else(|| anyhow::anyhow!("시트가 없습니다: {n}"))? as u32,
                 None => 0,
             };
             let Some((row, col)) = cellx_core::bridge::parse_a1(&addr) else {

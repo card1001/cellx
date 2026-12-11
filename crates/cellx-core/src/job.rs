@@ -139,9 +139,7 @@ impl JobMonitor {
         let bytes_total = self.bytes_total.load(Ordering::Relaxed);
         let mut rows_processed = 0;
         let fraction = match phase {
-            JobPhase::Converting if bytes_total > 0 => {
-                Some((bytes_done as f64 / bytes_total as f64).min(1.0))
-            }
+            JobPhase::Converting if bytes_total > 0 => Some((bytes_done as f64 / bytes_total as f64).min(1.0)),
             JobPhase::Querying => {
                 let query = self.progress.query_progress();
                 rows_processed = query.rows_processed();
@@ -154,11 +152,7 @@ impl JobMonitor {
             fraction,
             bytes_done,
             bytes_total,
-            unit: if self.unit_rows.load(Ordering::Relaxed) {
-                "rows"
-            } else {
-                "bytes"
-            },
+            unit: if self.unit_rows.load(Ordering::Relaxed) { "rows" } else { "bytes" },
             rows_processed,
             cancelled: self.is_cancelled(),
         }

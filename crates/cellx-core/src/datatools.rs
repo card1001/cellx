@@ -225,11 +225,7 @@ pub fn date_serial(text: &str) -> Option<f64> {
     if parts.len() != 3 {
         return None;
     }
-    let (y, m, d): (i64, i64, i64) = (
-        parts[0].parse().ok()?,
-        parts[1].parse().ok()?,
-        parts[2].parse().ok()?,
-    );
+    let (y, m, d): (i64, i64, i64) = (parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?);
     if !(1900..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
@@ -283,14 +279,7 @@ fn condition_holds(c: &FilterCondition, shown: &str, value: &Scalar) -> bool {
                 }
             }
         }
-        FilterOp::NotEqual => !condition_holds(
-            &FilterCondition {
-                op: FilterOp::Equal,
-                value: c.value.clone(),
-            },
-            shown,
-            value,
-        ),
+        FilterOp::NotEqual => !condition_holds(&FilterCondition { op: FilterOp::Equal, value: c.value.clone() }, shown, value),
         FilterOp::GreaterThan => cmp(|a, b| a > b),
         FilterOp::GreaterThanOrEqual => cmp(|a, b| a >= b),
         FilterOp::LessThan => cmp(|a, b| a < b),
@@ -305,10 +294,7 @@ fn condition_holds(c: &FilterCondition, shown: &str, value: &Scalar) -> bool {
 pub(crate) fn column_passes(f: &ColumnFilter, shown: &str, value: &Scalar) -> bool {
     if let Some(vals) = &f.values {
         let key = shown.trim();
-        if !vals
-            .iter()
-            .any(|v| v.trim().eq_ignore_ascii_case(key) || v.trim() == key)
-        {
+        if !vals.iter().any(|v| v.trim().eq_ignore_ascii_case(key) || v.trim() == key) {
             return false;
         }
     }
@@ -316,13 +302,9 @@ pub(crate) fn column_passes(f: &ColumnFilter, shown: &str, value: &Scalar) -> bo
         return true;
     }
     if f.and {
-        f.conditions
-            .iter()
-            .all(|c| condition_holds(c, shown, value))
+        f.conditions.iter().all(|c| condition_holds(c, shown, value))
     } else {
-        f.conditions
-            .iter()
-            .any(|c| condition_holds(c, shown, value))
+        f.conditions.iter().any(|c| condition_holds(c, shown, value))
     }
 }
 
@@ -348,37 +330,17 @@ pub(crate) fn subtract_range(a: CellRange, b: CellRange) -> Vec<CellRange> {
     }
     let mut out = Vec::new();
     if b.r0 > a.r0 {
-        out.push(CellRange {
-            r0: a.r0,
-            c0: a.c0,
-            r1: b.r0 - 1,
-            c1: a.c1,
-        });
+        out.push(CellRange { r0: a.r0, c0: a.c0, r1: b.r0 - 1, c1: a.c1 });
     }
     if b.r1 < a.r1 {
-        out.push(CellRange {
-            r0: b.r1 + 1,
-            c0: a.c0,
-            r1: a.r1,
-            c1: a.c1,
-        });
+        out.push(CellRange { r0: b.r1 + 1, c0: a.c0, r1: a.r1, c1: a.c1 });
     }
     let (r0, r1) = (a.r0.max(b.r0), a.r1.min(b.r1));
     if b.c0 > a.c0 {
-        out.push(CellRange {
-            r0,
-            c0: a.c0,
-            r1,
-            c1: b.c0 - 1,
-        });
+        out.push(CellRange { r0, c0: a.c0, r1, c1: b.c0 - 1 });
     }
     if b.c1 < a.c1 {
-        out.push(CellRange {
-            r0,
-            c0: b.c1 + 1,
-            r1,
-            c1: a.c1,
-        });
+        out.push(CellRange { r0, c0: b.c1 + 1, r1, c1: a.c1 });
     }
     out
 }
@@ -402,13 +364,7 @@ pub fn split_text(text: &str, o: &SplitOptions) -> Vec<String> {
         for b in breaks.into_iter().chain(std::iter::once(chars.len())) {
             let end = b.min(chars.len());
             if end > start || out.is_empty() {
-                out.push(
-                    chars[start.min(end)..end]
-                        .iter()
-                        .collect::<String>()
-                        .trim()
-                        .to_string(),
-                );
+                out.push(chars[start.min(end)..end].iter().collect::<String>().trim().to_string());
             }
             start = end;
         }
@@ -460,19 +416,9 @@ enum Piece {
     Const(String),
     /// Token of a source column: whole text (`delim` None) or the n-th piece split by `delim`
     /// (negative counts from the end).
-    Token {
-        src: usize,
-        delim: Option<char>,
-        index: i32,
-        case: Case,
-    },
+    Token { src: usize, delim: Option<char>, index: i32, case: Case },
     /// The first or last n characters.
-    Chars {
-        src: usize,
-        from_end: bool,
-        n: usize,
-        case: Case,
-    },
+    Chars { src: usize, from_end: bool, n: usize, case: Case },
 }
 
 const FLASH_DELIMS: [char; 10] = [' ', '-', '_', '@', '.', ',', '/', '(', ')', ':'];
@@ -506,22 +452,13 @@ fn apply_case(s: &str, c: Case) -> String {
 fn eval_piece(p: &Piece, sources: &[String]) -> Option<String> {
     match p {
         Piece::Const(s) => Some(s.clone()),
-        Piece::Token {
-            src,
-            delim,
-            index,
-            case,
-        } => {
+        Piece::Token { src, delim, index, case } => {
             let s = sources.get(*src)?;
             let tok = match delim {
                 None => s.clone(),
                 Some(d) => {
                     let toks: Vec<&str> = s.split(*d).filter(|t| !t.is_empty()).collect();
-                    let i = if *index < 0 {
-                        toks.len() as i32 + index
-                    } else {
-                        *index
-                    };
+                    let i = if *index < 0 { toks.len() as i32 + index } else { *index };
                     if toks.len() < 2 || i < 0 {
                         return None;
                     }
@@ -530,21 +467,12 @@ fn eval_piece(p: &Piece, sources: &[String]) -> Option<String> {
             };
             Some(apply_case(&tok, *case))
         }
-        Piece::Chars {
-            src,
-            from_end,
-            n,
-            case,
-        } => {
+        Piece::Chars { src, from_end, n, case } => {
             let s: Vec<char> = sources.get(*src)?.chars().collect();
             if s.len() < *n {
                 return None;
             }
-            let part: String = if *from_end {
-                s[s.len() - n..].iter().collect()
-            } else {
-                s[..*n].iter().collect()
-            };
+            let part: String = if *from_end { s[s.len() - n..].iter().collect() } else { s[..*n].iter().collect() };
             Some(apply_case(&part, *case))
         }
     }
@@ -568,15 +496,7 @@ fn learn(examples: &[(Vec<String>, String)]) -> Option<Vec<Piece>> {
             continue;
         }
         for case in [Case::Same, Case::Upper, Case::Lower, Case::Proper] {
-            cands.push((
-                Piece::Token {
-                    src: i,
-                    delim: None,
-                    index: 0,
-                    case,
-                },
-                apply_case(s, case),
-            ));
+            cands.push((Piece::Token { src: i, delim: None, index: 0, case }, apply_case(s, case)));
             for d in FLASH_DELIMS {
                 let toks: Vec<&str> = s.split(d).filter(|t| !t.is_empty()).collect();
                 if toks.len() < 2 {
@@ -584,56 +504,19 @@ fn learn(examples: &[(Vec<String>, String)]) -> Option<Vec<Piece>> {
                 }
                 for (k, t) in toks.iter().enumerate() {
                     let text = apply_case(t, case);
-                    cands.push((
-                        Piece::Token {
-                            src: i,
-                            delim: Some(d),
-                            index: k as i32,
-                            case,
-                        },
-                        text.clone(),
-                    ));
-                    cands.push((
-                        Piece::Token {
-                            src: i,
-                            delim: Some(d),
-                            index: k as i32 - toks.len() as i32,
-                            case,
-                        },
-                        text,
-                    ));
+                    cands.push((Piece::Token { src: i, delim: Some(d), index: k as i32, case }, text.clone()));
+                    cands.push((Piece::Token { src: i, delim: Some(d), index: k as i32 - toks.len() as i32, case }, text));
                 }
             }
             let chars: Vec<char> = s.chars().collect();
             for n in 1..chars.len().min(8) {
-                cands.push((
-                    Piece::Chars {
-                        src: i,
-                        from_end: false,
-                        n,
-                        case,
-                    },
-                    apply_case(&chars[..n].iter().collect::<String>(), case),
-                ));
-                cands.push((
-                    Piece::Chars {
-                        src: i,
-                        from_end: true,
-                        n,
-                        case,
-                    },
-                    apply_case(&chars[chars.len() - n..].iter().collect::<String>(), case),
-                ));
+                cands.push((Piece::Chars { src: i, from_end: false, n, case }, apply_case(&chars[..n].iter().collect::<String>(), case)));
+                cands.push((Piece::Chars { src: i, from_end: true, n, case }, apply_case(&chars[chars.len() - n..].iter().collect::<String>(), case)));
             }
         }
     }
     cands.retain(|(_, t)| !t.is_empty());
-    cands.sort_by_key(|(p, t)| {
-        (
-            std::cmp::Reverse(t.chars().count()),
-            matches!(p, Piece::Chars { .. }) as u8,
-        )
-    });
+    cands.sort_by_key(|(p, t)| (std::cmp::Reverse(t.chars().count()), matches!(p, Piece::Chars { .. }) as u8));
 
     let target: Vec<char> = target.chars().collect();
     let mut budget = 50_000usize;
@@ -652,11 +535,7 @@ fn learn(examples: &[(Vec<String>, String)]) -> Option<Vec<Piece>> {
         }
         *budget -= 1;
         if pos == target.len() {
-            if examples
-                .iter()
-                .skip(1)
-                .all(|(s, t)| eval_program(prog, s).as_deref() == Some(t.as_str()))
-            {
+            if examples.iter().skip(1).all(|(s, t)| eval_program(prog, s).as_deref() == Some(t.as_str())) {
                 *found = Some(prog.clone());
             }
             return;
@@ -665,15 +544,7 @@ fn learn(examples: &[(Vec<String>, String)]) -> Option<Vec<Piece>> {
         for (p, text) in cands {
             if rest.starts_with(text.as_str()) {
                 prog.push(p.clone());
-                dfs(
-                    pos + text.chars().count(),
-                    target,
-                    cands,
-                    prog,
-                    examples,
-                    budget,
-                    found,
-                );
+                dfs(pos + text.chars().count(), target, cands, prog, examples, budget, found);
                 prog.pop();
                 if found.is_some() {
                     return;
@@ -699,15 +570,7 @@ fn learn(examples: &[(Vec<String>, String)]) -> Option<Vec<Piece>> {
             prog.pop();
         }
     }
-    dfs(
-        0,
-        &target,
-        &cands,
-        &mut Vec::new(),
-        examples,
-        &mut budget,
-        &mut found,
-    );
+    dfs(0, &target, &cands, &mut Vec::new(), examples, &mut budget, &mut found);
     // A program made only of constants just repeats the example: not a pattern.
     found.filter(|p| p.iter().any(|x| !matches!(x, Piece::Const(_))))
 }
@@ -716,9 +579,7 @@ fn learn(examples: &[(Vec<String>, String)]) -> Option<Vec<Piece>> {
 
 impl Workbook {
     fn shown(&self, sheet: u32, row: i32, col: i32) -> String {
-        self.model()
-            .get_formatted_cell_value(sheet, row, col)
-            .unwrap_or_default()
+        self.model().get_formatted_cell_value(sheet, row, col).unwrap_or_default()
     }
 
     /// Inputs and style indexes of every cell in `r`, row by row.
@@ -731,11 +592,7 @@ impl Workbook {
             let mut sts = Vec::with_capacity(ins.capacity());
             for col in r.c0..=r.c1 {
                 ins.push(self.input(sheet, row, col)?);
-                sts.push(
-                    model
-                        .get_cell_style_index(sheet, row, col)
-                        .map_err(CellxError::Calc)?,
-                );
+                sts.push(model.get_cell_style_index(sheet, row, col).map_err(CellxError::Calc)?);
             }
             inputs.push(ins);
             styles.push(sts);
@@ -762,9 +619,7 @@ impl Workbook {
             for j in 0..width {
                 let col = r.c0 + j as i32;
                 let text = match rows.get(i) {
-                    Some((orig, ins, _)) if ins[j].starts_with('=') => {
-                        refs::offset_refs(&ins[j], row - orig, 0)
-                    }
+                    Some((orig, ins, _)) if ins[j].starts_with('=') => refs::offset_refs(&ins[j], row - orig, 0),
                     Some((_, ins, _)) => ins[j].clone(),
                     None => String::new(),
                 };
@@ -773,12 +628,7 @@ impl Workbook {
                     continue;
                 }
                 if text.is_empty() {
-                    let one = CellRange {
-                        r0: row,
-                        c0: col,
-                        r1: row,
-                        c1: col,
-                    };
+                    let one = CellRange { r0: row, c0: col, r1: row, c1: col };
                     self.um.range_clear_contents(&one.area(sheet))?;
                     self.bridges.remove(&(sheet, row, col));
                 } else {
@@ -811,11 +661,7 @@ impl Workbook {
                     let style = match cache.get(&idx) {
                         Some(s) => s.clone(),
                         None => {
-                            let s = model
-                                .workbook
-                                .styles
-                                .get_style(idx)
-                                .map_err(CellxError::Calc)?;
+                            let s = model.workbook.styles.get_style(idx).map_err(CellxError::Calc)?;
                             cache.insert(idx, s.clone());
                             s
                         }
@@ -853,38 +699,23 @@ impl Workbook {
     /// `reorder_rows` with the cells themselves, as one undoable change.
     /// Returns false, changing nothing, when the block holds an array formula,
     /// a spill or a data engine formula.
-    fn move_cells_raw(
-        &mut self,
-        sheet: u32,
-        r: CellRange,
-        sources: &[Option<i32>],
-    ) -> Result<bool> {
+    fn move_cells_raw(&mut self, sheet: u32, r: CellRange, sources: &[Option<i32>]) -> Result<bool> {
         use ironcalc_base::types::Cell;
-        if self
-            .bridges()
-            .keys()
-            .any(|(s, row, col)| *s == sheet && r.contains(*row, *col))
-        {
+        if self.bridges().keys().any(|(s, row, col)| *s == sheet && r.contains(*row, *col)) {
             return Ok(false);
         }
         let model = self.model();
         let worksheet = model.workbook.worksheet(sheet).map_err(CellxError::Calc)?;
         let width = (r.c1 - r.c0 + 1) as usize;
         // What every cell holds now, and the style it shows (its own, or its row's or column's).
-        let mut grid: Vec<(Option<Cell>, i32)> =
-            Vec::with_capacity(width * (r.r1 - r.r0 + 1) as usize);
+        let mut grid: Vec<(Option<Cell>, i32)> = Vec::with_capacity(width * (r.r1 - r.r0 + 1) as usize);
         for row in r.r0..=r.r1 {
             for col in r.c0..=r.c1 {
                 let cell = worksheet.cell(row, col).map(std::borrow::Cow::into_owned);
-                if matches!(
-                    cell,
-                    Some(Cell::ArrayFormula { .. } | Cell::SpillCell { .. })
-                ) {
+                if matches!(cell, Some(Cell::ArrayFormula { .. } | Cell::SpillCell { .. })) {
                     return Ok(false);
                 }
-                let style = model
-                    .get_cell_style_index(sheet, row, col)
-                    .map_err(CellxError::Calc)?;
+                let style = model.get_cell_style_index(sheet, row, col).map_err(CellxError::Calc)?;
                 grid.push((cell, style));
             }
         }
@@ -912,9 +743,7 @@ impl Workbook {
             }
         }
         if !changes.is_empty() {
-            self.um
-                .set_cells(sheet, changes)
-                .map_err(CellxError::Calc)?;
+            self.um.set_cells(sheet, changes).map_err(CellxError::Calc)?;
         }
         Ok(true)
     }
@@ -922,13 +751,7 @@ impl Workbook {
     // ------------------------------------------------------------ sort
 
     /// 정렬: sorts the rows of `range` by `keys` (first key first).
-    pub fn sort_range(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        keys: &[SortKey],
-        has_header: bool,
-    ) -> Result<RecalcStats> {
+    pub fn sort_range(&mut self, sheet: u32, range: CellRange, keys: &[SortKey], has_header: bool) -> Result<RecalcStats> {
         self.guard(sheet, range, crate::sheetopts::Guard::Sort)?;
         self.guard(sheet, range, crate::sheetopts::Guard::Content)?;
         let mut r = range.normalized();
@@ -942,14 +765,7 @@ impl Workbook {
         }
         let start = self.begin();
         let mut rows: Vec<(i32, Vec<Scalar>)> = (r.r0..=r.r1)
-            .map(|row| {
-                (
-                    row,
-                    keys.iter()
-                        .map(|k| self.value(sheet, row, k.col).unwrap_or(Scalar::Empty))
-                        .collect(),
-                )
-            })
+            .map(|row| (row, keys.iter().map(|k| self.value(sheet, row, k.col).unwrap_or(Scalar::Empty)).collect()))
             .collect();
         // Stable: rows that compare equal keep their order, as in Excel.
         rows.sort_by(|a, b| {
@@ -978,18 +794,13 @@ impl Workbook {
 
     /// Ctrl+Shift+L: turns filter buttons on for `range` (the current region when it is
     /// one cell), or off with every row shown again.
-    pub fn toggle_auto_filter(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-    ) -> Result<Option<AutoFilter>> {
+    pub fn toggle_auto_filter(&mut self, sheet: u32, range: CellRange) -> Result<Option<AutoFilter>> {
         self.guard(sheet, range, crate::sheetopts::Guard::AutoFilter)?;
         let start = self.begin();
         if let Some(i) = self.filters.iter().position(|f| f.sheet == sheet) {
             let f = self.filters.remove(i);
             if f.range.r1 > f.range.r0 {
-                self.um
-                    .set_rows_hidden(sheet, f.range.r0 + 1, f.range.r1, false)?;
+                self.um.set_rows_hidden(sheet, f.range.r0 + 1, f.range.r1, false)?;
             }
             self.commit(start)?;
             return Ok(None);
@@ -998,11 +809,7 @@ impl Workbook {
         if r.r0 == r.r1 && r.c0 == r.c1 {
             r = self.current_region(sheet, r.r0, r.c0)?;
         }
-        let f = AutoFilter {
-            sheet,
-            range: r,
-            columns: Vec::new(),
-        };
+        let f = AutoFilter { sheet, range: r, columns: Vec::new() };
         self.filters.push(f.clone());
         self.commit(start)?;
         Ok(Some(f))
@@ -1010,16 +817,12 @@ impl Workbook {
 
     /// The filter range grown to rows typed below it since it was made (Excel's "다시 적용").
     fn grow_filter(&mut self, sheet: u32) -> Result<()> {
-        let Some(i) = self.filters.iter().position(|f| f.sheet == sheet) else {
-            return Ok(());
-        };
+        let Some(i) = self.filters.iter().position(|f| f.sheet == sheet) else { return Ok(()) };
         let r = self.filters[i].range;
         let mut r1 = r.r1;
         loop {
             let next = r1 + 1;
-            if next > refs::LAST_ROW
-                || (r.c0..=r.c1).all(|c| self.input(sheet, next, c).unwrap_or_default().is_empty())
-            {
+            if next > refs::LAST_ROW || (r.c0..=r.c1).all(|c| self.input(sheet, next, c).unwrap_or_default().is_empty()) {
                 break;
             }
             r1 = next;
@@ -1029,16 +832,7 @@ impl Workbook {
     }
 
     pub fn set_filter_column(&mut self, sheet: u32, filter: ColumnFilter) -> Result<RecalcStats> {
-        self.guard(
-            sheet,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 1,
-                c1: 1,
-            },
-            crate::sheetopts::Guard::AutoFilter,
-        )?;
+        self.guard(sheet, CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }, crate::sheetopts::Guard::AutoFilter)?;
         let start = self.begin();
         let f = self
             .filters
@@ -1073,9 +867,7 @@ impl Workbook {
     }
 
     fn apply_filter_rows(&mut self, sheet: u32) -> Result<()> {
-        let Some(f) = self.auto_filter(sheet) else {
-            return Ok(());
-        };
+        let Some(f) = self.auto_filter(sheet) else { return Ok(()) };
         let r = f.range;
         let mut run: Option<(i32, i32, bool)> = None;
         let flush = |wb: &mut Workbook, run: (i32, i32, bool)| -> Result<()> {
@@ -1114,9 +906,7 @@ impl Workbook {
     /// The checklist of a filter button: values left by the other columns' filters.
     pub fn filter_values(&mut self, sheet: u32, col: i32) -> Result<Vec<FilterValue>> {
         self.grow_filter(sheet)?;
-        let f = self
-            .auto_filter(sheet)
-            .ok_or_else(|| CellxError::Calc("필터가 없습니다".into()))?;
+        let f = self.auto_filter(sheet).ok_or_else(|| CellxError::Calc("필터가 없습니다".into()))?;
         let own = f.columns.iter().find(|c| c.col == col).cloned();
         let mut seen = HashSet::new();
         let mut items: Vec<(Scalar, String)> = Vec::new();
@@ -1140,10 +930,7 @@ impl Workbook {
             .map(|(_, text)| {
                 let checked = match &own {
                     None => true,
-                    Some(cf) => cf
-                        .values
-                        .as_ref()
-                        .is_none_or(|v| v.iter().any(|x| x.trim().eq_ignore_ascii_case(&text))),
+                    Some(cf) => cf.values.as_ref().is_none_or(|v| v.iter().any(|x| x.trim().eq_ignore_ascii_case(&text))),
                 };
                 FilterValue { text, checked }
             })
@@ -1152,12 +939,7 @@ impl Workbook {
 
     // ------------------------------------------------------------ text to columns
 
-    pub fn text_to_columns(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        opts: &SplitOptions,
-    ) -> Result<RecalcStats> {
+    pub fn text_to_columns(&mut self, sheet: u32, range: CellRange, opts: &SplitOptions) -> Result<RecalcStats> {
         let r = range.normalized();
         let start = self.begin();
         for (i, row) in (r.r0..=r.r1).enumerate() {
@@ -1169,15 +951,7 @@ impl Workbook {
             for (j, p) in parts.iter().enumerate() {
                 let (tr, tc) = (opts.dest_row + i as i32, opts.dest_col + j as i32);
                 if p.is_empty() {
-                    self.um.range_clear_contents(
-                        &CellRange {
-                            r0: tr,
-                            c0: tc,
-                            r1: tr,
-                            c1: tc,
-                        }
-                        .area(sheet),
-                    )?;
+                    self.um.range_clear_contents(&CellRange { r0: tr, c0: tc, r1: tr, c1: tc }.area(sheet))?;
                 } else {
                     self.write_input(sheet, tr, tc, p, true)?;
                 }
@@ -1188,13 +962,7 @@ impl Workbook {
 
     // ------------------------------------------------------------ remove duplicates
 
-    pub fn remove_duplicates(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        cols: &[i32],
-        has_header: bool,
-    ) -> Result<DuplicateResult> {
+    pub fn remove_duplicates(&mut self, sheet: u32, range: CellRange, cols: &[i32], has_header: bool) -> Result<DuplicateResult> {
         self.guard(sheet, range, crate::sheetopts::Guard::Content)?;
         let mut r = range.normalized();
         if has_header {
@@ -1203,39 +971,27 @@ impl Workbook {
         let (last_row, _) = self.dimensions(sheet)?;
         r.r1 = r.r1.min(last_row.max(r.r0));
         if r.r1 < r.r0 {
-            return Ok(DuplicateResult {
-                removed: 0,
-                remaining: 0,
-            });
+            return Ok(DuplicateResult { removed: 0, remaining: 0 });
         }
-        let cols: Vec<i32> = if cols.is_empty() {
-            (r.c0..=r.c1).collect()
-        } else {
-            cols.to_vec()
-        };
+        let cols: Vec<i32> = if cols.is_empty() { (r.c0..=r.c1).collect() } else { cols.to_vec() };
         let start = self.begin();
         let mut seen = HashSet::new();
         let mut kept: Vec<Option<i32>> = Vec::new();
         for row in r.r0..=r.r1 {
             let key: Vec<String> = cols
                 .iter()
-                .map(
-                    |c| match self.value(sheet, row, *c).unwrap_or(Scalar::Empty) {
-                        Scalar::Number(n) => format!("n{n}"),
-                        Scalar::Text(t) => format!("t{}", t.to_lowercase()),
-                        other => format!("o{other:?}"),
-                    },
-                )
+                .map(|c| match self.value(sheet, row, *c).unwrap_or(Scalar::Empty) {
+                    Scalar::Number(n) => format!("n{n}"),
+                    Scalar::Text(t) => format!("t{}", t.to_lowercase()),
+                    other => format!("o{other:?}"),
+                })
                 .collect();
             if seen.insert(key) {
                 kept.push(Some(row));
             }
         }
         let total = (r.r1 - r.r0 + 1) as usize;
-        let result = DuplicateResult {
-            removed: total - kept.len(),
-            remaining: kept.len(),
-        };
+        let result = DuplicateResult { removed: total - kept.len(), remaining: kept.len() };
         if result.removed > 0 {
             self.reorder_rows(sheet, r, &kept)?;
         }
@@ -1246,41 +1002,27 @@ impl Workbook {
     // ------------------------------------------------------------ data validation
 
     pub fn validations(&self, sheet: u32) -> Vec<Validation> {
-        self.validations
-            .iter()
-            .filter(|v| v.sheet == sheet)
-            .cloned()
-            .collect()
+        self.validations.iter().filter(|v| v.sheet == sheet).cloned().collect()
     }
 
     pub fn validation_at(&self, sheet: u32, row: i32, col: i32) -> Option<Validation> {
         self.validations
             .iter()
-            .find(|v| {
-                v.sheet == sheet && sqref_parts(&v.range).iter().any(|p| p.contains(row, col))
-            })
+            .find(|v| v.sheet == sheet && sqref_parts(&v.range).iter().any(|p| p.contains(row, col)))
             .cloned()
     }
 
     fn cut_validations(&mut self, sheet: u32, range: CellRange) {
         for v in self.validations.iter_mut().filter(|v| v.sheet == sheet) {
-            let parts: Vec<String> = sqref_parts(&v.range)
-                .into_iter()
-                .flat_map(|p| subtract_range(p, range))
-                .map(range_a1)
-                .collect();
+            let parts: Vec<String> =
+                sqref_parts(&v.range).into_iter().flat_map(|p| subtract_range(p, range)).map(range_a1).collect();
             v.range = parts.join(" ");
         }
         self.validations.retain(|v| !v.range.trim().is_empty());
     }
 
     /// 데이터 유효성 검사: the rule applies to `range`, replacing rules there.
-    pub fn set_validation(
-        &mut self,
-        sheet: u32,
-        range: CellRange,
-        mut v: Validation,
-    ) -> Result<RecalcStats> {
+    pub fn set_validation(&mut self, sheet: u32, range: CellRange, mut v: Validation) -> Result<RecalcStats> {
         self.guard(sheet, range, crate::sheetopts::Guard::FormatCells)?;
         let start = self.begin();
         self.cut_validations(sheet, range);
@@ -1309,10 +1051,7 @@ impl Workbook {
         }
         let (sn, r0, c0, _, _) = parse_range(f)?;
         let s = match sn {
-            Some(n) => self
-                .sheet_names()
-                .iter()
-                .position(|x| x.eq_ignore_ascii_case(&n))? as u32,
+            Some(n) => self.sheet_names().iter().position(|x| x.eq_ignore_ascii_case(&n))? as u32,
             None => sheet,
         };
         match self.value(s, r0, c0).ok()? {
@@ -1333,12 +1072,7 @@ impl Workbook {
     fn list_source(&self, sheet: u32, formula: &str) -> Option<Vec<String>> {
         let f = formula.trim().trim_start_matches('=');
         if let Some(lit) = f.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
-            return Some(
-                lit.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect(),
-            );
+            return Some(lit.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
         }
         // A defined name stands for its range.
         let target = self
@@ -1350,10 +1084,7 @@ impl Workbook {
             .unwrap_or_else(|| f.to_string());
         let (sn, r0, c0, r1, c1) = parse_range(target.trim_start_matches('='))?;
         let s = match sn {
-            Some(n) => self
-                .sheet_names()
-                .iter()
-                .position(|x| x.eq_ignore_ascii_case(&n))? as u32,
+            Some(n) => self.sheet_names().iter().position(|x| x.eq_ignore_ascii_case(&n))? as u32,
             None => sheet,
         };
         let (last_row, last_col) = self.dimensions(s).ok()?;
@@ -1370,28 +1101,15 @@ impl Workbook {
     }
 
     /// Checks a typed entry against the cell's rule. `None`: allowed.
-    pub fn validate_input(
-        &mut self,
-        sheet: u32,
-        row: i32,
-        col: i32,
-        input: &str,
-    ) -> Option<ValidationFailure> {
+    pub fn validate_input(&mut self, sheet: u32, row: i32, col: i32, input: &str) -> Option<ValidationFailure> {
         let v = self.validation_at(sheet, row, col)?;
         if !v.show_error || v.kind == ValidationKind::Any || input.starts_with('=') {
             return None;
         }
-        if v.kind == ValidationKind::Custom
-            && !input.trim().is_empty()
-            && !self.custom_rule_holds(sheet, row, col, input, &v)
-        {
+        if v.kind == ValidationKind::Custom && !input.trim().is_empty() && !self.custom_rule_holds(sheet, row, col, input, &v) {
             return Some(ValidationFailure {
                 style: v.error_style,
-                title: if v.error_title.is_empty() {
-                    "CellX".into()
-                } else {
-                    v.error_title.clone()
-                },
+                title: if v.error_title.is_empty() { "CellX".into() } else { v.error_title.clone() },
                 message: if v.error_message.is_empty() {
                     "이 값은 이 셀에 정의된 데이터 유효성 검사 제한과 일치하지 않습니다.".into()
                 } else {
@@ -1410,16 +1128,13 @@ impl Workbook {
                     number_of(text).is_some_and(|n| n.fract() == 0.0 && op_holds(v.op, n, a, b))
                 }
                 ValidationKind::Decimal => number_of(text).is_some_and(|n| op_holds(v.op, n, a, b)),
-                ValidationKind::Date => date_serial(text)
-                    .or_else(|| number_of(text))
-                    .is_some_and(|n| op_holds(v.op, n, a, b)),
+                ValidationKind::Date => {
+                    date_serial(text).or_else(|| number_of(text)).is_some_and(|n| op_holds(v.op, n, a, b))
+                }
                 ValidationKind::Time => number_of(text)
                     .or_else(|| {
                         let (h, m) = text.split_once(':')?;
-                        Some(
-                            (h.trim().parse::<f64>().ok()? + m.trim().parse::<f64>().ok()? / 60.0)
-                                / 24.0,
-                        )
+                        Some((h.trim().parse::<f64>().ok()? + m.trim().parse::<f64>().ok()? / 60.0) / 24.0)
                     })
                     .is_some_and(|n| op_holds(v.op, n, a, b)),
                 ValidationKind::TextLength => op_holds(v.op, text.chars().count() as f64, a, b),
@@ -1434,11 +1149,7 @@ impl Workbook {
         }
         Some(ValidationFailure {
             style: v.error_style,
-            title: if v.error_title.is_empty() {
-                "CellX".into()
-            } else {
-                v.error_title.clone()
-            },
+            title: if v.error_title.is_empty() { "CellX".into() } else { v.error_title.clone() },
             message: if v.error_message.is_empty() {
                 "이 값은 이 셀에 정의된 데이터 유효성 검사 제한과 일치하지 않습니다.".into()
             } else {
@@ -1454,8 +1165,7 @@ impl Workbook {
     pub fn flash_fill(&mut self, sheet: u32, row: i32, col: i32) -> Result<(usize, RecalcStats)> {
         let region = self.current_region(sheet, row, col)?;
         let has_any = |wb: &Workbook, r: i32| {
-            (region.c0..=region.c1)
-                .any(|c| c != col && !wb.input(sheet, r, c).unwrap_or_default().is_empty())
+            (region.c0..=region.c1).any(|c| c != col && !wb.input(sheet, r, c).unwrap_or_default().is_empty())
         };
         let mut r0 = row;
         while r0 > 1 && has_any(self, r0 - 1) {
@@ -1465,18 +1175,11 @@ impl Workbook {
         while r1 < refs::LAST_ROW && has_any(self, r1 + 1) {
             r1 += 1;
         }
-        let src_cols: Vec<i32> = (region.c0..=region.c1)
-            .filter(|c| *c != col)
-            .take(12)
-            .collect();
+        let src_cols: Vec<i32> = (region.c0..=region.c1).filter(|c| *c != col).take(12).collect();
         if src_cols.is_empty() {
-            return Err(CellxError::Calc(
-                "빠른 채우기: 옆 열에 데이터가 없습니다".into(),
-            ));
+            return Err(CellxError::Calc("빠른 채우기: 옆 열에 데이터가 없습니다".into()));
         }
-        let sources_of = |wb: &Workbook, r: i32| -> Vec<String> {
-            src_cols.iter().map(|c| wb.shown(sheet, r, *c)).collect()
-        };
+        let sources_of = |wb: &Workbook, r: i32| -> Vec<String> { src_cols.iter().map(|c| wb.shown(sheet, r, *c)).collect() };
         let mut examples: Vec<(i32, Vec<String>, String)> = Vec::new();
         for r in r0..=r1 {
             let t = self.shown(sheet, r, col);
@@ -1485,15 +1188,9 @@ impl Workbook {
             }
         }
         if examples.is_empty() {
-            return Err(CellxError::Calc(
-                "빠른 채우기: 먼저 결과의 예를 한두 개 입력하세요".into(),
-            ));
+            return Err(CellxError::Calc("빠른 채우기: 먼저 결과의 예를 한두 개 입력하세요".into()));
         }
-        let as_pairs = |ex: &[(i32, Vec<String>, String)]| {
-            ex.iter()
-                .map(|(_, s, t)| (s.clone(), t.clone()))
-                .collect::<Vec<_>>()
-        };
+        let as_pairs = |ex: &[(i32, Vec<String>, String)]| ex.iter().map(|(_, s, t)| (s.clone(), t.clone())).collect::<Vec<_>>();
         let mut prog = learn(&as_pairs(&examples));
         if prog.is_none() && examples.len() > 1 && examples[0].0 == r0 {
             // The first row is probably a header.
@@ -1501,11 +1198,7 @@ impl Workbook {
             r0 += 1;
             prog = learn(&as_pairs(&examples));
         }
-        let prog = prog.ok_or_else(|| {
-            CellxError::Calc(
-                "빠른 채우기: 패턴을 찾지 못했습니다. 예를 하나 더 입력해 보세요".into(),
-            )
-        })?;
+        let prog = prog.ok_or_else(|| CellxError::Calc("빠른 채우기: 패턴을 찾지 못했습니다. 예를 하나 더 입력해 보세요".into()))?;
         let first_example = examples.first().map(|e| e.0).unwrap_or(r0);
         let start = self.begin();
         let mut filled = 0;
@@ -1518,10 +1211,7 @@ impl Workbook {
                 continue;
             }
             if let Some(out) = eval_program(&prog, &src) {
-                let text = if out.starts_with('=')
-                    || out.chars().next().is_some_and(|c| c.is_ascii_digit())
-                        && number_of(&out).is_none()
-                {
+                let text = if out.starts_with('=') || out.chars().next().is_some_and(|c| c.is_ascii_digit()) && number_of(&out).is_none() {
                     format!("'{out}")
                 } else {
                     out
@@ -1555,14 +1245,7 @@ impl Workbook {
         let start = self.begin();
         let mut count = 0;
         for s in sheets {
-            let cells: Vec<(i32, i32)> = self
-                .model()
-                .workbook
-                .worksheet(s)?
-                .sheet_data
-                .cells()
-                .map(|(r, c, _)| (r, c))
-                .collect();
+            let cells: Vec<(i32, i32)> = self.model().workbook.worksheet(s)?.sheet_data.cells().map(|(r, c, _)| (r, c)).collect();
             for (r, c) in cells {
                 let input = self.input(s, r, c)?;
                 if let Some(out) = replace_text(&input, find, replace, match_case, whole_cell) {
@@ -1602,41 +1285,22 @@ impl Workbook {
         self.um
             .get_defined_name_list()
             .into_iter()
-            .map(|(name, scope, formula)| NameView {
-                name,
-                scope,
-                formula,
-            })
+            .map(|(name, scope, formula)| NameView { name, scope, formula })
             .collect()
     }
 
     pub fn add_name(&mut self, name: &str, scope: Option<u32>, formula: &str) -> Result<()> {
         let f = formula.trim().trim_start_matches('=');
-        self.um
-            .is_valid_defined_name(name, scope, f)
-            .map_err(|e| CellxError::Calc(format!("이름을 만들 수 없습니다: {e}")))?;
+        self.um.is_valid_defined_name(name, scope, f).map_err(|e| CellxError::Calc(format!("이름을 만들 수 없습니다: {e}")))?;
         let start = self.begin();
         self.um.new_defined_name(name, scope, f)?;
         self.commit(start)?;
         Ok(())
     }
 
-    pub fn update_name(
-        &mut self,
-        name: &str,
-        scope: Option<u32>,
-        new_name: &str,
-        new_scope: Option<u32>,
-        formula: &str,
-    ) -> Result<()> {
+    pub fn update_name(&mut self, name: &str, scope: Option<u32>, new_name: &str, new_scope: Option<u32>, formula: &str) -> Result<()> {
         let start = self.begin();
-        self.um.update_defined_name(
-            name,
-            scope,
-            new_name,
-            new_scope,
-            formula.trim().trim_start_matches('='),
-        )?;
+        self.um.update_defined_name(name, scope, new_name, new_scope, formula.trim().trim_start_matches('='))?;
         self.commit(start)?;
         Ok(())
     }
@@ -1652,52 +1316,23 @@ impl Workbook {
 
     pub fn link_at(&self, sheet: u32, row: i32, col: i32) -> Result<Option<LinkView>> {
         Ok(self.um.get_cell_link(sheet, row, col)?.map(|l| match l {
-            Link::External { target, tooltip } => LinkView {
-                target,
-                internal: false,
-                tooltip,
-            },
-            Link::Internal { location, tooltip } => LinkView {
-                target: location,
-                internal: true,
-                tooltip,
-            },
+            Link::External { target, tooltip } => LinkView { target, internal: false, tooltip },
+            Link::Internal { location, tooltip } => LinkView { target: location, internal: true, tooltip },
         }))
     }
 
     /// Ctrl+K. `text` replaces the cell's content when given.
-    pub fn set_link(
-        &mut self,
-        sheet: u32,
-        row: i32,
-        col: i32,
-        target: &str,
-        internal: bool,
-        text: Option<&str>,
-    ) -> Result<RecalcStats> {
+    pub fn set_link(&mut self, sheet: u32, row: i32, col: i32, target: &str, internal: bool, text: Option<&str>) -> Result<RecalcStats> {
         let start = self.begin();
         let link = if internal {
-            Link::Internal {
-                location: target.trim_start_matches('#').to_string(),
-                tooltip: None,
-            }
+            Link::Internal { location: target.trim_start_matches('#').to_string(), tooltip: None }
         } else {
-            Link::External {
-                target: target.to_string(),
-                tooltip: None,
-            }
+            Link::External { target: target.to_string(), tooltip: None }
         };
-        let label = text
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                self.input(sheet, row, col)
-                    .ok()
-                    .filter(|s| s.is_empty())
-                    .map(|_| target.to_string())
-            });
-        self.um
-            .set_cell_link(sheet, row, col, link, label.as_deref())?;
+        let label = text.filter(|t| !t.is_empty()).map(str::to_string).or_else(|| {
+            self.input(sheet, row, col).ok().filter(|s| s.is_empty()).map(|_| target.to_string())
+        });
+        self.um.set_cell_link(sheet, row, col, link, label.as_deref())?;
         self.commit(start)
     }
 
@@ -1710,28 +1345,17 @@ impl Workbook {
     // ------------------------------------------------------------ goal seek
 
     /// 목표값 찾기: changes `changing` until `set_cell` equals `target`.
-    pub fn goal_seek(
-        &mut self,
-        sheet: u32,
-        set_cell: (i32, i32),
-        target: f64,
-        changing: (i32, i32),
-    ) -> Result<GoalSeekResult> {
+    pub fn goal_seek(&mut self, sheet: u32, set_cell: (i32, i32), target: f64, changing: (i32, i32)) -> Result<GoalSeekResult> {
         if !self.input(sheet, set_cell.0, set_cell.1)?.starts_with('=') {
-            return Err(CellxError::Calc(
-                "수식 셀에는 수식이 들어 있어야 합니다".into(),
-            ));
+            return Err(CellxError::Calc("수식 셀에는 수식이 들어 있어야 합니다".into()));
         }
         let original = self.input(sheet, changing.0, changing.1)?;
         if original.starts_with('=') {
-            return Err(CellxError::Calc(
-                "값을 바꿀 셀에는 수식이 아닌 값이 있어야 합니다".into(),
-            ));
+            return Err(CellxError::Calc("값을 바꿀 셀에는 수식이 아닌 값이 있어야 합니다".into()));
         }
         let x0 = number_of(&original).unwrap_or(0.0);
         let f = |wb: &mut Workbook, x: f64| -> Result<f64> {
-            wb.model_mut()
-                .set_user_input(sheet, changing.0, changing.1, format!("{x}"))?;
+            wb.model_mut().set_user_input(sheet, changing.0, changing.1, format!("{x}"))?;
             wb.model_mut().evaluate();
             match wb.value(sheet, set_cell.0, set_cell.1)? {
                 Scalar::Number(n) => Ok(n - target),
@@ -1759,11 +1383,7 @@ impl Workbook {
                 break;
             }
             let denom = fb - fa;
-            let next = if denom.abs() < 1e-300 {
-                b + (b - a).max(1.0)
-            } else {
-                b - fb * (b - a) / denom
-            };
+            let next = if denom.abs() < 1e-300 { b + (b - a).max(1.0) } else { b - fb * (b - a) / denom };
             a = b;
             fa = fb;
             b = next;
@@ -1773,8 +1393,7 @@ impl Workbook {
             best = (b, fb);
         }
         // Back to the original value without history, then one undoable change.
-        self.model_mut()
-            .set_user_input(sheet, changing.0, changing.1, original.clone())?;
+        self.model_mut().set_user_input(sheet, changing.0, changing.1, original.clone())?;
         self.model_mut().evaluate();
         let value = (best.0 * 1e10).round() / 1e10;
         self.set_input(sheet, changing.0, changing.1, &format!("{value}"))?;
@@ -1782,28 +1401,13 @@ impl Workbook {
             Scalar::Number(n) => n,
             _ => f64::NAN,
         };
-        Ok(GoalSeekResult {
-            found: found || (result - target).abs() < 1e-6,
-            value,
-            result,
-            iterations,
-        })
+        Ok(GoalSeekResult { found: found || (result - target).abs() < 1e-6, value, result, iterations })
     }
 }
 
-fn replace_text(
-    input: &str,
-    find: &str,
-    replace: &str,
-    match_case: bool,
-    whole: bool,
-) -> Option<String> {
+fn replace_text(input: &str, find: &str, replace: &str, match_case: bool, whole: bool) -> Option<String> {
     if whole {
-        let same = if match_case {
-            input == find
-        } else {
-            input.to_lowercase() == find.to_lowercase()
-        };
+        let same = if match_case { input == find } else { input.to_lowercase() == find.to_lowercase() };
         return same.then(|| replace.to_string());
     }
     if match_case {
@@ -1847,11 +1451,7 @@ mod tests {
         wb.set_row_height(0, 10, 12, 33.0).unwrap();
         let ws = &wb.model().workbook.worksheets[0];
         assert!(ws.rows.windows(2).all(|w| w[0].r < w[1].r));
-        assert!(
-            ws.is_row_hidden(40).unwrap()
-                && ws.is_row_hidden(37).unwrap()
-                && !ws.is_row_hidden(39).unwrap()
-        );
+        assert!(ws.is_row_hidden(40).unwrap() && ws.is_row_hidden(37).unwrap() && !ws.is_row_hidden(39).unwrap());
         assert_eq!(ws.row_height(11).unwrap(), 33.0);
         assert_eq!(ws.row_height(40).unwrap(), 0.0);
 
@@ -1876,51 +1476,17 @@ mod tests {
     fn sort_keeps_formats_and_formulas() {
         let mut wb = Workbook::new().unwrap();
         let cells: Vec<(i32, i32, String)> = vec![
-            (1, 1, "3".into()),
-            (1, 2, "=A1*10".into()),
-            (2, 1, "1".into()),
-            (2, 2, "=A2*10".into()),
-            (3, 1, "2".into()),
-            (3, 2, "=A3*10".into()),
+            (1, 1, "3".into()), (1, 2, "=A1*10".into()),
+            (2, 1, "1".into()), (2, 2, "=A2*10".into()),
+            (3, 1, "2".into()), (3, 2, "=A3*10".into()),
         ];
         wb.set_inputs(0, &cells).unwrap();
         // Only the row holding 1 is bold: its format has to travel with it.
-        wb.set_style(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 1,
-                r1: 2,
-                c1: 1,
-            },
-            "font.b",
-            "true",
-        )
-        .unwrap();
-        wb.sort_range(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 3,
-                c1: 2,
-            },
-            &[SortKey {
-                col: 1,
-                descending: false,
-            }],
-            false,
-        )
-        .unwrap();
+        wb.set_style(0, CellRange { r0: 2, c0: 1, r1: 2, c1: 1 }, "font.b", "true").unwrap();
+        wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }, &[SortKey { col: 1, descending: false }], false).unwrap();
         let shown = |wb: &Workbook, r, c| wb.model().get_formatted_cell_value(0, r, c).unwrap();
-        assert_eq!(
-            (shown(&wb, 1, 1), shown(&wb, 2, 1), shown(&wb, 3, 1)),
-            ("1".into(), "2".into(), "3".into())
-        );
-        assert_eq!(
-            (shown(&wb, 1, 2), shown(&wb, 3, 2)),
-            ("10".into(), "30".into())
-        );
+        assert_eq!((shown(&wb, 1, 1), shown(&wb, 2, 1), shown(&wb, 3, 1)), ("1".into(), "2".into(), "3".into()));
+        assert_eq!((shown(&wb, 1, 2), shown(&wb, 3, 2)), ("10".into(), "30".into()));
         assert_eq!(wb.input(0, 1, 2).unwrap(), "=A1*10");
         let bold = |wb: &Workbook, r| wb.model().get_style_for_cell(0, r, 1).unwrap().font.b;
         assert!(bold(&wb, 1) && !bold(&wb, 2) && !bold(&wb, 3));
@@ -1946,48 +1512,18 @@ mod tests {
     }
 
     fn col(wb: &Workbook, c: i32, rows: std::ops::RangeInclusive<i32>) -> Vec<String> {
-        rows.map(|r| wb.model().get_formatted_cell_value(0, r, c).unwrap())
-            .collect()
+        rows.map(|r| wb.model().get_formatted_cell_value(0, r, c).unwrap()).collect()
     }
 
     #[test]
     fn sort_moves_rows_and_formulas() {
-        let mut wb = book(&[
-            &["이름", "점수", "두배"],
-            &["가", "30", "=B2*2"],
-            &["나", "10", "=B3*2"],
-            &["다", "", "=B4*2"],
-            &["라", "20", "=B5*2"],
-        ]);
-        let r = CellRange {
-            r0: 1,
-            c0: 1,
-            r1: 5,
-            c1: 3,
-        };
-        wb.sort_range(
-            0,
-            r,
-            &[SortKey {
-                col: 2,
-                descending: false,
-            }],
-            true,
-        )
-        .unwrap();
+        let mut wb = book(&[&["이름", "점수", "두배"], &["가", "30", "=B2*2"], &["나", "10", "=B3*2"], &["다", "", "=B4*2"], &["라", "20", "=B5*2"]]);
+        let r = CellRange { r0: 1, c0: 1, r1: 5, c1: 3 };
+        wb.sort_range(0, r, &[SortKey { col: 2, descending: false }], true).unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["나", "라", "가", "다"]); // blanks last
         assert_eq!(wb.input(0, 2, 3).unwrap(), "=B2*2");
         assert_eq!(col(&wb, 3, 2..=3), ["20", "40"]);
-        wb.sort_range(
-            0,
-            r,
-            &[SortKey {
-                col: 2,
-                descending: true,
-            }],
-            true,
-        )
-        .unwrap();
+        wb.sort_range(0, r, &[SortKey { col: 2, descending: true }], true).unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["가", "라", "나", "다"]);
         wb.undo().unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["나", "라", "가", "다"]);
@@ -1995,74 +1531,18 @@ mod tests {
 
     #[test]
     fn autofilter_hides_rows_and_lists_values() {
-        let mut wb = book(&[
-            &["지역", "금액"],
-            &["서울", "100"],
-            &["부산", "50"],
-            &["서울", "30"],
-            &["대구", "70"],
-        ]);
-        let f = wb
-            .toggle_auto_filter(
-                0,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 1,
-                    c1: 1,
-                },
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            f.range,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 5,
-                c1: 2
-            }
-        );
-        wb.set_filter_column(
-            0,
-            ColumnFilter {
-                col: 1,
-                values: Some(vec!["서울".into()]),
-                conditions: vec![],
-                and: true,
-            },
-        )
-        .unwrap();
-        let hidden = |wb: &Workbook| -> Vec<i32> {
-            (2..=5)
-                .filter(|r| {
-                    wb.model()
-                        .workbook
-                        .worksheet(0)
-                        .unwrap()
-                        .is_row_hidden(*r)
-                        .unwrap()
-                })
-                .collect()
-        };
+        let mut wb = book(&[&["지역", "금액"], &["서울", "100"], &["부산", "50"], &["서울", "30"], &["대구", "70"]]);
+        let f = wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }).unwrap().unwrap();
+        assert_eq!(f.range, CellRange { r0: 1, c0: 1, r1: 5, c1: 2 });
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true }).unwrap();
+        let hidden = |wb: &Workbook| -> Vec<i32> { (2..=5).filter(|r| wb.model().workbook.worksheet(0).unwrap().is_row_hidden(*r).unwrap()).collect() };
         assert_eq!(hidden(&wb), vec![3, 5]);
         // Amount list only offers values of 서울 rows.
         let vals = wb.filter_values(0, 2).unwrap();
-        assert_eq!(
-            vals.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(),
-            ["30", "100"]
-        );
+        assert_eq!(vals.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["30", "100"]);
         wb.set_filter_column(
             0,
-            ColumnFilter {
-                col: 2,
-                values: None,
-                conditions: vec![FilterCondition {
-                    op: FilterOp::GreaterThan,
-                    value: "50".into(),
-                }],
-                and: true,
-            },
+            ColumnFilter { col: 2, values: None, conditions: vec![FilterCondition { op: FilterOp::GreaterThan, value: "50".into() }], and: true },
         )
         .unwrap();
         assert_eq!(hidden(&wb), vec![3, 4, 5]);
@@ -2070,95 +1550,32 @@ mod tests {
         assert!(hidden(&wb).is_empty());
         // Rows typed below join the filter range.
         wb.set_input(0, 6, 1, "부산").unwrap();
-        wb.set_filter_column(
-            0,
-            ColumnFilter {
-                col: 1,
-                values: Some(vec!["서울".into()]),
-                conditions: vec![],
-                and: true,
-            },
-        )
-        .unwrap();
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true }).unwrap();
         assert_eq!(wb.auto_filter(0).unwrap().range.r1, 6);
-        assert!(wb
-            .model()
-            .workbook
-            .worksheet(0)
-            .unwrap()
-            .is_row_hidden(6)
-            .unwrap());
+        assert!(wb.model().workbook.worksheet(0).unwrap().is_row_hidden(6).unwrap());
         wb.toggle_auto_filter(0, f.range).unwrap();
         assert!(hidden(&wb).is_empty() && wb.auto_filter(0).is_none());
     }
 
     #[test]
     fn splits_text_like_excel() {
-        let o = SplitOptions {
-            delimiters: ",".into(),
-            consecutive: false,
-            qualifier: Some('"'),
-            widths: None,
-            dest_row: 1,
-            dest_col: 1,
-        };
+        let o = SplitOptions { delimiters: ",".into(), consecutive: false, qualifier: Some('"'), widths: None, dest_row: 1, dest_col: 1 };
         assert_eq!(split_text(r#"a,"b,c",,d"#, &o), ["a", "b,c", "", "d"]);
-        let o2 = SplitOptions {
-            delimiters: " ".into(),
-            consecutive: true,
-            ..o.clone()
-        };
+        let o2 = SplitOptions { delimiters: " ".into(), consecutive: true, ..o.clone() };
         assert_eq!(split_text("홍  길동", &o2), ["홍", "길동"]);
-        let o3 = SplitOptions {
-            widths: Some(vec![4, 6]),
-            ..o.clone()
-        };
+        let o3 = SplitOptions { widths: Some(vec![4, 6]), ..o.clone() };
         assert_eq!(split_text("2026-11-22", &o3), ["2026", "-1", "1-22"]);
         let mut wb = book(&[&["김,철수,30"], &["이,영희,25"]]);
-        wb.text_to_columns(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 2,
-                c1: 1,
-            },
-            &o,
-        )
-        .unwrap();
+        wb.text_to_columns(0, CellRange { r0: 1, c0: 1, r1: 2, c1: 1 }, &o).unwrap();
         assert_eq!(col(&wb, 2, 1..=2), ["철수", "영희"]);
         assert_eq!(wb.value(0, 2, 3).unwrap(), Scalar::Number(25.0));
     }
 
     #[test]
     fn removes_duplicates_keeping_first() {
-        let mut wb = book(&[
-            &["a", "1"],
-            &["b", "2"],
-            &["A", "1"],
-            &["c", "3"],
-            &["b", "2"],
-        ]);
-        let res = wb
-            .remove_duplicates(
-                0,
-                CellRange {
-                    r0: 1,
-                    c0: 1,
-                    r1: 5,
-                    c1: 2,
-                },
-                &[],
-                false,
-            )
-            .unwrap();
-        assert_eq!(
-            res,
-            DuplicateResult {
-                removed: 2,
-                remaining: 3
-            }
-        );
+        let mut wb = book(&[&["a", "1"], &["b", "2"], &["A", "1"], &["c", "3"], &["b", "2"]]);
+        let res = wb.remove_duplicates(0, CellRange { r0: 1, c0: 1, r1: 5, c1: 2 }, &[], false).unwrap();
+        assert_eq!(res, DuplicateResult { removed: 2, remaining: 3 });
         assert_eq!(col(&wb, 1, 1..=5), ["a", "b", "c", "", ""]);
     }
 
@@ -2182,86 +1599,32 @@ mod tests {
             error_title: String::new(),
             error_message: String::new(),
         };
-        wb.set_validation(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 10,
-                c1: 1,
-            },
-            base.clone(),
-        )
-        .unwrap();
+        wb.set_validation(0, CellRange { r0: 1, c0: 1, r1: 10, c1: 1 }, base.clone()).unwrap();
         assert!(wb.validate_input(0, 3, 1, "5").is_none());
         assert!(wb.validate_input(0, 3, 1, "5.5").is_some());
         assert!(wb.validate_input(0, 3, 1, "11").is_some());
         assert!(wb.validate_input(0, 3, 1, "").is_none());
-        let list = Validation {
-            kind: ValidationKind::List,
-            formula1: "$E$1:$E$2".into(),
-            ..base.clone()
-        };
-        wb.set_validation(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 2,
-                r1: 5,
-                c1: 2,
-            },
-            list,
-        )
-        .unwrap();
+        let list = Validation { kind: ValidationKind::List, formula1: "$E$1:$E$2".into(), ..base.clone() };
+        wb.set_validation(0, CellRange { r0: 1, c0: 2, r1: 5, c1: 2 }, list).unwrap();
         assert_eq!(wb.list_items(0, 2, 2).unwrap(), ["서울", "부산"]);
         assert!(wb.validate_input(0, 2, 2, "대구").is_some());
         // Clearing part of a rule keeps the rest.
-        wb.clear_validation(
-            0,
-            CellRange {
-                r0: 4,
-                c0: 1,
-                r1: 4,
-                c1: 1,
-            },
-        )
-        .unwrap();
+        wb.clear_validation(0, CellRange { r0: 4, c0: 1, r1: 4, c1: 1 }).unwrap();
         assert!(wb.validation_at(0, 4, 1).is_none());
         assert!(wb.validation_at(0, 5, 1).is_some());
-        let lit = Validation {
-            kind: ValidationKind::List,
-            formula1: "\"예,아니요\"".into(),
-            ..base
-        };
-        wb.set_validation(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 3,
-                r1: 1,
-                c1: 3,
-            },
-            lit,
-        )
-        .unwrap();
+        let lit = Validation { kind: ValidationKind::List, formula1: "\"예,아니요\"".into(), ..base };
+        wb.set_validation(0, CellRange { r0: 1, c0: 3, r1: 1, c1: 3 }, lit).unwrap();
         assert_eq!(wb.list_items(0, 1, 3).unwrap(), ["예", "아니요"]);
     }
 
     #[test]
     fn flash_fill_learns_patterns() {
-        let mut wb = book(&[
-            &["hong gildong", "hong@cellx.kr", "Gildong"],
-            &["kim chulsoo", "kim@cellx.kr", ""],
-            &["lee younghee", "lee@a.com", ""],
-        ]);
+        let mut wb = book(&[&["hong gildong", "hong@cellx.kr", "Gildong"], &["kim chulsoo", "kim@cellx.kr", ""], &["lee younghee", "lee@a.com", ""]]);
         let (n, _) = wb.flash_fill(0, 1, 3).unwrap();
         assert_eq!(n, 2);
         assert_eq!(col(&wb, 3, 1..=3), ["Gildong", "Chulsoo", "Younghee"]);
         // Joining pieces of two columns.
-        let mut wb = book(&[
-            &["서울", "강남구", "서울 강남구"],
-            &["부산", "해운대구", ""],
-        ]);
+        let mut wb = book(&[&["서울", "강남구", "서울 강남구"], &["부산", "해운대구", ""]]);
         wb.flash_fill(0, 1, 3).unwrap();
         assert_eq!(wb.input(0, 2, 3).unwrap(), "부산 해운대구");
     }
@@ -2276,12 +1639,8 @@ mod tests {
         wb.set_input(0, 3, 1, "=단가*3").unwrap();
         assert_eq!(wb.value(0, 3, 1).unwrap(), Scalar::Number(30.0));
         assert_eq!(wb.names()[0].name, "단가");
-        wb.set_link(0, 4, 1, "https://example.com", false, Some("사이트"))
-            .unwrap();
-        assert_eq!(
-            wb.link_at(0, 4, 1).unwrap().unwrap().target,
-            "https://example.com"
-        );
+        wb.set_link(0, 4, 1, "https://example.com", false, Some("사이트")).unwrap();
+        assert_eq!(wb.link_at(0, 4, 1).unwrap().unwrap().target, "https://example.com");
         assert_eq!(wb.input(0, 4, 1).unwrap(), "사이트");
         // B5 = B2^2 - 20: find B2 so that B5 = 5 → 5.
         wb.set_input(0, 5, 2, "=B2*B2-20").unwrap();
@@ -2296,37 +1655,11 @@ mod tests {
     #[test]
     fn filters_and_validations_survive_xlsx() {
         let mut wb = book(&[&["지역", "금액"], &["서울", "100"], &["부산", "50"]]);
-        wb.toggle_auto_filter(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 3,
-                c1: 2,
-            },
-        )
-        .unwrap();
+        wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }).unwrap();
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true }).unwrap();
         wb.set_filter_column(
             0,
-            ColumnFilter {
-                col: 1,
-                values: Some(vec!["서울".into()]),
-                conditions: vec![],
-                and: true,
-            },
-        )
-        .unwrap();
-        wb.set_filter_column(
-            0,
-            ColumnFilter {
-                col: 2,
-                values: None,
-                conditions: vec![FilterCondition {
-                    op: FilterOp::Contains,
-                    value: "0".into(),
-                }],
-                and: true,
-            },
+            ColumnFilter { col: 2, values: None, conditions: vec![FilterCondition { op: FilterOp::Contains, value: "0".into() }], and: true },
         )
         .unwrap();
         let v = Validation {
@@ -2346,49 +1679,19 @@ mod tests {
             error_title: String::new(),
             error_message: "목록에 없는 지역입니다".into(),
         };
-        wb.set_validation(
-            0,
-            CellRange {
-                r0: 2,
-                c0: 1,
-                r1: 20,
-                c1: 1,
-            },
-            v.clone(),
-        )
-        .unwrap();
+        wb.set_validation(0, CellRange { r0: 2, c0: 1, r1: 20, c1: 1 }, v.clone()).unwrap();
         let dir = crate::project::new_work_dir().unwrap();
         let path = dir.join("f.xlsx");
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         let f = back.auto_filter(0).unwrap();
-        assert_eq!(
-            f.range,
-            CellRange {
-                r0: 1,
-                c0: 1,
-                r1: 3,
-                c1: 2
-            }
-        );
+        assert_eq!(f.range, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 });
         assert_eq!(f.columns.len(), 2);
         assert_eq!(f.columns[1].conditions[0].op, FilterOp::Contains);
-        assert!(back
-            .model()
-            .workbook
-            .worksheet(0)
-            .unwrap()
-            .is_row_hidden(3)
-            .unwrap());
+        assert!(back.model().workbook.worksheet(0).unwrap().is_row_hidden(3).unwrap());
         assert!(back.names().is_empty());
         let got = back.validation_at(0, 5, 1).unwrap();
-        assert_eq!(
-            got,
-            Validation {
-                range: "A2:A20".into(),
-                ..v
-            }
-        );
+        assert_eq!(got, Validation { range: "A2:A20".into(), ..v });
     }
 
     #[test]

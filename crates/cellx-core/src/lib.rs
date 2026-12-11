@@ -9,15 +9,12 @@
 //! * [`measure`] — measures (a DAX subset) evaluated over the data model.
 //! * [`project`] — the `.cellx` project file.
 
-pub mod ai;
-pub mod audit;
-pub mod book;
 pub mod bridge;
-pub mod compare;
 pub mod criteria;
 pub mod dashboard;
 pub mod data;
 pub mod datatools;
+pub mod compare;
 pub mod error;
 pub mod extras;
 pub mod formula_audit;
@@ -25,24 +22,27 @@ pub mod job;
 pub mod measure;
 pub mod model;
 pub mod objects;
-pub mod ooxml;
 pub mod outline;
+pub mod ai;
+pub mod audit;
+pub mod book;
 pub mod pictures;
 pub mod pivotxml;
 pub mod powerquery;
-pub mod project;
 pub mod quality;
+pub mod ooxml;
+pub mod project;
 pub mod refs;
 pub mod report;
-pub mod shapes;
 pub mod sheet_csv;
 pub mod sheet_pick;
 pub mod sheetopts;
+pub mod shapes;
 pub mod sheets;
 pub mod slicers;
-pub mod sparklines;
 pub mod sql_guard;
 pub mod strict;
+pub mod sparklines;
 pub mod transform;
 pub mod value;
 pub mod whatif;

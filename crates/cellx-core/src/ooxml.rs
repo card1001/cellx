@@ -8,15 +8,12 @@ use std::io::{Cursor, Read, Write};
 
 use zip::write::SimpleFileOptions;
 
-use crate::datatools::{
-    AutoFilter, ColumnFilter, ErrorStyle, FilterCondition, FilterOp, Validation, ValidationKind,
-    ValidationOp,
-};
+use crate::datatools::{AutoFilter, ColumnFilter, ErrorStyle, FilterCondition, FilterOp, Validation, ValidationKind, ValidationOp};
 use crate::error::{CellxError, Result};
 use crate::extras::{ChartData, ChartKind};
-use crate::refs::column_name;
 use crate::sheetopts::{FitMode, PageSetup, SheetProtection};
 use crate::workbook::CellRange;
+use crate::refs::column_name;
 
 /// EMU per pixel at 96 dpi.
 pub const EMU_PER_PX: f64 = 9525.0;
@@ -170,37 +167,18 @@ fn patch_rows(xml: &str, levels: &[(i32, u8)], hidden: &[i32]) -> String {
     if want.is_empty() {
         return xml.to_string();
     }
-    let (Some(start), Some(end)) = (
-        xml.find("<sheetData"),
-        xml.find("</sheetData>")
-            .or_else(|| xml.find("<sheetData/>")),
-    ) else {
+    let (Some(start), Some(end)) = (xml.find("<sheetData"), xml.find("</sheetData>").or_else(|| xml.find("<sheetData/>"))) else {
         return xml.to_string();
     };
     let self_closing = xml[start..].starts_with("<sheetData/>");
-    let body_start = if self_closing {
-        start + "<sheetData/>".len()
-    } else {
-        xml[start..]
-            .find('>')
-            .map(|i| start + i + 1)
-            .unwrap_or(start)
-    };
-    let body = if self_closing {
-        ""
-    } else {
-        &xml[body_start..end]
-    };
+    let body_start = if self_closing { start + "<sheetData/>".len() } else { xml[start..].find('>').map(|i| start + i + 1).unwrap_or(start) };
+    let body = if self_closing { "" } else { &xml[body_start..end] };
     // Existing rows: split the body at each `<row `.
     let mut pieces: Vec<(i32, String)> = Vec::new();
     let mut rest = body;
     while let Some(i) = rest.find("<row ") {
         let after = &rest[i..];
-        let close = after
-            .find("</row>")
-            .map(|k| k + 6)
-            .or_else(|| after.find("/>").map(|k| k + 2))
-            .unwrap_or(after.len());
+        let close = after.find("</row>").map(|k| k + 6).or_else(|| after.find("/>").map(|k| k + 2)).unwrap_or(after.len());
         let elem = &after[..close];
         let r = elem
             .split("r=\"")
@@ -214,11 +192,7 @@ fn patch_rows(xml: &str, levels: &[(i32, u8)], hidden: &[i32]) -> String {
     for (r, (level, hide)) in &want {
         let extra = format!(
             "{}{}",
-            if *level > 0 {
-                format!(r#" outlineLevel="{level}""#)
-            } else {
-                String::new()
-            },
+            if *level > 0 { format!(r#" outlineLevel="{level}""#) } else { String::new() },
             if *hide { r#" hidden="1""# } else { "" }
         );
         match pieces.iter_mut().find(|(pr, _)| pr == r) {
@@ -232,11 +206,7 @@ fn patch_rows(xml: &str, levels: &[(i32, u8)], hidden: &[i32]) -> String {
                 if *hide && !head.contains("hidden=") {
                     add.push_str(r#" hidden="1""#);
                 }
-                let at = if head.ends_with('/') {
-                    head_end - 1
-                } else {
-                    head_end
-                };
+                let at = if head.ends_with('/') { head_end - 1 } else { head_end };
                 elem.insert_str(at, &add);
             }
             None => pieces.push((*r, format!(r#"<row r="{r}"{extra}/>"#))),
@@ -244,16 +214,8 @@ fn patch_rows(xml: &str, levels: &[(i32, u8)], hidden: &[i32]) -> String {
     }
     pieces.sort_by_key(|(r, _)| *r);
     let new_body: String = pieces.into_iter().map(|(_, e)| e).collect();
-    let tail_start = if self_closing {
-        start + "<sheetData/>".len()
-    } else {
-        end + "</sheetData>".len()
-    };
-    format!(
-        "{}<sheetData>{new_body}</sheetData>{}",
-        &xml[..start],
-        &xml[tail_start..]
-    )
+    let tail_start = if self_closing { start + "<sheetData/>".len() } else { end + "</sheetData>".len() };
+    format!("{}<sheetData>{new_body}</sheetData>{}", &xml[..start], &xml[tail_start..])
 }
 
 /// Rewrites `<cols>` with outline levels on the grouped columns.
@@ -273,48 +235,21 @@ fn patch_cols(xml: &str, cols: &[ironcalc_base::types::Col], levels: &[(i32, u8)
     }
     let mut list: Vec<C> = cols
         .iter()
-        .map(|c| C {
-            min: c.min,
-            max: c.max,
-            width: c.width,
-            custom: c.custom_width,
-            style: c.style,
-            hidden: c.hidden,
-            level: 0,
-        })
+        .map(|c| C { min: c.min, max: c.max, width: c.width, custom: c.custom_width, style: c.style, hidden: c.hidden, level: 0 })
         .collect();
     for (col, level) in levels {
         match list.iter().position(|c| c.min <= *col && *col <= c.max) {
             Some(i) => {
                 let c = list.remove(i);
                 if c.min < *col {
-                    list.push(C {
-                        max: col - 1,
-                        ..c.clone()
-                    });
+                    list.push(C { max: col - 1, ..c.clone() });
                 }
                 if c.max > *col {
-                    list.push(C {
-                        min: col + 1,
-                        ..c.clone()
-                    });
+                    list.push(C { min: col + 1, ..c.clone() });
                 }
-                list.push(C {
-                    min: *col,
-                    max: *col,
-                    level: *level,
-                    ..c
-                });
+                list.push(C { min: *col, max: *col, level: *level, ..c });
             }
-            None => list.push(C {
-                min: *col,
-                max: *col,
-                width: 8.43,
-                custom: false,
-                style: None,
-                hidden: false,
-                level: *level,
-            }),
+            None => list.push(C { min: *col, max: *col, width: 8.43, custom: false, style: None, hidden: false, level: *level }),
         }
     }
     list.sort_by_key(|c| c.min);
@@ -327,15 +262,9 @@ fn patch_cols(xml: &str, cols: &[ironcalc_base::types::Col], levels: &[(i32, u8)
                 c.max,
                 c.width,
                 c.custom as u8,
-                c.style
-                    .map(|s| format!(r#" style="{s}""#))
-                    .unwrap_or_default(),
+                c.style.map(|s| format!(r#" style="{s}""#)).unwrap_or_default(),
                 if c.hidden { r#" hidden="1""# } else { "" },
-                if c.level > 0 {
-                    format!(r#" outlineLevel="{}""#, c.level)
-                } else {
-                    String::new()
-                }
+                if c.level > 0 { format!(r#" outlineLevel="{}""#, c.level) } else { String::new() }
             )
         })
         .collect();
@@ -355,10 +284,7 @@ fn protection_xml(p: &SheetProtection, unlocked: &[CellRange]) -> String {
     let flag = |allowed: bool| if allowed { "0" } else { "1" };
     let mut xml = format!(
         r#"<sheetProtection{} sheet="1" objects="1" scenarios="1" formatCells="{}" formatColumns="{}" formatRows="{}" insertColumns="{}" insertRows="{}" deleteColumns="{}" deleteRows="{}" sort="{}" autoFilter="{}"/>"#,
-        p.password_hash
-            .as_ref()
-            .map(|h| format!(r#" password="{h}""#))
-            .unwrap_or_default(),
+        p.password_hash.as_ref().map(|h| format!(r#" password="{h}""#)).unwrap_or_default(),
         flag(o.format_cells),
         flag(o.format_columns),
         flag(o.format_rows),
@@ -373,13 +299,7 @@ fn protection_xml(p: &SheetProtection, unlocked: &[CellRange]) -> String {
         let items: String = unlocked
             .iter()
             .enumerate()
-            .map(|(i, r)| {
-                format!(
-                    r#"<protectedRange sqref="{}" name="편집 가능 {}"/>"#,
-                    a1(*r),
-                    i + 1
-                )
-            })
+            .map(|(i, r)| format!(r#"<protectedRange sqref="{}" name="편집 가능 {}"/>"#, a1(*r), i + 1))
             .collect();
         xml.push_str(&format!("<protectedRanges>{items}</protectedRanges>"));
     }
@@ -409,9 +329,7 @@ pub(crate) fn page_xml_parts(p: &PageSetup) -> [String; 6] {
         FitMode::Page => r#" fitToWidth="1" fitToHeight="1""#.into(),
     };
     let scale = match p.scale {
-        Some(n) if p.fit == FitMode::None && n != 100 => {
-            format!(r#" scale="{}""#, n.clamp(10, 400))
-        }
+        Some(n) if p.fit == FitMode::None && n != 100 => format!(r#" scale="{}""#, n.clamp(10, 400)),
         _ => String::new(),
     };
     let setup = format!(
@@ -434,27 +352,13 @@ pub(crate) fn page_xml_parts(p: &PageSetup) -> [String; 6] {
     }
     let mut rows = String::new();
     if !p.row_breaks.is_empty() {
-        let b: String = p
-            .row_breaks
-            .iter()
-            .map(|r| format!(r#"<brk id="{}" max="16383" man="1"/>"#, r - 1))
-            .collect();
-        rows = format!(
-            r#"<rowBreaks count="{0}" manualBreakCount="{0}">{b}</rowBreaks>"#,
-            p.row_breaks.len()
-        );
+        let b: String = p.row_breaks.iter().map(|r| format!(r#"<brk id="{}" max="16383" man="1"/>"#, r - 1)).collect();
+        rows = format!(r#"<rowBreaks count="{0}" manualBreakCount="{0}">{b}</rowBreaks>"#, p.row_breaks.len());
     }
     let mut cols = String::new();
     if !p.col_breaks.is_empty() {
-        let b: String = p
-            .col_breaks
-            .iter()
-            .map(|c| format!(r#"<brk id="{}" max="1048575" man="1"/>"#, c - 1))
-            .collect();
-        cols = format!(
-            r#"<colBreaks count="{0}" manualBreakCount="{0}">{b}</colBreaks>"#,
-            p.col_breaks.len()
-        );
+        let b: String = p.col_breaks.iter().map(|c| format!(r#"<brk id="{}" max="1048575" man="1"/>"#, c - 1)).collect();
+        cols = format!(r#"<colBreaks count="{0}" manualBreakCount="{0}">{b}</colBreaks>"#, p.col_breaks.len());
     }
     [options, margins, setup, hf, rows, cols]
 }
@@ -473,12 +377,7 @@ pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -
         page.headings = matches!(po.attribute("headings"), Some("1") | Some("true"));
     }
     if let Some(pm) = root.children().find(|n| n.has_tag_name("pageMargins")) {
-        let get = |a: &str, d: f64| {
-            pm.attribute(a)
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(d)
-        };
+        let get = |a: &str, d: f64| pm.attribute(a).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(d);
         let n = crate::sheetopts::PageMargins::NORMAL;
         let m = crate::sheetopts::PageMargins {
             left: get("left", n.left),
@@ -494,31 +393,16 @@ pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -
     }
     if let Some(ps) = root.children().find(|n| n.has_tag_name("pageSetup")) {
         page.landscape = ps.attribute("orientation") == Some("landscape");
-        page.paper_size = ps
-            .attribute("paperSize")
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|n| *n != 9 && *n > 0);
+        page.paper_size = ps.attribute("paperSize").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 9 && *n > 0);
         if !fit_to_page {
-            page.scale = ps
-                .attribute("scale")
-                .and_then(|v| v.parse::<u32>().ok())
-                .filter(|n| *n != 100 && (10..=400).contains(n));
+            page.scale = ps.attribute("scale").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 100 && (10..=400).contains(n));
         }
         if fit_to_page {
-            page.fit = if ps.attribute("fitToHeight") == Some("0") {
-                FitMode::Width
-            } else {
-                FitMode::Page
-            };
+            page.fit = if ps.attribute("fitToHeight") == Some("0") { FitMode::Width } else { FitMode::Page };
         }
     }
     if let Some(hf) = root.children().find(|n| n.has_tag_name("headerFooter")) {
-        let part = |tag: &str| {
-            hf.children()
-                .find(|n| n.has_tag_name(tag))
-                .and_then(|n| n.text())
-                .map(crate::sheetopts::parse_header_footer)
-        };
+        let part = |tag: &str| hf.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(crate::sheetopts::parse_header_footer);
         if let Some(h) = part("oddHeader") {
             page.header = h;
         }
@@ -534,13 +418,7 @@ pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -
     let brks = |tag: &str| -> Vec<i32> {
         root.children()
             .find(|n| n.has_tag_name(tag))
-            .map(|b| {
-                b.children()
-                    .filter(|n| n.has_tag_name("brk"))
-                    .filter_map(|n| n.attribute("id")?.parse::<i32>().ok())
-                    .map(|i| i + 1)
-                    .collect()
-            })
+            .map(|b| b.children().filter(|n| n.has_tag_name("brk")).filter_map(|n| n.attribute("id")?.parse::<i32>().ok()).map(|i| i + 1).collect())
             .unwrap_or_default()
     };
     page.row_breaks = brks("rowBreaks");
@@ -569,19 +447,14 @@ pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
     out
 }
 
-fn table_xml(
-    id: usize,
-    t: &TableXml,
-    qt: Option<&crate::powerquery::preserve::QueryTablePart>,
-) -> String {
+fn table_xml(id: usize, t: &TableXml, qt: Option<&crate::powerquery::preserve::QueryTablePart>) -> String {
     let tb = &t.table;
-    let filter_ref =
-        crate::extras::parse_range(&tb.reference).map(|(_, r0, c0, r1, c1)| CellRange {
-            r0,
-            c0,
-            r1: r1 - tb.totals_row_count as i32,
-            c1,
-        });
+    let filter_ref = crate::extras::parse_range(&tb.reference).map(|(_, r0, c0, r1, c1)| CellRange {
+        r0,
+        c0,
+        r1: r1 - tb.totals_row_count as i32,
+        c1,
+    });
     let auto = match (&t.filter, filter_ref) {
         (Some(f), Some(r)) => {
             let mut f = f.clone();
@@ -598,17 +471,10 @@ fn table_xml(
             format!(
                 r#"<tableColumn id="{}"{} name="{}"{}{}/>"#,
                 c.id,
-                qt.map(|q| crate::powerquery::preserve::column_attrs(q, c.id))
-                    .unwrap_or_default(),
+                qt.map(|q| crate::powerquery::preserve::column_attrs(q, c.id)).unwrap_or_default(),
                 esc(&c.name),
-                c.totals_row_label
-                    .as_ref()
-                    .map(|l| format!(r#" totalsRowLabel="{}""#, esc(l)))
-                    .unwrap_or_default(),
-                c.totals_row_function
-                    .as_ref()
-                    .map(|f| format!(r#" totalsRowFunction="{}""#, esc(f)))
-                    .unwrap_or_default(),
+                c.totals_row_label.as_ref().map(|l| format!(r#" totalsRowLabel="{}""#, esc(l))).unwrap_or_default(),
+                c.totals_row_function.as_ref().map(|f| format!(r#" totalsRowFunction="{}""#, esc(f))).unwrap_or_default(),
             )
         })
         .collect();
@@ -618,13 +484,8 @@ fn table_xml(
         esc(&tb.name),
         esc(&tb.display_name),
         esc(&tb.reference),
-        qt.map(crate::powerquery::preserve::table_attrs)
-            .unwrap_or_default(),
-        if tb.totals_row_count > 0 {
-            format!(r#" totalsRowCount="{}""#, tb.totals_row_count)
-        } else {
-            String::new()
-        },
+        qt.map(crate::powerquery::preserve::table_attrs).unwrap_or_default(),
+        if tb.totals_row_count > 0 { format!(r#" totalsRowCount="{}""#, tb.totals_row_count) } else { String::new() },
         format!(">{auto}"),
         tb.columns.len(),
         esc(si.name.as_deref().unwrap_or("TableStyleMedium2")),
@@ -636,13 +497,7 @@ fn table_xml(
 }
 
 fn a1(r: CellRange) -> String {
-    format!(
-        "{}{}:{}{}",
-        column_name(r.c0),
-        r.r0,
-        column_name(r.c1),
-        r.r1
-    )
+    format!("{}{}:{}{}", column_name(r.c0), r.r0, column_name(r.c1), r.r1)
 }
 
 pub(crate) fn auto_filter_xml(f: &AutoFilter) -> String {
@@ -655,15 +510,8 @@ pub(crate) fn auto_filter_xml(f: &AutoFilter) -> String {
         let mut inner = String::new();
         if let Some(vals) = &cf.values {
             let blank = vals.iter().any(|v| v.trim().is_empty());
-            let items: String = vals
-                .iter()
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| format!(r#"<filter val="{}"/>"#, esc(v)))
-                .collect();
-            inner.push_str(&format!(
-                "<filters{}>{items}</filters>",
-                if blank { r#" blank="1""# } else { "" }
-            ));
+            let items: String = vals.iter().filter(|v| !v.trim().is_empty()).map(|v| format!(r#"<filter val="{}"/>"#, esc(v))).collect();
+            inner.push_str(&format!("<filters{}>{items}</filters>", if blank { r#" blank="1""# } else { "" }));
         } else if !cf.conditions.is_empty() {
             let items: String = cf
                 .conditions
@@ -684,19 +532,10 @@ pub(crate) fn auto_filter_xml(f: &AutoFilter) -> String {
                     format!(r#"<customFilter operator="{op}" val="{}"/>"#, esc(&val))
                 })
                 .collect();
-            inner.push_str(&format!(
-                "<customFilters{}>{items}</customFilters>",
-                if cf.and && cf.conditions.len() > 1 {
-                    r#" and="1""#
-                } else {
-                    ""
-                }
-            ));
+            inner.push_str(&format!("<customFilters{}>{items}</customFilters>", if cf.and && cf.conditions.len() > 1 { r#" and="1""# } else { "" }));
         }
         if !inner.is_empty() {
-            cols.push_str(&format!(
-                r#"<filterColumn colId="{id}">{inner}</filterColumn>"#
-            ));
+            cols.push_str(&format!(r#"<filterColumn colId="{id}">{inner}</filterColumn>"#));
         }
     }
     format!(r#"<autoFilter ref="{}">{cols}</autoFilter>"#, a1(f.range))
@@ -754,10 +593,7 @@ fn validations_xml(vs: &[Validation]) -> String {
             )
         })
         .collect();
-    format!(
-        r#"<dataValidations count="{}">{items}</dataValidations>"#,
-        vs.len()
-    )
+    format!(r#"<dataValidations count="{}">{items}</dataValidations>"#, vs.len())
 }
 
 fn zerr<T>(r: std::result::Result<T, zip::result::ZipError>) -> Result<T> {
@@ -799,9 +635,7 @@ pub fn esc(s: &str) -> String {
 }
 
 pub(crate) fn sheet_ref(sheet: &str) -> String {
-    if sheet.chars().all(|c| c.is_alphanumeric() || c == '_')
-        && !sheet.chars().next().is_some_and(|c| c.is_ascii_digit())
-    {
+    if sheet.chars().all(|c| c.is_alphanumeric() || c == '_') && !sheet.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         sheet.to_string()
     } else {
         format!("'{}'", sheet.replace('\'', "''"))
@@ -845,30 +679,15 @@ pub struct ExternalLinkPart {
 /// The external link parts of an xlsx, in the order of `<externalReferences>`
 /// (the first is `[1]`).
 pub fn read_external_links(xlsx: &[u8]) -> Vec<ExternalLinkPart> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    let Some(wb) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
-    let Ok(doc) = roxmltree::Document::parse(&wb) else {
-        return Vec::new();
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    let Some(wb) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
+    let Ok(doc) = roxmltree::Document::parse(&wb) else { return Vec::new() };
     let rels = rels_of(&mut zip, "xl/workbook.xml");
     let mut out = Vec::new();
-    for n in doc
-        .descendants()
-        .filter(|n| n.has_tag_name("externalReference"))
-    {
-        let Some(id) = n.attribute((R_NS, "id")) else {
-            continue;
-        };
-        let Some((_, target)) = rels.get(id) else {
-            continue;
-        };
-        let Some(xml) = read_part_bytes(&mut zip, target) else {
-            continue;
-        };
+    for n in doc.descendants().filter(|n| n.has_tag_name("externalReference")) {
+        let Some(id) = n.attribute((R_NS, "id")) else { continue };
+        let Some((_, target)) = rels.get(id) else { continue };
+        let Some(xml) = read_part_bytes(&mut zip, target) else { continue };
         let (dir, file) = target.rsplit_once('/').unwrap_or(("", target));
         let rels = read_part_bytes(&mut zip, &format!("{dir}/_rels/{file}.rels"));
         out.push(ExternalLinkPart { xml, rels });
@@ -886,20 +705,11 @@ pub fn external_books(links: &[ExternalLinkPart]) -> Vec<ironcalc_base::External
 fn external_book(link: &ExternalLinkPart) -> ironcalc_base::ExternalBook {
     use ironcalc_base::{ExternalBook, ExternalSheet, ExternalValue};
     let mut out = ExternalBook::default();
-    let Ok(text) = std::str::from_utf8(&link.xml) else {
-        return out;
-    };
-    let Ok(doc) = roxmltree::Document::parse(text) else {
-        return out;
-    };
-    let Some(book) = doc.descendants().find(|n| n.has_tag_name("externalBook")) else {
-        return out;
-    };
+    let Ok(text) = std::str::from_utf8(&link.xml) else { return out };
+    let Ok(doc) = roxmltree::Document::parse(text) else { return out };
+    let Some(book) = doc.descendants().find(|n| n.has_tag_name("externalBook")) else { return out };
     if let (Some(id), Some(rels)) = (book.attribute((R_NS, "id")), link.rels.as_deref()) {
-        if let Some(rels) = std::str::from_utf8(rels)
-            .ok()
-            .and_then(|t| roxmltree::Document::parse(t).ok())
-        {
+        if let Some(rels) = std::str::from_utf8(rels).ok().and_then(|t| roxmltree::Document::parse(t).ok()) {
             if let Some(target) = rels
                 .descendants()
                 .find(|n| n.has_tag_name("Relationship") && n.attribute("Id") == Some(id))
@@ -913,10 +723,7 @@ fn external_book(link: &ExternalLinkPart) -> ironcalc_base::ExternalBook {
         out.sheets = names
             .children()
             .filter(|n| n.has_tag_name("sheetName"))
-            .map(|n| ExternalSheet {
-                name: n.attribute("val").unwrap_or("").to_string(),
-                cells: None,
-            })
+            .map(|n| ExternalSheet { name: n.attribute("val").unwrap_or("").to_string(), cells: None })
             .collect();
     }
     if let Some(names) = child(book, "definedNames") {
@@ -932,31 +739,16 @@ fn external_book(link: &ExternalLinkPart) -> ironcalc_base::ExternalBook {
             })
             .collect();
     }
-    let Some(data) = child(book, "sheetDataSet") else {
-        return out;
-    };
+    let Some(data) = child(book, "sheetDataSet") else { return out };
     for sheet in data.children().filter(|n| n.has_tag_name("sheetData")) {
-        let Some(index) = sheet
-            .attribute("sheetId")
-            .and_then(|v| v.parse::<usize>().ok())
-        else {
-            continue;
-        };
-        if index >= out.sheets.len()
-            || sheet
-                .attribute("refreshError")
-                .is_some_and(|v| v == "1" || v == "true")
-        {
+        let Some(index) = sheet.attribute("sheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
+        if index >= out.sheets.len() || sheet.attribute("refreshError").is_some_and(|v| v == "1" || v == "true") {
             continue;
         }
         let mut cells = HashMap::new();
         for cell in sheet.descendants().filter(|n| n.has_tag_name("cell")) {
-            let Some((row, column)) = cell.attribute("r").and_then(parse_a1) else {
-                continue;
-            };
-            let Some(v) = child(cell, "v").map(|v| v.text().unwrap_or("")) else {
-                continue;
-            };
+            let Some((row, column)) = cell.attribute("r").and_then(parse_a1) else { continue };
+            let Some(v) = child(cell, "v").map(|v| v.text().unwrap_or("")) else { continue };
             let value = match cell.attribute("t").unwrap_or("n") {
                 "b" => ExternalValue::Boolean(v == "1" || v.eq_ignore_ascii_case("true")),
                 "e" => match ironcalc_base::external_error_from_text(v) {
@@ -987,9 +779,7 @@ fn parse_a1(r: &str) -> Option<(i32, i32)> {
     if letters.is_empty() || !letters.bytes().all(|b| b.is_ascii_alphabetic()) {
         return None;
     }
-    let column = letters.bytes().fold(0i32, |acc, b| {
-        acc * 26 + (b.to_ascii_uppercase() - b'A' + 1) as i32
-    });
+    let column = letters.bytes().fold(0i32, |acc, b| acc * 26 + (b.to_ascii_uppercase() - b'A' + 1) as i32);
     let row = digits.parse().ok()?;
     Some((row, column))
 }
@@ -1004,12 +794,7 @@ pub fn add_extras(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]) -> 
     add_extras_with(xlsx, parts, sheet_names, &BookParts::default())
 }
 
-pub fn add_extras_with(
-    xlsx: &[u8],
-    parts: &[SheetParts],
-    sheet_names: &[String],
-    book: &BookParts,
-) -> Result<Vec<u8>> {
+pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String], book: &BookParts) -> Result<Vec<u8>> {
     if parts.iter().all(SheetParts::is_empty)
         && book.protection.is_empty()
         && book.views.is_empty()
@@ -1034,17 +819,11 @@ pub fn add_extras_with(
         .enumerate()
         .filter(|(_, p)| !p.is_empty())
         .flat_map(|(i, _)| {
-            [
-                format!("xl/worksheets/sheet{}.xml", i + 1),
-                format!("xl/worksheets/_rels/sheet{}.xml.rels", i + 1),
-            ]
+            [format!("xl/worksheets/sheet{}.xml", i + 1), format!("xl/worksheets/_rels/sheet{}.xml.rels", i + 1)]
         })
         .collect();
     let wanted = |name: &str| {
-        name == "[Content_Types].xml"
-            || name == "xl/workbook.xml"
-            || name == "xl/_rels/workbook.xml.rels"
-            || sheets.contains(name)
+        name == "[Content_Types].xml" || name == "xl/workbook.xml" || name == "xl/_rels/workbook.xml.rels" || sheets.contains(name)
     };
     let mut map: HashMap<String, Vec<u8>> = HashMap::new();
     for name in order.iter().filter(|n| wanted(n)) {
@@ -1055,10 +834,7 @@ pub fn add_extras_with(
     }
     let loaded: std::collections::HashSet<String> = map.keys().cloned().collect();
     let mut changed: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut put = |map: &mut HashMap<String, Vec<u8>>,
-                   order: &mut Vec<String>,
-                   name: String,
-                   data: Vec<u8>| {
+    let mut put = |map: &mut HashMap<String, Vec<u8>>, order: &mut Vec<String>, name: String, data: Vec<u8>| {
         if !order.contains(&name) {
             order.push(name.clone());
         }
@@ -1085,10 +861,7 @@ pub fn add_extras_with(
         }
         let sheet_path = format!("xl/worksheets/sheet{}.xml", i + 1);
         let rels_path = format!("xl/worksheets/_rels/sheet{}.xml.rels", i + 1);
-        let Some(sheet_xml) = map
-            .get(&sheet_path)
-            .map(|b| String::from_utf8_lossy(b).to_string())
-        else {
+        let Some(sheet_xml) = map.get(&sheet_path).map(|b| String::from_utf8_lossy(b).to_string()) else {
             continue;
         };
         let mut rels = Vec::new();
@@ -1096,12 +869,7 @@ pub fn add_extras_with(
 
         for (cache, table) in &p.pivots {
             pivot_no += 1;
-            put(
-                &mut map,
-                &mut order,
-                format!("xl/pivotTables/pivotTable{pivot_no}.xml"),
-                table.clone().into_bytes(),
-            );
+            put(&mut map, &mut order, format!("xl/pivotTables/pivotTable{pivot_no}.xml"), table.clone().into_bytes());
             put(
                 &mut map,
                 &mut order,
@@ -1131,11 +899,7 @@ pub fn add_extras_with(
                         esc(&x.name),
                         esc(&x.cache),
                         esc(&x.caption),
-                        if x.columns > 1 {
-                            format!(r#" columnCount="{}""#, x.columns)
-                        } else {
-                            String::new()
-                        }
+                        if x.columns > 1 { format!(r#" columnCount="{}""#, x.columns) } else { String::new() }
                     )
                 })
                 .collect();
@@ -1153,11 +917,7 @@ pub fn add_extras_with(
             caches.extend(p.slicers.iter());
         }
 
-        if !p.charts.is_empty()
-            || !p.pictures.is_empty()
-            || !p.shapes.is_empty()
-            || !p.slicers.is_empty()
-        {
+        if !p.charts.is_empty() || !p.pictures.is_empty() || !p.shapes.is_empty() || !p.slicers.is_empty() {
             drawing_no += 1;
             let mut anchors = String::new();
             let mut drels = Vec::new();
@@ -1200,14 +960,8 @@ pub fn add_extras_with(
                         k.col, k.col_off, k.row, k.row_off
                     )
                 };
-                let sp =
-                    sh.sp
-                        .replacen(r#"cNvPr id="0""#, &format!(r#"cNvPr id="{}""#, 2000 + k), 1);
-                anchors.push_str(&format!(
-                    r#"<xdr:twoCellAnchor>{}{}{sp}<xdr:clientData/></xdr:twoCellAnchor>"#,
-                    m("from", &sh.from),
-                    m("to", &sh.to)
-                ));
+                let sp = sh.sp.replacen(r#"cNvPr id="0""#, &format!(r#"cNvPr id="{}""#, 2000 + k), 1);
+                anchors.push_str(&format!(r#"<xdr:twoCellAnchor>{}{}{sp}<xdr:clientData/></xdr:twoCellAnchor>"#, m("from", &sh.from), m("to", &sh.to)));
             }
             for (k, ch) in p.charts.iter().enumerate() {
                 chart_no += 1;
@@ -1219,47 +973,20 @@ pub fn add_extras_with(
                 match &ch.original {
                     Some(o) => {
                         // As the file had it, with its style and color parts.
-                        put(
-                            &mut map,
-                            &mut order,
-                            format!("xl/charts/chart{chart_no}.xml"),
-                            o.xml.clone().into_bytes(),
-                        );
+                        put(&mut map, &mut order, format!("xl/charts/chart{chart_no}.xml"), o.xml.clone().into_bytes());
                         let mut crels = Vec::new();
                         for (j, (id, kind, name, bytes, ctype)) in o.parts.iter().enumerate() {
                             let file = format!("cellx_c{chart_no}_{j}_{name}");
-                            put(
-                                &mut map,
-                                &mut order,
-                                format!("xl/charts/{file}"),
-                                bytes.clone(),
-                            );
-                            crels.push(format!(
-                                r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#,
-                                esc(id),
-                                esc(kind),
-                                esc(&file)
-                            ));
+                            put(&mut map, &mut order, format!("xl/charts/{file}"), bytes.clone());
+                            crels.push(format!(r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#, esc(id), esc(kind), esc(&file)));
                             match ctype {
-                                Some(t) => overrides.push_str(&format!(
-                                    r#"<Override PartName="/xl/charts/{file}" ContentType="{}"/>"#,
-                                    esc(t)
-                                )),
+                                Some(t) => overrides.push_str(&format!(r#"<Override PartName="/xl/charts/{file}" ContentType="{}"/>"#, esc(t))),
                                 None => {
                                     // A default by extension (an embedded workbook, an image).
                                     if let Some(ext) = file.rsplit('.').next() {
-                                        let known = [
-                                            "png", "jpeg", "jpg", "gif", "bmp", "xlsx", "bin",
-                                            "emf", "wmf",
-                                        ];
-                                        if known.contains(&ext)
-                                            && !media_types.iter().any(|m| *m == ext)
-                                        {
-                                            let ext: &'static str = known
-                                                .iter()
-                                                .find(|k| **k == ext)
-                                                .copied()
-                                                .unwrap_or("bin");
+                                        let known = ["png", "jpeg", "jpg", "gif", "bmp", "xlsx", "bin", "emf", "wmf"];
+                                        if known.contains(&ext) && !media_types.iter().any(|m| *m == ext) {
+                                            let ext: &'static str = known.iter().find(|k| **k == ext).copied().unwrap_or("bin");
                                             media_types.push(ext);
                                         }
                                     }
@@ -1267,20 +994,10 @@ pub fn add_extras_with(
                             }
                         }
                         if !crels.is_empty() {
-                            put(
-                                &mut map,
-                                &mut order,
-                                format!("xl/charts/_rels/chart{chart_no}.xml.rels"),
-                                relationships(&crels).into_bytes(),
-                            );
+                            put(&mut map, &mut order, format!("xl/charts/_rels/chart{chart_no}.xml.rels"), relationships(&crels).into_bytes());
                         }
                     }
-                    None => put(
-                        &mut map,
-                        &mut order,
-                        format!("xl/charts/chart{chart_no}.xml"),
-                        chart_xml(ch).into_bytes(),
-                    ),
+                    None => put(&mut map, &mut order, format!("xl/charts/chart{chart_no}.xml"), chart_xml(ch).into_bytes()),
                 }
                 overrides.push_str(&format!(
                     r#"<Override PartName="/xl/charts/chart{chart_no}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>"#
@@ -1289,12 +1006,7 @@ pub fn add_extras_with(
             let drawing = format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{anchors}</xdr:wsDr>"#
             );
-            put(
-                &mut map,
-                &mut order,
-                format!("xl/drawings/drawing{drawing_no}.xml"),
-                drawing.into_bytes(),
-            );
+            put(&mut map, &mut order, format!("xl/drawings/drawing{drawing_no}.xml"), drawing.into_bytes());
             put(
                 &mut map,
                 &mut order,
@@ -1312,12 +1024,7 @@ pub fn add_extras_with(
 
         if !p.memos.is_empty() {
             memo_no += 1;
-            put(
-                &mut map,
-                &mut order,
-                format!("xl/comments{memo_no}.xml"),
-                comments_xml(&p.memos).into_bytes(),
-            );
+            put(&mut map, &mut order, format!("xl/comments{memo_no}.xml"), comments_xml(&p.memos).into_bytes());
             put(
                 &mut map,
                 &mut order,
@@ -1340,12 +1047,8 @@ pub fn add_extras_with(
         // 데이터 표: the formula goes in the first result cell, before its value.
         for (cell, f) in &p.data_tables {
             let key = format!("<c r=\"{cell}\"");
-            let Some(i) = sheet_xml.find(&key) else {
-                continue;
-            };
-            let Some(e) = sheet_xml[i..].find('>') else {
-                continue;
-            };
+            let Some(i) = sheet_xml.find(&key) else { continue };
+            let Some(e) = sheet_xml[i..].find('>') else { continue };
             let end = i + e;
             if sheet_xml[..end].ends_with('/') {
                 sheet_xml.replace_range(end - 1..end + 1, &format!(">{f}</c>"));
@@ -1355,36 +1058,12 @@ pub fn add_extras_with(
         }
         if !p.scenarios.is_empty() {
             // After sheetData and its protection, before autoFilter and the rest.
-            let from = sheet_xml
-                .find("</sheetData>")
-                .or_else(|| sheet_xml.find("<sheetData/>"))
-                .unwrap_or(0);
-            let at = [
-                "<autoFilter",
-                "<sortState",
-                "<dataConsolidate",
-                "<customSheetViews",
-                "<mergeCells",
-                "<phoneticPr",
-                "<conditionalFormatting",
-                "<dataValidations",
-                "<hyperlinks",
-                "<printOptions",
-                "<pageMargins",
-                "<pageSetup",
-                "<headerFooter",
-                "<rowBreaks",
-                "<colBreaks",
-                "<drawing",
-                "<legacyDrawing",
-                "<tableParts",
-                "<extLst",
-                "</worksheet>",
-            ]
-            .iter()
-            .filter_map(|t| sheet_xml[from..].find(t).map(|i| from + i))
-            .min()
-            .unwrap_or(sheet_xml.len());
+            let from = sheet_xml.find("</sheetData>").or_else(|| sheet_xml.find("<sheetData/>")).unwrap_or(0);
+            let at = ["<autoFilter", "<sortState", "<dataConsolidate", "<customSheetViews", "<mergeCells", "<phoneticPr", "<conditionalFormatting", "<dataValidations", "<hyperlinks", "<printOptions", "<pageMargins", "<pageSetup", "<headerFooter", "<rowBreaks", "<colBreaks", "<drawing", "<legacyDrawing", "<tableParts", "<extLst", "</worksheet>"]
+                .iter()
+                .filter_map(|t| sheet_xml[from..].find(t).map(|i| from + i))
+                .min()
+                .unwrap_or(sheet_xml.len());
             let at = match sheet_xml[from..at].rfind("</protectedRanges>") {
                 Some(k) => from + k + "</protectedRanges>".len(),
                 None => at,
@@ -1392,32 +1071,12 @@ pub fn add_extras_with(
             sheet_xml.insert_str(at, &p.scenarios);
         }
         if !p.views.is_empty() {
-            let from = sheet_xml
-                .find("</sheetData>")
-                .or_else(|| sheet_xml.find("<sheetData/>"))
-                .unwrap_or(0);
-            let at = [
-                "<mergeCells",
-                "<phoneticPr",
-                "<conditionalFormatting",
-                "<dataValidations",
-                "<hyperlinks",
-                "<printOptions",
-                "<pageMargins",
-                "<pageSetup",
-                "<headerFooter",
-                "<rowBreaks",
-                "<colBreaks",
-                "<drawing",
-                "<legacyDrawing",
-                "<tableParts",
-                "<extLst",
-                "</worksheet>",
-            ]
-            .iter()
-            .filter_map(|t| sheet_xml[from..].find(t).map(|i| from + i))
-            .min()
-            .unwrap_or(sheet_xml.len());
+            let from = sheet_xml.find("</sheetData>").or_else(|| sheet_xml.find("<sheetData/>")).unwrap_or(0);
+            let at = ["<mergeCells", "<phoneticPr", "<conditionalFormatting", "<dataValidations", "<hyperlinks", "<printOptions", "<pageMargins", "<pageSetup", "<headerFooter", "<rowBreaks", "<colBreaks", "<drawing", "<legacyDrawing", "<tableParts", "<extLst", "</worksheet>"]
+                .iter()
+                .filter_map(|t| sheet_xml[from..].find(t).map(|i| from + i))
+                .min()
+                .unwrap_or(sheet_xml.len());
             sheet_xml.insert_str(at, &p.views);
         }
         sheet_xml = patch_cols(&sheet_xml, &p.cols, &p.outline_cols);
@@ -1425,35 +1084,20 @@ pub fn add_extras_with(
             let lr = p.outline_rows.iter().map(|x| x.1).max().unwrap_or(0);
             let lc = p.outline_cols.iter().map(|x| x.1).max().unwrap_or(0);
             if !sheet_xml.contains("<sheetFormatPr") {
-                if let Some(at) = sheet_xml
-                    .find("<cols>")
-                    .or_else(|| sheet_xml.find("<sheetData"))
-                {
+                if let Some(at) = sheet_xml.find("<cols>").or_else(|| sheet_xml.find("<sheetData")) {
                     sheet_xml.insert_str(at, &format!(r#"<sheetFormatPr defaultRowHeight="16.5" outlineLevelRow="{lr}" outlineLevelCol="{lc}"/>"#));
                 }
             }
         }
         let fit = p.page.as_ref().is_some_and(|pg| pg.fit != FitMode::None);
         let tab = match &p.tab_color {
-            Some(ironcalc_base::types::Color::Rgb(rgb)) => format!(
-                r#"<tabColor rgb="FF{}"/>"#,
-                rgb.trim_start_matches('#').to_uppercase()
-            ),
-            Some(ironcalc_base::types::Color::Theme(t, tint)) => {
-                format!(r#"<tabColor theme="{t}" tint="{tint}"/>"#)
-            }
+            Some(ironcalc_base::types::Color::Rgb(rgb)) => format!(r#"<tabColor rgb="FF{}"/>"#, rgb.trim_start_matches('#').to_uppercase()),
+            Some(ironcalc_base::types::Color::Theme(t, tint)) => format!(r#"<tabColor theme="{t}" tint="{tint}"/>"#),
             _ => String::new(),
         };
         if (fit || !tab.is_empty()) && !sheet_xml.contains("<sheetPr") {
-            if let Some(at) = sheet_xml
-                .find("<dimension")
-                .or_else(|| sheet_xml.find("<sheetViews"))
-            {
-                let fit_xml = if fit {
-                    r#"<pageSetUpPr fitToPage="1"/>"#
-                } else {
-                    ""
-                };
+            if let Some(at) = sheet_xml.find("<dimension").or_else(|| sheet_xml.find("<sheetViews")) {
+                let fit_xml = if fit { r#"<pageSetUpPr fitToPage="1"/>"# } else { "" };
                 sheet_xml.insert_str(at, &format!("<sheetPr>{tab}{fit_xml}</sheetPr>"));
             }
         }
@@ -1472,31 +1116,16 @@ pub fn add_extras_with(
         for (k, t) in p.tables.iter().enumerate() {
             table_no += 1;
             table_ids.insert(t.table.name.to_lowercase(), table_no);
-            let cols: Vec<(u32, &str)> = t
-                .table
-                .columns
-                .iter()
-                .map(|c| (c.id, c.name.as_str()))
-                .collect();
+            let cols: Vec<(u32, &str)> = t.table.columns.iter().map(|c| (c.id, c.name.as_str())).collect();
             let qt = book.power_query.query_table_for(&t.table.name, &cols);
-            put(
-                &mut map,
-                &mut order,
-                format!("xl/tables/table{table_no}.xml"),
-                table_xml(table_no, t, qt).into_bytes(),
-            );
+            put(&mut map, &mut order, format!("xl/tables/table{table_no}.xml"), table_xml(table_no, t, qt).into_bytes());
             overrides.push_str(&format!(
                 r#"<Override PartName="/xl/tables/table{table_no}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>"#
             ));
             if let Some(qt) = qt {
                 query_table_no += 1;
                 let q = query_table_no;
-                put(
-                    &mut map,
-                    &mut order,
-                    format!("xl/queryTables/queryTable{q}.xml"),
-                    qt.xml.clone(),
-                );
+                put(&mut map, &mut order, format!("xl/queryTables/queryTable{q}.xml"), qt.xml.clone());
                 put(
                     &mut map,
                     &mut order,
@@ -1518,20 +1147,14 @@ pub fn add_extras_with(
         let page_tags = p.page.as_ref().map(page_xml).unwrap_or_default();
         let tags = format!(
             "{page_tags}{tags}{}",
-            if table_tags.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    r#"<tableParts count="{}">{table_tags}</tableParts>"#,
-                    p.tables.len()
-                )
-            }
+            if table_tags.is_empty() { String::new() } else { format!(r#"<tableParts count="{}">{table_tags}</tableParts>"#, p.tables.len()) }
         );
         // autoFilter comes right after sheetData (and its protection), dataValidations before hyperlinks.
         if let Some(f) = &p.filter {
             let xml = auto_filter_xml(f);
-            let at = sheet_xml.find("<mergeCells").or_else(|| {
-                after_data(&sheet_xml).map(|i| {
+            let at = sheet_xml
+                .find("<mergeCells")
+                .or_else(|| after_data(&sheet_xml).map(|i| {
                     // After sheetProtection/protectedRanges when present.
                     let rest = &sheet_xml[i..];
                     let mut j = i;
@@ -1546,8 +1169,7 @@ pub fn add_extras_with(
                         }
                     }
                     j
-                })
-            });
+                }));
             if let Some(at) = at {
                 sheet_xml.insert_str(at, &xml);
             }
@@ -1640,9 +1262,7 @@ pub fn add_extras_with(
     let mut cache_refs = String::new();
     let mut wb_rels_new = String::new();
     for (k, x) in caches.iter().enumerate() {
-        let Some(table_id) = table_ids.get(&x.table.to_lowercase()) else {
-            continue;
-        };
+        let Some(table_id) = table_ids.get(&x.table.to_lowercase()) else { continue };
         let n = k + 1;
         put(
             &mut map,
@@ -1661,47 +1281,26 @@ pub fn add_extras_with(
             r#"<Relationship Id="rIdCxSlicerCache{n}" Type="http://schemas.microsoft.com/office/2007/relationships/slicerCache" Target="slicerCaches/slicerCache{n}.xml"/>"#
         ));
         cache_refs.push_str(&format!(r#"<x14:slicerCache r:id="rIdCxSlicerCache{n}"/>"#));
-        slicer_names.push_str(&format!(
-            r#"<definedName name="{}">#N/A</definedName>"#,
-            esc(&x.cache)
-        ));
+        slicer_names.push_str(&format!(r#"<definedName name="{}">#N/A</definedName>"#, esc(&x.cache)));
     }
     let mut pivot_caches = String::new();
     for (k, cache) in book.pivot_caches.iter().enumerate() {
         let n = k + 1;
-        put(
-            &mut map,
-            &mut order,
-            format!("xl/pivotCache/pivotCacheDefinition{n}.xml"),
-            cache.clone().into_bytes(),
-        );
+        put(&mut map, &mut order, format!("xl/pivotCache/pivotCacheDefinition{n}.xml"), cache.clone().into_bytes());
         overrides.push_str(&format!(
             r#"<Override PartName="/xl/pivotCache/pivotCacheDefinition{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>"#
         ));
         wb_rels_new.push_str(&format!(
             r#"<Relationship Id="rIdCxPc{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="pivotCache/pivotCacheDefinition{n}.xml"/>"#
         ));
-        pivot_caches.push_str(&format!(
-            r#"<pivotCache cacheId="{}" r:id="rIdCxPc{n}"/>"#,
-            crate::pivotxml::CACHE_ID_BASE + k as u32
-        ));
+        pivot_caches.push_str(&format!(r#"<pivotCache cacheId="{}" r:id="rIdCxPc{n}"/>"#, crate::pivotxml::CACHE_ID_BASE + k as u32));
     }
     let mut external_refs = String::new();
     for (k, link) in book.external_links.iter().enumerate() {
         let n = k + 1;
-        put(
-            &mut map,
-            &mut order,
-            format!("xl/externalLinks/externalLink{n}.xml"),
-            link.xml.clone(),
-        );
+        put(&mut map, &mut order, format!("xl/externalLinks/externalLink{n}.xml"), link.xml.clone());
         if let Some(rels) = &link.rels {
-            put(
-                &mut map,
-                &mut order,
-                format!("xl/externalLinks/_rels/externalLink{n}.xml.rels"),
-                rels.clone(),
-            );
+            put(&mut map, &mut order, format!("xl/externalLinks/_rels/externalLink{n}.xml.rels"), rels.clone());
         }
         overrides.push_str(&format!(
             r#"<Override PartName="/xl/externalLinks/externalLink{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>"#
@@ -1724,20 +1323,12 @@ pub fn add_extras_with(
             let mut wb = String::from_utf8_lossy(wb).to_string();
             // After sheets (and functionGroups), before definedNames.
             if let Some(at) = wb.find("</sheets>") {
-                wb.insert_str(
-                    at + "</sheets>".len(),
-                    &format!("<externalReferences>{external_refs}</externalReferences>"),
-                );
+                wb.insert_str(at + "</sheets>".len(), &format!("<externalReferences>{external_refs}</externalReferences>"));
             }
             if !wb.contains("xmlns:r=") {
                 wb = wb.replacen("<workbook ", r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#, 1);
             }
-            put(
-                &mut map,
-                &mut order,
-                "xl/workbook.xml".into(),
-                wb.into_bytes(),
-            );
+            put(&mut map, &mut order, "xl/workbook.xml".into(), wb.into_bytes());
         }
     }
     if !wb_rels_new.is_empty() {
@@ -1745,12 +1336,7 @@ pub fn add_extras_with(
             let mut r = String::from_utf8_lossy(r).to_string();
             let at = r.rfind("</Relationships>").unwrap_or(r.len());
             r.insert_str(at, &wb_rels_new);
-            put(
-                &mut map,
-                &mut order,
-                "xl/_rels/workbook.xml.rels".into(),
-                r.into_bytes(),
-            );
+            put(&mut map, &mut order, "xl/_rels/workbook.xml.rels".into(), r.into_bytes());
         }
     }
     let area_names = format!("{area_names}{slicer_names}");
@@ -1764,12 +1350,7 @@ pub fn add_extras_with(
             } else if let Some(at) = wb.find("<calcPr").or_else(|| wb.find("</workbook>")) {
                 wb.insert_str(at, &format!("<definedNames>{filter_names}</definedNames>"));
             }
-            put(
-                &mut map,
-                &mut order,
-                "xl/workbook.xml".into(),
-                wb.into_bytes(),
-            );
+            put(&mut map, &mut order, "xl/workbook.xml".into(), wb.into_bytes());
         }
     }
     if !book.protection.is_empty() || !book.views.is_empty() || !pivot_caches.is_empty() {
@@ -1784,49 +1365,27 @@ pub fn add_extras_with(
             if !book.views.is_empty() {
                 // After calcPr and oleSize, before pivotCaches and the rest.
                 let from = wb.find("<sheets").unwrap_or(0);
-                let at = [
-                    "<pivotCaches",
-                    "<smartTagPr",
-                    "<smartTagTypes",
-                    "<webPublishing",
-                    "<fileRecoveryPr",
-                    "<webPublishObjects",
-                    "<extLst",
-                    "</workbook>",
-                ]
-                .iter()
-                .filter_map(|t| wb[from..].find(t).map(|i| from + i))
-                .min()
-                .unwrap_or(wb.len());
+                let at = ["<pivotCaches", "<smartTagPr", "<smartTagTypes", "<webPublishing", "<fileRecoveryPr", "<webPublishObjects", "<extLst", "</workbook>"]
+                    .iter()
+                    .filter_map(|t| wb[from..].find(t).map(|i| from + i))
+                    .min()
+                    .unwrap_or(wb.len());
                 wb.insert_str(at, &book.views);
             }
             if !pivot_caches.is_empty() {
                 // pivotCaches come after customWorkbookViews.
                 let from = wb.find("<sheets").unwrap_or(0);
-                let at = [
-                    "<smartTagPr",
-                    "<smartTagTypes",
-                    "<webPublishing",
-                    "<fileRecoveryPr",
-                    "<webPublishObjects",
-                    "<extLst",
-                    "</workbook>",
-                ]
-                .iter()
-                .filter_map(|t| wb[from..].find(t).map(|i| from + i))
-                .min()
-                .unwrap_or(wb.len());
+                let at = ["<smartTagPr", "<smartTagTypes", "<webPublishing", "<fileRecoveryPr", "<webPublishObjects", "<extLst", "</workbook>"]
+                    .iter()
+                    .filter_map(|t| wb[from..].find(t).map(|i| from + i))
+                    .min()
+                    .unwrap_or(wb.len());
                 wb.insert_str(at, &format!("<pivotCaches>{pivot_caches}</pivotCaches>"));
                 if !wb.contains("xmlns:r=") {
                     wb = wb.replacen("<workbook ", r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#, 1);
                 }
             }
-            put(
-                &mut map,
-                &mut order,
-                "xl/workbook.xml".into(),
-                wb.into_bytes(),
-            );
+            put(&mut map, &mut order, "xl/workbook.xml".into(), wb.into_bytes());
         }
     }
     if !cache_refs.is_empty() {
@@ -1845,28 +1404,16 @@ pub fn add_extras_with(
             if !wb.contains("xmlns:r=") {
                 wb = wb.replacen("<workbook ", r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#, 1);
             }
-            put(
-                &mut map,
-                &mut order,
-                "xl/workbook.xml".into(),
-                wb.into_bytes(),
-            );
+            put(&mut map, &mut order, "xl/workbook.xml".into(), wb.into_bytes());
         }
     }
 
     if let Some(ct) = map.get("[Content_Types].xml") {
         let mut ct = String::from_utf8_lossy(ct).to_string();
         for ext in &media_types {
-            let mime = if *ext == "jpeg" {
-                "image/jpeg".to_string()
-            } else {
-                format!("image/{ext}")
-            };
+            let mime = if *ext == "jpeg" { "image/jpeg".to_string() } else { format!("image/{ext}") };
             if !ct.contains(&format!("Extension=\"{ext}\"")) {
-                overrides.insert_str(
-                    0,
-                    &format!(r#"<Default Extension="{ext}" ContentType="{mime}"/>"#),
-                );
+                overrides.insert_str(0, &format!(r#"<Default Extension="{ext}" ContentType="{mime}"/>"#));
             }
         }
         if memo_no > 0 && !ct.contains("Extension=\"vml\"") {
@@ -1877,19 +1424,13 @@ pub fn add_extras_with(
         }
         let at = ct.rfind("</Types>").unwrap_or(ct.len());
         ct.insert_str(at, &overrides);
-        put(
-            &mut map,
-            &mut order,
-            "[Content_Types].xml".into(),
-            ct.into_bytes(),
-        );
+        put(&mut map, &mut order, "[Content_Types].xml".into(), ct.into_bytes());
     }
 
     let mut out = Cursor::new(Vec::new());
     {
         let mut zw = zip::ZipWriter::new(&mut out);
-        let opts =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for name in &order {
             if changed.contains(name) || !loaded.contains(name) && map.contains_key(name) {
                 zerr(zw.start_file(name.as_str(), opts))?;
@@ -1918,10 +1459,7 @@ fn comments_xml(memos: &[MemoXml]) -> String {
             authors.push(&m.author);
         }
     }
-    let authors_xml: String = authors
-        .iter()
-        .map(|a| format!("<author>{}</author>", esc(a)))
-        .collect();
+    let authors_xml: String = authors.iter().map(|a| format!("<author>{}</author>", esc(a))).collect();
     let list: String = memos
         .iter()
         .map(|m| {
@@ -1996,10 +1534,7 @@ fn num_cache(values: &[Option<f64>]) -> String {
         .enumerate()
         .filter_map(|(i, v)| v.map(|v| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#)))
         .collect();
-    format!(
-        r#"<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{}"/>{pts}</c:numCache>"#,
-        values.len()
-    )
+    format!(r#"<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{}"/>{pts}</c:numCache>"#, values.len())
 }
 
 fn str_cache(values: &[String]) -> String {
@@ -2008,10 +1543,7 @@ fn str_cache(values: &[String]) -> String {
         .enumerate()
         .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{}</c:v></c:pt>"#, esc(v)))
         .collect();
-    format!(
-        r#"<c:strCache><c:ptCount val="{}"/>{pts}</c:strCache>"#,
-        values.len()
-    )
+    format!(r#"<c:strCache><c:ptCount val="{}"/>{pts}</c:strCache>"#, values.len())
 }
 
 /// Excel's default palette for series (Office theme accents).
@@ -2032,9 +1564,7 @@ fn chart_xml(ch: &ChartXml) -> String {
             groups.push((kind, secondary, vec![i]));
         }
     }
-    if groups.is_empty() {
-        groups.push((ch.kind, false, Vec::new()));
-    }
+    if groups.is_empty() { groups.push((ch.kind, false, Vec::new())); }
     let mixed = groups.iter().any(|g| g.0 != ch.kind) || groups.iter().any(|g| g.1);
     let mut plots = String::new();
     for (kind, secondary, indexes) in &groups {
@@ -2055,63 +1585,37 @@ fn chart_xml(ch: &ChartXml) -> String {
                     r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:ln></c:spPr>"#
                 ),
                 ChartKind::Pie | ChartKind::Doughnut => String::new(),
-                _ => format!(
-                    r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#
-                ),
+                _ => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#),
             };
             let vals_f = esc(&abs_range(sheet, s.values_ref));
             let (cat, val) = if *kind == ChartKind::Scatter {
                 let x = match (&d.categories_ref, &d.x_values) {
                     (Some(r), Some(xs)) => format!(
                         r#"<c:xVal><c:numRef><c:f>{}</c:f>{}</c:numRef></c:xVal>"#,
-                        esc(&abs_range(sheet, *r)),
-                        num_cache(xs)
+                        esc(&abs_range(sheet, *r)), num_cache(xs)
                     ),
                     _ => String::new(),
                 };
-                (
-                    x,
-                    format!(
-                        r#"<c:yVal><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:yVal>"#,
-                        num_cache(&s.values)
-                    ),
-                )
+                (x, format!(r#"<c:yVal><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:yVal>"#, num_cache(&s.values)))
             } else {
                 let cat = match &d.categories_ref {
                     Some(r) => format!(
                         r#"<c:cat><c:strRef><c:f>{}</c:f>{}</c:strRef></c:cat>"#,
-                        esc(&abs_range(sheet, *r)),
-                        str_cache(&d.categories)
+                        esc(&abs_range(sheet, *r)), str_cache(&d.categories)
                     ),
                     None => String::new(),
                 };
-                (
-                    cat,
-                    format!(
-                        r#"<c:val><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:val>"#,
-                        num_cache(&s.values)
-                    ),
-                )
+                (cat, format!(r#"<c:val><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:val>"#, num_cache(&s.values)))
             };
             let marker = match kind {
                 ChartKind::Line => r#"<c:marker><c:symbol val="none"/></c:marker>"#,
-                ChartKind::Scatter => {
-                    r#"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"#
-                }
+                ChartKind::Scatter => r#"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"#,
                 _ => "",
             };
-            let smooth = if matches!(kind, ChartKind::Line | ChartKind::Scatter) {
-                r#"<c:smooth val="0"/>"#
-            } else {
-                ""
-            };
+            let smooth = if matches!(kind, ChartKind::Line | ChartKind::Scatter) { r#"<c:smooth val="0"/>"# } else { "" };
             let trend = if ch.trendline && !matches!(kind, ChartKind::Pie | ChartKind::Doughnut) {
-                format!(
-                    r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#
-                )
-            } else {
-                String::new()
-            };
+                format!(r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#)
+            } else { String::new() };
             series_xml.push_str(&format!(
                 r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{trend}{cat}{val}{smooth}</c:ser>"#
             ));
@@ -2128,37 +1632,19 @@ fn chart_xml(ch: &ChartXml) -> String {
         let group = match kind {
             ChartKind::Column | ChartKind::Bar => format!(
                 r#"<c:barChart><c:barDir val="{}"/><c:grouping val="clustered"/><c:varyColors val="0"/>{series_xml}<c:gapWidth val="219"/><c:overlap val="-27"/>{axis_ids}</c:barChart>"#,
-                if *kind == ChartKind::Bar {
-                    "bar"
-                } else {
-                    "col"
-                }
+                if *kind == ChartKind::Bar { "bar" } else { "col" }
             ),
-            ChartKind::Line => format!(
-                r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{series_xml}<c:marker val="1"/>{axis_ids}</c:lineChart>"#
-            ),
-            ChartKind::Area => format!(
-                r#"<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:areaChart>"#
-            ),
-            ChartKind::Pie => format!(
-                r#"<c:pieChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/></c:pieChart>"#
-            ),
-            ChartKind::Doughnut => format!(
-                r#"<c:doughnutChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>"#
-            ),
-            ChartKind::Scatter => format!(
-                r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:scatterChart>"#
-            ),
+            ChartKind::Line => format!(r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{series_xml}<c:marker val="1"/>{axis_ids}</c:lineChart>"#),
+            ChartKind::Area => format!(r#"<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:areaChart>"#),
+            ChartKind::Pie => format!(r#"<c:pieChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/></c:pieChart>"#),
+            ChartKind::Doughnut => format!(r#"<c:doughnutChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>"#),
+            ChartKind::Scatter => format!(r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:scatterChart>"#),
         };
         plots.push_str(&group);
     }
     let grid = r#"<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#;
     let axis_line = r#"<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>"#;
-    let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar {
-        ("l", "b")
-    } else {
-        ("b", "l")
-    };
+    let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar { ("l", "b") } else { ("b", "l") };
     let has_secondary = groups.iter().any(|g| g.1);
     let mut secondary_scale = String::from(r#"<c:scaling><c:orientation val="minMax"/>"#);
     if let Some(min) = ch.secondary_axis_min.filter(|v| v.is_finite()) {
@@ -2168,10 +1654,7 @@ fn chart_xml(ch: &ChartXml) -> String {
         secondary_scale.push_str(&format!(r#"<c:max val="{max}"/>"#));
     }
     secondary_scale.push_str("</c:scaling>");
-    let axes_xml = if groups
-        .iter()
-        .all(|g| matches!(g.0, ChartKind::Pie | ChartKind::Doughnut))
-    {
+    let axes_xml = if groups.iter().all(|g| matches!(g.0, ChartKind::Pie | ChartKind::Doughnut)) {
         String::new()
     } else if ch.kind == ChartKind::Scatter && !mixed {
         format!(
@@ -2184,26 +1667,15 @@ fn chart_xml(ch: &ChartXml) -> String {
         if has_secondary {
             // Excel pairs the secondary value axis with a hidden category axis of
             // its own; the two cross each other, and the value axis sits at the right.
-            format!(
-                r#"{primary}<c:valAx><c:axId val="333333333"/>{secondary_scale}<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="444444444"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx><c:catAx><c:axId val="444444444"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="b"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="333333333"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#
-            )
-        } else {
-            primary
-        }
+            format!(r#"{primary}<c:valAx><c:axId val="333333333"/>{secondary_scale}<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="444444444"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx><c:catAx><c:axId val="444444444"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="b"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="333333333"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#)
+        } else { primary }
     };
     let title = if d.title.is_empty() {
         r#"<c:autoTitleDeleted val="1"/>"#.to_string()
     } else {
-        format!(
-            r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1400" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#,
-            esc(&d.title)
-        )
+        format!(r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1400" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#, esc(&d.title))
     };
-    let legend = if ch.legend {
-        r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"#
-    } else {
-        ""
-    };
+    let legend = if ch.legend { r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"# } else { "" };
     let plot_vis_only = if ch.show_hidden { 0 } else { 1 };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="{plot_vis_only}"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr></c:chartSpace>"#
@@ -2267,10 +1739,7 @@ fn resolve(base_dir: &str, target: &str) -> String {
     parts.join("/")
 }
 
-fn rels_of<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    part: &str,
-) -> HashMap<String, (String, String)> {
+fn rels_of<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str) -> HashMap<String, (String, String)> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
     let path = format!("{dir}/_rels/{file}.rels");
     let mut out = HashMap::new();
@@ -2278,13 +1747,7 @@ fn rels_of<R: Read + std::io::Seek>(
         if let Ok(doc) = roxmltree::Document::parse(&xml) {
             for n in doc.descendants().filter(|n| n.has_tag_name("Relationship")) {
                 if let (Some(id), Some(t)) = (n.attribute("Id"), n.attribute("Target")) {
-                    let kind = n
-                        .attribute("Type")
-                        .unwrap_or("")
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
+                    let kind = n.attribute("Type").unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
                     out.insert(id.to_string(), (kind, resolve(dir, t)));
                 }
             }
@@ -2303,79 +1766,42 @@ fn marker(node: roxmltree::Node) -> Marker {
             .and_then(|t| t.trim().parse::<i64>().ok())
             .unwrap_or(0)
     };
-    Marker {
-        col: get("col") as i32,
-        col_off: get("colOff"),
-        row: get("row") as i32,
-        row_off: get("rowOff"),
-    }
+    Marker { col: get("col") as i32, col_off: get("colOff"), row: get("row") as i32, row_off: get("rowOff") }
 }
 
 /// Reads the charts of every sheet. Unknown chart types are skipped.
 /// Relationships of a part as written: (id, full type, target).
-fn rels_raw<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    part: &str,
-) -> Vec<(String, String, String)> {
+fn rels_raw<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str) -> Vec<(String, String, String)> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
-    let Some(xml) = read_part(zip, &format!("{dir}/_rels/{file}.rels")) else {
-        return Vec::new();
-    };
-    let Ok(doc) = roxmltree::Document::parse(&xml) else {
-        return Vec::new();
-    };
+    let Some(xml) = read_part(zip, &format!("{dir}/_rels/{file}.rels")) else { return Vec::new() };
+    let Ok(doc) = roxmltree::Document::parse(&xml) else { return Vec::new() };
     doc.descendants()
         .filter(|n| n.has_tag_name("Relationship"))
         .filter(|n| n.attribute("TargetMode") != Some("External"))
-        .filter_map(|n| {
-            Some((
-                n.attribute("Id")?.to_string(),
-                n.attribute("Type")?.to_string(),
-                n.attribute("Target")?.to_string(),
-            ))
-        })
+        .filter_map(|n| Some((n.attribute("Id")?.to_string(), n.attribute("Type")?.to_string(), n.attribute("Target")?.to_string())))
         .collect()
 }
 
 /// `[Content_Types].xml` overrides: part name → content type.
 fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
-    let Some(xml) = read_part(zip, "[Content_Types].xml") else {
-        return HashMap::new();
-    };
-    let Ok(doc) = roxmltree::Document::parse(&xml) else {
-        return HashMap::new();
-    };
+    let Some(xml) = read_part(zip, "[Content_Types].xml") else { return HashMap::new() };
+    let Ok(doc) = roxmltree::Document::parse(&xml) else { return HashMap::new() };
     doc.descendants()
         .filter(|n| n.has_tag_name("Override"))
-        .filter_map(|n| {
-            Some((
-                n.attribute("PartName")?.to_string(),
-                n.attribute("ContentType")?.to_string(),
-            ))
-        })
+        .filter_map(|n| Some((n.attribute("PartName")?.to_string(), n.attribute("ContentType")?.to_string())))
         .collect()
 }
 
 pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
     let types = content_types(&mut zip);
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let sheet_parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
 
     let mut out = Vec::new();
@@ -2385,42 +1811,22 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
             if kind != "drawing" {
                 continue;
             }
-            let Some(dxml) = read_part(&mut zip, drawing_part) else {
-                continue;
-            };
+            let Some(dxml) = read_part(&mut zip, drawing_part) else { continue };
             let drels = rels_of(&mut zip, drawing_part);
-            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else {
-                continue;
-            };
+            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else { continue };
             for anchor in ddoc
                 .root_element()
                 .children()
                 .filter(|n| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor"))
             {
-                let Some(chart_node) = anchor.descendants().find(|n| n.has_tag_name("chart"))
-                else {
-                    continue;
-                };
-                let Some(rid) = chart_node.attribute((R_NS, "id")) else {
-                    continue;
-                };
-                let Some((_, chart_part)) = drels.get(rid) else {
-                    continue;
-                };
-                let Some(cxml) = read_part(&mut zip, chart_part) else {
-                    continue;
-                };
-                let from = anchor
-                    .children()
-                    .find(|n| n.has_tag_name("from"))
-                    .map(marker);
+                let Some(chart_node) = anchor.descendants().find(|n| n.has_tag_name("chart")) else { continue };
+                let Some(rid) = chart_node.attribute((R_NS, "id")) else { continue };
+                let Some((_, chart_part)) = drels.get(rid) else { continue };
+                let Some(cxml) = read_part(&mut zip, chart_part) else { continue };
+                let from = anchor.children().find(|n| n.has_tag_name("from")).map(marker);
                 let to = anchor.children().find(|n| n.has_tag_name("to")).map(marker);
                 let ext = anchor.children().find(|n| n.has_tag_name("ext")).map(|e| {
-                    let g = |a: &str| {
-                        e.attribute(a)
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(0)
-                    };
+                    let g = |a: &str| e.attribute(a).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
                     (g("cx"), g("cy"))
                 });
                 if let (Some(from), Some(mut c)) = (from, parse_chart(&cxml)) {
@@ -2444,13 +1850,7 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
                             break;
                         };
                         let name = path.rsplit('/').next().unwrap_or("part").to_string();
-                        parts.push((
-                            id,
-                            kind,
-                            name,
-                            bytes,
-                            types.get(&format!("/{path}")).cloned(),
-                        ));
+                        parts.push((id, kind, name, bytes, types.get(&format!("/{path}")).cloned()));
                     }
                     if ok {
                         c.raw = Some(cxml);
@@ -2475,10 +1875,7 @@ pub struct ImportedPicture {
     pub ext: Option<(i64, i64)>,
 }
 
-fn read_part_bytes<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    name: &str,
-) -> Option<Vec<u8>> {
+fn read_part_bytes<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
     let mut f = zip.by_name(name).ok()?;
     let mut v = Vec::new();
     f.read_to_end(&mut v).ok()?;
@@ -2486,39 +1883,18 @@ fn read_part_bytes<R: Read + std::io::Seek>(
 }
 
 /// Shapes and text boxes of xlsx drawings: (sheet, from, to, size in EMU, shape).
-pub(crate) fn read_shapes(
-    xlsx: &[u8],
-) -> Vec<(
-    usize,
-    Marker,
-    Option<Marker>,
-    Option<(i64, i64)>,
-    crate::shapes::ImportedShape,
-)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    if !zip
-        .file_names()
-        .any(|n| n.is_ok_and(|n| n.starts_with("xl/drawings/drawing")))
-    {
+pub(crate) fn read_shapes(xlsx: &[u8]) -> Vec<(usize, Marker, Option<Marker>, Option<(i64, i64)>, crate::shapes::ImportedShape)> {
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    if !zip.file_names().any(|n| n.is_ok_and(|n| n.starts_with("xl/drawings/drawing"))) {
         return Vec::new();
     }
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let sheet_parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, sheet_part) in sheet_parts.iter().enumerate() {
@@ -2527,52 +1903,26 @@ pub(crate) fn read_shapes(
             if kind != "drawing" {
                 continue;
             }
-            let Some(dxml) = read_part(&mut zip, drawing_part) else {
-                continue;
-            };
-            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else {
-                continue;
-            };
-            for anchor in ddoc.root_element().children().filter(|n| {
-                n.has_tag_name("twoCellAnchor")
-                    || n.has_tag_name("oneCellAnchor")
-                    || n.has_tag_name("absoluteAnchor")
-            }) {
-                let Some(sp) = anchor
-                    .children()
-                    .find(|n| n.has_tag_name("sp") || n.has_tag_name("cxnSp"))
-                else {
-                    continue;
-                };
-                let Some(shape) = crate::shapes::read_sp(sp) else {
-                    continue;
-                };
-                let Some(from) = anchor
-                    .children()
-                    .find(|n| n.has_tag_name("from"))
-                    .map(marker)
-                else {
-                    continue;
-                };
+            let Some(dxml) = read_part(&mut zip, drawing_part) else { continue };
+            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else { continue };
+            for anchor in ddoc
+                .root_element()
+                .children()
+                .filter(|n| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor") || n.has_tag_name("absoluteAnchor"))
+            {
+                let Some(sp) = anchor.children().find(|n| n.has_tag_name("sp") || n.has_tag_name("cxnSp")) else { continue };
+                let Some(shape) = crate::shapes::read_sp(sp) else { continue };
+                let Some(from) = anchor.children().find(|n| n.has_tag_name("from")).map(marker) else { continue };
                 let to = anchor.children().find(|n| n.has_tag_name("to")).map(marker);
                 let size = |e: roxmltree::Node| {
-                    let g = |a: &str| {
-                        e.attribute(a)
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(0)
-                    };
+                    let g = |a: &str| e.attribute(a).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
                     (g("cx"), g("cy"))
                 };
                 let ext = anchor
                     .children()
                     .find(|n| n.has_tag_name("ext"))
                     .map(size)
-                    .or_else(|| {
-                        sp.descendants()
-                            .find(|n| n.has_tag_name("xfrm"))
-                            .and_then(|x| x.children().find(|n| n.has_tag_name("ext")))
-                            .map(size)
-                    });
+                    .or_else(|| sp.descendants().find(|n| n.has_tag_name("xfrm")).and_then(|x| x.children().find(|n| n.has_tag_name("ext"))).map(size));
                 out.push((si, from, to, ext, shape));
             }
         }
@@ -2594,52 +1944,22 @@ pub(crate) struct ImportedSlicer {
 }
 
 pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    if !zip
-        .file_names()
-        .any(|n| n.is_ok_and(|n| n.starts_with("xl/slicerCaches/")))
-    {
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    if !zip.file_names().any(|n| n.is_ok_and(|n| n.starts_with("xl/slicerCaches/"))) {
         return Vec::new();
     }
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     // Tables by id, from every table part.
-    let names: Vec<String> = zip
-        .file_names()
-        .filter_map(|n| n.ok())
-        .filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml"))
-        .map(|n| n.to_string())
-        .collect();
+    let names: Vec<String> = zip.file_names().filter_map(|n| n.ok()).filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml")).map(|n| n.to_string()).collect();
     let mut tables: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
     for n in names {
-        let Some(x) = read_part(&mut zip, &n) else {
-            continue;
-        };
-        let Ok(d) = roxmltree::Document::parse(&x) else {
-            continue;
-        };
+        let Some(x) = read_part(&mut zip, &n) else { continue };
+        let Ok(d) = roxmltree::Document::parse(&x) else { continue };
         let r = d.root_element();
-        let cols = r
-            .descendants()
-            .filter(|c| c.has_tag_name("tableColumn"))
-            .filter_map(|c| {
-                Some((
-                    c.attribute("id")?.to_string(),
-                    c.attribute("name")?.to_string(),
-                ))
-            })
-            .collect();
-        if let (Some(id), Some(name)) = (
-            r.attribute("id"),
-            r.attribute("name").or(r.attribute("displayName")),
-        ) {
+        let cols = r.descendants().filter(|c| c.has_tag_name("tableColumn")).filter_map(|c| Some((c.attribute("id")?.to_string(), c.attribute("name")?.to_string()))).collect();
+        if let (Some(id), Some(name)) = (r.attribute("id"), r.attribute("name").or(r.attribute("displayName"))) {
             tables.insert(id.to_string(), (name.to_string(), cols));
         }
     }
@@ -2649,39 +1969,19 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
         if kind != "slicerCache" {
             continue;
         }
-        let Some(x) = read_part(&mut zip, part) else {
-            continue;
-        };
-        let Ok(d) = roxmltree::Document::parse(&x) else {
-            continue;
-        };
+        let Some(x) = read_part(&mut zip, part) else { continue };
+        let Ok(d) = roxmltree::Document::parse(&x) else { continue };
         let r = d.root_element();
-        let Some(tc) = r.descendants().find(|n| n.has_tag_name("tableSlicerCache")) else {
-            continue;
-        };
-        let (Some(name), Some(tid), Some(cid)) = (
-            r.attribute("name"),
-            tc.attribute("tableId"),
-            tc.attribute("column"),
-        ) else {
-            continue;
-        };
-        let Some((table, cols)) = tables.get(tid) else {
-            continue;
-        };
-        let Some(column) = cols.get(cid) else {
-            continue;
-        };
+        let Some(tc) = r.descendants().find(|n| n.has_tag_name("tableSlicerCache")) else { continue };
+        let (Some(name), Some(tid), Some(cid)) = (r.attribute("name"), tc.attribute("tableId"), tc.attribute("column")) else { continue };
+        let Some((table, cols)) = tables.get(tid) else { continue };
+        let Some(column) = cols.get(cid) else { continue };
         caches.insert(name.to_string(), (table.clone(), column.clone()));
     }
     let sheet_parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, sheet_part) in sheet_parts.iter().enumerate() {
@@ -2692,28 +1992,12 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
             if kind != "slicer" {
                 continue;
             }
-            let Some(x) = read_part(&mut zip, part) else {
-                continue;
-            };
-            let Ok(d) = roxmltree::Document::parse(&x) else {
-                continue;
-            };
+            let Some(x) = read_part(&mut zip, part) else { continue };
+            let Ok(d) = roxmltree::Document::parse(&x) else { continue };
             for s in d.descendants().filter(|n| n.has_tag_name("slicer")) {
-                let (Some(name), Some(cache)) = (s.attribute("name"), s.attribute("cache")) else {
-                    continue;
-                };
-                let cols = s
-                    .attribute("columnCount")
-                    .and_then(|c| c.parse().ok())
-                    .unwrap_or(1);
-                slicers.insert(
-                    name.to_string(),
-                    (
-                        cache.to_string(),
-                        s.attribute("caption").unwrap_or("").to_string(),
-                        cols,
-                    ),
-                );
+                let (Some(name), Some(cache)) = (s.attribute("name"), s.attribute("cache")) else { continue };
+                let cols = s.attribute("columnCount").and_then(|c| c.parse().ok()).unwrap_or(1);
+                slicers.insert(name.to_string(), (cache.to_string(), s.attribute("caption").unwrap_or("").to_string(), cols));
             }
         }
         if slicers.is_empty() {
@@ -2723,60 +2007,18 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
             if kind != "drawing" {
                 continue;
             }
-            let Some(dxml) = read_part(&mut zip, drawing_part) else {
-                continue;
-            };
-            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else {
-                continue;
-            };
-            for anchor in ddoc
-                .root_element()
-                .children()
-                .filter(|n| n.has_tag_name("twoCellAnchor"))
-            {
-                let Some(name) = anchor
-                    .descendants()
-                    .find(|n| n.has_tag_name("slicer") && n.attribute("name").is_some())
-                    .and_then(|n| n.attribute("name"))
-                else {
-                    continue;
-                };
-                let Some((cache, caption, columns)) = slicers.get(name) else {
-                    continue;
-                };
-                let Some((table, column)) = caches.get(cache) else {
-                    continue;
-                };
-                let (Some(from), Some(to)) = (
-                    anchor
-                        .children()
-                        .find(|n| n.has_tag_name("from"))
-                        .map(marker),
-                    anchor.children().find(|n| n.has_tag_name("to")).map(marker),
-                ) else {
-                    continue;
-                };
-                let ext = anchor
-                    .descendants()
-                    .find(|n| n.has_tag_name("ext") && n.attribute("cx").is_some_and(|v| v != "0"));
-                let g = |a: &str| {
-                    ext.and_then(|e| e.attribute(a))
-                        .and_then(|v| v.parse::<i64>().ok())
-                        .unwrap_or(0)
-                };
+            let Some(dxml) = read_part(&mut zip, drawing_part) else { continue };
+            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else { continue };
+            for anchor in ddoc.root_element().children().filter(|n| n.has_tag_name("twoCellAnchor")) {
+                let Some(name) = anchor.descendants().find(|n| n.has_tag_name("slicer") && n.attribute("name").is_some()).and_then(|n| n.attribute("name")) else { continue };
+                let Some((cache, caption, columns)) = slicers.get(name) else { continue };
+                let Some((table, column)) = caches.get(cache) else { continue };
+                let (Some(from), Some(to)) = (anchor.children().find(|n| n.has_tag_name("from")).map(marker), anchor.children().find(|n| n.has_tag_name("to")).map(marker)) else { continue };
+                let ext = anchor.descendants().find(|n| n.has_tag_name("ext") && n.attribute("cx").is_some_and(|v| v != "0"));
+                let g = |a: &str| ext.and_then(|e| e.attribute(a)).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
                 out.push((
                     si,
-                    ImportedSlicer {
-                        cache: cache.clone(),
-                        caption: caption.clone(),
-                        table: table.clone(),
-                        column: column.clone(),
-                        columns: *columns,
-                        from,
-                        to,
-                        cx: g("cx"),
-                        cy: g("cy"),
-                    },
+                    ImportedSlicer { cache: cache.clone(), caption: caption.clone(), table: table.clone(), column: column.clone(), columns: *columns, from, to, cx: g("cx"), cy: g("cy") },
                 ));
             }
         }
@@ -2785,30 +2027,17 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
 }
 
 pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    if !zip
-        .file_names()
-        .any(|n| n.is_ok_and(|n| n.starts_with("xl/media/")))
-    {
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    if !zip.file_names().any(|n| n.is_ok_and(|n| n.starts_with("xl/media/"))) {
         return Vec::new();
     }
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let sheet_parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, sheet_part) in sheet_parts.iter().enumerate() {
@@ -2817,48 +2046,24 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
             if kind != "drawing" {
                 continue;
             }
-            let Some(dxml) = read_part(&mut zip, drawing_part) else {
-                continue;
-            };
+            let Some(dxml) = read_part(&mut zip, drawing_part) else { continue };
             let drels = rels_of(&mut zip, drawing_part);
-            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else {
-                continue;
-            };
+            let Ok(ddoc) = roxmltree::Document::parse(&dxml) else { continue };
             for anchor in ddoc
                 .root_element()
                 .children()
                 .filter(|n| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor"))
             {
-                let Some(pic) = anchor.children().find(|n| n.has_tag_name("pic")) else {
+                let Some(pic) = anchor.children().find(|n| n.has_tag_name("pic")) else { continue };
+                let Some(rid) = pic.descendants().find(|n| n.has_tag_name("blip")).and_then(|b| b.attribute((R_NS, "embed"))) else {
                     continue;
                 };
-                let Some(rid) = pic
-                    .descendants()
-                    .find(|n| n.has_tag_name("blip"))
-                    .and_then(|b| b.attribute((R_NS, "embed")))
-                else {
-                    continue;
-                };
-                let Some((_, media)) = drels.get(rid) else {
-                    continue;
-                };
-                let Some(data) = read_part_bytes(&mut zip, media) else {
-                    continue;
-                };
-                let Some(from) = anchor
-                    .children()
-                    .find(|n| n.has_tag_name("from"))
-                    .map(marker)
-                else {
-                    continue;
-                };
+                let Some((_, media)) = drels.get(rid) else { continue };
+                let Some(data) = read_part_bytes(&mut zip, media) else { continue };
+                let Some(from) = anchor.children().find(|n| n.has_tag_name("from")).map(marker) else { continue };
                 let to = anchor.children().find(|n| n.has_tag_name("to")).map(marker);
                 let size = |e: roxmltree::Node| {
-                    let g = |a: &str| {
-                        e.attribute(a)
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(0)
-                    };
+                    let g = |a: &str| e.attribute(a).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
                     (g("cx"), g("cy"))
                 };
                 // The anchor's own size (oneCellAnchor), else the picture's.
@@ -2866,26 +2071,9 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
                     .children()
                     .find(|n| n.has_tag_name("ext"))
                     .map(size)
-                    .or_else(|| {
-                        pic.descendants()
-                            .find(|n| n.has_tag_name("xfrm"))
-                            .and_then(|x| x.children().find(|n| n.has_tag_name("ext")))
-                            .map(size)
-                    });
-                let name = pic
-                    .descendants()
-                    .find(|n| n.has_tag_name("cNvPr"))
-                    .and_then(|n| n.attribute("name"))
-                    .unwrap_or("")
-                    .to_string();
-                out.push(ImportedPicture {
-                    sheet: si,
-                    name,
-                    data,
-                    from,
-                    to,
-                    ext,
-                });
+                    .or_else(|| pic.descendants().find(|n| n.has_tag_name("xfrm")).and_then(|x| x.children().find(|n| n.has_tag_name("ext"))).map(size));
+                let name = pic.descendants().find(|n| n.has_tag_name("cNvPr")).and_then(|n| n.attribute("name")).unwrap_or("").to_string();
+                out.push(ImportedPicture { sheet: si, name, data, from, to, ext });
             }
         }
     }
@@ -2895,23 +2083,13 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
 fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let doc = roxmltree::Document::parse(xml).ok()?;
     let plot = doc.descendants().find(|n| n.has_tag_name("plotArea"))?;
-    let chart_groups: Vec<_> = plot
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name().ends_with("Chart"))
-        .collect();
+    let chart_groups: Vec<_> = plot.children().filter(|n| n.is_element() && n.tag_name().name().ends_with("Chart")).collect();
     let first = *chart_groups.first()?;
     let kind_of = |chart: roxmltree::Node| -> Option<ChartKind> {
         Some(match chart.tag_name().name() {
             "barChart" | "bar3DChart" => {
-                let dir = chart
-                    .children()
-                    .find(|n| n.has_tag_name("barDir"))
-                    .and_then(|n| n.attribute("val"));
-                if dir == Some("bar") {
-                    ChartKind::Bar
-                } else {
-                    ChartKind::Column
-                }
+                let dir = chart.children().find(|n| n.has_tag_name("barDir")).and_then(|n| n.attribute("val"));
+                if dir == Some("bar") { ChartKind::Bar } else { ChartKind::Column }
             }
             "lineChart" | "line3DChart" => ChartKind::Line,
             "pieChart" | "pie3DChart" => ChartKind::Pie,
@@ -2930,59 +2108,29 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
             .and_then(|f| f.text())
             .map(|t| t.trim().to_string())
     };
-    let ax_id = |axis: roxmltree::Node| {
-        axis.children()
-            .find(|n| n.has_tag_name("axId"))
-            .and_then(|n| n.attribute("val"))
-            .map(str::to_string)
-    };
+    let ax_id = |axis: roxmltree::Node| axis.children().find(|n| n.has_tag_name("axId")).and_then(|n| n.attribute("val")).map(str::to_string);
     // Excel's secondary value axis crosses its category axis at the maximum.
-    let secondary_value_axes: Vec<String> = plot
-        .children()
+    let secondary_value_axes: Vec<String> = plot.children()
         .filter(|axis| axis.has_tag_name("valAx"))
-        .filter(|axis| {
-            axis.children()
-                .any(|n| n.has_tag_name("crosses") && n.attribute("val") == Some("max"))
-        })
+        .filter(|axis| axis.children().any(|n| n.has_tag_name("crosses") && n.attribute("val") == Some("max")))
         .filter_map(ax_id)
         .collect();
     // Series of one chart are grouped by type and axis in the file, so put them
     // back in their c:order, which is the order of the data range.
-    struct Ser {
-        order: usize,
-        name: Option<String>,
-        category: Option<String>,
-        value: Option<String>,
-        kind: ChartKind,
-        secondary: bool,
-    }
+    struct Ser { order: usize, name: Option<String>, category: Option<String>, value: Option<String>, kind: ChartKind, secondary: bool }
     let mut all = Vec::new();
     let mut secondary_axis_id: Option<String> = None;
     for group in chart_groups {
-        let Some(group_kind) = kind_of(group) else {
-            continue;
-        };
-        let group_axes: Vec<String> = group
-            .children()
-            .filter(|n| n.has_tag_name("axId"))
-            .filter_map(|n| n.attribute("val").map(str::to_string))
-            .collect();
-        let secondary = group_axes
-            .iter()
-            .any(|id| secondary_value_axes.contains(id));
+        let Some(group_kind) = kind_of(group) else { continue; };
+        let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
+            .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
+        let secondary = group_axes.iter().any(|id| secondary_value_axes.contains(id));
         if secondary && secondary_axis_id.is_none() {
-            secondary_axis_id = group_axes
-                .iter()
-                .find(|id| secondary_value_axes.contains(id))
-                .cloned();
+            secondary_axis_id = group_axes.iter().find(|id| secondary_value_axes.contains(id)).cloned();
         }
         for ser in group.children().filter(|n| n.has_tag_name("ser")) {
-            let order = ser
-                .children()
-                .find(|n| n.has_tag_name("order"))
-                .and_then(|n| n.attribute("val"))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(all.len());
+            let order = ser.children().find(|n| n.has_tag_name("order")).and_then(|n| n.attribute("val"))
+                .and_then(|v| v.parse().ok()).unwrap_or(all.len());
             all.push(Ser {
                 order,
                 name: formula(ser, "tx"),
@@ -3002,75 +2150,32 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     for s in all {
         names.extend(s.name);
         categories.extend(s.category);
-        let Some(value) = s.value else {
-            continue;
-        };
+        let Some(value) = s.value else { continue; };
         values.push(value);
         series_kinds.push(if s.kind == kind { None } else { Some(s.kind) });
-        if s.secondary {
-            secondary_axis_series.push(values.len() - 1);
-        }
+        if s.secondary { secondary_axis_series.push(values.len() - 1); }
     }
     let chart_el = doc.descendants().find(|n| n.has_tag_name("chart"))?;
-    let title = chart_el
-        .children()
-        .find(|n| n.has_tag_name("title"))
-        .map(|t| {
-            t.descendants()
-                .filter(|n| n.has_tag_name("t"))
-                .filter_map(|n| n.text())
-                .collect::<String>()
-        })
+    let title = chart_el.children().find(|n| n.has_tag_name("title"))
+        .map(|t| t.descendants().filter(|n| n.has_tag_name("t")).filter_map(|n| n.text()).collect::<String>())
         .unwrap_or_default();
     let legend = chart_el.children().any(|n| n.has_tag_name("legend"));
-    let secondary_axis = secondary_axis_id.as_ref().and_then(|id| {
-        plot.children().find(|axis| {
-            axis.has_tag_name("valAx")
-                && axis
-                    .children()
-                    .find(|n| n.has_tag_name("axId"))
-                    .and_then(|n| n.attribute("val"))
-                    == Some(id.as_str())
-        })
-    });
-    let axis_bound = |name: &str| {
-        secondary_axis
-            .and_then(|axis| axis.descendants().find(|n| n.has_tag_name(name)))
-            .and_then(|n| n.attribute("val"))
-            .and_then(|v| v.parse::<f64>().ok())
-    };
+    let secondary_axis = secondary_axis_id.as_ref().and_then(|id| plot.children().find(|axis| {
+        axis.has_tag_name("valAx") && axis.children().find(|n| n.has_tag_name("axId")).and_then(|n| n.attribute("val")) == Some(id.as_str())
+    }));
+    let axis_bound = |name: &str| secondary_axis.and_then(|axis| axis.descendants().find(|n| n.has_tag_name(name))).and_then(|n| n.attribute("val")).and_then(|v| v.parse::<f64>().ok());
     Some(ImportedChart {
-        sheet: 0,
-        kind,
-        title,
-        legend,
-        names,
-        categories,
-        values,
-        from: Marker {
-            col: 0,
-            col_off: 0,
-            row: 0,
-            row_off: 0,
-        },
-        to: None,
-        ext: None,
+        sheet: 0, kind, title, legend, names, categories, values,
+        from: Marker { col: 0, col_off: 0, row: 0, row_off: 0 },
+        to: None, ext: None,
         trendline: plot.descendants().any(|n| n.has_tag_name("trendline")),
-        series_kinds: if series_kinds.iter().all(|k| k.is_none()) {
-            Vec::new()
-        } else {
-            series_kinds
-        },
+        series_kinds: if series_kinds.iter().all(|k| k.is_none()) { Vec::new() } else { series_kinds },
         secondary_axis_series,
         secondary_axis_min: axis_bound("min"),
         secondary_axis_max: axis_bound("max"),
-        show_hidden: chart_el
-            .children()
-            .find(|n| n.has_tag_name("plotVisOnly"))
-            .and_then(|n| n.attribute("val"))
-            .is_some_and(|v| v == "0" || v == "false"),
-        raw: None,
-        parts: Vec::new(),
+        show_hidden: chart_el.children().find(|n| n.has_tag_name("plotVisOnly"))
+            .and_then(|n| n.attribute("val")).is_some_and(|v| v == "0" || v == "false"),
+        raw: None, parts: Vec::new(),
     })
 }
 
@@ -3099,21 +2204,15 @@ fn split_sheet_data(xml: &str) -> (std::borrow::Cow<'_, str>, &str) {
         return (Cow::Borrowed(xml), "");
     };
     let start = xml[..open].rfind('<').unwrap_or(open);
-    let Some(gt) = xml[open..].find('>').map(|i| open + i) else {
-        return (Cow::Borrowed(xml), "");
-    };
+    let Some(gt) = xml[open..].find('>').map(|i| open + i) else { return (Cow::Borrowed(xml), "") };
     if xml.as_bytes()[gt - 1] == b'/' {
         let mut rest = String::with_capacity(xml.len());
         rest.push_str(&xml[..start]);
         rest.push_str(&xml[gt + 1..]);
         return (Cow::Owned(rest), "");
     }
-    let Some(close) = xml.rfind("sheetData>").filter(|&i| i > gt) else {
-        return (Cow::Borrowed(xml), "");
-    };
-    let Some(close_start) = xml[..close].rfind("</") else {
-        return (Cow::Borrowed(xml), "");
-    };
+    let Some(close) = xml.rfind("sheetData>").filter(|&i| i > gt) else { return (Cow::Borrowed(xml), "") };
+    let Some(close_start) = xml[..close].rfind("</") else { return (Cow::Borrowed(xml), "") };
     let mut rest = String::with_capacity(start + xml.len() - close);
     rest.push_str(&xml[..start]);
     rest.push_str(&xml[close + "sheetData>".len()..]);
@@ -3122,10 +2221,7 @@ fn split_sheet_data(xml: &str) -> (std::borrow::Cow<'_, str>, &str) {
 
 /// From the cell data of a worksheet: the outline level of each row that has
 /// one, and the cells whose style is in `unlocked_xf`.
-fn scan_sheet_data(
-    data: &str,
-    unlocked_xf: &std::collections::HashSet<usize>,
-) -> (Vec<(i32, u8)>, Vec<(i32, i32)>) {
+fn scan_sheet_data(data: &str, unlocked_xf: &std::collections::HashSet<usize>) -> (Vec<(i32, u8)>, Vec<(i32, i32)>) {
     use quick_xml::events::Event;
     let mut outline = Vec::new();
     let mut unlocked = Vec::new();
@@ -3178,39 +2274,21 @@ fn scan_sheet_data(
 }
 
 pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     // Print titles: _xlnm.Print_Titles = Sheet1!$1:$2.
     let mut titles: std::collections::HashMap<usize, (i32, i32)> = std::collections::HashMap::new();
     let mut areas: std::collections::HashMap<usize, CellRange> = std::collections::HashMap::new();
-    for dn in wb_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("definedName"))
-    {
+    for dn in wb_doc.descendants().filter(|n| n.has_tag_name("definedName")) {
         let name = dn.attribute("name");
-        let Some(i) = dn
-            .attribute("localSheetId")
-            .and_then(|v| v.parse::<usize>().ok())
-        else {
-            continue;
-        };
+        let Some(i) = dn.attribute("localSheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
         let text = dn.text().unwrap_or("");
         if name == Some("_xlnm.Print_Area") {
             if let Some(r) = parse_print_area(text) {
@@ -3232,10 +2310,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
                     .filter(|n| n.has_tag_name("xf"))
                     .enumerate()
                     .filter(|(_, xf)| {
-                        xf.children().any(|c| {
-                            c.has_tag_name("protection")
-                                && matches!(c.attribute("locked"), Some("0") | Some("false"))
-                        })
+                        xf.children().any(|c| c.has_tag_name("protection") && matches!(c.attribute("locked"), Some("0") | Some("false")))
                     })
                     .map(|(i, _)| i)
                     .collect(),
@@ -3244,37 +2319,17 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
         .unwrap_or_default();
     let mut out = Vec::new();
     for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else {
-            continue;
-        };
+        let Some(xml) = read_part(&mut zip, part) else { continue };
         let (rest, data) = split_sheet_data(&xml);
-        let Ok(doc) = roxmltree::Document::parse(&rest) else {
-            continue;
-        };
+        let Ok(doc) = roxmltree::Document::parse(&rest) else { continue };
         let root = doc.root_element();
-        let mut o = SheetOptionsXml {
-            sheet: si,
-            outline_rows: vec![],
-            outline_cols: vec![],
-            protection: None,
-            unlocked: vec![],
-            page: None,
-        };
+        let mut o = SheetOptionsXml { sheet: si, outline_rows: vec![], outline_cols: vec![], protection: None, unlocked: vec![], page: None };
         let (outline_rows, mut unlocked_cells) = scan_sheet_data(data, &unlocked_xf);
         o.outline_rows = outline_rows;
         if let Some(cols) = root.children().find(|n| n.has_tag_name("cols")) {
             for c in cols.children().filter(|n| n.has_tag_name("col")) {
-                let (Some(a), Some(b)) = (
-                    c.attribute("min").and_then(|v| v.parse::<i32>().ok()),
-                    c.attribute("max").and_then(|v| v.parse::<i32>().ok()),
-                ) else {
-                    continue;
-                };
-                if let Some(l) = c
-                    .attribute("outlineLevel")
-                    .and_then(|v| v.parse::<u8>().ok())
-                    .filter(|l| *l > 0)
-                {
+                let (Some(a), Some(b)) = (c.attribute("min").and_then(|v| v.parse::<i32>().ok()), c.attribute("max").and_then(|v| v.parse::<i32>().ok())) else { continue };
+                if let Some(l) = c.attribute("outlineLevel").and_then(|v| v.parse::<u8>().ok()).filter(|l| *l > 0) {
                     for i in a..=b.min(a + 16384) {
                         o.outline_cols.push((i, l));
                     }
@@ -3305,10 +2360,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
                 });
             }
         }
-        for pr in root
-            .descendants()
-            .filter(|n| n.has_tag_name("protectedRange"))
-        {
+        for pr in root.descendants().filter(|n| n.has_tag_name("protectedRange")) {
             for part in pr.attribute("sqref").unwrap_or("").split_whitespace() {
                 if let Some((_, r0, c0, r1, c1)) = crate::extras::parse_range(part) {
                     o.unlocked.push(CellRange { r0, c0, r1, c1 });
@@ -3325,12 +2377,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
                 r1 += 1;
                 i += 1;
             }
-            o.unlocked.push(CellRange {
-                r0,
-                c0: c,
-                r1,
-                c1: c,
-            });
+            o.unlocked.push(CellRange { r0, c0: c, r1, c1: c });
             i += 1;
         }
         let fit_to_page = root
@@ -3359,73 +2406,50 @@ fn parse_cell(s: &str) -> Option<(i32, i32)> {
 }
 
 pub(crate) fn parse_auto_filter(af: roxmltree::Node, si: u32) -> Option<AutoFilter> {
-    let (_, r0, c0, r1, c1) = crate::extras::parse_range(af.attribute("ref")?)?;
-    let mut columns = Vec::new();
-    for fc in af.children().filter(|n| n.has_tag_name("filterColumn")) {
-        let col = c0
-            + fc.attribute("colId")
-                .and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(0);
-        if let Some(fs) = fc.children().find(|n| n.has_tag_name("filters")) {
-            let mut values: Vec<String> = fs
-                .children()
-                .filter(|n| n.has_tag_name("filter"))
-                .filter_map(|n| n.attribute("val").map(str::to_string))
-                .collect();
-            if fs.attribute("blank") == Some("1") {
-                values.push(String::new());
+            let (_, r0, c0, r1, c1) = crate::extras::parse_range(af.attribute("ref")?)?;
+            let mut columns = Vec::new();
+            for fc in af.children().filter(|n| n.has_tag_name("filterColumn")) {
+                let col = c0 + fc.attribute("colId").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                if let Some(fs) = fc.children().find(|n| n.has_tag_name("filters")) {
+                    let mut values: Vec<String> = fs
+                        .children()
+                        .filter(|n| n.has_tag_name("filter"))
+                        .filter_map(|n| n.attribute("val").map(str::to_string))
+                        .collect();
+                    if fs.attribute("blank") == Some("1") {
+                        values.push(String::new());
+                    }
+                    columns.push(ColumnFilter { col, values: Some(values), conditions: vec![], and: true });
+                } else if let Some(cfs) = fc.children().find(|n| n.has_tag_name("customFilters")) {
+                    let conditions = cfs
+                        .children()
+                        .filter(|n| n.has_tag_name("customFilter"))
+                        .map(|n| {
+                            let val = n.attribute("val").unwrap_or("").to_string();
+                            let op = n.attribute("operator").unwrap_or("equal");
+                            let (op, value) = match op {
+                                "notEqual" if val.starts_with('*') && val.ends_with('*') && val.len() > 1 => {
+                                    (FilterOp::NotContains, val[1..val.len() - 1].to_string())
+                                }
+                                "notEqual" => (FilterOp::NotEqual, val),
+                                "greaterThan" => (FilterOp::GreaterThan, val),
+                                "greaterThanOrEqual" => (FilterOp::GreaterThanOrEqual, val),
+                                "lessThan" => (FilterOp::LessThan, val),
+                                "lessThanOrEqual" => (FilterOp::LessThanOrEqual, val),
+                                _ if val.starts_with('*') && val.ends_with('*') && val.len() > 1 => {
+                                    (FilterOp::Contains, val[1..val.len() - 1].to_string())
+                                }
+                                _ if val.ends_with('*') && !val.starts_with('*') => (FilterOp::BeginsWith, val[..val.len() - 1].to_string()),
+                                _ if val.starts_with('*') && !val.ends_with('*') => (FilterOp::EndsWith, val[1..].to_string()),
+                                _ => (FilterOp::Equal, val),
+                            };
+                            FilterCondition { op, value }
+                        })
+                        .collect();
+                    columns.push(ColumnFilter { col, values: None, conditions, and: cfs.attribute("and") == Some("1") });
+                }
             }
-            columns.push(ColumnFilter {
-                col,
-                values: Some(values),
-                conditions: vec![],
-                and: true,
-            });
-        } else if let Some(cfs) = fc.children().find(|n| n.has_tag_name("customFilters")) {
-            let conditions = cfs
-                .children()
-                .filter(|n| n.has_tag_name("customFilter"))
-                .map(|n| {
-                    let val = n.attribute("val").unwrap_or("").to_string();
-                    let op = n.attribute("operator").unwrap_or("equal");
-                    let (op, value) = match op {
-                        "notEqual"
-                            if val.starts_with('*') && val.ends_with('*') && val.len() > 1 =>
-                        {
-                            (FilterOp::NotContains, val[1..val.len() - 1].to_string())
-                        }
-                        "notEqual" => (FilterOp::NotEqual, val),
-                        "greaterThan" => (FilterOp::GreaterThan, val),
-                        "greaterThanOrEqual" => (FilterOp::GreaterThanOrEqual, val),
-                        "lessThan" => (FilterOp::LessThan, val),
-                        "lessThanOrEqual" => (FilterOp::LessThanOrEqual, val),
-                        _ if val.starts_with('*') && val.ends_with('*') && val.len() > 1 => {
-                            (FilterOp::Contains, val[1..val.len() - 1].to_string())
-                        }
-                        _ if val.ends_with('*') && !val.starts_with('*') => {
-                            (FilterOp::BeginsWith, val[..val.len() - 1].to_string())
-                        }
-                        _ if val.starts_with('*') && !val.ends_with('*') => {
-                            (FilterOp::EndsWith, val[1..].to_string())
-                        }
-                        _ => (FilterOp::Equal, val),
-                    };
-                    FilterCondition { op, value }
-                })
-                .collect();
-            columns.push(ColumnFilter {
-                col,
-                values: None,
-                conditions,
-                and: cfs.attribute("and") == Some("1"),
-            });
-        }
-    }
-    Some(AutoFilter {
-        sheet: si,
-        range: CellRange { r0, c0, r1, c1 },
-        columns,
-    })
+            Some(AutoFilter { sheet: si, range: CellRange { r0, c0, r1, c1 }, columns })
 }
 
 /// What IronCalc's table import misses: style info, filter flag, totals row settings.
@@ -3438,28 +2462,18 @@ pub struct TableMeta {
 
 pub fn read_table_meta(xlsx: &[u8]) -> HashMap<String, TableMeta> {
     let mut out = HashMap::new();
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return out;
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return out };
     let names: Vec<String> = zip
         .file_names()
         .filter_map(|n| n.ok().map(|n| n.to_string()))
         .filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml"))
         .collect();
     for part in names {
-        let Some(xml) = read_part(&mut zip, &part) else {
-            continue;
-        };
-        let Ok(doc) = roxmltree::Document::parse(&xml) else {
-            continue;
-        };
+        let Some(xml) = read_part(&mut zip, &part) else { continue };
+        let Ok(doc) = roxmltree::Document::parse(&xml) else { continue };
         let root = doc.root_element();
-        let Some(name) = root.attribute("name") else {
-            continue;
-        };
-        let flag = |n: roxmltree::Node, k: &str, d: bool| {
-            n.attribute(k).map(|v| v == "1" || v == "true").unwrap_or(d)
-        };
+        let Some(name) = root.attribute("name") else { continue };
+        let flag = |n: roxmltree::Node, k: &str, d: bool| n.attribute(k).map(|v| v == "1" || v == "true").unwrap_or(d);
         let style = match root.children().find(|n| n.has_tag_name("tableStyleInfo")) {
             Some(si) => ironcalc_base::types::TableStyleInfo {
                 name: si.attribute("name").map(str::to_string),
@@ -3479,22 +2493,10 @@ pub fn read_table_meta(xlsx: &[u8]) -> HashMap<String, TableMeta> {
         let totals = root
             .descendants()
             .filter(|n| n.has_tag_name("tableColumn"))
-            .map(|c| {
-                (
-                    c.attribute("totalsRowLabel").map(str::to_string),
-                    c.attribute("totalsRowFunction").map(str::to_string),
-                )
-            })
+            .map(|c| (c.attribute("totalsRowLabel").map(str::to_string), c.attribute("totalsRowFunction").map(str::to_string)))
             .collect();
         let has_filters = root.children().any(|n| n.has_tag_name("autoFilter"));
-        out.insert(
-            name.to_string(),
-            TableMeta {
-                style,
-                has_filters,
-                totals,
-            },
-        );
+        out.insert(name.to_string(), TableMeta { style, has_filters, totals });
     }
     out
 }
@@ -3508,21 +2510,11 @@ pub fn read_table_filter(xlsx: &[u8], name: &str) -> Option<AutoFilter> {
         .filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml"))
         .collect();
     for part in names {
-        let Some(xml) = read_part(&mut zip, &part) else {
-            continue;
-        };
-        let Ok(doc) = roxmltree::Document::parse(&xml) else {
-            continue;
-        };
+        let Some(xml) = read_part(&mut zip, &part) else { continue };
+        let Ok(doc) = roxmltree::Document::parse(&xml) else { continue };
         let root = doc.root_element();
-        if root
-            .attribute("name")
-            .is_some_and(|n| n.eq_ignore_ascii_case(name))
-        {
-            return root
-                .children()
-                .find(|n| n.has_tag_name("autoFilter"))
-                .and_then(|af| parse_auto_filter(af, 0));
+        if root.attribute("name").is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+            return root.children().find(|n| n.has_tag_name("autoFilter")).and_then(|af| parse_auto_filter(af, 0));
         }
     }
     None
@@ -3531,51 +2523,28 @@ pub fn read_table_filter(xlsx: &[u8], name: &str) -> Option<AutoFilter> {
 /// AutoFilter and data validation rules of every sheet, read from the sheet XML.
 /// (sheet, pivot table definition, its cache definition) of every pivot table.
 pub(crate) fn read_pivot_tables(xlsx: &[u8]) -> Vec<(u32, String, String)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    if !zip
-        .file_names()
-        .any(|n| n.is_ok_and(|n| n.starts_with("xl/pivotTables/")))
-    {
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    if !zip.file_names().any(|n| n.is_ok_and(|n| n.starts_with("xl/pivotTables/"))) {
         return Vec::new();
     }
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, part) in parts.iter().enumerate() {
         let rels = rels_of(&mut zip, part);
-        let mut tables: Vec<String> = rels
-            .values()
-            .filter(|(k, _)| k == "pivotTable")
-            .map(|(_, t)| t.clone())
-            .collect();
+        let mut tables: Vec<String> = rels.values().filter(|(k, _)| k == "pivotTable").map(|(_, t)| t.clone()).collect();
         tables.sort();
         for t in tables {
-            let Some(txml) = read_part(&mut zip, &t) else {
-                continue;
-            };
+            let Some(txml) = read_part(&mut zip, &t) else { continue };
             let trels = rels_of(&mut zip, &t);
-            let Some((_, cache)) = trels.values().find(|(k, _)| k == "pivotCacheDefinition") else {
-                continue;
-            };
-            let Some(cxml) = read_part(&mut zip, cache) else {
-                continue;
-            };
+            let Some((_, cache)) = trels.values().find(|(k, _)| k == "pivotCacheDefinition") else { continue };
+            let Some(cxml) = read_part(&mut zip, cache) else { continue };
             out.push((si as u32, txml, cxml));
         }
     }
@@ -3584,30 +2553,18 @@ pub(crate) fn read_pivot_tables(xlsx: &[u8]) -> Vec<(u32, String, String)> {
 
 /// The whole worksheet XML of the sheets whose XML mentions one of `markers`.
 pub(crate) fn raw_sheet_xmls(xlsx: &[u8], markers: &[&str]) -> Vec<(u32, String)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else {
-            continue;
-        };
+        let Some(xml) = read_part(&mut zip, part) else { continue };
         if markers.iter().any(|m| xml.contains(m)) {
             out.push((si as u32, xml));
         }
@@ -3617,30 +2574,18 @@ pub(crate) fn raw_sheet_xmls(xlsx: &[u8], markers: &[&str]) -> Vec<(u32, String)
 
 /// The worksheet XML (without its cells) of the sheets whose XML mentions `marker`.
 pub(crate) fn sheet_xmls(xlsx: &[u8], marker: &str) -> Vec<(u32, String)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else {
-            continue;
-        };
+        let Some(xml) = read_part(&mut zip, part) else { continue };
         if !xml.contains(marker) {
             continue;
         }
@@ -3651,53 +2596,29 @@ pub(crate) fn sheet_xmls(xlsx: &[u8], marker: &str) -> Vec<(u32, String)> {
 }
 
 pub fn read_sheet_rules(xlsx: &[u8]) -> Vec<(usize, Option<AutoFilter>, Vec<Validation>)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else {
-        return Vec::new();
-    };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else {
-        return Vec::new();
-    };
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else {
-        return Vec::new();
-    };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     let parts: Vec<String> = wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| {
-            n.attribute((R_NS, "id"))
-                .and_then(|id| wb_rels.get(id))
-                .map(|(_, t)| t.clone())
-        })
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
     let mut out = Vec::new();
     for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else {
-            continue;
-        };
+        let Some(xml) = read_part(&mut zip, part) else { continue };
         if !xml.contains("<autoFilter") && !xml.contains("<dataValidation") {
             continue;
         }
         let (rest, _) = split_sheet_data(&xml);
-        let Ok(doc) = roxmltree::Document::parse(&rest) else {
-            continue;
-        };
+        let Ok(doc) = roxmltree::Document::parse(&rest) else { continue };
         let root = doc.root_element();
-        let filter = root
-            .children()
-            .find(|n| n.has_tag_name("autoFilter"))
-            .and_then(|af| parse_auto_filter(af, si as u32));
+        let filter = root.children().find(|n| n.has_tag_name("autoFilter")).and_then(|af| parse_auto_filter(af, si as u32));
         let mut validations = Vec::new();
-        for dv in root
-            .descendants()
-            .filter(|n| n.has_tag_name("dataValidation"))
-        {
+        for dv in root.descendants().filter(|n| n.has_tag_name("dataValidation")) {
             let attr = |k: &str| dv.attribute(k).unwrap_or("").to_string();
-            let flag = |k: &str, default: bool| {
-                dv.attribute(k)
-                    .map(|v| v == "1" || v == "true")
-                    .unwrap_or(default)
-            };
+            let flag = |k: &str, default: bool| dv.attribute(k).map(|v| v == "1" || v == "true").unwrap_or(default);
             let kind = match dv.attribute("type").unwrap_or("none") {
                 "whole" => ValidationKind::WholeNumber,
                 "decimal" => ValidationKind::Decimal,
@@ -3721,12 +2642,7 @@ pub fn read_sheet_rules(xlsx: &[u8]) -> Vec<(usize, Option<AutoFilter>, Vec<Vali
             let formula = |tag: &str| {
                 dv.descendants()
                     .find(|n| n.has_tag_name(tag))
-                    .map(|n| {
-                        n.children()
-                            .filter(|c| c.is_text())
-                            .filter_map(|c| c.text())
-                            .collect::<String>()
-                    })
+                    .map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>())
                     .unwrap_or_default()
             };
             validations.push(Validation {
@@ -3762,40 +2678,20 @@ mod tests {
     fn sheet_data_is_split_off_and_scanned() {
         let xml = r#"<worksheet xmlns="x"><cols><col min="2" max="2" outlineLevel="1"/></cols><sheetData><row r="1"><c r="A1" s="3"><v>1</v></c></row><row r="2" outlineLevel="2" hidden="1"><c r="B2"><f>A1&lt;2</f></c></row></sheetData><autoFilter ref="A1:B2"/></worksheet>"#;
         let (rest, data) = split_sheet_data(xml);
-        assert_eq!(
-            rest,
-            r#"<worksheet xmlns="x"><cols><col min="2" max="2" outlineLevel="1"/></cols><autoFilter ref="A1:B2"/></worksheet>"#
-        );
+        assert_eq!(rest, r#"<worksheet xmlns="x"><cols><col min="2" max="2" outlineLevel="1"/></cols><autoFilter ref="A1:B2"/></worksheet>"#);
         assert!(data.starts_with("<row r=\"1\">") && data.ends_with("</row>"));
         let unlocked: std::collections::HashSet<usize> = [3].into_iter().collect();
-        assert_eq!(
-            scan_sheet_data(data, &unlocked),
-            (vec![(2, 2)], vec![(1, 1)])
-        );
+        assert_eq!(scan_sheet_data(data, &unlocked), (vec![(2, 2)], vec![(1, 1)]));
         let none = std::collections::HashSet::new();
         assert_eq!(scan_sheet_data(data, &none), (vec![(2, 2)], vec![]));
         // A prefix, an empty sheetData, and none at all.
-        let (rest, data) = split_sheet_data(
-            r#"<x:worksheet><x:sheetData><x:row r="4" outlineLevel="1"/></x:sheetData><x:cols/></x:worksheet>"#,
-        );
-        assert_eq!(
-            (rest.as_ref(), data),
-            (
-                r#"<x:worksheet><x:cols/></x:worksheet>"#,
-                r#"<x:row r="4" outlineLevel="1"/>"#
-            )
-        );
+        let (rest, data) = split_sheet_data(r#"<x:worksheet><x:sheetData><x:row r="4" outlineLevel="1"/></x:sheetData><x:cols/></x:worksheet>"#);
+        assert_eq!((rest.as_ref(), data), (r#"<x:worksheet><x:cols/></x:worksheet>"#, r#"<x:row r="4" outlineLevel="1"/>"#));
         assert_eq!(scan_sheet_data(data, &none).0, vec![(4, 1)]);
         let (rest, data) = split_sheet_data(r#"<worksheet><sheetData/><cols/></worksheet>"#);
-        assert_eq!(
-            (rest.as_ref(), data),
-            ("<worksheet><cols/></worksheet>", "")
-        );
+        assert_eq!((rest.as_ref(), data), ("<worksheet><cols/></worksheet>", ""));
         let (rest, data) = split_sheet_data("<worksheet><cols/></worksheet>");
-        assert_eq!(
-            (rest.as_ref(), data),
-            ("<worksheet><cols/></worksheet>", "")
-        );
+        assert_eq!((rest.as_ref(), data), ("<worksheet><cols/></worksheet>", ""));
     }
 
     use super::*;
@@ -3809,30 +2705,12 @@ mod tests {
             let mut zip = zip::ZipWriter::new(&mut bytes);
             let options = SimpleFileOptions::default();
             let files = [
-                (
-                    "xl/workbook.xml",
-                    r#"<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
-                ),
-                (
-                    "xl/_rels/workbook.xml.rels",
-                    r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
-                ),
-                (
-                    "xl/worksheets/sheet1.xml",
-                    r#"<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><drawing r:id="rId1"/></worksheet>"#,
-                ),
-                (
-                    "xl/worksheets/_rels/sheet1.xml.rels",
-                    r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
-                ),
-                (
-                    "xl/drawings/drawing1.xml",
-                    r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr/><xdr:xfrm/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor></xdr:wsDr>"#,
-                ),
-                (
-                    "xl/drawings/_rels/drawing1.xml.rels",
-                    r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
-                ),
+                ("xl/workbook.xml", r#"<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
+                ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#),
+                ("xl/worksheets/sheet1.xml", r#"<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><drawing r:id="rId1"/></worksheet>"#),
+                ("xl/worksheets/_rels/sheet1.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#),
+                ("xl/drawings/drawing1.xml", r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr/><xdr:xfrm/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor></xdr:wsDr>"#),
+                ("xl/drawings/_rels/drawing1.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#),
             ];
             for (name, content) in files {
                 zip.start_file(name, options).unwrap();
@@ -3845,34 +2723,16 @@ mod tests {
         }
         let charts = read_charts(bytes.get_ref());
         assert_eq!(charts.len(), 1);
-        let original = charts[0]
-            .raw
-            .as_deref()
-            .expect("original chart XML should be retained");
+        let original = charts[0].raw.as_deref().expect("original chart XML should be retained");
         assert!(original.contains(r#"<c:plotVisOnly val="0"/>"#));
-        assert!(
-            original.contains(r#"<c:lineChart>"#),
-            "secondary chart group must remain in raw XML"
-        );
-        assert!(
-            original.contains(r#"<c:axId val="30"/>"#),
-            "secondary axis references must remain intact"
-        );
+        assert!(original.contains(r#"<c:lineChart>"#), "secondary chart group must remain in raw XML");
+        assert!(original.contains(r#"<c:axId val="30"/>"#), "secondary axis references must remain intact");
     }
 
     #[test]
     fn resolves_relative_targets() {
-        assert_eq!(
-            resolve("xl/worksheets", "../drawings/drawing1.xml"),
-            "xl/drawings/drawing1.xml"
-        );
-        assert_eq!(
-            resolve("xl", "worksheets/sheet1.xml"),
-            "xl/worksheets/sheet1.xml"
-        );
-        assert_eq!(
-            resolve("xl", "/xl/worksheets/sheet1.xml"),
-            "xl/worksheets/sheet1.xml"
-        );
+        assert_eq!(resolve("xl/worksheets", "../drawings/drawing1.xml"), "xl/drawings/drawing1.xml");
+        assert_eq!(resolve("xl", "worksheets/sheet1.xml"), "xl/worksheets/sheet1.xml");
+        assert_eq!(resolve("xl", "/xl/worksheets/sheet1.xml"), "xl/worksheets/sheet1.xml");
     }
 }

@@ -11,9 +11,9 @@
 use std::collections::HashMap;
 
 use crate::transform::{
-    AggregateFunction, AggregateSpec, ArithmeticOperator, CastType, CompareOperator,
-    ConditionalRule, DatePartKind, FilterExpr, JoinKind, LetterCase, Operand, SortKey, TextExtract,
-    TextMatchMode, TransformPipeline, TransformStep, TransformValue,
+    AggregateFunction, AggregateSpec, ArithmeticOperator, CastType, CompareOperator, ConditionalRule, DatePartKind,
+    FilterExpr, JoinKind, LetterCase, Operand, SortKey, TextExtract, TextMatchMode, TransformPipeline, TransformStep,
+    TransformValue,
 };
 
 use super::m::{BinaryOp, Expr, LetBinding, SharedQuery};
@@ -26,27 +26,13 @@ pub enum QuerySource {
     /// `Table.PromoteHeaders` step right after it sets `promote_headers`.
     WorkbookTable { name: String, promote_headers: bool },
     /// `Csv.Document(File.Contents("C:\…\a.csv"), [Delimiter=",", Encoding=65001])`.
-    CsvFile {
-        path: String,
-        delimiter: Option<String>,
-        encoding: Option<u32>,
-        promote_headers: bool,
-    },
+    CsvFile { path: String, delimiter: Option<String>, encoding: Option<u32>, promote_headers: bool },
     /// `Excel.Workbook(File.Contents("…"))` with `{[Item="Sheet1",Kind="Sheet"]}[Data]`.
-    ExcelFile {
-        path: String,
-        item: Option<String>,
-        kind: Option<String>,
-        promote_headers: bool,
-    },
+    ExcelFile { path: String, item: Option<String>, kind: Option<String>, promote_headers: bool },
     /// `Sql.Database("server", "db")` and similar, with the navigation record's
     /// fields (`Schema`, `Item`, …). Recorded for the import dialog; CellX
     /// connections are set up separately.
-    Database {
-        function: String,
-        arguments: Vec<String>,
-        navigation: Vec<(String, String)>,
-    },
+    Database { function: String, arguments: Vec<String>, navigation: Vec<(String, String)> },
     /// Another query of the workbook.
     Query { name: String },
     /// A source CellX does not read; the M code is kept for display.
@@ -100,10 +86,7 @@ pub struct PendingPivot {
 impl ConvertedQuery {
     /// All converted transforms in order: the recipe for the data-cleaning screen.
     pub fn transforms(&self) -> Vec<TransformStep> {
-        self.steps
-            .iter()
-            .flat_map(|step| step.transforms.iter().cloned())
-            .collect()
+        self.steps.iter().flat_map(|step| step.transforms.iter().cloned()).collect()
     }
 
     pub fn is_complete(&self) -> bool {
@@ -129,36 +112,21 @@ pub struct ConvertContext {
 /// The data-sheet name a query becomes: characters other than letters, digits
 /// and `_` turn into `_`, a leading digit gets a `q_` prefix, at most 64 bytes.
 pub fn data_sheet_name(query: &str) -> String {
-    let mut name: String = query
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let mut name: String = query.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
         name = format!("q_{name}");
     }
     while name.len() > 64 {
         name.pop();
     }
-    if name.is_empty() {
-        "query".into()
-    } else {
-        name
-    }
+    if name.is_empty() { "query".into() } else { name }
 }
 
 /// Converts one shared query.
 pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> ConvertedQuery {
     let mut result = ConvertedQuery {
         name: query.name.clone(),
-        source: QuerySource::Unsupported {
-            code: query.code.clone(),
-        },
+        source: QuerySource::Unsupported { code: query.code.clone() },
         source_steps: Vec::new(),
         steps: Vec::new(),
         stopped: None,
@@ -180,11 +148,7 @@ pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> Converted
     let (bindings, body): (&[LetBinding], &Expr) = match expr {
         Expr::Let(bindings, body) => (bindings, body),
         other => {
-            single = [LetBinding {
-                name: "Source".into(),
-                expr: other.clone(),
-                code: query.code.clone(),
-            }];
+            single = [LetBinding { name: "Source".into(), expr: other.clone(), code: query.code.clone() }];
             (&single, &Expr::Ident("Source".into()))
         }
     };
@@ -213,12 +177,8 @@ pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> Converted
     index += used;
     result.source_steps = bindings[..used].iter().map(|b| b.name.clone()).collect();
 
-    let mut converter = Converter {
-        columns: context.source_columns.clone(),
-        context,
-        transforms: Vec::new(),
-        pending_pivot: None,
-    };
+    let mut converter =
+        Converter { columns: context.source_columns.clone(), context, transforms: Vec::new(), pending_pivot: None };
     while index < bindings.len() {
         let binding = &bindings[index];
         let previous = &bindings[index - 1].name;
@@ -228,26 +188,15 @@ pub fn convert_query(query: &SharedQuery, context: &ConvertContext) -> Converted
                 let group = &bindings[index..index + consumed];
                 result.steps.push(ConvertedStep {
                     names: group.iter().map(|b| b.name.clone()).collect(),
-                    code: group
-                        .iter()
-                        .map(|b| b.code.as_str())
-                        .collect::<Vec<_>>()
-                        .join(",\n"),
+                    code: group.iter().map(|b| b.code.as_str()).collect::<Vec<_>>().join(",\n"),
                     transforms,
                 });
                 index += consumed;
             }
             Err(reason) => {
-                result.stopped = Some(UnconvertedStep {
-                    name: binding.name.clone(),
-                    code: binding.code.clone(),
-                    reason,
-                });
+                result.stopped = Some(UnconvertedStep { name: binding.name.clone(), code: binding.code.clone(), reason });
                 result.pending_pivot = converter.pending_pivot.take();
-                result.skipped = bindings[index + 1..]
-                    .iter()
-                    .map(|b| b.name.clone())
-                    .collect();
+                result.skipped = bindings[index + 1..].iter().map(|b| b.name.clone()).collect();
                 break;
             }
         }
@@ -260,14 +209,7 @@ type StepResult<T> = std::result::Result<T, String>;
 /// Reads the source: returns it and how many bindings it used.
 fn read_source(bindings: &[LetBinding]) -> (QuerySource, usize) {
     let first = &bindings[0];
-    let unsupported = || {
-        (
-            QuerySource::Unsupported {
-                code: first.code.clone(),
-            },
-            1,
-        )
-    };
+    let unsupported = || (QuerySource::Unsupported { code: first.code.clone() }, 1);
     let (mut source, mut used) = match source_expr(&first.expr, None) {
         Some(source) => (source, 1),
         None => return unsupported(),
@@ -284,15 +226,11 @@ fn read_source(bindings: &[LetBinding]) -> (QuerySource, usize) {
         if let Some(args) = table_call(&binding.expr, "Table.PromoteHeaders", previous) {
             if args.len() <= 1 {
                 match &mut source {
-                    QuerySource::CsvFile {
-                        promote_headers, ..
-                    }
-                    | QuerySource::ExcelFile {
-                        promote_headers, ..
-                    }
-                    | QuerySource::WorkbookTable {
-                        promote_headers, ..
-                    } if !*promote_headers => {
+                    QuerySource::CsvFile { promote_headers, .. }
+                    | QuerySource::ExcelFile { promote_headers, .. }
+                    | QuerySource::WorkbookTable { promote_headers, .. }
+                        if !*promote_headers =>
+                    {
                         *promote_headers = true;
                         used += 1;
                         continue;
@@ -308,13 +246,9 @@ fn read_source(bindings: &[LetBinding]) -> (QuerySource, usize) {
 
 fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
     match expr {
-        Expr::Ident(name) if Some(name.as_str()) != previous => {
-            Some(QuerySource::Query { name: name.clone() })
-        }
+        Expr::Ident(name) if Some(name.as_str()) != previous => Some(QuerySource::Query { name: name.clone() }),
         Expr::Call(function, args) => {
-            let Expr::Ident(function) = function.as_ref() else {
-                return None;
-            };
+            let Expr::Ident(function) = function.as_ref() else { return None };
             match function.as_str() {
                 "Csv.Document" => {
                     let path = file_contents(args.first()?)?;
@@ -322,8 +256,7 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
                         Some(Expr::Record(fields)) => fields.clone(),
                         _ => Vec::new(),
                     };
-                    let field =
-                        |name: &str| options.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+                    let field = |name: &str| options.iter().find(|(n, _)| n == name).map(|(_, v)| v);
                     // Column names given as a list or a table type name the
                     // columns instead of `Column1`, …; only a count is read here.
                     if matches!(args.get(1), Some(Expr::List(_)))
@@ -341,12 +274,7 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
                         Some(Expr::Number(n)) => Some(*n as u32),
                         _ => None,
                     };
-                    Some(QuerySource::CsvFile {
-                        path,
-                        delimiter,
-                        encoding,
-                        promote_headers: false,
-                    })
+                    Some(QuerySource::CsvFile { path, delimiter, encoding, promote_headers: false })
                 }
                 "Excel.Workbook" => Some(QuerySource::ExcelFile {
                     path: file_contents(args.first()?)?,
@@ -354,23 +282,10 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
                     kind: None,
                     promote_headers: false,
                 }),
-                f if f.ends_with(".Database")
-                    || f.ends_with(".Databases")
-                    || f.starts_with("Odbc.")
-                    || f.starts_with("OleDb.") =>
-                {
+                f if f.ends_with(".Database") || f.ends_with(".Databases") || f.starts_with("Odbc.") || f.starts_with("OleDb.") => {
                     Some(QuerySource::Database {
                         function: f.to_string(),
-                        arguments: args
-                            .iter()
-                            .filter_map(|a| {
-                                if let Expr::Text(t) = a {
-                                    Some(t.clone())
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect(),
+                        arguments: args.iter().filter_map(|a| if let Expr::Text(t) = a { Some(t.clone()) } else { None }).collect(),
                         navigation: Vec::new(),
                     })
                 }
@@ -379,21 +294,14 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
         }
         Expr::Field(Some(base), field) if field == "Content" => {
             // Excel.CurrentWorkbook(){[Name="T"]}[Content]
-            let Expr::Item(target, key) = base.as_ref() else {
-                return None;
-            };
-            let Expr::Call(function, args) = target.as_ref() else {
-                return None;
-            };
+            let Expr::Item(target, key) = base.as_ref() else { return None };
+            let Expr::Call(function, args) = target.as_ref() else { return None };
             if **function != Expr::Ident("Excel.CurrentWorkbook".into()) || !args.is_empty() {
                 return None;
             }
             let fields = record_texts(key)?;
             let name = fields.iter().find(|(n, _)| n == "Name")?.1.clone();
-            Some(QuerySource::WorkbookTable {
-                name,
-                promote_headers: false,
-            })
+            Some(QuerySource::WorkbookTable { name, promote_headers: false })
         }
         Expr::Field(Some(base), _) | Expr::Item(base, _) => {
             // A source call navigated in the same expression.
@@ -410,20 +318,16 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
 
 fn file_contents(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Call(function, args) if **function == Expr::Ident("File.Contents".into()) => {
-            match args.first() {
-                Some(Expr::Text(path)) => Some(path.clone()),
-                _ => None,
-            }
-        }
+        Expr::Call(function, args) if **function == Expr::Ident("File.Contents".into()) => match args.first() {
+            Some(Expr::Text(path)) => Some(path.clone()),
+            _ => None,
+        },
         _ => None,
     }
 }
 
 fn record_texts(expr: &Expr) -> Option<Vec<(String, String)>> {
-    let Expr::Record(fields) = expr else {
-        return None;
-    };
+    let Expr::Record(fields) = expr else { return None };
     fields
         .iter()
         .map(|(name, value)| match value {
@@ -435,9 +339,7 @@ fn record_texts(expr: &Expr) -> Option<Vec<(String, String)>> {
 
 /// `previous{[Item="Sheet1",Kind="Sheet"]}[Data]` applied to the source so far.
 fn navigate(expr: &Expr, previous: &str, source: &QuerySource) -> Option<QuerySource> {
-    let (Expr::Field(Some(base), _) | Expr::Item(base, _)) = expr else {
-        return None;
-    };
+    let (Expr::Field(Some(base), _) | Expr::Item(base, _)) = expr else { return None };
     let root: &Expr = match base.as_ref() {
         Expr::Item(root, _) => root,
         other => other,
@@ -462,18 +364,8 @@ fn navigate_source(expr: &Expr, source: &QuerySource) -> Option<QuerySource> {
     }
     let fields = record_texts(key)?;
     match source {
-        QuerySource::ExcelFile {
-            path,
-            item: None,
-            promote_headers,
-            ..
-        } => {
-            let get = |n: &str| {
-                fields
-                    .iter()
-                    .find(|(name, _)| name == n)
-                    .map(|(_, v)| v.clone())
-            };
+        QuerySource::ExcelFile { path, item: None, promote_headers, .. } => {
+            let get = |n: &str| fields.iter().find(|(name, _)| name == n).map(|(_, v)| v.clone());
             Some(QuerySource::ExcelFile {
                 path: path.clone(),
                 item: Some(get("Item").or_else(|| get("Name"))?),
@@ -481,18 +373,10 @@ fn navigate_source(expr: &Expr, source: &QuerySource) -> Option<QuerySource> {
                 promote_headers: *promote_headers,
             })
         }
-        QuerySource::Database {
-            function,
-            arguments,
-            navigation,
-        } => {
+        QuerySource::Database { function, arguments, navigation } => {
             let mut navigation = navigation.clone();
             navigation.extend(fields);
-            Some(QuerySource::Database {
-                function: function.clone(),
-                arguments: arguments.clone(),
-                navigation,
-            })
+            Some(QuerySource::Database { function: function.clone(), arguments: arguments.clone(), navigation })
         }
         _ => None,
     }
@@ -500,9 +384,7 @@ fn navigate_source(expr: &Expr, source: &QuerySource) -> Option<QuerySource> {
 
 /// The arguments after the table when `expr` is `function(previous, …)`.
 fn table_call<'e>(expr: &'e Expr, function: &str, previous: &str) -> Option<&'e [Expr]> {
-    let Expr::Call(callee, args) = expr else {
-        return None;
-    };
+    let Expr::Call(callee, args) = expr else { return None };
     if **callee != Expr::Ident(function.into()) {
         return None;
     }
@@ -529,12 +411,7 @@ pub const NEEDS_DATA: &str = "피벗 값 목록(List.Distinct)은 적용할 때 
 
 impl Converter<'_> {
     /// Converts the step; returns its transforms and how many bindings it used.
-    fn step(
-        &mut self,
-        binding: &LetBinding,
-        previous: &str,
-        next: Option<&LetBinding>,
-    ) -> StepResult<(Vec<TransformStep>, usize)> {
+    fn step(&mut self, binding: &LetBinding, previous: &str, next: Option<&LetBinding>) -> StepResult<(Vec<TransformStep>, usize)> {
         let Expr::Call(callee, args) = &binding.expr else {
             return Err("Table 함수 호출이 아닙니다".into());
         };
@@ -547,13 +424,8 @@ impl Converter<'_> {
         let rest = match args.first() {
             Some(Expr::Ident(name)) if name == previous => &args[1..],
             _ if function == "Table.Combine" => &args[..],
-            Some(first)
-                if function == "Table.Pivot"
-                    && table_call(first, "Table.TransformColumnTypes", previous).is_some() =>
-            {
-                prefix = self.transform_types(
-                    table_call(first, "Table.TransformColumnTypes", previous).unwrap_or_default(),
-                )?;
+            Some(first) if function == "Table.Pivot" && table_call(first, "Table.TransformColumnTypes", previous).is_some() => {
+                prefix = self.transform_types(table_call(first, "Table.TransformColumnTypes", previous).unwrap_or_default())?;
                 &args[1..]
             }
             _ => return Err(format!("바로 앞 단계({previous})가 아닌 값을 씁니다")),
@@ -564,9 +436,7 @@ impl Converter<'_> {
             "Table.SelectRows" => vec![self.select_rows(rest)?],
             "Table.TransformColumnTypes" => self.transform_types(rest)?,
             "Table.RenameColumns" => rename_columns(rest)?,
-            "Table.SelectColumns" => vec![TransformStep::SelectColumns {
-                columns: text_list(arg(rest, 0)?)?,
-            }],
+            "Table.SelectColumns" => vec![TransformStep::SelectColumns { columns: text_list(arg(rest, 0)?)? }],
             "Table.RemoveColumns" => {
                 let removed = text_list(arg(rest, 0)?)?;
                 let columns = self.columns()?;
@@ -575,11 +445,7 @@ impl Converter<'_> {
                         return Err(format!("열을 찾을 수 없습니다: {name}"));
                     }
                 }
-                let kept = columns
-                    .iter()
-                    .filter(|c| !removed.iter().any(|r| r.eq_ignore_ascii_case(c)))
-                    .cloned()
-                    .collect();
+                let kept = columns.iter().filter(|c| !removed.iter().any(|r| r.eq_ignore_ascii_case(c))).cloned().collect();
                 vec![TransformStep::SelectColumns { columns: kept }]
             }
             "Table.ReorderColumns" => {
@@ -589,62 +455,39 @@ impl Converter<'_> {
                 }
                 vec![TransformStep::SelectColumns { columns: order }]
             }
-            "Table.Sort" => vec![TransformStep::Sort {
-                keys: sort_keys(arg(rest, 0)?)?,
-            }],
+            "Table.Sort" => vec![TransformStep::Sort { keys: sort_keys(arg(rest, 0)?)? }],
             "Table.FirstN" => match arg(rest, 0)? {
-                Expr::Number(n) if *n >= 0.0 && n.fract() == 0.0 => {
-                    vec![TransformStep::Limit { rows: *n as u64 }]
-                }
+                Expr::Number(n) if *n >= 0.0 && n.fract() == 0.0 => vec![TransformStep::Limit { rows: *n as u64 }],
                 _ => return Err("행 수 대신 조건을 쓴 FirstN은 바꿀 수 없습니다".into()),
             },
             "Table.Skip" => match arg(rest, 0)? {
-                Expr::Number(n) if *n >= 0.0 && n.fract() == 0.0 => {
-                    vec![TransformStep::Skip { rows: *n as u64 }]
-                }
+                Expr::Number(n) if *n >= 0.0 && n.fract() == 0.0 => vec![TransformStep::Skip { rows: *n as u64 }],
                 _ => return Err("행 수 대신 조건을 쓴 Skip은 바꿀 수 없습니다".into()),
             },
             "Table.AddIndexColumn" => {
                 let number = |index: usize, default: f64| -> StepResult<i64> {
                     match rest.get(index) {
                         None => Ok(default as i64),
-                        Some(Expr::Number(n)) if n.fract() == 0.0 && n.abs() < 9e15 => {
-                            Ok(*n as i64)
-                        }
+                        Some(Expr::Number(n)) if n.fract() == 0.0 && n.abs() < 9e15 => Ok(*n as i64),
                         Some(_) => Err("인덱스의 시작·증가 값은 정수여야 합니다".into()),
                     }
                 };
-                vec![TransformStep::AddIndex {
-                    as_name: text(arg(rest, 0)?)?,
-                    start: number(1, 0.0)?,
-                    increment: number(2, 1.0)?,
-                }]
+                vec![TransformStep::AddIndex { as_name: text(arg(rest, 0)?)?, start: number(1, 0.0)?, increment: number(2, 1.0)? }]
             }
             "Table.DuplicateColumn" => {
-                vec![TransformStep::DuplicateColumn {
-                    column: text(arg(rest, 0)?)?,
-                    as_name: text(arg(rest, 1)?)?,
-                }]
+                vec![TransformStep::DuplicateColumn { column: text(arg(rest, 0)?)?, as_name: text(arg(rest, 1)?)? }]
             }
             "Table.TransformColumnNames" => {
                 let convert: fn(&str) -> String = match arg(rest, 0)? {
                     Expr::Ident(f) if f == "Text.Upper" => |s| s.to_uppercase(),
                     Expr::Ident(f) if f == "Text.Lower" => |s| s.to_lowercase(),
                     Expr::Ident(f) if f == "Text.Trim" => |s| s.trim().to_string(),
-                    _ => {
-                        return Err(
-                            "열 이름 변환은 Text.Upper·Text.Lower·Text.Trim만 바꿀 수 있습니다"
-                                .into(),
-                        )
-                    }
+                    _ => return Err("열 이름 변환은 Text.Upper·Text.Lower·Text.Trim만 바꿀 수 있습니다".into()),
                 };
                 self.columns()?
                     .iter()
                     .filter(|c| convert(c) != **c)
-                    .map(|c| TransformStep::RenameColumn {
-                        from: c.clone(),
-                        to: convert(c),
-                    })
+                    .map(|c| TransformStep::RenameColumn { from: c.clone(), to: convert(c) })
                     .collect()
             }
             "Table.Distinct" => {
@@ -667,12 +510,8 @@ impl Converter<'_> {
             }],
             "Table.UnpivotOtherColumns" => {
                 let kept = text_list(arg(rest, 0)?)?;
-                let columns = self
-                    .columns()?
-                    .iter()
-                    .filter(|c| !kept.iter().any(|k| k.eq_ignore_ascii_case(c)))
-                    .cloned()
-                    .collect();
+                let columns =
+                    self.columns()?.iter().filter(|c| !kept.iter().any(|k| k.eq_ignore_ascii_case(c))).cloned().collect();
                 vec![TransformStep::UnpivotColumns {
                     columns,
                     name_column: text(arg(rest, 1)?)?,
@@ -695,9 +534,7 @@ impl Converter<'_> {
             "Table.SplitColumn" => vec![split_column(rest)?],
             "Table.CombineColumns" => self.combine_columns(rest)?,
             "Table.Combine" => {
-                let Expr::List(tables) = arg(rest, 0)? else {
-                    return Err("표 목록이 와야 합니다".into());
-                };
+                let Expr::List(tables) = arg(rest, 0)? else { return Err("표 목록이 와야 합니다".into()) };
                 match tables.first() {
                     Some(Expr::Ident(name)) if name == previous => {}
                     _ => return Err(format!("첫 표가 바로 앞 단계({previous})가 아닙니다")),
@@ -705,10 +542,7 @@ impl Converter<'_> {
                 tables[1..]
                     .iter()
                     .map(|t| match t {
-                        Expr::Ident(query) => Ok(TransformStep::Union {
-                            table: data_sheet_name(query),
-                            all: true,
-                        }),
+                        Expr::Ident(query) => Ok(TransformStep::Union { table: data_sheet_name(query), all: true }),
                         _ => Err("다른 쿼리 이름이 아닌 표는 덧붙일 수 없습니다".to_string()),
                     })
                     .collect::<StepResult<Vec<_>>>()?
@@ -720,47 +554,33 @@ impl Converter<'_> {
     }
 
     fn columns(&self) -> StepResult<&[String]> {
-        self.columns
-            .as_deref()
-            .ok_or_else(|| NEEDS_COLUMNS.to_string())
+        self.columns.as_deref().ok_or_else(|| NEEDS_COLUMNS.to_string())
     }
 
     /// Validates the new transforms against the schema (when known) and
     /// updates the column list.
     fn check(&mut self, transforms: &[TransformStep]) -> StepResult<()> {
         self.transforms.extend(transforms.iter().cloned());
-        let Some(source) = &self.context.source_columns else {
-            return Ok(());
-        };
-        let pipeline = TransformPipeline {
-            source_table: "pq_source".into(),
-            steps: self.transforms.clone(),
-        };
+        let Some(source) = &self.context.source_columns else { return Ok(()) };
+        let pipeline = TransformPipeline { source_table: "pq_source".into(), steps: self.transforms.clone() };
         match pipeline.compile_with_schemas(source, &self.context.table_schemas) {
             Ok(plan) => {
                 self.columns = Some(plan.output_columns);
                 Ok(())
             }
             Err(error) => {
-                self.transforms
-                    .truncate(self.transforms.len() - transforms.len());
+                self.transforms.truncate(self.transforms.len() - transforms.len());
                 Err(format!("CellX 단계로 확인하지 못했습니다: {error}"))
             }
         }
     }
 
     fn select_rows(&self, rest: &[Expr]) -> StepResult<TransformStep> {
-        let Expr::Each(body) = arg(rest, 0)? else {
-            return Err("each 조건이 아닙니다".into());
-        };
+        let Expr::Each(body) = arg(rest, 0)? else { return Err("each 조건이 아닙니다".into()) };
         if is_remove_blank_rows(body) {
-            return Ok(TransformStep::RemoveBlankRows {
-                columns: Vec::new(),
-            });
+            return Ok(TransformStep::RemoveBlankRows { columns: Vec::new() });
         }
-        Ok(TransformStep::Filter {
-            predicate: condition(body)?,
-        })
+        Ok(TransformStep::Filter { predicate: condition(body)? })
     }
 
     /// `Table.Pivot(table, 값, 열, 값 열[, 집계])`; `table` is the pivot's
@@ -774,26 +594,17 @@ impl Converter<'_> {
                     return Err("피벗 값의 List.Distinct는 표의 열 하나여야 합니다".into());
                 };
                 if **base != *table || !distinct.eq_ignore_ascii_case(&column) {
-                    return Err(
-                        "피벗 값의 List.Distinct는 피벗하는 표의 같은 열이어야 합니다".into(),
-                    );
+                    return Err("피벗 값의 List.Distinct는 피벗하는 표의 같은 열이어야 합니다".into());
                 }
                 match self.context.pivot_values.get(step) {
                     Some(values) => values.clone(),
                     None => {
-                        self.pending_pivot = Some(PendingPivot {
-                            step: step.to_string(),
-                            column,
-                        });
+                        self.pending_pivot = Some(PendingPivot { step: step.to_string(), column });
                         return Err(NEEDS_DATA.into());
                     }
                 }
             }
-            _ => {
-                return Err(
-                    "피벗 값은 고정 목록이나 List.Distinct(표[열])만 바꿀 수 있습니다".into(),
-                )
-            }
+            _ => return Err("피벗 값은 고정 목록이나 List.Distinct(표[열])만 바꿀 수 있습니다".into()),
         };
         Ok(TransformStep::PivotColumn {
             column,
@@ -804,47 +615,24 @@ impl Converter<'_> {
     }
 
     fn transform_types(&self, rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
-        let Expr::List(pairs) = arg(rest, 0)? else {
-            return Err("열과 형식 목록이 와야 합니다".into());
-        };
-        let pairs = if pairs.len() == 2 && matches!(pairs[0], Expr::Text(_)) {
-            std::slice::from_ref(arg(rest, 0)?)
-        } else {
-            pairs
-        };
+        let Expr::List(pairs) = arg(rest, 0)? else { return Err("열과 형식 목록이 와야 합니다".into()) };
+        let pairs = if pairs.len() == 2 && matches!(pairs[0], Expr::Text(_)) { std::slice::from_ref(arg(rest, 0)?) } else { pairs };
         let mut steps = Vec::new();
         for pair in pairs {
-            let Expr::List(items) = pair else {
-                return Err("열과 형식 목록이 와야 합니다".into());
-            };
-            let [column, ty] = items.as_slice() else {
-                return Err("열과 형식 목록이 와야 합니다".into());
-            };
+            let Expr::List(items) = pair else { return Err("열과 형식 목록이 와야 합니다".into()) };
+            let [column, ty] = items.as_slice() else { return Err("열과 형식 목록이 와야 합니다".into()) };
             let column = text(column)?;
-            let Some(target) = cast_type(ty)? else {
-                continue;
-            };
+            let Some(target) = cast_type(ty)? else { continue };
             // A value that does not convert becomes an error cell in Power
             // Query, which loads as an empty cell; NULL is the closest.
-            steps.push(TransformStep::CastColumn {
-                column,
-                target,
-                invalid_to_null: true,
-            });
+            steps.push(TransformStep::CastColumn { column, target, invalid_to_null: true });
         }
         Ok(steps)
     }
 
-    fn nested_join(
-        &self,
-        rest: &[Expr],
-        name: &str,
-        next: Option<&LetBinding>,
-    ) -> StepResult<Vec<TransformStep>> {
+    fn nested_join(&self, rest: &[Expr], name: &str, next: Option<&LetBinding>) -> StepResult<Vec<TransformStep>> {
         let left = single_key(arg(rest, 0)?)?;
-        let Expr::Ident(other) = arg(rest, 1)? else {
-            return Err("다른 쿼리 이름이 아닌 표와는 병합할 수 없습니다".into());
-        };
+        let Expr::Ident(other) = arg(rest, 1)? else { return Err("다른 쿼리 이름이 아닌 표와는 병합할 수 없습니다".into()) };
         let right = single_key(arg(rest, 2)?)?;
         let new_column = text(arg(rest, 3)?)?;
         let kind = match rest.get(4) {
@@ -875,13 +663,7 @@ impl Converter<'_> {
             .map(|(_, c)| c.clone())
             .ok_or_else(|| format!("병합할 쿼리({other})의 열 목록이 필요합니다"))?;
         let suffix = "pq";
-        let mut steps = vec![TransformStep::Join {
-            table,
-            left_column: left,
-            right_column: right,
-            kind,
-            suffix: suffix.into(),
-        }];
+        let mut steps = vec![TransformStep::Join { table, left_column: left, right_column: right, kind, suffix: suffix.into() }];
         // CellX's join brings every column of the other table, renaming
         // clashes `열_pq`; keep the left columns and the expanded ones only.
         let mut selected = left_columns.clone();
@@ -897,10 +679,7 @@ impl Converter<'_> {
                 actual.clone()
             };
             if output != *new_name {
-                renames.push(TransformStep::RenameColumn {
-                    from: output.clone(),
-                    to: new_name.clone(),
-                });
+                renames.push(TransformStep::RenameColumn { from: output.clone(), to: new_name.clone() });
             }
             selected.push(output);
         }
@@ -912,21 +691,13 @@ impl Converter<'_> {
     fn combine_columns(&self, rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
         let sources = text_list(arg(rest, 0)?)?;
         let separator = match arg(rest, 1)? {
-            Expr::Call(f, args) if **f == Expr::Ident("Combiner.CombineTextByDelimiter".into()) => {
-                text(arg(args, 0)?)?
-            }
-            _ => {
-                return Err(
-                    "구분자로 합치기(Combiner.CombineTextByDelimiter)만 바꿀 수 있습니다".into(),
-                )
-            }
+            Expr::Call(f, args) if **f == Expr::Ident("Combiner.CombineTextByDelimiter".into()) => text(arg(args, 0)?)?,
+            _ => return Err("구분자로 합치기(Combiner.CombineTextByDelimiter)만 바꿀 수 있습니다".into()),
         };
         let as_name = text(arg(rest, 2)?)?;
         let columns = self.columns()?;
         // Power Query drops the source columns and puts the result where the first one was.
-        let first = columns
-            .iter()
-            .position(|c| sources.iter().any(|s| s.eq_ignore_ascii_case(c)));
+        let first = columns.iter().position(|c| sources.iter().any(|s| s.eq_ignore_ascii_case(c)));
         let mut order = Vec::new();
         for (i, column) in columns.iter().enumerate() {
             if Some(i) == first {
@@ -937,20 +708,14 @@ impl Converter<'_> {
             }
         }
         Ok(vec![
-            TransformStep::MergeColumns {
-                columns: sources,
-                as_name,
-                separator,
-                skip_nulls: true,
-            },
+            TransformStep::MergeColumns { columns: sources, as_name, separator, skip_nulls: true },
             TransformStep::SelectColumns { columns: order },
         ])
     }
 }
 
 fn arg(args: &[Expr], index: usize) -> StepResult<&Expr> {
-    args.get(index)
-        .ok_or_else(|| "인수가 부족합니다".to_string())
+    args.get(index).ok_or_else(|| "인수가 부족합니다".to_string())
 }
 
 fn text(expr: &Expr) -> StepResult<String> {
@@ -990,22 +755,13 @@ fn literal(expr: &Expr) -> Option<TransformValue> {
 /// `2024-01-15 09:30:00`: ISO text the database reads as a date when it is
 /// compared with a date column. `None` when `expr` is not one of them.
 fn date_literal(expr: &Expr) -> StepResult<Option<String>> {
-    let Expr::Call(callee, args) = expr else {
-        return Ok(None);
-    };
-    let (Expr::Ident(name), Some(parts)) = (
-        callee.as_ref(),
-        args.iter()
-            .map(|a| match a {
-                Expr::Number(n) if n.fract() == 0.0 && *n >= 0.0 && *n < 10000.0 => Some(*n as u32),
-                _ => None,
-            })
-            .collect::<Option<Vec<u32>>>(),
-    ) else {
+    let Expr::Call(callee, args) = expr else { return Ok(None) };
+    let (Expr::Ident(name), Some(parts)) = (callee.as_ref(), args.iter().map(|a| match a {
+        Expr::Number(n) if n.fract() == 0.0 && *n >= 0.0 && *n < 10000.0 => Some(*n as u32),
+        _ => None,
+    }).collect::<Option<Vec<u32>>>()) else {
         return match callee.as_ref() {
-            Expr::Ident(name) if name == "#date" || name == "#datetime" => {
-                Err(format!("{name}의 인수는 정수여야 합니다"))
-            }
+            Expr::Ident(name) if name == "#date" || name == "#datetime" => Err(format!("{name}의 인수는 정수여야 합니다")),
             _ => Ok(None),
         };
     };
@@ -1026,19 +782,11 @@ fn date_literal(expr: &Expr) -> StepResult<Option<String>> {
         2 => 28,
         _ => 0,
     };
-    if year == 0
-        || day == 0
-        || day > days
-        || (count == 6 && (parts[3] > 23 || parts[4] > 59 || parts[5] > 59))
-    {
+    if year == 0 || day == 0 || day > days || (count == 6 && (parts[3] > 23 || parts[4] > 59 || parts[5] > 59)) {
         return Err(format!("{name}의 날짜가 올바르지 않습니다"));
     }
     let date = format!("{year:04}-{month:02}-{day:02}");
-    Ok(Some(if count == 3 {
-        date
-    } else {
-        format!("{date} {:02}:{:02}:{:02}", parts[3], parts[4], parts[5])
-    }))
+    Ok(Some(if count == 3 { date } else { format!("{date} {:02}:{:02}:{:02}", parts[3], parts[4], parts[5]) }))
 }
 
 fn cast_type(expr: &Expr) -> StepResult<Option<CastType>> {
@@ -1048,8 +796,9 @@ fn cast_type(expr: &Expr) -> StepResult<Option<CastType>> {
     };
     Ok(Some(match name {
         "text" | "Text.Type" => CastType::Text,
-        "number" | "Number.Type" | "Decimal.Type" | "Double.Type" | "Single.Type"
-        | "Currency.Type" | "Percentage.Type" => CastType::Double,
+        "number" | "Number.Type" | "Decimal.Type" | "Double.Type" | "Single.Type" | "Currency.Type" | "Percentage.Type" => {
+            CastType::Double
+        }
         "Int64.Type" => CastType::BigInt,
         "Int32.Type" | "Int16.Type" | "Int8.Type" | "Byte.Type" => CastType::Integer,
         "logical" | "Logical.Type" => CastType::Boolean,
@@ -1061,22 +810,15 @@ fn cast_type(expr: &Expr) -> StepResult<Option<CastType>> {
 }
 
 fn rename_columns(rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
-    let Expr::List(pairs) = arg(rest, 0)? else {
-        return Err("이름 목록이 와야 합니다".into());
-    };
+    let Expr::List(pairs) = arg(rest, 0)? else { return Err("이름 목록이 와야 합니다".into()) };
     let single = [arg(rest, 0)?.clone()];
-    let pairs = if pairs.len() == 2 && matches!(pairs[0], Expr::Text(_)) {
-        &single[..]
-    } else {
-        pairs
-    };
+    let pairs = if pairs.len() == 2 && matches!(pairs[0], Expr::Text(_)) { &single[..] } else { pairs };
     pairs
         .iter()
         .map(|pair| match pair {
-            Expr::List(items) if items.len() == 2 => Ok(TransformStep::RenameColumn {
-                from: text(&items[0])?,
-                to: text(&items[1])?,
-            }),
+            Expr::List(items) if items.len() == 2 => {
+                Ok(TransformStep::RenameColumn { from: text(&items[0])?, to: text(&items[1])? })
+            }
             _ => Err("이름 목록이 와야 합니다".into()),
         })
         .collect()
@@ -1084,17 +826,11 @@ fn rename_columns(rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
 
 fn sort_keys(expr: &Expr) -> StepResult<Vec<SortKey>> {
     let Expr::List(items) = expr else {
-        return Ok(vec![SortKey {
-            column: text(expr)?,
-            descending: false,
-        }]);
+        return Ok(vec![SortKey { column: text(expr)?, descending: false }]);
     };
     let key = |item: &Expr| -> StepResult<SortKey> {
         match item {
-            Expr::Text(column) => Ok(SortKey {
-                column: column.clone(),
-                descending: false,
-            }),
+            Expr::Text(column) => Ok(SortKey { column: column.clone(), descending: false }),
             Expr::List(pair) if pair.len() == 2 => {
                 let descending = match &pair[1] {
                     Expr::Ident(order) if order == "Order.Descending" => true,
@@ -1102,19 +838,13 @@ fn sort_keys(expr: &Expr) -> StepResult<Vec<SortKey>> {
                     Expr::Number(n) => *n == 1.0,
                     _ => return Err("정렬 방향을 알 수 없습니다".into()),
                 };
-                Ok(SortKey {
-                    column: text(&pair[0])?,
-                    descending,
-                })
+                Ok(SortKey { column: text(&pair[0])?, descending })
             }
             _ => Err("정렬 기준을 알 수 없습니다".into()),
         }
     };
     // `{"A", Order.Descending}` is one key, not two.
-    if items.len() == 2
-        && matches!(items[0], Expr::Text(_))
-        && matches!(items[1], Expr::Ident(_) | Expr::Number(_))
-    {
+    if items.len() == 2 && matches!(items[0], Expr::Text(_)) && matches!(items[1], Expr::Ident(_) | Expr::Number(_)) {
         return Ok(vec![key(expr)?]);
     }
     items.iter().map(key).collect()
@@ -1126,19 +856,10 @@ fn condition(expr: &Expr) -> StepResult<FilterExpr> {
         Expr::Binary(op @ (BinaryOp::And | BinaryOp::Or), _, _) => {
             let mut parts = Vec::new();
             flatten(expr, *op, &mut parts);
-            let conditions = parts
-                .into_iter()
-                .map(condition)
-                .collect::<StepResult<Vec<_>>>()?;
-            Ok(if *op == BinaryOp::And {
-                FilterExpr::And { conditions }
-            } else {
-                FilterExpr::Or { conditions }
-            })
+            let conditions = parts.into_iter().map(condition).collect::<StepResult<Vec<_>>>()?;
+            Ok(if *op == BinaryOp::And { FilterExpr::And { conditions } } else { FilterExpr::Or { conditions } })
         }
-        Expr::Not(inner) => Ok(FilterExpr::Not {
-            expression: Box::new(condition(inner)?),
-        }),
+        Expr::Not(inner) => Ok(FilterExpr::Not { expression: Box::new(condition(inner)?) }),
         Expr::Binary(op, left, right) => {
             let operator = match op {
                 BinaryOp::Equal => CompareOperator::Equal,
@@ -1156,41 +877,26 @@ fn condition(expr: &Expr) -> StepResult<FilterExpr> {
             };
             if *value == Expr::Null {
                 return match operator {
-                    CompareOperator::Equal => Ok(FilterExpr::IsNull {
-                        column: column.clone(),
-                        negated: false,
-                    }),
-                    CompareOperator::NotEqual => Ok(FilterExpr::IsNull {
-                        column: column.clone(),
-                        negated: true,
-                    }),
+                    CompareOperator::Equal => Ok(FilterExpr::IsNull { column: column.clone(), negated: false }),
+                    CompareOperator::NotEqual => Ok(FilterExpr::IsNull { column: column.clone(), negated: true }),
                     _ => Err("null과 크기 비교는 바꿀 수 없습니다".into()),
                 };
             }
             let value = match date_literal(value)? {
                 Some(date) => TransformValue::Text(date),
-                None => literal(value)
-                    .ok_or("비교 값이 텍스트·숫자·논리값·날짜(#date·#datetime)가 아닙니다")?,
+                None => literal(value).ok_or("비교 값이 텍스트·숫자·논리값·날짜(#date·#datetime)가 아닙니다")?,
             };
-            Ok(FilterExpr::Compare {
-                column: column.clone(),
-                operator,
-                value,
-            })
+            Ok(FilterExpr::Compare { column: column.clone(), operator, value })
         }
         Expr::Call(function, args) => {
-            let Expr::Ident(function) = function.as_ref() else {
-                return Err("조건을 알 수 없습니다".into());
-            };
+            let Expr::Ident(function) = function.as_ref() else { return Err("조건을 알 수 없습니다".into()) };
             let mode = match function.as_str() {
                 "Text.Contains" => TextMatchMode::Contains,
                 "Text.StartsWith" => TextMatchMode::StartsWith,
                 "Text.EndsWith" => TextMatchMode::EndsWith,
                 other => return Err(format!("조건의 {other}는 아직 바꿀 수 없습니다")),
             };
-            let Expr::Field(None, column) = arg(args, 0)? else {
-                return Err("열의 텍스트 조건만 바꿀 수 있습니다".into());
-            };
+            let Expr::Field(None, column) = arg(args, 0)? else { return Err("열의 텍스트 조건만 바꿀 수 있습니다".into()) };
             // Power Query compares text exactly (ordinal) unless a comparer says otherwise.
             let case_sensitive = match args.get(2) {
                 None => true,
@@ -1198,12 +904,7 @@ fn condition(expr: &Expr) -> StepResult<FilterExpr> {
                 Some(Expr::Ident(c)) if c == "Comparer.Ordinal" => true,
                 Some(_) => return Err("이 비교자는 바꿀 수 없습니다".into()),
             };
-            Ok(FilterExpr::TextMatch {
-                column: column.clone(),
-                mode,
-                text: text(arg(args, 1)?)?,
-                case_sensitive,
-            })
+            Ok(FilterExpr::TextMatch { column: column.clone(), mode, text: text(arg(args, 1)?)?, case_sensitive })
         }
         Expr::Field(None, column) => Ok(FilterExpr::Compare {
             column: column.clone(),
@@ -1244,15 +945,8 @@ fn is_remove_blank_rows(expr: &Expr) -> bool {
         }
     };
     let Expr::Not(inner) = expr else { return false };
-    let Some(args) = call(inner, "List.IsEmpty") else {
-        return false;
-    };
-    let Some(args) = args
-        .first()
-        .and_then(|a| call(a, "List.RemoveMatchingItems"))
-    else {
-        return false;
-    };
+    let Some(args) = call(inner, "List.IsEmpty") else { return false };
+    let Some(args) = args.first().and_then(|a| call(a, "List.RemoveMatchingItems")) else { return false };
     let values = args.first().and_then(|a| call(a, "Record.FieldValues"));
     values.is_some_and(|v| v == [Expr::Ident("_".into())])
         && matches!(args.get(1), Some(Expr::List(items)) if items.iter().all(|i| *i == Expr::Null || *i == Expr::Text(String::new())))
@@ -1263,45 +957,26 @@ fn group(rest: &[Expr]) -> StepResult<TransformStep> {
     if rest.len() > 2 {
         return Err("GroupKind 등 추가 인수가 있는 그룹은 바꿀 수 없습니다".into());
     }
-    let Expr::List(items) = arg(rest, 1)? else {
-        return Err("집계 목록이 와야 합니다".into());
-    };
+    let Expr::List(items) = arg(rest, 1)? else { return Err("집계 목록이 와야 합니다".into()) };
     let single = [arg(rest, 1)?.clone()];
-    let items = if matches!(items.first(), Some(Expr::Text(_))) {
-        &single[..]
-    } else {
-        items
-    };
+    let items = if matches!(items.first(), Some(Expr::Text(_))) { &single[..] } else { items };
     let mut aggregates = Vec::new();
     for item in items {
-        let Expr::List(parts) = item else {
-            return Err("집계 목록이 와야 합니다".into());
-        };
+        let Expr::List(parts) = item else { return Err("집계 목록이 와야 합니다".into()) };
         let as_name = text(arg(parts, 0)?)?;
         let body = match arg(parts, 1)? {
             Expr::Each(body) => body.as_ref(),
             _ => return Err("each 집계식이 와야 합니다".into()),
         };
         let (function, column) = aggregate(body)?;
-        aggregates.push(AggregateSpec {
-            function,
-            column,
-            as_name,
-        });
+        aggregates.push(AggregateSpec { function, column, as_name });
     }
-    Ok(TransformStep::GroupBy {
-        columns,
-        aggregates,
-    })
+    Ok(TransformStep::GroupBy { columns, aggregates })
 }
 
 fn aggregate(body: &Expr) -> StepResult<(AggregateFunction, Option<String>)> {
-    let Expr::Call(function, args) = body else {
-        return Err("이 집계식은 바꿀 수 없습니다".into());
-    };
-    let Expr::Ident(function) = function.as_ref() else {
-        return Err("이 집계식은 바꿀 수 없습니다".into());
-    };
+    let Expr::Call(function, args) = body else { return Err("이 집계식은 바꿀 수 없습니다".into()) };
+    let Expr::Ident(function) = function.as_ref() else { return Err("이 집계식은 바꿀 수 없습니다".into()) };
     let column = || match args.as_slice() {
         [Expr::Field(None, column)] => Ok(column.clone()),
         _ => Err(format!("{function}의 인수가 열이 아닙니다")),
@@ -1309,14 +984,10 @@ fn aggregate(body: &Expr) -> StepResult<(AggregateFunction, Option<String>)> {
     Ok(match function.as_str() {
         "Table.RowCount" if args == &[Expr::Ident("_".into())] => (AggregateFunction::Count, None),
         "List.Count" => match args.as_slice() {
-            [Expr::Call(inner, inner_args)] if **inner == Expr::Ident("List.Distinct".into()) => {
-                match inner_args.as_slice() {
-                    [Expr::Field(None, column)] => {
-                        (AggregateFunction::CountDistinct, Some(column.clone()))
-                    }
-                    _ => return Err("List.Distinct의 인수가 열이 아닙니다".into()),
-                }
-            }
+            [Expr::Call(inner, inner_args)] if **inner == Expr::Ident("List.Distinct".into()) => match inner_args.as_slice() {
+                [Expr::Field(None, column)] => (AggregateFunction::CountDistinct, Some(column.clone())),
+                _ => return Err("List.Distinct의 인수가 열이 아닙니다".into()),
+            },
             _ => {
                 column()?;
                 (AggregateFunction::Count, None)
@@ -1354,25 +1025,13 @@ fn replace_value(rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
     let new = arg(rest, 1)?;
     let columns = text_list(arg(rest, 3)?)?;
     match (arg(rest, 2)?, old, new) {
-        (Expr::Ident(r), Expr::Text(find), Expr::Text(replace)) if r == "Replacer.ReplaceText" => {
-            Ok(columns
-                .into_iter()
-                .map(|column| TransformStep::ReplaceText {
-                    column,
-                    find: find.clone(),
-                    replace: replace.clone(),
-                })
-                .collect())
-        }
+        (Expr::Ident(r), Expr::Text(find), Expr::Text(replace)) if r == "Replacer.ReplaceText" => Ok(columns
+            .into_iter()
+            .map(|column| TransformStep::ReplaceText { column, find: find.clone(), replace: replace.clone() })
+            .collect()),
         (Expr::Ident(r), Expr::Null, value) if r == "Replacer.ReplaceValue" => {
             let value = literal(value).ok_or("바꿀 값이 텍스트·숫자·논리값이 아닙니다")?;
-            Ok(columns
-                .into_iter()
-                .map(|column| TransformStep::FillNulls {
-                    column,
-                    value: value.clone(),
-                })
-                .collect())
+            Ok(columns.into_iter().map(|column| TransformStep::FillNulls { column, value: value.clone() }).collect())
         }
         _ => Err("텍스트 일부 바꾸기와 null 채우기만 바꿀 수 있습니다".into()),
     }
@@ -1384,12 +1043,10 @@ fn column_function(expr: &Expr) -> StepResult<ColumnFunction> {
     let (name, args): (&str, &[Expr]) = match expr {
         Expr::Ident(name) => (name, &[]),
         Expr::Each(body) => match body.as_ref() {
-            Expr::Call(f, args) if matches!(args.first(), Some(Expr::Ident(u)) if u == "_") => {
-                match f.as_ref() {
-                    Expr::Ident(name) => (name, &args[1..]),
-                    _ => return Err("열 변환 함수를 알 수 없습니다".into()),
-                }
-            }
+            Expr::Call(f, args) if matches!(args.first(), Some(Expr::Ident(u)) if u == "_") => match f.as_ref() {
+                Expr::Ident(name) => (name, &args[1..]),
+                _ => return Err("열 변환 함수를 알 수 없습니다".into()),
+            },
             _ => return Err("열 변환 함수를 알 수 없습니다".into()),
         },
         _ => return Err("열 변환 함수를 알 수 없습니다".into()),
@@ -1412,13 +1069,11 @@ fn text_function(name: &str, args: &[Expr]) -> StepResult<ColumnFunction> {
         let delimiter = text(arg(args, 0)?)?;
         let from_end = match args.get(1) {
             None => false,
-            Some(Expr::List(index)) if index.len() == 2 && index[0] == Expr::Number(0.0) => {
-                match &index[1] {
-                    Expr::Ident(p) if p == "RelativePosition.FromEnd" => true,
-                    Expr::Ident(p) if p == "RelativePosition.FromStart" => false,
-                    _ => return Err("구분자 위치를 알 수 없습니다".into()),
-                }
-            }
+            Some(Expr::List(index)) if index.len() == 2 && index[0] == Expr::Number(0.0) => match &index[1] {
+                Expr::Ident(p) if p == "RelativePosition.FromEnd" => true,
+                Expr::Ident(p) if p == "RelativePosition.FromStart" => false,
+                _ => return Err("구분자 위치를 알 수 없습니다".into()),
+            },
             Some(Expr::Number(n)) if *n == 0.0 => false,
             Some(_) => return Err("첫·마지막 구분자만 바꿀 수 있습니다".into()),
         };
@@ -1429,25 +1084,15 @@ fn text_function(name: &str, args: &[Expr]) -> StepResult<ColumnFunction> {
         "Text.Upper" if args.is_empty() => ColumnFunction::Case(LetterCase::Upper),
         "Text.Lower" if args.is_empty() => ColumnFunction::Case(LetterCase::Lower),
         "Text.Proper" if args.is_empty() => ColumnFunction::Case(LetterCase::Proper),
-        "Text.Start" => ColumnFunction::Extract(TextExtract::First {
-            count: count(args)?,
-        }),
-        "Text.End" => ColumnFunction::Extract(TextExtract::Last {
-            count: count(args)?,
-        }),
+        "Text.Start" => ColumnFunction::Extract(TextExtract::First { count: count(args)? }),
+        "Text.End" => ColumnFunction::Extract(TextExtract::Last { count: count(args)? }),
         "Text.BeforeDelimiter" => {
             let (delimiter, from_end) = delimiter(args)?;
-            ColumnFunction::Extract(TextExtract::Before {
-                delimiter,
-                from_end,
-            })
+            ColumnFunction::Extract(TextExtract::Before { delimiter, from_end })
         }
         "Text.AfterDelimiter" => {
             let (delimiter, from_end) = delimiter(args)?;
-            ColumnFunction::Extract(TextExtract::After {
-                delimiter,
-                from_end,
-            })
+            ColumnFunction::Extract(TextExtract::After { delimiter, from_end })
         }
         other => return Err(format!("열 변환 {other}는 아직 바꿀 수 없습니다")),
     })
@@ -1457,30 +1102,18 @@ fn transform_columns(rest: &[Expr]) -> StepResult<Vec<TransformStep>> {
     if rest.len() > 1 {
         return Err("나머지 열 변환(defaultTransformation)이 있으면 바꿀 수 없습니다".into());
     }
-    let Expr::List(items) = arg(rest, 0)? else {
-        return Err("열 변환 목록이 와야 합니다".into());
-    };
+    let Expr::List(items) = arg(rest, 0)? else { return Err("열 변환 목록이 와야 합니다".into()) };
     let single = [arg(rest, 0)?.clone()];
-    let items = if matches!(items.first(), Some(Expr::Text(_))) {
-        &single[..]
-    } else {
-        items
-    };
+    let items = if matches!(items.first(), Some(Expr::Text(_))) { &single[..] } else { items };
     items
         .iter()
         .map(|item| {
-            let Expr::List(parts) = item else {
-                return Err("열 변환 목록이 와야 합니다".to_string());
-            };
+            let Expr::List(parts) = item else { return Err("열 변환 목록이 와야 합니다".to_string()) };
             let column = text(arg(parts, 0)?)?;
             Ok(match column_function(arg(parts, 1)?)? {
                 ColumnFunction::Trim => TransformStep::TrimColumn { column },
                 ColumnFunction::Case(case) => TransformStep::ChangeCase { column, case },
-                ColumnFunction::Extract(extract) => TransformStep::ExtractText {
-                    column,
-                    extract,
-                    as_name: None,
-                },
+                ColumnFunction::Extract(extract) => TransformStep::ExtractText { column, extract, as_name: None },
             })
         })
         .collect()
@@ -1495,9 +1128,7 @@ fn operand(expr: &Expr) -> StepResult<Operand> {
 }
 
 fn arithmetic(expr: &Expr) -> StepResult<(Operand, ArithmeticOperator, Operand)> {
-    let Expr::Binary(op, left, right) = expr else {
-        return Err("계산식을 알 수 없습니다".into());
-    };
+    let Expr::Binary(op, left, right) = expr else { return Err("계산식을 알 수 없습니다".into()) };
     let operator = match op {
         BinaryOp::Add => ArithmeticOperator::Add,
         BinaryOp::Subtract => ArithmeticOperator::Subtract,
@@ -1510,9 +1141,7 @@ fn arithmetic(expr: &Expr) -> StepResult<(Operand, ArithmeticOperator, Operand)>
 
 fn add_column(rest: &[Expr]) -> StepResult<TransformStep> {
     let as_name = text(arg(rest, 0)?)?;
-    let Expr::Each(body) = arg(rest, 1)? else {
-        return Err("each 식이 와야 합니다".into());
-    };
+    let Expr::Each(body) = arg(rest, 1)? else { return Err("each 식이 와야 합니다".into()) };
     match body.as_ref() {
         Expr::Binary(BinaryOp::Concat, ..) => {
             // `[a] & " " & [b]`: columns joined by one separator.
@@ -1546,56 +1175,31 @@ fn add_column(rest: &[Expr]) -> StepResult<TransformStep> {
                 return Err("& 결합은 열 두 개 이상을 이을 때만 바꿀 수 있습니다".into());
             }
             // `null & "x"` is null in Power Query: no skipping.
-            Ok(TransformStep::MergeColumns {
-                columns,
-                as_name,
-                separator: separator.unwrap_or("").to_string(),
-                skip_nulls: false,
-            })
+            Ok(TransformStep::MergeColumns { columns, as_name, separator: separator.unwrap_or("").to_string(), skip_nulls: false })
         }
         Expr::Binary(..) => {
             let (left, operator, right) = arithmetic(body)?;
-            Ok(TransformStep::ComputedColumn {
-                as_name,
-                left,
-                operator,
-                right,
-                round: None,
-            })
+            Ok(TransformStep::ComputedColumn { as_name, left, operator, right, round: None })
         }
         Expr::If(..) => {
             let mut rules = Vec::new();
             let mut current = body.as_ref();
             while let Expr::If(cond, then, other) = current {
-                let value =
-                    literal(then).ok_or("조건 열의 값은 텍스트·숫자·논리값만 바꿀 수 있습니다")?;
-                rules.push(ConditionalRule {
-                    condition: condition(cond)?,
-                    value,
-                });
+                let value = literal(then).ok_or("조건 열의 값은 텍스트·숫자·논리값만 바꿀 수 있습니다")?;
+                rules.push(ConditionalRule { condition: condition(cond)?, value });
                 current = other;
             }
             let default = match current {
                 Expr::Null => None,
-                other => Some(
-                    literal(other)
-                        .ok_or("조건 열의 기본값은 텍스트·숫자·논리값만 바꿀 수 있습니다")?,
-                ),
+                other => Some(literal(other).ok_or("조건 열의 기본값은 텍스트·숫자·논리값만 바꿀 수 있습니다")?),
             };
-            Ok(TransformStep::ConditionalColumn {
-                as_name,
-                rules,
-                default,
-            })
+            Ok(TransformStep::ConditionalColumn { as_name, rules, default })
         }
         Expr::Call(function, args) => {
-            let Expr::Ident(function) = function.as_ref() else {
-                return Err("이 사용자 지정 열은 바꿀 수 없습니다".into());
-            };
+            let Expr::Ident(function) = function.as_ref() else { return Err("이 사용자 지정 열은 바꿀 수 없습니다".into()) };
             if function == "Number.Round" {
                 // Number.Round rounds half to even by default; CellX rounds half away from zero.
-                let (Some(inner), Some(Expr::Number(digits)), Some(Expr::Ident(mode))) =
-                    (args.first(), args.get(1), args.get(2))
+                let (Some(inner), Some(Expr::Number(digits)), Some(Expr::Ident(mode))) = (args.first(), args.get(1), args.get(2))
                 else {
                     return Err("Number.Round는 RoundingMode.AwayFromZero일 때만 바꿀 수 있습니다(기본은 짝수 반올림)".into());
                 };
@@ -1603,13 +1207,7 @@ fn add_column(rest: &[Expr]) -> StepResult<TransformStep> {
                     return Err("Number.Round는 RoundingMode.AwayFromZero일 때만 바꿀 수 있습니다(기본은 짝수 반올림)".into());
                 }
                 let (left, operator, right) = arithmetic(inner)?;
-                return Ok(TransformStep::ComputedColumn {
-                    as_name,
-                    left,
-                    operator,
-                    right,
-                    round: Some(*digits as i32),
-                });
+                return Ok(TransformStep::ComputedColumn { as_name, left, operator, right, round: Some(*digits as i32) });
             }
             let part = match function.as_str() {
                 "Date.Year" => Some(DatePartKind::Year),
@@ -1620,26 +1218,16 @@ fn add_column(rest: &[Expr]) -> StepResult<TransformStep> {
                 _ => None,
             };
             if let Some(part) = part {
-                let [Expr::Field(None, column)] = args.as_slice() else {
-                    return Err(format!("{function}의 인수가 열이 아닙니다"));
-                };
-                return Ok(TransformStep::DatePart {
-                    column: column.clone(),
-                    part,
-                    as_name,
-                });
+                let [Expr::Field(None, column)] = args.as_slice() else { return Err(format!("{function}의 인수가 열이 아닙니다")) };
+                return Ok(TransformStep::DatePart { column: column.clone(), part, as_name });
             }
             let Some(Expr::Field(None, column)) = args.first() else {
-                return Err(format!(
-                    "사용자 지정 열의 {function}는 아직 바꿀 수 없습니다"
-                ));
+                return Err(format!("사용자 지정 열의 {function}는 아직 바꿀 수 없습니다"));
             };
             match text_function(function, &args[1..])? {
-                ColumnFunction::Extract(extract) => Ok(TransformStep::ExtractText {
-                    column: column.clone(),
-                    extract,
-                    as_name: Some(as_name),
-                }),
+                ColumnFunction::Extract(extract) => {
+                    Ok(TransformStep::ExtractText { column: column.clone(), extract, as_name: Some(as_name) })
+                }
                 _ => Err(format!("새 열로 만드는 {function}는 아직 바꿀 수 없습니다")),
             }
         }
@@ -1656,22 +1244,13 @@ fn split_column(rest: &[Expr]) -> StepResult<TransformStep> {
             }
             text(arg(args, 0)?)?
         }
-        _ => {
-            return Err("구분자로 나누기(Splitter.SplitTextByDelimiter)만 바꿀 수 있습니다".into())
-        }
+        _ => return Err("구분자로 나누기(Splitter.SplitTextByDelimiter)만 바꿀 수 있습니다".into()),
     };
     let output_columns = match arg(rest, 2)? {
-        Expr::Number(n) if *n >= 1.0 && n.fract() == 0.0 => {
-            (1..=*n as u32).map(|i| format!("{column}.{i}")).collect()
-        }
+        Expr::Number(n) if *n >= 1.0 && n.fract() == 0.0 => (1..=*n as u32).map(|i| format!("{column}.{i}")).collect(),
         other => text_list(other)?,
     };
-    Ok(TransformStep::SplitColumn {
-        column,
-        delimiter,
-        output_columns,
-        trim: false,
-    })
+    Ok(TransformStep::SplitColumn { column, delimiter, output_columns, trim: false })
 }
 
 #[cfg(test)]
@@ -1685,16 +1264,9 @@ mod tests {
             source_columns: columns.map(|c| c.iter().map(|s| s.to_string()).collect()),
             table_schemas: HashMap::from([(
                 "Products".to_string(),
-                vec![
-                    "ProductID".to_string(),
-                    "Category".to_string(),
-                    "Region".to_string(),
-                ],
+                vec!["ProductID".to_string(), "Category".to_string(), "Region".to_string()],
             )]),
-            pivot_values: HashMap::from([(
-                "Distinct".to_string(),
-                vec!["East".to_string(), "West".to_string()],
-            )]),
+            pivot_values: HashMap::from([("Distinct".to_string(), vec!["East".to_string(), "West".to_string()])]),
         };
         convert_query(&queries[0], &context)
     }
@@ -1716,29 +1288,10 @@ in
         assert!(q.is_complete(), "{:?}", q.stopped);
         let t = q.transforms();
         assert_eq!(t[0], TransformStep::Skip { rows: 3 });
-        assert_eq!(
-            t[1],
-            TransformStep::AddIndex {
-                as_name: "Index".into(),
-                start: 1,
-                increment: 2
-            }
-        );
-        assert_eq!(
-            t[2],
-            TransformStep::DuplicateColumn {
-                column: "Region".into(),
-                as_name: "Region - Copy".into()
-            }
-        );
+        assert_eq!(t[1], TransformStep::AddIndex { as_name: "Index".into(), start: 1, increment: 2 });
+        assert_eq!(t[2], TransformStep::DuplicateColumn { column: "Region".into(), as_name: "Region - Copy".into() });
         assert_eq!(t.len(), 7, "{t:?}");
-        assert_eq!(
-            t[3],
-            TransformStep::RenameColumn {
-                from: "Region".into(),
-                to: "REGION".into()
-            }
-        );
+        assert_eq!(t[3], TransformStep::RenameColumn { from: "Region".into(), to: "REGION".into() });
     }
 
     #[test]
@@ -1756,12 +1309,7 @@ in
         );
         assert!(q.is_complete(), "{:?}", q.stopped);
         let t = q.transforms();
-        let TransformStep::Filter {
-            predicate: FilterExpr::And { conditions },
-        } = &t[0]
-        else {
-            panic!("{t:?}")
-        };
+        let TransformStep::Filter { predicate: FilterExpr::And { conditions } } = &t[0] else { panic!("{t:?}") };
         assert_eq!(
             conditions[0],
             FilterExpr::Compare {
@@ -1787,45 +1335,21 @@ in
                 skip_nulls: false
             }
         );
-        assert!(
-            matches!(&t[2], TransformStep::MergeColumns { separator, .. } if separator.is_empty())
-        );
+        assert!(matches!(&t[2], TransformStep::MergeColumns { separator, .. } if separator.is_empty()));
 
         for (step, reason) in [
-            (
-                "Table.SelectRows(Source, each [Day] > #date(2023, 2, 29))",
-                "날짜가 올바르지 않습니다",
-            ),
-            (
-                "Table.SelectRows(Source, each [Day] > #date(2023, 2))",
-                "인수는 3개",
-            ),
-            (
-                "Table.SelectRows(Source, each [Day] > #duration(1, 0, 0, 0))",
-                "날짜",
-            ),
-            (
-                r#"Table.AddColumn(Source, "X", each "ID-" & [Region])"#,
-                "앞뒤 텍스트",
-            ),
-            (
-                r#"Table.AddColumn(Source, "X", each [Region] & " " & [City] & [Day])"#,
-                "같은 텍스트",
-            ),
-            (
-                r#"Table.AddColumn(Source, "X", each [Region] & Text.From([Day]))"#,
-                "앞뒤 텍스트",
-            ),
+            ("Table.SelectRows(Source, each [Day] > #date(2023, 2, 29))", "날짜가 올바르지 않습니다"),
+            ("Table.SelectRows(Source, each [Day] > #date(2023, 2))", "인수는 3개"),
+            ("Table.SelectRows(Source, each [Day] > #duration(1, 0, 0, 0))", "날짜"),
+            (r#"Table.AddColumn(Source, "X", each "ID-" & [Region])"#, "앞뒤 텍스트"),
+            (r#"Table.AddColumn(Source, "X", each [Region] & " " & [City] & [Day])"#, "같은 텍스트"),
+            (r#"Table.AddColumn(Source, "X", each [Region] & Text.From([Day]))"#, "앞뒤 텍스트"),
         ] {
             let q = convert(
                 &format!("section Section1;\nshared Q = let\n    Source = Excel.CurrentWorkbook(){{[Name=\"Sales\"]}}[Content],\n    A = {step}\nin\n    A;"),
                 Some(&["Region", "City", "Day"]),
             );
-            let reason_text = &q
-                .stopped
-                .as_ref()
-                .unwrap_or_else(|| panic!("{step}"))
-                .reason;
+            let reason_text = &q.stopped.as_ref().unwrap_or_else(|| panic!("{step}")).reason;
             assert!(reason_text.contains(reason), "{step}: {reason_text}");
         }
     }
@@ -1853,17 +1377,8 @@ in
             }
         );
         let stopped = q.stopped.as_ref().unwrap();
-        assert_eq!(
-            (stopped.name.as_str(), stopped.reason.as_str()),
-            ("Typed", NEEDS_DATA)
-        );
-        assert_eq!(
-            q.pending_pivot,
-            Some(PendingPivot {
-                step: "Typed".into(),
-                column: "Year".into()
-            })
-        );
+        assert_eq!((stopped.name.as_str(), stopped.reason.as_str()), ("Typed", NEEDS_DATA));
+        assert_eq!(q.pending_pivot, Some(PendingPivot { step: "Typed".into(), column: "Year".into() }));
 
         let mut context = ConvertContext {
             source_columns: Some(vec!["Region".into(), "Year".into(), "Amount".into()]),
@@ -1871,53 +1386,26 @@ in
         };
         let queries = parse_section(section).unwrap();
         let q = convert_query(&queries[0], &context);
-        assert_eq!(
-            q.stopped.as_ref().map(|s| s.name.as_str()),
-            Some("Distinct")
-        );
-        assert_eq!(
-            q.pending_pivot.as_ref().map(|p| p.column.as_str()),
-            Some("Region")
-        );
-        context
-            .pivot_values
-            .insert("Distinct".into(), vec!["East".into(), "West".into()]);
-        context
-            .pivot_values
-            .insert("Typed".into(), vec!["2024".into()]);
+        assert_eq!(q.stopped.as_ref().map(|s| s.name.as_str()), Some("Distinct"));
+        assert_eq!(q.pending_pivot.as_ref().map(|p| p.column.as_str()), Some("Region"));
+        context.pivot_values.insert("Distinct".into(), vec!["East".into(), "West".into()]);
+        context.pivot_values.insert("Typed".into(), vec!["2024".into()]);
         let q = convert_query(&queries[0], &context);
         assert!(q.is_complete(), "{:?}", q.stopped);
         assert_eq!(q.pending_pivot, None);
         let t = q.transforms();
-        assert_eq!(
-            t[2],
-            TransformStep::CastColumn {
-                column: "Year".into(),
-                target: CastType::Text,
-                invalid_to_null: true
-            }
-        );
-        assert!(
-            matches!(&t[3], TransformStep::PivotColumn { column, values, function: AggregateFunction::Max, .. }
-            if column == "Year" && values == &vec!["2024".to_string()])
-        );
+        assert_eq!(t[2], TransformStep::CastColumn { column: "Year".into(), target: CastType::Text, invalid_to_null: true });
+        assert!(matches!(&t[3], TransformStep::PivotColumn { column, values, function: AggregateFunction::Max, .. }
+            if column == "Year" && values == &vec!["2024".to_string()]));
 
         // List.Distinct of another table or column is not the editor's pivot.
-        for values in [
-            "List.Distinct(Source[Region])",
-            "List.Distinct(Kept[Year])",
-            "List.Sort(Kept[Region])",
-        ] {
+        for values in ["List.Distinct(Source[Region])", "List.Distinct(Kept[Year])", "List.Sort(Kept[Region])"] {
             let q = convert(
                 &format!("section Section1;\nshared Q = let\n    Source = Excel.CurrentWorkbook(){{[Name=\"Sales\"]}}[Content],\n    Kept = Table.SelectColumns(Source, {{\"Region\", \"Amount\"}}),\n    P = Table.Pivot(Kept, {values}, \"Region\", \"Amount\")\nin\n    P;"),
                 None,
             );
             let stopped = q.stopped.as_ref().unwrap();
-            assert!(
-                stopped.reason != NEEDS_DATA && q.pending_pivot.is_none(),
-                "{values}: {}",
-                stopped.reason
-            );
+            assert!(stopped.reason != NEEDS_DATA && q.pending_pivot.is_none(), "{values}: {}", stopped.reason);
         }
     }
 
@@ -1939,30 +1427,16 @@ in
     #"Sorted Rows";"#,
             Some(&["Region", "Amount", "Qty", "Note"]),
         );
-        assert_eq!(
-            q.source,
-            QuerySource::WorkbookTable {
-                name: "Sales".into(),
-                promote_headers: false
-            }
-        );
+        assert_eq!(q.source, QuerySource::WorkbookTable { name: "Sales".into(), promote_headers: false });
         assert!(q.is_complete(), "{:?}", q.stopped);
         let t = q.transforms();
         assert_eq!(
             t[1],
-            TransformStep::CastColumn {
-                column: "Amount".into(),
-                target: CastType::Double,
-                invalid_to_null: true
-            }
+            TransformStep::CastColumn { column: "Amount".into(), target: CastType::Double, invalid_to_null: true }
         );
         assert_eq!(
             t[2],
-            TransformStep::CastColumn {
-                column: "Qty".into(),
-                target: CastType::BigInt,
-                invalid_to_null: true
-            }
+            TransformStep::CastColumn { column: "Qty".into(), target: CastType::BigInt, invalid_to_null: true }
         );
         assert_eq!(
             t[3],
@@ -1985,23 +1459,9 @@ in
             }
         );
         assert_eq!(t[4], TransformStep::RemoveBlankRows { columns: vec![] });
-        assert_eq!(
-            t[5],
-            TransformStep::RenameColumn {
-                from: "Qty".into(),
-                to: "Quantity".into()
-            }
-        );
-        assert!(matches!(
-            &t[6],
-            TransformStep::ComputedColumn {
-                operator: ArithmeticOperator::Multiply,
-                ..
-            }
-        ));
-        let TransformStep::ConditionalColumn { rules, default, .. } = &t[7] else {
-            panic!("{:?}", t[7])
-        };
+        assert_eq!(t[5], TransformStep::RenameColumn { from: "Qty".into(), to: "Quantity".into() });
+        assert!(matches!(&t[6], TransformStep::ComputedColumn { operator: ArithmeticOperator::Multiply, .. }));
+        let TransformStep::ConditionalColumn { rules, default, .. } = &t[7] else { panic!("{:?}", t[7]) };
         assert_eq!(rules.len(), 2);
         assert_eq!(*default, Some(TransformValue::Text("Small".into())));
         assert_eq!(
@@ -2009,28 +1469,12 @@ in
             TransformStep::GroupBy {
                 columns: vec!["Region".into()],
                 aggregates: vec![
-                    AggregateSpec {
-                        function: AggregateFunction::Sum,
-                        column: Some("Total".into()),
-                        as_name: "Sum".into()
-                    },
-                    AggregateSpec {
-                        function: AggregateFunction::Count,
-                        column: None,
-                        as_name: "Count".into()
-                    },
+                    AggregateSpec { function: AggregateFunction::Sum, column: Some("Total".into()), as_name: "Sum".into() },
+                    AggregateSpec { function: AggregateFunction::Count, column: None, as_name: "Count".into() },
                 ]
             }
         );
-        assert_eq!(
-            t[9],
-            TransformStep::Sort {
-                keys: vec![SortKey {
-                    column: "Sum".into(),
-                    descending: true
-                }]
-            }
-        );
+        assert_eq!(t[9], TransformStep::Sort { keys: vec![SortKey { column: "Sum".into(), descending: true }] });
         assert_eq!(q.steps[0].names, ["Changed Type"]);
     }
 
@@ -2058,19 +1502,11 @@ in
             }
         );
         assert_eq!(q.source_steps, ["Source", "Promoted Headers"]);
-        assert_eq!(
-            q.transforms(),
-            [TransformStep::ChangeCase {
-                column: "Region".into(),
-                case: LetterCase::Upper
-            }]
-        );
+        assert_eq!(q.transforms(), [TransformStep::ChangeCase { column: "Region".into(), case: LetterCase::Upper }]);
         let stopped = q.stopped.as_ref().unwrap();
         assert_eq!(stopped.name, "Added Index");
         assert!(stopped.reason.contains("Table.RemoveRowsWithErrors"));
-        assert!(stopped
-            .code
-            .starts_with("#\"Added Index\" = Table.RemoveRowsWithErrors"));
+        assert!(stopped.code.starts_with("#\"Added Index\" = Table.RemoveRowsWithErrors"));
         assert_eq!(q.skipped, ["Filtered"]);
         assert!(!q.is_complete());
     }
@@ -2104,12 +1540,7 @@ in
         let with = convert(section, Some(&["ProductID", "Jan", "Feb", "Note"]));
         assert!(with.is_complete(), "{:?}", with.stopped);
         let t = with.transforms();
-        assert_eq!(
-            t[0],
-            TransformStep::SelectColumns {
-                columns: vec!["ProductID".into(), "Jan".into(), "Feb".into()]
-            }
-        );
+        assert_eq!(t[0], TransformStep::SelectColumns { columns: vec!["ProductID".into(), "Jan".into(), "Feb".into()] });
         assert_eq!(
             t[1],
             TransformStep::UnpivotColumns {
@@ -2119,31 +1550,15 @@ in
                 keep_nulls: false
             }
         );
-        assert!(
-            matches!(&t[2], TransformStep::Join { table, kind: JoinKind::Left, .. } if table == "Products")
-        );
+        assert!(matches!(&t[2], TransformStep::Join { table, kind: JoinKind::Left, .. } if table == "Products"));
         assert_eq!(
             t[3],
             TransformStep::SelectColumns {
-                columns: ["ProductID", "Month", "Value", "Category", "ProductID_pq"]
-                    .map(String::from)
-                    .to_vec()
+                columns: ["ProductID", "Month", "Value", "Category", "ProductID_pq"].map(String::from).to_vec()
             }
         );
-        assert_eq!(
-            t[4],
-            TransformStep::RenameColumn {
-                from: "Category".into(),
-                to: "Products.Category".into()
-            }
-        );
-        assert_eq!(
-            t[5],
-            TransformStep::RenameColumn {
-                from: "ProductID_pq".into(),
-                to: "PID".into()
-            }
-        );
+        assert_eq!(t[4], TransformStep::RenameColumn { from: "Category".into(), to: "Products.Category".into() });
+        assert_eq!(t[5], TransformStep::RenameColumn { from: "ProductID_pq".into(), to: "PID".into() });
         assert_eq!(with.steps.last().unwrap().names, ["Merged", "Expanded"]);
     }
 
@@ -2153,23 +1568,14 @@ in
             "section Section1; shared Q = let Source = Excel.CurrentWorkbook(){[Name=\"T\"]}[Content], F = Table.SelectRows(Source, each [Missing] = 1) in F;",
             Some(&["A"]),
         );
-        assert!(bad_column
-            .stopped
-            .unwrap()
-            .reason
-            .starts_with("CellX 단계로 확인하지 못했습니다"));
+        assert!(bad_column.stopped.unwrap().reason.starts_with("CellX 단계로 확인하지 못했습니다"));
         let branch = convert(
             "section Section1; shared Q = let Source = Excel.CurrentWorkbook(){[Name=\"T\"]}[Content], A = Table.FirstN(Source, 5), B = Table.FirstN(Source, 3) in B;",
             None,
         );
         assert_eq!(branch.stopped.unwrap().name, "B");
         let reference = convert("section Section1; shared Q = Other;", None);
-        assert_eq!(
-            reference.source,
-            QuerySource::Query {
-                name: "Other".into()
-            }
-        );
+        assert_eq!(reference.source, QuerySource::Query { name: "Other".into() });
         assert!(reference.is_complete());
         let db = convert(
             "section Section1; shared Q = let Source = Sql.Database(\"srv\", \"db\"), dbo_Sales = Source{[Schema=\"dbo\",Item=\"Sales\"]}[Data] in dbo_Sales;",
@@ -2180,16 +1586,10 @@ in
             QuerySource::Database {
                 function: "Sql.Database".into(),
                 arguments: vec!["srv".into(), "db".into()],
-                navigation: vec![
-                    ("Schema".into(), "dbo".into()),
-                    ("Item".into(), "Sales".into())
-                ]
+                navigation: vec![("Schema".into(), "dbo".into()), ("Item".into(), "Sales".into())]
             }
         );
-        let web = convert(
-            "section Section1; shared Q = let Source = Web.Contents(\"https://x\") in Source;",
-            None,
-        );
+        let web = convert("section Section1; shared Q = let Source = Web.Contents(\"https://x\") in Source;", None);
         assert!(matches!(web.source, QuerySource::Unsupported { .. }));
         assert!(!web.is_complete());
     }
@@ -2219,70 +1619,26 @@ in
             t[0],
             TransformStep::ExtractText {
                 column: "Code".into(),
-                extract: TextExtract::Before {
-                    delimiter: "-".into(),
-                    from_end: true
-                },
+                extract: TextExtract::Before { delimiter: "-".into(), from_end: true },
                 as_name: None
             }
         );
-        assert_eq!(
-            t[1],
-            TransformStep::TrimColumn {
-                column: "Name".into()
-            }
-        );
+        assert_eq!(t[1], TransformStep::TrimColumn { column: "Name".into() });
         assert_eq!(
             t[2],
             TransformStep::ExtractText {
                 column: "Email".into(),
-                extract: TextExtract::After {
-                    delimiter: "@".into(),
-                    from_end: false
-                },
+                extract: TextExtract::After { delimiter: "@".into(), from_end: false },
                 as_name: Some("Domain".into())
             }
         );
-        assert_eq!(
-            t[3],
-            TransformStep::DatePart {
-                column: "Date".into(),
-                part: DatePartKind::Year,
-                as_name: "Year".into()
-            }
-        );
-        assert!(matches!(
-            t[4],
-            TransformStep::ComputedColumn { round: Some(2), .. }
-        ));
-        assert_eq!(
-            t[5],
-            TransformStep::ReplaceText {
-                column: "Name".into(),
-                find: "a".into(),
-                replace: "b".into()
-            }
-        );
-        assert_eq!(
-            t[6],
-            TransformStep::FillNulls {
-                column: "Amount".into(),
-                value: TransformValue::Number(0.0)
-            }
-        );
-        assert_eq!(
-            t[7],
-            TransformStep::FillDown {
-                columns: vec!["Code".into()],
-                up: false
-            }
-        );
-        assert!(
-            matches!(&t[8], TransformStep::SplitColumn { output_columns, .. } if output_columns == &["User", "Host"])
-        );
-        assert!(
-            matches!(&t[9], TransformStep::PivotColumn { function: AggregateFunction::Sum, values, .. } if values.len() == 2)
-        );
+        assert_eq!(t[3], TransformStep::DatePart { column: "Date".into(), part: DatePartKind::Year, as_name: "Year".into() });
+        assert!(matches!(t[4], TransformStep::ComputedColumn { round: Some(2), .. }));
+        assert_eq!(t[5], TransformStep::ReplaceText { column: "Name".into(), find: "a".into(), replace: "b".into() });
+        assert_eq!(t[6], TransformStep::FillNulls { column: "Amount".into(), value: TransformValue::Number(0.0) });
+        assert_eq!(t[7], TransformStep::FillDown { columns: vec!["Code".into()], up: false });
+        assert!(matches!(&t[8], TransformStep::SplitColumn { output_columns, .. } if output_columns == &["User", "Host"]));
+        assert!(matches!(&t[9], TransformStep::PivotColumn { function: AggregateFunction::Sum, values, .. } if values.len() == 2));
         let stopped = q.stopped.unwrap();
         assert_eq!(stopped.name, "J");
         assert!(stopped.reason.contains("AwayFromZero"));
@@ -2293,8 +1649,6 @@ in
         assert_eq!(data_sheet_name("Sales"), "Sales");
         assert_eq!(data_sheet_name("Top Rows (2)"), "Top_Rows__2_");
         assert_eq!(data_sheet_name("2024 매출"), "q_2024_매출");
-        assert!(crate::data::is_valid_table_name(&data_sheet_name(
-            &"가".repeat(40)
-        )));
+        assert!(crate::data::is_valid_table_name(&data_sheet_name(&"가".repeat(40))));
     }
 }

@@ -75,14 +75,7 @@ pub struct CompareOptions {
 
 impl Default for CompareOptions {
     fn default() -> Self {
-        CompareOptions {
-            max_diffs: 10_000,
-            align_rows: true,
-            align_cols: true,
-            rules: true,
-            formats: true,
-            impact_cells: 500,
-        }
+        CompareOptions { max_diffs: 10_000, align_rows: true, align_cols: true, rules: true, formats: true, impact_cells: 500 }
     }
 }
 
@@ -183,13 +176,7 @@ impl DiffCounts {
     }
 
     pub fn total_cells(&self) -> usize {
-        self.added
-            + self.removed
-            + self.values
-            + self.formulas
-            + self.formula_to_constant
-            + self.constant_to_formula
-            + self.formats
+        self.added + self.removed + self.values + self.formulas + self.formula_to_constant + self.constant_to_formula + self.formats
     }
 }
 
@@ -342,8 +329,7 @@ impl SheetSnap {
     /// row numbers left out) and a sketch of its distinct values, so that a
     /// column still matches when rows were inserted or edited.
     fn col_keys(&self) -> (Vec<u64>, Vec<Vec<u64>>) {
-        let mut hs: Vec<std::collections::hash_map::DefaultHasher> =
-            (0..self.max_col).map(|_| Default::default()).collect();
+        let mut hs: Vec<std::collections::hash_map::DefaultHasher> = (0..self.max_col).map(|_| Default::default()).collect();
         let mut sets: Vec<BTreeSet<u64>> = vec![BTreeSet::new(); self.max_col as usize];
         for ((_, c), s) in self.cells.iter().filter(|(_, s)| s.has_content()) {
             let i = *c as usize - 1;
@@ -356,10 +342,7 @@ impl SheetSnap {
                 set.pop_last();
             }
         }
-        (
-            hs.into_iter().map(|h| h.finish()).collect(),
-            sets.into_iter().map(|s| s.into_iter().collect()).collect(),
-        )
+        (hs.into_iter().map(|h| h.finish()).collect(), sets.into_iter().map(|s| s.into_iter().collect()).collect())
     }
 }
 
@@ -372,32 +355,19 @@ fn snapshot(wb: &Workbook, sheet: u32) -> Result<SheetSnap> {
     for (row, col, cell) in ws.sheet_data.cells() {
         max_col = max_col.max(col);
         let input = wb.input(sheet, row, col)?;
-        let rel = (cell.get_formula().is_some() || input.starts_with('='))
-            .then(|| relative_form(&input, row, col));
+        let rel = (cell.get_formula().is_some() || input.starts_with('=')).then(|| relative_form(&input, row, col));
         let value = wb.value(sheet, row, col)?;
         let style = model.get_cell_style_index(sheet, row, col)?;
         if !input.is_empty() {
             max_row = max_row.max(row);
         }
-        cells.insert(
-            (row, col),
-            Snap {
-                input,
-                rel,
-                value,
-                style,
-            },
-        );
+        cells.insert((row, col), Snap { input, rel, value, style });
     }
     // Styled empty cells below the last value still count as rows.
     if let Some(((r, _), _)) = cells.iter().next_back() {
         max_row = max_row.max(*r);
     }
-    Ok(SheetSnap {
-        cells,
-        max_row,
-        max_col,
-    })
+    Ok(SheetSnap { cells, max_row, max_col })
 }
 
 struct Styles<'a> {
@@ -407,23 +377,14 @@ struct Styles<'a> {
 
 impl<'a> Styles<'a> {
     fn new(wb: &'a Workbook) -> Self {
-        Styles {
-            wb,
-            cache: HashMap::new(),
-        }
+        Styles { wb, cache: HashMap::new() }
     }
 
     fn get(&mut self, index: i32) -> Style {
         if let Some(s) = self.cache.get(&index) {
             return s.clone();
         }
-        let s = self
-            .wb
-            .model()
-            .workbook
-            .styles
-            .get_style(index)
-            .unwrap_or_default();
+        let s = self.wb.model().workbook.styles.get_style(index).unwrap_or_default();
         self.cache.insert(index, s.clone());
         s
     }
@@ -454,9 +415,7 @@ fn style_changes(a: &Style, b: &Style) -> Vec<String> {
 
 fn same_value(a: &Scalar, b: &Scalar) -> bool {
     match (a, b) {
-        (Scalar::Number(x), Scalar::Number(y)) => {
-            x == y || (x - y).abs() <= 1e-12 * x.abs().max(y.abs())
-        }
+        (Scalar::Number(x), Scalar::Number(y)) => x == y || (x - y).abs() <= 1e-12 * x.abs().max(y.abs()),
         _ => a == b,
     }
 }
@@ -474,11 +433,7 @@ pub fn align_rows(old: &[u64], new: &[u64]) -> (Vec<(Option<usize>, Option<usize
 }
 
 /// `align_rows` with any match test (`same(old index, new index)`).
-fn align_by(
-    n: usize,
-    m: usize,
-    same: impl Fn(usize, usize) -> bool,
-) -> (Vec<(Option<usize>, Option<usize>)>, bool) {
+fn align_by(n: usize, m: usize, same: impl Fn(usize, usize) -> bool) -> (Vec<(Option<usize>, Option<usize>)>, bool) {
     let mut p = 0;
     while p < n && p < m && same(p, p) {
         p += 1;
@@ -498,11 +453,7 @@ fn align_by(
             let mut t = vec![0u32; (alen + 1) * w];
             for i in (0..alen).rev() {
                 for j in (0..blen).rev() {
-                    t[i * w + j] = if eq(i, j) {
-                        t[(i + 1) * w + j + 1] + 1
-                    } else {
-                        t[(i + 1) * w + j].max(t[i * w + j + 1])
-                    };
+                    t[i * w + j] = if eq(i, j) { t[(i + 1) * w + j + 1] + 1 } else { t[(i + 1) * w + j].max(t[i * w + j + 1]) };
                 }
             }
             let (mut i, mut j) = (0, 0);
@@ -561,12 +512,7 @@ struct Sides<'a> {
 }
 
 fn side(s: &Snap, row: i32, col: i32) -> CellSide {
-    CellSide {
-        row,
-        col,
-        input: s.input.clone(),
-        value: s.value.display(),
-    }
+    CellSide { row, col, input: s.input.clone(), value: s.value.display() }
 }
 
 /// A cell on one side: row, column and content.
@@ -581,13 +527,10 @@ fn diff_cell(sides: &mut Sides, o: Option<At>, n: Option<At>, formats: bool) -> 
         (Some(_), None) => Some(DiffKind::Removed),
         (Some((_, _, a)), Some((_, _, b))) => match (&a.rel, &b.rel) {
             (Some(x), Some(y)) if x != y => Some(DiffKind::FormulaChanged),
-            (Some(_), Some(_)) => {
-                (!same_value(&a.value, &b.value)).then_some(DiffKind::ValueChanged)
-            }
+            (Some(_), Some(_)) => (!same_value(&a.value, &b.value)).then_some(DiffKind::ValueChanged),
             (Some(_), None) => Some(DiffKind::FormulaToConstant),
             (None, Some(_)) => Some(DiffKind::ConstantToFormula),
-            (None, None) => (a.input != b.input || !same_value(&a.value, &b.value))
-                .then_some(DiffKind::ValueChanged),
+            (None, None) => (a.input != b.input || !same_value(&a.value, &b.value)).then_some(DiffKind::ValueChanged),
         },
     };
     let format = if formats {
@@ -631,9 +574,7 @@ fn compare_sheet(
     // it, and rows are then keyed by the aligned columns.
     let (col_pairs, cols_aligned) = if opts.align_cols {
         let ((ka, sa), (kb, sb)) = (a.col_keys(), b.col_keys());
-        align_by(ka.len(), kb.len(), |i, j| {
-            ka[i] == kb[j] || similarity(&sa[i], &sb[j]) >= SAME_COLUMN
-        })
+        align_by(ka.len(), kb.len(), |i, j| ka[i] == kb[j] || similarity(&sa[i], &sb[j]) >= SAME_COLUMN)
     } else {
         (by_position(a.max_col, b.max_col), true)
     };
@@ -662,12 +603,7 @@ fn compare_sheet(
         (by_position(a.max_row, b.max_row), true)
     };
     let aligned = rows_aligned && cols_aligned;
-    let mut sides = Sides {
-        old: &a,
-        new: &b,
-        old_styles: Styles::new(old),
-        new_styles: Styles::new(new),
-    };
+    let mut sides = Sides { old: &a, new: &b, old_styles: Styles::new(old), new_styles: Styles::new(new) };
     let mut diff = SheetDiff {
         name: name.to_string(),
         status: SheetStatus::Same,
@@ -688,19 +624,11 @@ fn compare_sheet(
         let nc = ni.map(|k| k as i32 + 1);
         match (oc, nc) {
             (Some(o), Some(n)) => push_run(&mut diff.col_runs, o, n),
-            (Some(c), None)
-                if a.cells
-                    .iter()
-                    .any(|((_, cc), s)| *cc == c && s.has_content()) =>
-            {
+            (Some(c), None) if a.cells.iter().any(|((_, cc), s)| *cc == c && s.has_content()) => {
                 diff.deleted_cols.push(c);
                 diff.counts.deleted_cols += 1;
             }
-            (None, Some(c))
-                if b.cells
-                    .iter()
-                    .any(|((_, cc), s)| *cc == c && s.has_content()) =>
-            {
+            (None, Some(c)) if b.cells.iter().any(|((_, cc), s)| *cc == c && s.has_content()) => {
                 diff.inserted_cols.push(c);
                 diff.counts.inserted_cols += 1;
             }
@@ -713,12 +641,8 @@ fn compare_sheet(
         if let (Some(o), Some(n)) = (orow, nrow) {
             push_run(&mut diff.row_runs, o, n);
         }
-        let ocells: BTreeMap<i32, &Snap> = orow
-            .map(|r| sides.old.row(r).map(|((_, c), s)| (*c, s)).collect())
-            .unwrap_or_default();
-        let ncells: BTreeMap<i32, &Snap> = nrow
-            .map(|r| sides.new.row(r).map(|((_, c), s)| (*c, s)).collect())
-            .unwrap_or_default();
+        let ocells: BTreeMap<i32, &Snap> = orow.map(|r| sides.old.row(r).map(|((_, c), s)| (*c, s)).collect()).unwrap_or_default();
+        let ncells: BTreeMap<i32, &Snap> = nrow.map(|r| sides.new.row(r).map(|((_, c), s)| (*c, s)).collect()).unwrap_or_default();
         match (orow, nrow) {
             (Some(r), None) if ocells.values().any(|s| s.has_content()) => {
                 diff.deleted_rows.push(r);
@@ -731,19 +655,11 @@ fn compare_sheet(
             _ => {}
         }
         // Places in the column alignment that this row pair has a cell in.
-        let places: BTreeSet<usize> = ocells
-            .keys()
-            .filter_map(|c| ocol[*c as usize - 1])
-            .chain(ncells.keys().filter_map(|c| ncol[*c as usize - 1]))
-            .collect();
+        let places: BTreeSet<usize> = ocells.keys().filter_map(|c| ocol[*c as usize - 1]).chain(ncells.keys().filter_map(|c| ncol[*c as usize - 1])).collect();
         for k in places {
             let (oc, nc) = col_pairs[k];
-            let o = orow
-                .zip(oc)
-                .and_then(|(r, c)| ocells.get(&(c as i32 + 1)).map(|s| (r, c as i32 + 1, *s)));
-            let n = nrow
-                .zip(nc)
-                .and_then(|(r, c)| ncells.get(&(c as i32 + 1)).map(|s| (r, c as i32 + 1, *s)));
+            let o = orow.zip(oc).and_then(|(r, c)| ocells.get(&(c as i32 + 1)).map(|s| (r, c as i32 + 1, *s)));
+            let n = nrow.zip(nc).and_then(|(r, c)| ncells.get(&(c as i32 + 1)).map(|s| (r, c as i32 + 1, *s)));
             // A whole inserted or deleted row is reported once, as a row;
             // its cells are counted but only listed while there is room.
             if let Some(d) = diff_cell(&mut sides, o, n, opts.formats) {
@@ -757,13 +673,7 @@ fn compare_sheet(
             }
         }
     }
-    if diff.counts.total_cells() > 0
-        || diff.counts.inserted_rows
-            + diff.counts.deleted_rows
-            + diff.counts.inserted_cols
-            + diff.counts.deleted_cols
-            > 0
-    {
+    if diff.counts.total_cells() > 0 || diff.counts.inserted_rows + diff.counts.deleted_rows + diff.counts.inserted_cols + diff.counts.deleted_cols > 0 {
         diff.status = SheetStatus::Changed;
     }
     Ok(diff)
@@ -771,9 +681,7 @@ fn compare_sheet(
 
 /// Pairs rows (or columns) by position: `1..=n` with `1..=m`.
 fn by_position(n: i32, m: i32) -> Vec<(Option<usize>, Option<usize>)> {
-    (0..n.max(m) as usize)
-        .map(|k| (((k as i32) < n).then_some(k), ((k as i32) < m).then_some(k)))
-        .collect()
+    (0..n.max(m) as usize).map(|k| (((k as i32) < n).then_some(k), ((k as i32) < m).then_some(k))).collect()
 }
 
 fn push_run(runs: &mut Vec<[i32; 3]>, o: i32, n: i32) {
@@ -784,23 +692,12 @@ fn push_run(runs: &mut Vec<[i32; 3]>, o: i32, n: i32) {
 }
 
 /// A sheet only one workbook has: its cells are all added or all removed.
-fn one_sided_sheet(
-    wb: &Workbook,
-    sheet: u32,
-    name: &str,
-    added: bool,
-    budget: &mut usize,
-    truncated: &mut bool,
-) -> Result<SheetDiff> {
+fn one_sided_sheet(wb: &Workbook, sheet: u32, name: &str, added: bool, budget: &mut usize, truncated: &mut bool) -> Result<SheetDiff> {
     let snap = snapshot(wb, sheet)?;
     let mut counts = DiffCounts::default();
     let mut cells = Vec::new();
     for ((row, col), s) in snap.cells.iter().filter(|(_, s)| s.has_content()) {
-        let kind = if added {
-            DiffKind::Added
-        } else {
-            DiffKind::Removed
-        };
+        let kind = if added { DiffKind::Added } else { DiffKind::Removed };
         counts.add(kind);
         if *budget == 0 {
             *truncated = true;
@@ -820,11 +717,7 @@ fn one_sided_sheet(
     }
     Ok(SheetDiff {
         name: name.to_string(),
-        status: if added {
-            SheetStatus::Added
-        } else {
-            SheetStatus::Removed
-        },
+        status: if added { SheetStatus::Added } else { SheetStatus::Removed },
         old_index: (!added).then_some(sheet),
         new_index: added.then_some(sheet),
         inserted_rows: Vec::new(),
@@ -849,11 +742,7 @@ fn describe(v: &serde_json::Value, skip: &[&str]) -> String {
         Value::Object(m) => m
             .iter()
             .filter(|(k, _)| !skip.contains(&k.as_str()))
-            .filter(|(_, v)| {
-                !matches!(v, Value::Null | Value::Bool(false))
-                    && v.as_str() != Some("")
-                    && v.as_array().is_none_or(|a| !a.is_empty())
-            })
+            .filter(|(_, v)| !matches!(v, Value::Null | Value::Bool(false)) && v.as_str() != Some("") && v.as_array().is_none_or(|a| !a.is_empty()))
             .map(|(k, v)| match v {
                 Value::Bool(true) => k.clone(),
                 Value::String(t) => format!("{k}: {t}"),
@@ -873,18 +762,8 @@ fn cf_text(wb: &Workbook, rule: &ironcalc_base::cf_types::CfRule) -> String {
     let mut v = serde_json::to_value(rule).unwrap_or_default();
     if let Some(m) = v.as_object_mut() {
         if let Some(id) = m.remove("dxf_id").and_then(|d| d.as_u64()) {
-            let dxf = wb
-                .model()
-                .workbook
-                .styles
-                .dxfs
-                .get(id as usize)
-                .cloned()
-                .unwrap_or_default();
-            m.insert(
-                "format".into(),
-                serde_json::to_value(dxf).unwrap_or_default(),
-            );
+            let dxf = wb.model().workbook.styles.dxfs.get(id as usize).cloned().unwrap_or_default();
+            m.insert("format".into(), serde_json::to_value(dxf).unwrap_or_default());
         }
     }
     describe(&v, &[])
@@ -893,13 +772,7 @@ fn cf_text(wb: &Workbook, rule: &ironcalc_base::cf_types::CfRule) -> String {
 /// Pairs the rules of one kind: identical rules drop out, then rules on the
 /// same range (or the same name) are changed, then the same rule on another
 /// range is changed (moved); the rest were added or removed.
-fn match_rules(
-    kind: RuleKind,
-    sheet: Option<&str>,
-    old: Vec<RuleSide>,
-    new: Vec<RuleSide>,
-    out: &mut Vec<RuleDiff>,
-) -> usize {
+fn match_rules(kind: RuleKind, sheet: Option<&str>, old: Vec<RuleSide>, new: Vec<RuleSide>, out: &mut Vec<RuleDiff>) -> usize {
     let mut old: Vec<Option<RuleSide>> = old.into_iter().map(Some).collect();
     let mut new: Vec<Option<RuleSide>> = new.into_iter().map(Some).collect();
     let before = out.len();
@@ -909,33 +782,18 @@ fn match_rules(
             (None, _) => RuleChange::Added,
             _ => RuleChange::Removed,
         };
-        out.push(RuleDiff {
-            kind,
-            change,
-            sheet: sheet.map(str::to_string),
-            old: o,
-            new: n,
-        });
+        out.push(RuleDiff { kind, change, sheet: sheet.map(str::to_string), old: o, new: n });
     };
     type Same = fn(&RuleSide, &RuleSide) -> bool;
     let passes: [(Same, bool); 3] = [
-        (
-            |a, b| a.range.to_uppercase() == b.range.to_uppercase() && a.rule == b.rule,
-            false,
-        ),
-        (
-            |a, b| a.range.to_uppercase() == b.range.to_uppercase(),
-            true,
-        ),
+        (|a, b| a.range.to_uppercase() == b.range.to_uppercase() && a.rule == b.rule, false),
+        (|a, b| a.range.to_uppercase() == b.range.to_uppercase(), true),
         (|a, b| a.rule == b.rule, true),
     ];
     for (same, report) in passes {
         for o in old.iter_mut() {
             let Some(a) = o.as_ref() else { continue };
-            if let Some(n) = new
-                .iter_mut()
-                .find(|n| n.as_ref().is_some_and(|b| same(a, b)))
-            {
+            if let Some(n) = new.iter_mut().find(|n| n.as_ref().is_some_and(|b| same(a, b))) {
                 let (a, b) = (o.take(), n.take());
                 if report {
                     push(a, b);
@@ -956,60 +814,26 @@ fn sheet_rules(wb: &Workbook, sheet: u32) -> Result<(Vec<RuleSide>, Vec<RuleSide
     let validations = wb
         .validations(sheet)
         .iter()
-        .map(|v| RuleSide {
-            range: v.range.clone(),
-            rule: describe(
-                &serde_json::to_value(v).unwrap_or_default(),
-                &["sheet", "range"],
-            ),
-        })
+        .map(|v| RuleSide { range: v.range.clone(), rule: describe(&serde_json::to_value(v).unwrap_or_default(), &["sheet", "range"]) })
         .collect();
-    let cfs = wb
-        .conditional_formats(sheet)?
-        .iter()
-        .map(|c| RuleSide {
-            range: c.range.clone(),
-            rule: cf_text(wb, &c.cf_rule),
-        })
-        .collect();
+    let cfs = wb.conditional_formats(sheet)?.iter().map(|c| RuleSide { range: c.range.clone(), rule: cf_text(wb, &c.cf_rule) }).collect();
     Ok((validations, cfs))
 }
 
 fn names(wb: &Workbook) -> Vec<(Option<String>, RuleSide)> {
     let sheets = wb.sheet_names();
-    wb.names()
-        .into_iter()
-        .map(|n| {
-            (
-                n.scope.and_then(|i| sheets.get(i as usize).cloned()),
-                RuleSide {
-                    range: n.name,
-                    rule: n.formula,
-                },
-            )
-        })
-        .collect()
+    wb.names().into_iter().map(|n| (n.scope.and_then(|i| sheets.get(i as usize).cloned()), RuleSide { range: n.name, rule: n.formula })).collect()
 }
 
 /// Defined names, matched by name and scope (sheet name, ignoring case).
 fn compare_names(old: &Workbook, new: &Workbook, out: &mut Vec<RuleDiff>) -> usize {
     let (a, b) = (names(old), names(new));
-    let scopes: BTreeSet<Option<String>> = a
-        .iter()
-        .chain(b.iter())
-        .map(|(s, _)| s.as_ref().map(|t| t.to_lowercase()))
-        .collect();
+    let scopes: BTreeSet<Option<String>> = a.iter().chain(b.iter()).map(|(s, _)| s.as_ref().map(|t| t.to_lowercase())).collect();
     let mut count = 0;
     for scope in scopes {
         let pick = |v: &[(Option<String>, RuleSide)]| -> (Option<String>, Vec<RuleSide>) {
-            let mine: Vec<_> = v
-                .iter()
-                .filter(|(s, _)| s.as_ref().map(|t| t.to_lowercase()) == scope)
-                .collect();
-            (
-                mine.first().and_then(|(s, _)| s.clone()),
-                mine.into_iter().map(|(_, r)| r.clone()).collect(),
-            )
+            let mine: Vec<_> = v.iter().filter(|(s, _)| s.as_ref().map(|t| t.to_lowercase()) == scope).collect();
+            (mine.first().and_then(|(s, _)| s.clone()), mine.into_iter().map(|(_, r)| r.clone()).collect())
         };
         let (os, ol) = pick(&a);
         let (ns, nl) = pick(&b);
@@ -1020,16 +844,8 @@ fn compare_names(old: &Workbook, new: &Workbook, out: &mut Vec<RuleDiff>) -> usi
         for d in rest {
             match (&d.old, &d.new) {
                 (Some(o), Some(n)) if o.range.to_uppercase() != n.range.to_uppercase() => {
-                    out.push(RuleDiff {
-                        change: RuleChange::Removed,
-                        new: None,
-                        ..d.clone()
-                    });
-                    out.push(RuleDiff {
-                        change: RuleChange::Added,
-                        old: None,
-                        ..d
-                    });
+                    out.push(RuleDiff { change: RuleChange::Removed, new: None, ..d.clone() });
+                    out.push(RuleDiff { change: RuleChange::Added, old: None, ..d });
                 }
                 _ => out.push(d),
             }
@@ -1041,18 +857,10 @@ fn compare_names(old: &Workbook, new: &Workbook, out: &mut Vec<RuleDiff>) -> usi
 
 /// Compares two workbooks: sheets are matched by name (ignoring case), in
 /// the new workbook's order, with removed sheets last.
-pub fn compare_workbooks(
-    old: &Workbook,
-    new: &Workbook,
-    opts: &CompareOptions,
-) -> Result<CompareReport> {
+pub fn compare_workbooks(old: &Workbook, new: &Workbook, opts: &CompareOptions) -> Result<CompareReport> {
     let old_names = old.sheet_names();
     let new_names = new.sheet_names();
-    let find = |names: &[String], n: &str| {
-        names
-            .iter()
-            .position(|s| s.to_lowercase() == n.to_lowercase())
-    };
+    let find = |names: &[String], n: &str| names.iter().position(|s| s.to_lowercase() == n.to_lowercase());
     let mut budget = opts.max_diffs;
     let mut truncated = false;
     let mut sheets = Vec::new();
@@ -1060,23 +868,12 @@ pub fn compare_workbooks(
     for (ni, name) in new_names.iter().enumerate() {
         let d = match find(&old_names, name) {
             Some(oi) => {
-                let mut d = compare_sheet(
-                    old,
-                    new,
-                    oi as u32,
-                    ni as u32,
-                    name,
-                    opts,
-                    &mut budget,
-                    &mut truncated,
-                )?;
+                let mut d = compare_sheet(old, new, oi as u32, ni as u32, name, opts, &mut budget, &mut truncated)?;
                 if opts.rules {
                     let (ov, oc) = sheet_rules(old, oi as u32)?;
                     let (nv, nc) = sheet_rules(new, ni as u32)?;
-                    d.counts.rules +=
-                        match_rules(RuleKind::Validation, Some(name), ov, nv, &mut rules);
-                    d.counts.rules +=
-                        match_rules(RuleKind::ConditionalFormat, Some(name), oc, nc, &mut rules);
+                    d.counts.rules += match_rules(RuleKind::Validation, Some(name), ov, nv, &mut rules);
+                    d.counts.rules += match_rules(RuleKind::ConditionalFormat, Some(name), oc, nc, &mut rules);
                     if d.counts.rules > 0 {
                         d.status = SheetStatus::Changed;
                     }
@@ -1089,14 +886,7 @@ pub fn compare_workbooks(
     }
     for (oi, name) in old_names.iter().enumerate() {
         if find(&new_names, name).is_none() {
-            sheets.push(one_sided_sheet(
-                old,
-                oi as u32,
-                name,
-                false,
-                &mut budget,
-                &mut truncated,
-            )?);
+            sheets.push(one_sided_sheet(old, oi as u32, name, false, &mut budget, &mut truncated)?);
         }
     }
 
@@ -1109,11 +899,7 @@ pub fn compare_workbooks(
             let Some(ns) = sheet.new_index else { continue };
             for d in &mut sheet.cells {
                 let Some(n) = &d.new else { continue };
-                let input_changed = !n.input.starts_with('=')
-                    && matches!(
-                        d.kind,
-                        DiffKind::Added | DiffKind::ValueChanged | DiffKind::FormulaToConstant
-                    );
+                let input_changed = !n.input.starts_with('=') && matches!(d.kind, DiffKind::Added | DiffKind::ValueChanged | DiffKind::FormulaToConstant);
                 if !input_changed {
                     continue;
                 }
@@ -1134,12 +920,7 @@ pub fn compare_workbooks(
     if opts.rules {
         counts.rules += compare_names(old, new, &mut rules);
     }
-    Ok(CompareReport {
-        sheets,
-        rules,
-        counts,
-        truncated,
-    })
+    Ok(CompareReport { sheets, rules, counts, truncated })
 }
 
 impl Workbook {
@@ -1165,32 +946,12 @@ mod tests {
     fn alignment_finds_inserted_and_deleted_rows() {
         let (p, ok) = align_rows(&[1, 2, 3, 4], &[1, 2, 9, 3, 4]);
         assert!(ok);
-        assert_eq!(
-            p,
-            vec![
-                (Some(0), Some(0)),
-                (Some(1), Some(1)),
-                (None, Some(2)),
-                (Some(2), Some(3)),
-                (Some(3), Some(4))
-            ]
-        );
+        assert_eq!(p, vec![(Some(0), Some(0)), (Some(1), Some(1)), (None, Some(2)), (Some(2), Some(3)), (Some(3), Some(4))]);
         let (p, _) = align_rows(&[1, 2, 3, 4], &[1, 3, 4]);
-        assert_eq!(
-            p,
-            vec![
-                (Some(0), Some(0)),
-                (Some(1), None),
-                (Some(2), Some(1)),
-                (Some(3), Some(2))
-            ]
-        );
+        assert_eq!(p, vec![(Some(0), Some(0)), (Some(1), None), (Some(2), Some(1)), (Some(3), Some(2))]);
         // A changed row between matches is paired, not deleted and inserted.
         let (p, _) = align_rows(&[1, 2, 3], &[1, 7, 3]);
-        assert_eq!(
-            p,
-            vec![(Some(0), Some(0)), (Some(1), Some(1)), (Some(2), Some(2))]
-        );
+        assert_eq!(p, vec![(Some(0), Some(0)), (Some(1), Some(1)), (Some(2), Some(2))]);
         let (p, _) = align_rows(&[], &[5]);
         assert_eq!(p, vec![(None, Some(0))]);
     }
@@ -1236,15 +997,7 @@ mod tests {
             (4, 3, "=B4*2"),
         ]);
         new.insert_rows(0, 3, 1).unwrap();
-        new.set_inputs(
-            0,
-            &[
-                (3, 1, "new".into()),
-                (3, 2, "9".into()),
-                (3, 3, "=B3*2".into()),
-            ],
-        )
-        .unwrap();
+        new.set_inputs(0, &[(3, 1, "new".into()), (3, 2, "9".into()), (3, 3, "=B3*2".into())]).unwrap();
         new.set_input(0, 5, 2, "30").unwrap(); // c: 3 → 30
         let r = old.compare_with(&new, &CompareOptions::default()).unwrap();
         let s = &r.sheets[0];
@@ -1252,11 +1005,7 @@ mod tests {
         assert!(s.deleted_rows.is_empty());
         // Old rows 1-2 sit at new rows 1-2, old rows 3-4 moved to 4-5.
         assert_eq!(s.row_runs, vec![[1, 1, 2], [3, 4, 2]]);
-        let changed: Vec<_> = s
-            .cells
-            .iter()
-            .filter(|d| d.kind != DiffKind::Added)
-            .collect();
+        let changed: Vec<_> = s.cells.iter().filter(|d| d.kind != DiffKind::Added).collect();
         // Only the edited quantity and the formula that now shows another
         // value; the moved formulas (=B4*2 → =B5*2) are the same formula.
         assert_eq!(changed.len(), 2, "{changed:#?}");
@@ -1273,41 +1022,12 @@ mod tests {
     fn formula_overwritten_by_constant_and_format_changes() {
         let old = book(&[(1, 1, "1"), (1, 2, "=A1+1"), (2, 1, "x")]);
         let mut new = book(&[(1, 1, "1"), (1, 2, "2"), (2, 1, "x")]);
-        new.set_style(
-            0,
-            crate::workbook::CellRange {
-                r0: 2,
-                c0: 1,
-                r1: 2,
-                c1: 1,
-            },
-            "font.b",
-            "true",
-        )
-        .unwrap();
+        new.set_style(0, crate::workbook::CellRange { r0: 2, c0: 1, r1: 2, c1: 1 }, "font.b", "true").unwrap();
         let r = old.compare_with(&new, &CompareOptions::default()).unwrap();
-        let kinds: Vec<_> = r.sheets[0]
-            .cells
-            .iter()
-            .map(|d| (d.cell.as_str(), d.kind))
-            .collect();
-        assert_eq!(
-            kinds,
-            vec![
-                ("B1", DiffKind::FormulaToConstant),
-                ("A2", DiffKind::FormatChanged)
-            ]
-        );
+        let kinds: Vec<_> = r.sheets[0].cells.iter().map(|d| (d.cell.as_str(), d.kind)).collect();
+        assert_eq!(kinds, vec![("B1", DiffKind::FormulaToConstant), ("A2", DiffKind::FormatChanged)]);
         assert_eq!(r.sheets[0].cells[1].format, vec!["font".to_string()]);
-        let r = old
-            .compare_with(
-                &new,
-                &CompareOptions {
-                    formats: false,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let r = old.compare_with(&new, &CompareOptions { formats: false, ..Default::default() }).unwrap();
         assert_eq!(r.counts.formats, 0);
     }
 
@@ -1330,15 +1050,7 @@ mod tests {
     fn diff_cap_keeps_counting() {
         let old = book(&[]);
         let new = book(&[(1, 1, "1"), (2, 1, "2"), (3, 1, "3")]);
-        let r = old
-            .compare_with(
-                &new,
-                &CompareOptions {
-                    max_diffs: 2,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let r = old.compare_with(&new, &CompareOptions { max_diffs: 2, ..Default::default() }).unwrap();
         assert!(r.truncated);
         assert_eq!(r.sheets[0].cells.len(), 2);
         assert_eq!(r.counts.added, 3);
@@ -1346,22 +1058,11 @@ mod tests {
 
     #[test]
     fn inserted_column_is_lined_up() {
-        let cells = [
-            (1, 1, "item"),
-            (1, 2, "qty"),
-            (1, 3, "x2"),
-            (2, 1, "a"),
-            (2, 2, "1"),
-            (2, 3, "=B2*2"),
-            (3, 1, "b"),
-            (3, 2, "2"),
-            (3, 3, "=B3*2"),
-        ];
+        let cells = [(1, 1, "item"), (1, 2, "qty"), (1, 3, "x2"), (2, 1, "a"), (2, 2, "1"), (2, 3, "=B2*2"), (3, 1, "b"), (3, 2, "2"), (3, 3, "=B3*2")];
         let old = book(&cells);
         let mut new = book(&cells);
         new.insert_columns(0, 2, 1).unwrap();
-        new.set_inputs(0, &[(1, 2, "note".into()), (2, 2, "x".into())])
-            .unwrap();
+        new.set_inputs(0, &[(1, 2, "note".into()), (2, 2, "x".into())]).unwrap();
         new.set_input(0, 3, 3, "20").unwrap(); // b: 2 → 20 (old B3, new C3)
         let r = old.compare_with(&new, &CompareOptions::default()).unwrap();
         let s = &r.sheets[0];
@@ -1373,19 +1074,12 @@ mod tests {
         assert_eq!(s.counts.added, 2);
         assert_eq!(s.counts.values, 1);
         assert_eq!(s.counts.formulas, 0, "{:?}", s.cells);
-        let v = s
-            .cells
-            .iter()
-            .find(|d| d.kind == DiffKind::ValueChanged)
-            .unwrap();
+        let v = s.cells.iter().find(|d| d.kind == DiffKind::ValueChanged).unwrap();
         assert_eq!(v.cell, "C3");
         assert_eq!(v.old.as_ref().unwrap().col, 2);
         assert_eq!(v.new.as_ref().unwrap().col, 3);
         // Without alignment every shifted cell differs.
-        let opts = CompareOptions {
-            align_cols: false,
-            ..CompareOptions::default()
-        };
+        let opts = CompareOptions { align_cols: false, ..CompareOptions::default() };
         let r = old.compare_with(&new, &opts).unwrap();
         assert!(r.sheets[0].counts.total_cells() > 3);
         assert!(r.sheets[0].inserted_cols.is_empty());
@@ -1411,8 +1105,7 @@ mod tests {
         let mut new = book(&cells);
         new.delete_columns(0, 2, 1).unwrap();
         new.insert_rows(0, 3, 1).unwrap();
-        new.set_inputs(0, &[(3, 1, "new".into()), (3, 2, "9".into())])
-            .unwrap();
+        new.set_inputs(0, &[(3, 1, "new".into()), (3, 2, "9".into())]).unwrap();
         let r = old.compare_with(&new, &CompareOptions::default()).unwrap();
         let s = &r.sheets[0];
         assert_eq!(s.deleted_cols, vec![2]);
@@ -1454,60 +1147,16 @@ mod tests {
         let mut new = book(&[(1, 1, "1")]);
         for (wb, max, color) in [(&mut old, "10", "#FFC7CE"), (&mut new, "20", "#C6EFCE")] {
             wb.add_name("Rate", None, "=Sheet1!$A$1").unwrap();
-            wb.set_validation(
-                0,
-                CellRange {
-                    r0: 1,
-                    c0: 2,
-                    r1: 5,
-                    c1: 2,
-                },
-                Validation {
-                    formula2: max.into(),
-                    ..v.clone()
-                },
-            )
-            .unwrap();
-            wb.add_conditional_format(
-                0,
-                CellRange {
-                    r0: 1,
-                    c0: 3,
-                    r1: 5,
-                    c1: 3,
-                },
-                cf(color),
-            )
-            .unwrap();
+            wb.set_validation(0, CellRange { r0: 1, c0: 2, r1: 5, c1: 2 }, Validation { formula2: max.into(), ..v.clone() }).unwrap();
+            wb.add_conditional_format(0, CellRange { r0: 1, c0: 3, r1: 5, c1: 3 }, cf(color)).unwrap();
         }
         // Same format in both, added in a different order: no difference.
-        old.add_conditional_format(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 4,
-                r1: 5,
-                c1: 4,
-            },
-            cf("#FFEB9C"),
-        )
-        .unwrap();
-        new.add_conditional_format(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 4,
-                r1: 5,
-                c1: 4,
-            },
-            cf("#FFEB9C"),
-        )
-        .unwrap();
+        old.add_conditional_format(0, CellRange { r0: 1, c0: 4, r1: 5, c1: 4 }, cf("#FFEB9C")).unwrap();
+        new.add_conditional_format(0, CellRange { r0: 1, c0: 4, r1: 5, c1: 4 }, cf("#FFEB9C")).unwrap();
         old.add_name("Old", None, "=1").unwrap();
         new.add_name("Fresh", None, "=2").unwrap();
         let r = old.compare_with(&new, &CompareOptions::default()).unwrap();
-        let kinds: Vec<(RuleKind, RuleChange)> =
-            r.rules.iter().map(|d| (d.kind, d.change)).collect();
+        let kinds: Vec<(RuleKind, RuleChange)> = r.rules.iter().map(|d| (d.kind, d.change)).collect();
         assert_eq!(
             kinds,
             vec![
@@ -1521,25 +1170,14 @@ mod tests {
         );
         let val = &r.rules[0];
         assert_eq!(val.sheet.as_deref(), Some("Sheet1"));
-        assert!(
-            val.old.as_ref().unwrap().rule.contains("formula2: 10"),
-            "{:?}",
-            val.old
-        );
+        assert!(val.old.as_ref().unwrap().rule.contains("formula2: 10"), "{:?}", val.old);
         assert!(val.new.as_ref().unwrap().rule.contains("formula2: 20"));
-        assert!(
-            r.rules[1].new.as_ref().unwrap().rule.contains("C6EFCE"),
-            "{:?}",
-            r.rules[1]
-        );
+        assert!(r.rules[1].new.as_ref().unwrap().rule.contains("C6EFCE"), "{:?}", r.rules[1]);
         assert_eq!(r.sheets[0].status, SheetStatus::Changed);
         assert_eq!(r.sheets[0].counts.rules, 2);
         assert_eq!(r.counts.rules, 4);
         assert!(!r.is_identical());
-        let off = CompareOptions {
-            rules: false,
-            ..CompareOptions::default()
-        };
+        let off = CompareOptions { rules: false, ..CompareOptions::default() };
         let r = old.compare_with(&new, &off).unwrap();
         assert!(r.rules.is_empty() && r.is_identical());
     }
@@ -1558,17 +1196,8 @@ mod tests {
     #[test]
     fn moved_rule_is_one_change() {
         let mut out = Vec::new();
-        let side = |range: &str, rule: &str| RuleSide {
-            range: range.into(),
-            rule: rule.into(),
-        };
-        let n = match_rules(
-            RuleKind::Validation,
-            Some("S"),
-            vec![side("A1:A5", "x"), side("B1", "y")],
-            vec![side("A1:A6", "x"), side("b1", "y")],
-            &mut out,
-        );
+        let side = |range: &str, rule: &str| RuleSide { range: range.into(), rule: rule.into() };
+        let n = match_rules(RuleKind::Validation, Some("S"), vec![side("A1:A5", "x"), side("B1", "y")], vec![side("A1:A6", "x"), side("b1", "y")], &mut out);
         assert_eq!(n, 1);
         assert_eq!(out[0].change, RuleChange::Changed);
         assert_eq!(out[0].new.as_ref().unwrap().range, "A1:A6");

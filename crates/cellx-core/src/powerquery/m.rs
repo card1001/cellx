@@ -107,8 +107,8 @@ struct Lexer<'a> {
 }
 
 const PUNCTS: [&str; 22] = [
-    "=>", "<=", ">=", "<>", "??", "...", "..", "=", "<", ">", "+", "-", "*", "/", "&", ",", ";",
-    "(", ")", "{", "}", "?",
+    "=>", "<=", ">=", "<>", "??", "...", "..", "=", "<", ">", "+", "-", "*", "/", "&", ",", ";", "(", ")", "{",
+    "}", "?",
 ];
 
 impl<'a> Lexer<'a> {
@@ -117,10 +117,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn error(&self, message: impl Into<String>) -> ParseError {
-        ParseError {
-            message: message.into(),
-            offset: self.pos,
-        }
+        ParseError { message: message.into(), offset: self.pos }
     }
 
     fn skip_trivia(&mut self) -> std::result::Result<(), ParseError> {
@@ -131,9 +128,7 @@ impl<'a> Lexer<'a> {
             if trimmed.starts_with("//") {
                 self.pos += trimmed.find('\n').unwrap_or(trimmed.len());
             } else if trimmed.starts_with("/*") {
-                let end = trimmed[2..]
-                    .find("*/")
-                    .ok_or_else(|| self.error("주석이 닫히지 않았습니다"))?;
+                let end = trimmed[2..].find("*/").ok_or_else(|| self.error("주석이 닫히지 않았습니다"))?;
                 self.pos += end + 4;
             } else {
                 return Ok(());
@@ -164,9 +159,7 @@ impl<'a> Lexer<'a> {
                 }
             } else if self.src[i..].starts_with("#(") {
                 // Escapes: #(cr), #(lf), #(tab), #(#), #(000D) and lists like #(cr,lf).
-                let close = self.src[i..]
-                    .find(')')
-                    .ok_or_else(|| self.error("이스케이프가 닫히지 않았습니다"))?;
+                let close = self.src[i..].find(')').ok_or_else(|| self.error("이스케이프가 닫히지 않았습니다"))?;
                 for part in self.src[i + 2..i + close].split(',') {
                     match part.trim() {
                         "cr" => out.push('\r'),
@@ -175,9 +168,7 @@ impl<'a> Lexer<'a> {
                         "#" => out.push('#'),
                         hex => {
                             let ch = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
-                            out.push(ch.ok_or_else(|| {
-                                self.error(format!("알 수 없는 이스케이프: {hex}"))
-                            })?);
+                            out.push(ch.ok_or_else(|| self.error(format!("알 수 없는 이스케이프: {hex}")))?);
                         }
                     }
                 }
@@ -192,9 +183,7 @@ impl<'a> Lexer<'a> {
     fn next(&mut self) -> std::result::Result<Tok, ParseError> {
         self.skip_trivia()?;
         let rest = self.rest();
-        let Some(c) = rest.chars().next() else {
-            return Ok(Tok::Eof);
-        };
+        let Some(c) = rest.chars().next() else { return Ok(Tok::Eof) };
         if c == '"' {
             return self.text_literal().map(Tok::Text);
         }
@@ -227,11 +216,7 @@ impl<'a> Lexer<'a> {
                 if ch.is_alphanumeric() || ch == '_' {
                     end = at + ch.len_utf8();
                     k += 1;
-                } else if ch == '.'
-                    && chars
-                        .get(k + 1)
-                        .is_some_and(|&(_, n)| n.is_alphabetic() || n == '_')
-                {
+                } else if ch == '.' && chars.get(k + 1).is_some_and(|&(_, n)| n.is_alphabetic() || n == '_') {
                     k += 1;
                 } else {
                     break;
@@ -252,11 +237,8 @@ impl<'a> Lexer<'a> {
     fn number(&mut self) -> std::result::Result<Tok, ParseError> {
         let rest = self.rest();
         if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
-            let len = hex
-                .find(|c: char| !c.is_ascii_hexdigit())
-                .unwrap_or(hex.len());
-            let value = i64::from_str_radix(&hex[..len], 16)
-                .map_err(|_| self.error("숫자가 올바르지 않습니다"))?;
+            let len = hex.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(hex.len());
+            let value = i64::from_str_radix(&hex[..len], 16).map_err(|_| self.error("숫자가 올바르지 않습니다"))?;
             self.pos += 2 + len;
             return Ok(Tok::Number(value as f64));
         }
@@ -283,9 +265,7 @@ impl<'a> Lexer<'a> {
                 i = j;
             }
         }
-        let value = rest[..i]
-            .parse::<f64>()
-            .map_err(|_| self.error("숫자가 올바르지 않습니다"))?;
+        let value = rest[..i].parse::<f64>().map_err(|_| self.error("숫자가 올바르지 않습니다"))?;
         self.pos += i;
         Ok(Tok::Number(value))
     }
@@ -298,15 +278,11 @@ impl<'a> Lexer<'a> {
         let trimmed = inner.trim_start();
         let lead = inner.len() - trimmed.len();
         let (name, used) = if trimmed.starts_with("#\"") {
-            let mut sub = Lexer {
-                src: trimmed,
-                pos: 1,
-            };
+            let mut sub = Lexer { src: trimmed, pos: 1 };
             let name = sub.text_literal().ok()?;
             (name, sub.pos)
         } else {
-            let end = trimmed
-                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ' ' || c == '.'))?;
+            let end = trimmed.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ' ' || c == '.'))?;
             let name = trimmed[..end].trim_end();
             if name.is_empty() {
                 return None;
@@ -338,11 +314,7 @@ impl<'a> Parser<'a> {
         lexer.skip_trivia()?;
         let tok_start = lexer.pos;
         let tok = lexer.next()?;
-        Ok(Self {
-            lexer,
-            tok,
-            tok_start,
-        })
+        Ok(Self { lexer, tok, tok_start })
     }
 
     fn advance(&mut self) -> PResult<Tok> {
@@ -354,10 +326,7 @@ impl<'a> Parser<'a> {
     }
 
     fn error(&self, message: impl Into<String>) -> ParseError {
-        ParseError {
-            message: message.into(),
-            offset: self.tok_start,
-        }
+        ParseError { message: message.into(), offset: self.tok_start }
     }
 
     fn is_punct(&self, p: &str) -> bool {
@@ -424,10 +393,7 @@ impl<'a> Parser<'a> {
         if self.is_keyword("error") {
             self.advance()?;
             let value = self.expr()?;
-            return Ok(Expr::Call(
-                Box::new(Expr::Ident("error".into())),
-                vec![value],
-            ));
+            return Ok(Expr::Call(Box::new(Expr::Ident("error".into())), vec![value]));
         }
         if self.is_punct("(") {
             if let Some(function) = self.try_function()? {
@@ -586,10 +552,7 @@ impl<'a> Parser<'a> {
             Tok::Ident(name) => {
                 self.advance()?;
                 if name == "table" || name == "record" || name == "function" {
-                    if self.is_punct("[")
-                        || matches!(self.tok, Tok::FieldName(_))
-                        || self.is_punct("(")
-                    {
+                    if self.is_punct("[") || matches!(self.tok, Tok::FieldName(_)) || self.is_punct("(") {
                         self.primary()?;
                     }
                 }
@@ -634,10 +597,7 @@ impl<'a> Parser<'a> {
                 // A range `{1..10}`: kept as a call so the converter can reject it.
                 self.advance()?;
                 let end = self.expr()?;
-                items.push(Expr::Call(
-                    Box::new(Expr::Ident("..".into())),
-                    vec![item, end],
-                ));
+                items.push(Expr::Call(Box::new(Expr::Ident("..".into())), vec![item, end]));
             } else {
                 items.push(item);
             }
@@ -738,8 +698,7 @@ pub fn parse_section(src: &str) -> PResult<Vec<SharedQuery>> {
             return Err(parser.error("'='가 와야 합니다"));
         }
         let code_start = parser.lexer.pos;
-        let end = member_end(src, code_start)
-            .ok_or_else(|| parser.error("';'로 끝나지 않는 멤버가 있습니다"))?;
+        let end = member_end(src, code_start).ok_or_else(|| parser.error("';'로 끝나지 않는 멤버가 있습니다"))?;
         let code = src[code_start..end].trim().to_string();
         let expr = parse_expression(&code);
         queries.push(SharedQuery { name, code, expr });
@@ -807,114 +766,64 @@ mod tests {
     #"Filtered Rows" = Table.SelectRows(#"Changed Type", each [Unit Price] > 10 and [Region] <> null)
 in
     #"Filtered Rows""#;
-        let Expr::Let(bindings, body) = parse_expression(src).unwrap() else {
-            panic!("not a let")
-        };
+        let Expr::Let(bindings, body) = parse_expression(src).unwrap() else { panic!("not a let") };
         assert_eq!(bindings.len(), 3);
         assert_eq!(bindings[1].name, "Changed Type");
-        assert!(bindings[1]
-            .code
-            .starts_with("#\"Changed Type\" = Table.TransformColumnTypes"));
+        assert!(bindings[1].code.starts_with("#\"Changed Type\" = Table.TransformColumnTypes"));
         assert_eq!(*body, Expr::Ident("Filtered Rows".into()));
         assert_eq!(
             bindings[0].expr,
             Expr::Field(
                 Some(Box::new(Expr::Item(
                     Box::new(call("Excel.CurrentWorkbook", vec![])),
-                    Box::new(Expr::Record(vec![(
-                        "Name".into(),
-                        Expr::Text("Sales".into())
-                    )]))
+                    Box::new(Expr::Record(vec![("Name".into(), Expr::Text("Sales".into()))]))
                 ))),
                 "Content".into()
             )
         );
-        let Expr::Call(_, args) = &bindings[1].expr else {
-            panic!()
-        };
+        let Expr::Call(_, args) = &bindings[1].expr else { panic!() };
         assert_eq!(
             args[1],
             Expr::List(vec![
-                Expr::List(vec![
-                    Expr::Text("Unit Price".into()),
-                    Expr::Type("number".into())
-                ]),
-                Expr::List(vec![
-                    Expr::Text("Qty".into()),
-                    Expr::Ident("Int64.Type".into())
-                ]),
+                Expr::List(vec![Expr::Text("Unit Price".into()), Expr::Type("number".into())]),
+                Expr::List(vec![Expr::Text("Qty".into()), Expr::Ident("Int64.Type".into())]),
             ])
         );
-        let Expr::Call(_, args) = &bindings[2].expr else {
-            panic!()
-        };
+        let Expr::Call(_, args) = &bindings[2].expr else { panic!() };
         let Expr::Each(body) = &args[1] else { panic!() };
-        let Expr::Binary(BinaryOp::And, left, right) = body.as_ref() else {
-            panic!("{body:?}")
-        };
+        let Expr::Binary(BinaryOp::And, left, right) = body.as_ref() else { panic!("{body:?}") };
         assert_eq!(
             **left,
-            Expr::Binary(
-                BinaryOp::Greater,
-                Box::new(Expr::Field(None, "Unit Price".into())),
-                Box::new(Expr::Number(10.0))
-            )
+            Expr::Binary(BinaryOp::Greater, Box::new(Expr::Field(None, "Unit Price".into())), Box::new(Expr::Number(10.0)))
         );
         assert_eq!(
             **right,
-            Expr::Binary(
-                BinaryOp::NotEqual,
-                Box::new(Expr::Field(None, "Region".into())),
-                Box::new(Expr::Null)
-            )
+            Expr::Binary(BinaryOp::NotEqual, Box::new(Expr::Field(None, "Region".into())), Box::new(Expr::Null))
         );
     }
 
     #[test]
     fn parses_text_escapes_comments_and_functions() {
-        assert_eq!(
-            parse_expression(r#""a""b#(cr,lf)c#(0041)""#).unwrap(),
-            Expr::Text("a\"b\r\ncA".into())
-        );
-        assert_eq!(
-            parse_expression("/* x */ 1 // y\n").unwrap(),
-            Expr::Number(1.0)
-        );
+        assert_eq!(parse_expression(r#""a""b#(cr,lf)c#(0041)""#).unwrap(), Expr::Text("a\"b\r\ncA".into()));
+        assert_eq!(parse_expression("/* x */ 1 // y\n").unwrap(), Expr::Number(1.0));
         assert_eq!(
             parse_expression("(x as number) as number => x * 2").unwrap(),
             Expr::Function(
                 vec!["x".into()],
-                Box::new(Expr::Binary(
-                    BinaryOp::Multiply,
-                    Box::new(Expr::Ident("x".into())),
-                    Box::new(Expr::Number(2.0))
-                ))
+                Box::new(Expr::Binary(BinaryOp::Multiply, Box::new(Expr::Ident("x".into())), Box::new(Expr::Number(2.0))))
             )
         );
         assert_eq!(
             parse_expression("(1 + 2) * 3").unwrap(),
             Expr::Binary(
                 BinaryOp::Multiply,
-                Box::new(Expr::Binary(
-                    BinaryOp::Add,
-                    Box::new(Expr::Number(1.0)),
-                    Box::new(Expr::Number(2.0))
-                )),
+                Box::new(Expr::Binary(BinaryOp::Add, Box::new(Expr::Number(1.0)), Box::new(Expr::Number(2.0)))),
                 Box::new(Expr::Number(3.0))
             )
         );
-        assert_eq!(
-            parse_expression("[#\"a]b\"]").unwrap(),
-            Expr::Field(None, "a]b".into())
-        );
-        assert_eq!(
-            parse_expression("type nullable text").unwrap(),
-            Expr::Type("text".into())
-        );
-        assert!(matches!(
-            parse_expression("if [a] = 1 then \"x\" else null").unwrap(),
-            Expr::If(..)
-        ));
+        assert_eq!(parse_expression("[#\"a]b\"]").unwrap(), Expr::Field(None, "a]b".into()));
+        assert_eq!(parse_expression("type nullable text").unwrap(), Expr::Type("text".into()));
+        assert!(matches!(parse_expression("if [a] = 1 then \"x\" else null").unwrap(), Expr::If(..)));
         assert!(parse_expression("Table.SelectRows(").is_err());
     }
 

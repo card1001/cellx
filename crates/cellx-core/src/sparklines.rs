@@ -57,13 +57,7 @@ fn a1(r: CellRange) -> String {
     if r.r0 == r.r1 && r.c0 == r.c1 {
         format!("{}{}", column_name(r.c0), r.r0)
     } else {
-        format!(
-            "{}{}:{}{}",
-            column_name(r.c0),
-            r.r0,
-            column_name(r.c1),
-            r.r1
-        )
+        format!("{}{}:{}{}", column_name(r.c0), r.r0, column_name(r.c1), r.r1)
     }
 }
 
@@ -71,21 +65,14 @@ impl Workbook {
     fn sparkline_range(&self, range: &str, default: u32) -> Option<(u32, CellRange)> {
         let (sheet, r0, c0, r1, c1) = parse_range(range)?;
         let s = match sheet {
-            Some(n) => self
-                .sheet_names()
-                .iter()
-                .position(|x| x.eq_ignore_ascii_case(&n))? as u32,
+            Some(n) => self.sheet_names().iter().position(|x| x.eq_ignore_ascii_case(&n))? as u32,
             None => default,
         };
         Some((s, CellRange { r0, c0, r1, c1 }.normalized()))
     }
 
     pub fn sparkline_groups(&self, sheet: u32) -> Vec<SparklineGroup> {
-        self.sparklines
-            .iter()
-            .filter(|g| g.sheet == sheet)
-            .cloned()
-            .collect()
+        self.sparklines.iter().filter(|g| g.sheet == sheet).cloned().collect()
     }
 
     /// Every sparkline of a sheet with its numbers.
@@ -126,67 +113,18 @@ impl Workbook {
 
     /// 삽입 → 스파크라인: one sparkline per row (or column) of `data`, in the
     /// cells of `location`, as Excel's 스파크라인 만들기 does.
-    pub fn add_sparklines(
-        &mut self,
-        sheet: u32,
-        kind: SparkKind,
-        data: &str,
-        location: CellRange,
-    ) -> Result<SparklineGroup> {
+    pub fn add_sparklines(&mut self, sheet: u32, kind: SparkKind, data: &str, location: CellRange) -> Result<SparklineGroup> {
         let loc = location.normalized();
-        let (ds, d) = self
-            .sparkline_range(data.trim().trim_start_matches('='), sheet)
-            .ok_or_else(|| CellxError::Calc("데이터 범위가 올바르지 않습니다".into()))?;
-        let dname = crate::workbook::quote_sheet(
-            self.sheet_names()
-                .get(ds as usize)
-                .map(String::as_str)
-                .unwrap_or(""),
-        );
+        let (ds, d) = self.sparkline_range(data.trim().trim_start_matches('='), sheet).ok_or_else(|| CellxError::Calc("데이터 범위가 올바르지 않습니다".into()))?;
+        let dname = crate::workbook::quote_sheet(self.sheet_names().get(ds as usize).map(String::as_str).unwrap_or(""));
         let (rows, cols) = (d.r1 - d.r0 + 1, d.c1 - d.c0 + 1);
-        let cells: Vec<(i32, i32)> = (loc.r0..=loc.r1)
-            .flat_map(|r| (loc.c0..=loc.c1).map(move |c| (r, c)))
-            .collect();
+        let cells: Vec<(i32, i32)> = (loc.r0..=loc.r1).flat_map(|r| (loc.c0..=loc.c1).map(move |c| (r, c))).collect();
         let items: Vec<Sparkline> = if cells.len() == 1 {
-            vec![Sparkline {
-                row: loc.r0,
-                col: loc.c0,
-                range: format!("{dname}!{}", a1(d)),
-            }]
+            vec![Sparkline { row: loc.r0, col: loc.c0, range: format!("{dname}!{}", a1(d)) }]
         } else if loc.c0 == loc.c1 && cells.len() as i32 == rows {
-            cells
-                .iter()
-                .enumerate()
-                .map(|(i, (r, c))| Sparkline {
-                    row: *r,
-                    col: *c,
-                    range: format!(
-                        "{dname}!{}",
-                        a1(CellRange {
-                            r0: d.r0 + i as i32,
-                            r1: d.r0 + i as i32,
-                            ..d
-                        })
-                    ),
-                })
-                .collect()
+            cells.iter().enumerate().map(|(i, (r, c))| Sparkline { row: *r, col: *c, range: format!("{dname}!{}", a1(CellRange { r0: d.r0 + i as i32, r1: d.r0 + i as i32, ..d })) }).collect()
         } else if loc.r0 == loc.r1 && cells.len() as i32 == cols {
-            cells
-                .iter()
-                .enumerate()
-                .map(|(i, (r, c))| Sparkline {
-                    row: *r,
-                    col: *c,
-                    range: format!(
-                        "{dname}!{}",
-                        a1(CellRange {
-                            c0: d.c0 + i as i32,
-                            c1: d.c0 + i as i32,
-                            ..d
-                        })
-                    ),
-                })
-                .collect()
+            cells.iter().enumerate().map(|(i, (r, c))| Sparkline { row: *r, col: *c, range: format!("{dname}!{}", a1(CellRange { c0: d.c0 + i as i32, c1: d.c0 + i as i32, ..d })) }).collect()
         } else {
             return Err(CellxError::Calc("위치 범위가 데이터 범위와 맞지 않습니다. 데이터의 행 수(또는 열 수)만큼 셀을 고르세요".into()));
         };
@@ -202,11 +140,7 @@ impl Workbook {
             id: self.next_object_id,
             sheet,
             kind,
-            color: if kind == SparkKind::Column {
-                "#4472C4".into()
-            } else {
-                "#376092".into()
-            },
+            color: if kind == SparkKind::Column { "#4472C4".into() } else { "#376092".into() },
             negative_color: "#D00000".into(),
             markers: false,
             high_low: false,
@@ -222,11 +156,7 @@ impl Workbook {
     pub fn update_sparkline_group(&mut self, group: SparklineGroup) -> Result<()> {
         let start = self.begin();
         if let Some(g) = self.sparklines.iter_mut().find(|g| g.id == group.id) {
-            *g = SparklineGroup {
-                items: g.items.clone(),
-                sheet: g.sheet,
-                ..group
-            };
+            *g = SparklineGroup { items: g.items.clone(), sheet: g.sheet, ..group };
         }
         self.commit(start)?;
         Ok(())
@@ -253,18 +183,11 @@ impl Workbook {
         for g in &mut self.sparklines {
             let own = names.get(g.sheet as usize).cloned().unwrap_or_default();
             for s in &mut g.items {
-                s.range =
-                    refs::shift_refs(&format!("={}", s.range), &own, &target, axis, at, count)
-                        .trim_start_matches('=')
-                        .to_string();
+                s.range = refs::shift_refs(&format!("={}", s.range), &own, &target, axis, at, count).trim_start_matches('=').to_string();
             }
             if g.sheet == sheet {
                 g.items.retain_mut(|s| {
-                    let v = if axis == Axis::Row {
-                        &mut s.row
-                    } else {
-                        &mut s.col
-                    };
+                    let v = if axis == Axis::Row { &mut s.row } else { &mut s.col };
                     if count < 0 && *v >= at && *v < at - count {
                         return false;
                     }
@@ -280,11 +203,7 @@ impl Workbook {
 
     /// The `<ext>` of a sheet's sparklines, or nothing.
     pub(crate) fn sparkline_ext(&self, sheet: u32) -> String {
-        let groups: Vec<&SparklineGroup> = self
-            .sparklines
-            .iter()
-            .filter(|g| g.sheet == sheet)
-            .collect();
+        let groups: Vec<&SparklineGroup> = self.sparklines.iter().filter(|g| g.sheet == sheet).collect();
         if groups.is_empty() {
             return String::new();
         }
@@ -299,16 +218,8 @@ impl Workbook {
             let flags = format!(
                 "{}{}{}",
                 if g.markers { r#" markers="1""# } else { "" },
-                if g.high_low {
-                    r#" high="1" low="1""#
-                } else {
-                    ""
-                },
-                if g.kind != SparkKind::Line {
-                    r#" negative="1""#
-                } else {
-                    ""
-                }
+                if g.high_low { r#" high="1" low="1""# } else { "" },
+                if g.kind != SparkKind::Line { r#" negative="1""# } else { "" }
             );
             xml.push_str(&format!(
                 r#"<x14:sparklineGroup displayEmptyCellsAs="gap"{kind}{flags}><x14:colorSeries rgb="{}"/><x14:colorNegative rgb="{}"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="{}"/><x14:colorFirst rgb="FFD00000"/><x14:colorLast rgb="FFD00000"/><x14:colorHigh rgb="{}"/><x14:colorLow rgb="{}"/><x14:sparklines>"#,
@@ -339,13 +250,8 @@ impl Workbook {
             if !xml.contains("sparklineGroup") {
                 continue;
             }
-            let Ok(doc) = roxmltree::Document::parse(xml) else {
-                continue;
-            };
-            for g in doc
-                .descendants()
-                .filter(|n| n.has_tag_name("sparklineGroup"))
-            {
+            let Ok(doc) = roxmltree::Document::parse(xml) else { continue };
+            for g in doc.descendants().filter(|n| n.has_tag_name("sparklineGroup")) {
                 let color = |tag: &str, default: &str| {
                     g.children()
                         .find(|n| n.has_tag_name(tag))
@@ -362,11 +268,7 @@ impl Workbook {
                     .descendants()
                     .filter(|n| n.has_tag_name("sparkline"))
                     .filter_map(|s| {
-                        let f = s
-                            .children()
-                            .find(|n| n.has_tag_name("f"))?
-                            .text()?
-                            .to_string();
+                        let f = s.children().find(|n| n.has_tag_name("f"))?.text()?.to_string();
                         let at = s.children().find(|n| n.has_tag_name("sqref"))?.text()?;
                         let (_, row, col, _, _) = parse_range(at)?;
                         Some(Sparkline { row, col, range: f })
@@ -406,45 +308,15 @@ mod tests {
             }
         }
         wb.set_inputs(0, &cells).unwrap();
-        let g = wb
-            .add_sparklines(
-                0,
-                SparkKind::Column,
-                "A1:D3",
-                CellRange {
-                    r0: 1,
-                    c0: 5,
-                    r1: 3,
-                    c1: 5,
-                },
-            )
-            .unwrap();
+        let g = wb.add_sparklines(0, SparkKind::Column, "A1:D3", CellRange { r0: 1, c0: 5, r1: 3, c1: 5 }).unwrap();
         assert_eq!(g.items.len(), 3);
         assert_eq!(g.items[1].range, "Sheet1!A2:D2");
         let v = wb.sparklines(0);
-        assert_eq!(
-            v[1].values,
-            vec![Some(-3.0), Some(-1.0), Some(1.0), Some(3.0)]
-        );
-        assert!(wb
-            .add_sparklines(
-                0,
-                SparkKind::Line,
-                "A1:D3",
-                CellRange {
-                    r0: 1,
-                    c0: 6,
-                    r1: 2,
-                    c1: 6
-                }
-            )
-            .is_err());
+        assert_eq!(v[1].values, vec![Some(-3.0), Some(-1.0), Some(1.0), Some(3.0)]);
+        assert!(wb.add_sparklines(0, SparkKind::Line, "A1:D3", CellRange { r0: 1, c0: 6, r1: 2, c1: 6 }).is_err());
         wb.insert_rows(0, 1, 1).unwrap();
         let g = &wb.sparkline_groups(0)[0];
-        assert_eq!(
-            (g.items[0].row, g.items[0].range.as_str()),
-            (2, "Sheet1!A2:D2")
-        );
+        assert_eq!((g.items[0].row, g.items[0].range.as_str()), (2, "Sheet1!A2:D2"));
         let mut g2 = g.clone();
         g2.markers = true;
         g2.kind = SparkKind::Line;
@@ -454,27 +326,9 @@ mod tests {
         wb.save_xlsx(&path).unwrap();
         let back = Workbook::open_xlsx(&path).unwrap();
         let g = &back.sparkline_groups(0)[0];
-        assert_eq!(
-            (
-                g.kind,
-                g.markers,
-                g.items.len(),
-                g.items[2].row,
-                g.items[2].range.as_str()
-            ),
-            (SparkKind::Line, true, 3, 4, "Sheet1!A4:D4")
-        );
+        assert_eq!((g.kind, g.markers, g.items.len(), g.items[2].row, g.items[2].range.as_str()), (SparkKind::Line, true, 3, 4, "Sheet1!A4:D4"));
         let mut back = back;
-        back.delete_sparklines(
-            0,
-            CellRange {
-                r0: 1,
-                c0: 5,
-                r1: 2,
-                c1: 5,
-            },
-        )
-        .unwrap();
+        back.delete_sparklines(0, CellRange { r0: 1, c0: 5, r1: 2, c1: 5 }).unwrap();
         assert_eq!(back.sparklines(0).len(), 2);
     }
 }

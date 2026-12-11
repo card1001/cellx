@@ -20,21 +20,13 @@ pub enum QualityRule {
     /// No two rows share the same values in these columns.
     Unique { columns: Vec<String> },
     /// Numbers (or dates, as ISO text) between the bounds; either may be left open.
-    Range {
-        column: String,
-        min: Option<String>,
-        max: Option<String>,
-    },
+    Range { column: String, min: Option<String>, max: Option<String> },
     /// Text that matches the whole regular expression (RE2 syntax).
     Pattern { column: String, pattern: String },
     /// Only these values.
     AllowedValues { column: String, values: Vec<String> },
     /// Numbers outside Q1 − k·IQR … Q3 + k·IQR (Tukey's fences; k is 1.5 by default).
-    Outliers {
-        column: String,
-        #[serde(default)]
-        factor: Option<f64>,
-    },
+    Outliers { column: String, #[serde(default)] factor: Option<f64> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,11 +62,7 @@ fn sql_text(value: &str) -> String {
 impl DataStore {
     /// The SQL condition that is true for the rows breaking `rule`, and a
     /// label. Column names are checked against the table.
-    fn rule_condition(
-        &mut self,
-        table: &str,
-        rule: &QualityRule,
-    ) -> Result<(String, String, String)> {
+    fn rule_condition(&mut self, table: &str, rule: &QualityRule) -> Result<(String, String, String)> {
         let info = self.table_info(table)?;
         let column = |name: &str| -> Result<(String, ColumnKind)> {
             info.columns
@@ -86,43 +74,22 @@ impl DataStore {
         Ok(match rule {
             QualityRule::NotEmpty { column: name } => {
                 let (c, kind) = column(name)?;
-                let empty = if kind == ColumnKind::Text {
-                    format!(" OR trim({c}) = ''")
-                } else {
-                    String::new()
-                };
-                (
-                    format!("({c} IS NULL{empty})"),
-                    c.clone(),
-                    format!("{name}: 비어 있지 않음"),
-                )
+                let empty = if kind == ColumnKind::Text { format!(" OR trim({c}) = ''") } else { String::new() };
+                (format!("({c} IS NULL{empty})"), c.clone(), format!("{name}: 비어 있지 않음"))
             }
             QualityRule::Unique { columns } => {
                 if columns.is_empty() {
                     return Err(bad("중복 검사 열을 하나 이상 고르세요"));
                 }
-                let cols = columns
-                    .iter()
-                    .map(|n| column(n).map(|c| c.0))
-                    .collect::<Result<Vec<_>>>()?;
+                let cols = columns.iter().map(|n| column(n).map(|c| c.0)).collect::<Result<Vec<_>>>()?;
                 let key = cols.join(", ");
                 (
                     format!("(count(*) OVER (PARTITION BY {key}) > 1)"),
-                    format!(
-                        "concat_ws(' | ', {})",
-                        cols.iter()
-                            .map(|c| format!("CAST({c} AS VARCHAR)"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
+                    format!("concat_ws(' | ', {})", cols.iter().map(|c| format!("CAST({c} AS VARCHAR)")).collect::<Vec<_>>().join(", ")),
                     format!("{}: 중복 없음", columns.join(", ")),
                 )
             }
-            QualityRule::Range {
-                column: name,
-                min,
-                max,
-            } => {
+            QualityRule::Range { column: name, min, max } => {
                 let (c, kind) = column(name)?;
                 if min.is_none() && max.is_none() {
                     return Err(bad("범위 검사에는 최솟값이나 최댓값이 필요합니다"));
@@ -136,18 +103,8 @@ impl DataStore {
                             .filter(|n| n.is_finite())
                             .map(|n| n.to_string())
                             .ok_or_else(|| bad(format!("숫자가 아닙니다: {v}"))),
-                        ColumnKind::Date | ColumnKind::Timestamp => Ok(format!(
-                            "CAST({} AS {})",
-                            sql_text(v.trim()),
-                            if kind == ColumnKind::Date {
-                                "DATE"
-                            } else {
-                                "TIMESTAMP"
-                            }
-                        )),
-                        _ => Err(bad(format!(
-                            "{name} 열은 숫자나 날짜가 아니어서 범위를 검사할 수 없습니다"
-                        ))),
+                        ColumnKind::Date | ColumnKind::Timestamp => Ok(format!("CAST({} AS {})", sql_text(v.trim()), if kind == ColumnKind::Date { "DATE" } else { "TIMESTAMP" })),
+                        _ => Err(bad(format!("{name} 열은 숫자나 날짜가 아니어서 범위를 검사할 수 없습니다"))),
                     }
                 };
                 let mut parts = Vec::new();
@@ -167,68 +124,43 @@ impl DataStore {
                 };
                 (format!("({})", parts.join(" OR ")), c, label)
             }
-            QualityRule::Pattern {
-                column: name,
-                pattern,
-            } => {
+            QualityRule::Pattern { column: name, pattern } => {
                 let (c, _) = column(name)?;
                 if pattern.is_empty() {
                     return Err(bad("검사할 패턴을 입력하세요"));
                 }
                 // Validate before the full scan so a typo fails at once with a clear message.
-                self.rows(
-                    &format!("SELECT regexp_full_match('', {})", sql_text(pattern)),
-                    &[],
-                    1,
-                )
-                .map_err(|e| bad(format!("정규식이 올바르지 않습니다: {e}")))?;
+                self.rows(&format!("SELECT regexp_full_match('', {})", sql_text(pattern)), &[], 1)
+                    .map_err(|e| bad(format!("정규식이 올바르지 않습니다: {e}")))?;
                 (
-                    format!(
-                        "({c} IS NOT NULL AND NOT regexp_full_match(CAST({c} AS VARCHAR), {}))",
-                        sql_text(pattern)
-                    ),
+                    format!("({c} IS NOT NULL AND NOT regexp_full_match(CAST({c} AS VARCHAR), {}))", sql_text(pattern)),
                     c,
                     format!("{name}: 형식 {pattern}"),
                 )
             }
-            QualityRule::AllowedValues {
-                column: name,
-                values,
-            } => {
+            QualityRule::AllowedValues { column: name, values } => {
                 let (c, _) = column(name)?;
                 if values.is_empty() {
                     return Err(bad("허용 값을 하나 이상 입력하세요"));
                 }
-                let list = values
-                    .iter()
-                    .map(|v| sql_text(v))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let list = values.iter().map(|v| sql_text(v)).collect::<Vec<_>>().join(", ");
                 (
                     format!("({c} IS NOT NULL AND CAST({c} AS VARCHAR) NOT IN ({list}))"),
                     c,
                     format!("{name}: 허용 값 {}개", values.len()),
                 )
             }
-            QualityRule::Outliers {
-                column: name,
-                factor,
-            } => {
+            QualityRule::Outliers { column: name, factor } => {
                 let (c, kind) = column(name)?;
                 if kind != ColumnKind::Number {
-                    return Err(bad(format!(
-                        "{name} 열은 숫자가 아니어서 이상값을 찾을 수 없습니다"
-                    )));
+                    return Err(bad(format!("{name} 열은 숫자가 아니어서 이상값을 찾을 수 없습니다")));
                 }
                 let k = factor.unwrap_or(1.5);
                 if !(k.is_finite() && k > 0.0) {
                     return Err(bad("이상값 기준 배수는 0보다 커야 합니다"));
                 }
                 let (_, rows, _) = self.rows(
-                    &format!(
-                        "SELECT quantile_cont({c}, 0.25), quantile_cont({c}, 0.75) FROM {}",
-                        quote_ident(table)
-                    ),
+                    &format!("SELECT quantile_cont({c}, 0.25), quantile_cont({c}, 0.75) FROM {}", quote_ident(table)),
                     &[],
                     1,
                 )?;
@@ -241,11 +173,7 @@ impl DataStore {
                 (
                     format!("({c} < {low} OR {c} > {high})"),
                     c,
-                    format!(
-                        "{name}: 이상값 (정상 범위 {} ~ {})",
-                        round(low),
-                        round(high)
-                    ),
+                    format!("{name}: 이상값 (정상 범위 {} ~ {})", round(low), round(high)),
                 )
             }
         })
@@ -265,9 +193,7 @@ impl DataStore {
         let flags = conditions
             .iter()
             .enumerate()
-            .map(|(i, (cond, value, _))| {
-                format!("COALESCE({cond}, false) AS f{i}, CAST({value} AS VARCHAR) AS v{i}")
-            })
+            .map(|(i, (cond, value, _))| format!("COALESCE({cond}, false) AS f{i}, CAST({value} AS VARCHAR) AS v{i}"))
             .collect::<Vec<_>>()
             .join(", ");
         let flagged = format!("SELECT _rid, {flags} FROM {t}");
@@ -275,20 +201,11 @@ impl DataStore {
         for i in 0..conditions.len() {
             sums.push(format!("count(*) FILTER (WHERE f{i})"));
         }
-        let any = (0..conditions.len())
-            .map(|i| format!("f{i}"))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let any = (0..conditions.len()).map(|i| format!("f{i}")).collect::<Vec<_>>().join(" OR ");
         sums.push(format!("count(*) FILTER (WHERE {any})"));
-        self.execute_internal(&format!(
-            "CREATE OR REPLACE TEMP TABLE _cellx_quality AS {flagged}"
-        ))?;
+        self.execute_internal(&format!("CREATE OR REPLACE TEMP TABLE _cellx_quality AS {flagged}"))?;
         let result = (|| {
-            let (_, rows, _) = self.rows(
-                &format!("SELECT {} FROM _cellx_quality", sums.join(", ")),
-                &[],
-                1,
-            )?;
+            let (_, rows, _) = self.rows(&format!("SELECT {} FROM _cellx_quality", sums.join(", ")), &[], 1)?;
             let counts: Vec<u64> = rows
                 .first()
                 .ok_or_else(|| bad("검사 결과를 계산하지 못했습니다"))?
@@ -324,13 +241,7 @@ impl DataStore {
                         })
                         .collect()
                 };
-                results.push(RuleResult {
-                    rule: rule.clone(),
-                    label: label.clone(),
-                    checked: counts[0],
-                    failed,
-                    examples,
-                });
+                results.push(RuleResult { rule: rule.clone(), label: label.clone(), checked: counts[0], failed, examples });
             }
             Ok(QualityReport {
                 table: table.to_string(),
@@ -345,12 +256,7 @@ impl DataStore {
 
     /// Keeps the rows that break at least one rule as data sheet `output`, with
     /// a column naming the rules each row breaks.
-    pub fn save_quality_failures(
-        &mut self,
-        table: &str,
-        rules: &[QualityRule],
-        output: &str,
-    ) -> Result<crate::data::TableInfo> {
+    pub fn save_quality_failures(&mut self, table: &str, rules: &[QualityRule], output: &str) -> Result<crate::data::TableInfo> {
         if output.eq_ignore_ascii_case(table) {
             return Err(bad("검사한 데이터 시트에 결과를 덮어쓸 수 없습니다"));
         }
@@ -362,20 +268,10 @@ impl DataStore {
             return Err(bad("검사 규칙을 하나 이상 추가하세요"));
         }
         let info = self.table_info(table)?;
-        let columns = info
-            .columns
-            .iter()
-            .map(|c| quote_ident(&c.name))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let columns = info.columns.iter().map(|c| quote_ident(&c.name)).collect::<Vec<_>>().join(", ");
         let reasons = conditions
             .iter()
-            .map(|(cond, _, label)| {
-                format!(
-                    "CASE WHEN COALESCE({cond}, false) THEN {} END",
-                    sql_text(label)
-                )
-            })
+            .map(|(cond, _, label)| format!("CASE WHEN COALESCE({cond}, false) THEN {} END", sql_text(label)))
             .collect::<Vec<_>>()
             .join(", ");
         let failing = format!(
@@ -388,11 +284,7 @@ impl DataStore {
 
 fn round(v: f64) -> String {
     let r = (v * 1000.0).round() / 1000.0;
-    if r.fract() == 0.0 {
-        format!("{}", r as i64)
-    } else {
-        format!("{r}")
-    }
+    if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r}") }
 }
 
 #[cfg(test)]
@@ -422,136 +314,47 @@ mod tests {
             .check_quality(
                 "orders",
                 &[
-                    QualityRule::NotEmpty {
-                        column: "region".into(),
-                    },
-                    QualityRule::Unique {
-                        columns: vec!["code".into()],
-                    },
-                    QualityRule::Range {
-                        column: "amount".into(),
-                        min: Some("0".into()),
-                        max: Some("1000".into()),
-                    },
-                    QualityRule::Pattern {
-                        column: "code".into(),
-                        pattern: "[A-Z]-\\d{3}".into(),
-                    },
-                    QualityRule::AllowedValues {
-                        column: "region".into(),
-                        values: vec!["서울".into(), "부산".into()],
-                    },
-                    QualityRule::Outliers {
-                        column: "amount".into(),
-                        factor: None,
-                    },
-                    QualityRule::Range {
-                        column: "day".into(),
-                        min: None,
-                        max: Some("2026-01-31".into()),
-                    },
+                    QualityRule::NotEmpty { column: "region".into() },
+                    QualityRule::Unique { columns: vec!["code".into()] },
+                    QualityRule::Range { column: "amount".into(), min: Some("0".into()), max: Some("1000".into()) },
+                    QualityRule::Pattern { column: "code".into(), pattern: "[A-Z]-\\d{3}".into() },
+                    QualityRule::AllowedValues { column: "region".into(), values: vec!["서울".into(), "부산".into()] },
+                    QualityRule::Outliers { column: "amount".into(), factor: None },
+                    QualityRule::Range { column: "day".into(), min: None, max: Some("2026-01-31".into()) },
                 ],
             )
             .unwrap();
         assert_eq!(report.rows, 5);
         let failed: Vec<u64> = report.results.iter().map(|r| r.failed).collect();
         assert_eq!(failed, vec![2, 2, 1, 1, 2, 1, 1]);
-        assert_eq!(
-            report.results[0].examples,
-            vec![(3, "(빈 값)".into()), (5, "  ".into())]
-        );
-        assert_eq!(
-            report.results[1]
-                .examples
-                .iter()
-                .map(|e| e.0)
-                .collect::<Vec<_>>(),
-            vec![2, 3]
-        );
+        assert_eq!(report.results[0].examples, vec![(3, "(빈 값)".into()), (5, "  ".into())]);
+        assert_eq!(report.results[1].examples.iter().map(|e| e.0).collect::<Vec<_>>(), vec![2, 3]);
         assert_eq!(report.results[3].examples, vec![(4, "B-9".into())]);
-        assert_eq!(
-            report.failed_rows, 4,
-            "every row but the first breaks something"
-        );
+        assert_eq!(report.failed_rows, 4, "every row but the first breaks something");
     }
 
     #[test]
     fn keeps_the_failing_rows_with_their_reasons() {
         let mut s = store();
         let rules = [
-            QualityRule::NotEmpty {
-                column: "region".into(),
-            },
-            QualityRule::Range {
-                column: "amount".into(),
-                min: None,
-                max: Some("1000".into()),
-            },
+            QualityRule::NotEmpty { column: "region".into() },
+            QualityRule::Range { column: "amount".into(), min: None, max: Some("1000".into()) },
         ];
-        let info = s
-            .save_quality_failures("orders", &rules, "orders_issues")
-            .unwrap();
+        let info = s.save_quality_failures("orders", &rules, "orders_issues").unwrap();
         assert_eq!(info.rows, 3);
-        let (_, rows, _) = s
-            .rows(
-                "SELECT 원본_행, 위반_규칙 FROM orders_issues ORDER BY 원본_행",
-                &[],
-                10,
-            )
-            .unwrap();
-        assert_eq!(
-            rows[0],
-            vec![
-                Scalar::Number(3.0),
-                Scalar::Text("region: 비어 있지 않음".into())
-            ]
-        );
-        assert_eq!(
-            rows[1],
-            vec![Scalar::Number(4.0), Scalar::Text("amount: ≤ 1000".into())]
-        );
+        let (_, rows, _) = s.rows("SELECT 원본_행, 위반_규칙 FROM orders_issues ORDER BY 원본_행", &[], 10).unwrap();
+        assert_eq!(rows[0], vec![Scalar::Number(3.0), Scalar::Text("region: 비어 있지 않음".into())]);
+        assert_eq!(rows[1], vec![Scalar::Number(4.0), Scalar::Text("amount: ≤ 1000".into())]);
         assert!(s.save_quality_failures("orders", &rules, "orders").is_err());
     }
 
     #[test]
     fn rejects_rules_that_cannot_apply() {
         let mut s = store();
-        assert!(s
-            .check_quality(
-                "orders",
-                &[QualityRule::NotEmpty {
-                    column: "missing".into()
-                }]
-            )
-            .is_err());
-        assert!(s
-            .check_quality(
-                "orders",
-                &[QualityRule::Outliers {
-                    column: "region".into(),
-                    factor: None
-                }]
-            )
-            .is_err());
-        assert!(s
-            .check_quality(
-                "orders",
-                &[QualityRule::Range {
-                    column: "region".into(),
-                    min: Some("1".into()),
-                    max: None
-                }]
-            )
-            .is_err());
-        assert!(s
-            .check_quality(
-                "orders",
-                &[QualityRule::Pattern {
-                    column: "code".into(),
-                    pattern: "(".into()
-                }]
-            )
-            .is_err());
+        assert!(s.check_quality("orders", &[QualityRule::NotEmpty { column: "missing".into() }]).is_err());
+        assert!(s.check_quality("orders", &[QualityRule::Outliers { column: "region".into(), factor: None }]).is_err());
+        assert!(s.check_quality("orders", &[QualityRule::Range { column: "region".into(), min: Some("1".into()), max: None }]).is_err());
+        assert!(s.check_quality("orders", &[QualityRule::Pattern { column: "code".into(), pattern: "(".into() }]).is_err());
         assert!(s.check_quality("orders", &[]).is_err());
     }
 }

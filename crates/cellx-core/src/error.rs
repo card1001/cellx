@@ -79,14 +79,7 @@ impl CellxError {
     }
 }
 
-fn message<'a>(
-    locale: &str,
-    ko: &'a str,
-    en: &'a str,
-    ja: &'a str,
-    zh_cn: &'a str,
-    zh_tw: &'a str,
-) -> &'a str {
+fn message<'a>(locale: &str, ko: &'a str, en: &'a str, ja: &'a str, zh_cn: &'a str, zh_tw: &'a str) -> &'a str {
     let tag = locale.to_ascii_lowercase();
     if tag.starts_with("ja") {
         ja
@@ -123,18 +116,9 @@ mod tests {
     fn error_summaries_follow_the_ui_locale() {
         let error = CellxError::UnknownTable("sales".into());
         assert_eq!(error.code(), "UNKNOWN_TABLE");
-        assert_eq!(
-            error.localized_message("ko-KR"),
-            "데이터 시트가 없습니다: sales"
-        );
-        assert_eq!(
-            error.localized_message("en-US"),
-            "Data sheet not found: sales"
-        );
-        assert_eq!(
-            error.localized_message("ja-JP"),
-            "データ シートが見つかりません: sales"
-        );
+        assert_eq!(error.localized_message("ko-KR"), "데이터 시트가 없습니다: sales");
+        assert_eq!(error.localized_message("en-US"), "Data sheet not found: sales");
+        assert_eq!(error.localized_message("ja-JP"), "データ シートが見つかりません: sales");
         assert_eq!(error.localized_message("zh-CN"), "未找到数据工作表: sales");
         assert_eq!(error.localized_message("zh-TW"), "找不到資料工作表: sales");
     }
@@ -142,9 +126,7 @@ mod tests {
     #[test]
     fn csv_encoding_error_is_localized() {
         let error = CellxError::CsvEncoding("UTF-16LE".into());
-        assert!(error
-            .localized_message("en-US")
-            .contains("Use a UTF-8 or UTF-16 encoded file"));
+        assert!(error.localized_message("en-US").contains("Use a UTF-8 or UTF-16 encoded file"));
         assert!(error.localized_message("ja-JP").contains("UTF-8"));
         assert!(error.localized_message("ko-KR").contains("UTF-8"));
     }

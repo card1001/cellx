@@ -66,11 +66,7 @@ impl From<&Mashup> for SavedMashup {
         SavedMashup {
             part: m.part.clone(),
             section: m.section.clone(),
-            settings: m
-                .settings
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            settings: m.settings.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
     }
 }
@@ -78,14 +74,8 @@ impl From<&Mashup> for SavedMashup {
 impl SavedMashup {
     /// The mashup again, its queries parsed from the section text.
     pub fn into_mashup(self) -> Result<Mashup> {
-        let queries = parse_section(&self.section)
-            .map_err(|e| CellxError::Bridge(format!("Section1.m 구문 오류: {e}")))?;
-        Ok(Mashup {
-            part: self.part,
-            section: self.section,
-            queries,
-            settings: self.settings.into_iter().collect(),
-        })
+        let queries = parse_section(&self.section).map_err(|e| CellxError::Bridge(format!("Section1.m 구문 오류: {e}")))?;
+        Ok(Mashup { part: self.part, section: self.section, queries, settings: self.settings.into_iter().collect() })
     }
 }
 
@@ -94,15 +84,12 @@ const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 /// Finds and reads the Power Query package of an xlsx (or xlsm) archive.
 /// Returns `Ok(None)` when the workbook has no queries.
 pub fn read_mashup_from_xlsx(bytes: &[u8]) -> Result<Option<Mashup>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| CellxError::Bridge(format!("xlsx를 열 수 없습니다: {e}")))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| CellxError::Bridge(format!("xlsx를 열 수 없습니다: {e}")))?;
     let mut names: Vec<String> = entry_names(&mut archive)
         .into_iter()
         .filter(|name| {
             let lower = name.to_ascii_lowercase();
-            lower.starts_with("customxml/item")
-                && lower.ends_with(".xml")
-                && !lower.contains("props")
+            lower.starts_with("customxml/item") && lower.ends_with(".xml") && !lower.contains("props")
         })
         .collect();
     names.sort();
@@ -116,9 +103,7 @@ pub fn read_mashup_from_xlsx(bytes: &[u8]) -> Result<Option<Mashup>> {
         if !text.contains("DataMashup") {
             continue;
         }
-        let Some(payload) = data_mashup_payload(&text)? else {
-            continue;
-        };
+        let Some(payload) = data_mashup_payload(&text)? else { continue };
         let mut mashup = read_data_mashup(&payload)?;
         mashup.part = name;
         return Ok(Some(mashup));
@@ -127,14 +112,7 @@ pub fn read_mashup_from_xlsx(bytes: &[u8]) -> Result<Option<Mashup>> {
 }
 
 fn entry_names<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> Vec<String> {
-    (0..archive.len())
-        .filter_map(|i| {
-            archive
-                .by_index(i)
-                .ok()
-                .and_then(|f| f.name().ok().map(|n| n.to_string()))
-        })
-        .collect()
+    (0..archive.len()).filter_map(|i| archive.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string()))).collect()
 }
 
 /// XML parts are UTF-8 or (Excel's DataMashup part, as far as we know) UTF-16
@@ -155,20 +133,9 @@ fn data_mashup_payload(xml: &str) -> Result<Option<Vec<u8>>> {
         s if s.starts_with("<?xml") => s.find("?>").map_or(s, |end| &s[end + 2..]),
         s => s,
     };
-    let doc = roxmltree::Document::parse(body)
-        .map_err(|e| CellxError::Bridge(format!("DataMashup XML 오류: {e}")))?;
-    let Some(node) = doc
-        .descendants()
-        .find(|n| n.tag_name().name() == "DataMashup")
-    else {
-        return Ok(None);
-    };
-    let text: String = node
-        .text()
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let doc = roxmltree::Document::parse(body).map_err(|e| CellxError::Bridge(format!("DataMashup XML 오류: {e}")))?;
+    let Some(node) = doc.descendants().find(|n| n.tag_name().name() == "DataMashup") else { return Ok(None) };
+    let text: String = node.text().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(text.as_bytes())
         .map_err(|e| CellxError::Bridge(format!("DataMashup base64 오류: {e}")))?;
@@ -182,10 +149,7 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn u32(&mut self) -> Result<u32> {
-        let bytes = self
-            .data
-            .get(self.pos..self.pos + 4)
-            .ok_or_else(|| truncated())?;
+        let bytes = self.data.get(self.pos..self.pos + 4).ok_or_else(|| truncated())?;
         self.pos += 4;
         Ok(u32::from_le_bytes(bytes.try_into().expect("four bytes")))
     }
@@ -195,10 +159,7 @@ impl<'a> Reader<'a> {
         if len > MAX_PACKAGE_BYTES {
             return Err(CellxError::Bridge("DataMashup 블록이 너무 큽니다".into()));
         }
-        let bytes = self
-            .data
-            .get(self.pos..self.pos + len)
-            .ok_or_else(|| truncated())?;
+        let bytes = self.data.get(self.pos..self.pos + len).ok_or_else(|| truncated())?;
         self.pos += len;
         Ok(bytes)
     }
@@ -213,45 +174,27 @@ pub fn read_data_mashup(data: &[u8]) -> Result<Mashup> {
     let mut reader = Reader { data, pos: 0 };
     let version = reader.u32()?;
     if version != 0 {
-        return Err(CellxError::Bridge(format!(
-            "알 수 없는 DataMashup 버전: {version}"
-        )));
+        return Err(CellxError::Bridge(format!("알 수 없는 DataMashup 버전: {version}")));
     }
     let package = reader.block()?;
     // Permissions, then metadata. Metadata is optional for our purpose: a
     // stream cut after the package still yields the queries.
     let metadata = reader.block().and_then(|_| reader.block()).ok();
 
-    let mut archive = zip::ZipArchive::new(Cursor::new(package))
-        .map_err(|e| CellxError::Bridge(format!("Power Query 패키지를 열 수 없습니다: {e}")))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(package)).map_err(|e| CellxError::Bridge(format!("Power Query 패키지를 열 수 없습니다: {e}")))?;
     let section_name = entry_names(&mut archive)
         .into_iter()
-        .find(|name| {
-            name.trim_start_matches('/')
-                .eq_ignore_ascii_case("Formulas/Section1.m")
-        })
-        .ok_or_else(|| {
-            CellxError::Bridge("Power Query 패키지에 Formulas/Section1.m이 없습니다".into())
-        })?;
+        .find(|name| name.trim_start_matches('/').eq_ignore_ascii_case("Formulas/Section1.m"))
+        .ok_or_else(|| CellxError::Bridge("Power Query 패키지에 Formulas/Section1.m이 없습니다".into()))?;
     let mut raw = Vec::new();
     archive
         .by_name(&section_name)
         .and_then(|mut file| file.read_to_end(&mut raw).map_err(Into::into))
         .map_err(|e| CellxError::Bridge(format!("Section1.m을 읽을 수 없습니다: {e}")))?;
-    let section = decode_xml_text(&raw)
-        .trim_start_matches('\u{feff}')
-        .to_string();
-    let queries = parse_section(&section)
-        .map_err(|e| CellxError::Bridge(format!("Section1.m 구문 오류: {e}")))?;
-    let settings = metadata
-        .and_then(|m| read_metadata(m).ok())
-        .unwrap_or_default();
-    Ok(Mashup {
-        part: String::new(),
-        section,
-        queries,
-        settings,
-    })
+    let section = decode_xml_text(&raw).trim_start_matches('\u{feff}').to_string();
+    let queries = parse_section(&section).map_err(|e| CellxError::Bridge(format!("Section1.m 구문 오류: {e}")))?;
+    let settings = metadata.and_then(|m| read_metadata(m).ok()).unwrap_or_default();
+    Ok(Mashup { part: String::new(), section, queries, settings })
 }
 
 /// Load settings from the metadata block: u32 version, then the length and
@@ -259,48 +202,32 @@ pub fn read_data_mashup(data: &[u8]) -> Result<Mashup> {
 /// `ItemType` `Formula` and `ItemPath` `Section1/Name` hold `Entry Type=… Value=…`
 /// elements. Values carry a type prefix: `l1` (number 1), `sTable_1` (text).
 fn read_metadata(block: &[u8]) -> Result<HashMap<String, QuerySettings>> {
-    let mut reader = Reader {
-        data: block,
-        pos: 0,
-    };
+    let mut reader = Reader { data: block, pos: 0 };
     let _version = reader.u32()?;
     let xml = decode_xml_text(reader.block()?);
     let body = match xml.trim_start_matches('\u{feff}').trim_start() {
         s if s.starts_with("<?xml") => s.find("?>").map_or(s, |end| &s[end + 2..]),
         s => s,
     };
-    let doc = roxmltree::Document::parse(body)
-        .map_err(|e| CellxError::Bridge(format!("메타데이터 XML 오류: {e}")))?;
+    let doc = roxmltree::Document::parse(body).map_err(|e| CellxError::Bridge(format!("메타데이터 XML 오류: {e}")))?;
     let mut settings = HashMap::new();
     for item in doc.descendants().filter(|n| n.tag_name().name() == "Item") {
         let child_text = |name: &str| {
-            item.descendants()
-                .find(|n| n.tag_name().name() == name)
-                .and_then(|n| n.text())
-                .map(str::trim)
+            item.descendants().find(|n| n.tag_name().name() == name).and_then(|n| n.text()).map(str::trim)
         };
         if child_text("ItemType") != Some("Formula") {
             continue;
         }
-        let Some(path) = child_text("ItemPath") else {
-            continue;
-        };
-        let Some((_, encoded)) = path.split_once('/') else {
-            continue;
-        };
+        let Some(path) = child_text("ItemPath") else { continue };
+        let Some((_, encoded)) = path.split_once('/') else { continue };
         let name = percent_decode(encoded);
         let mut entry = QuerySettings::default();
-        for node in item
-            .descendants()
-            .filter(|n| n.tag_name().name() == "Entry")
-        {
+        for node in item.descendants().filter(|n| n.tag_name().name() == "Entry") {
             let value = node.attribute("Value").unwrap_or("");
             match node.attribute("Type") {
                 Some("FillEnabled") => entry.load_to_sheet = value == "l1",
                 Some("FillToDataModelEnabled") => entry.load_to_data_model = value == "l1",
-                Some("FillTarget") => {
-                    entry.target_table = value.strip_prefix('s').map(str::to_string)
-                }
+                Some("FillTarget") => entry.target_table = value.strip_prefix('s').map(str::to_string),
                 _ => {}
             }
         }
@@ -316,10 +243,7 @@ fn percent_decode(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Some(byte) = text
-                .get(i + 1..i + 3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            {
+            if let Some(byte) = text.get(i + 1..i + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
                 out.push(byte);
                 i += 3;
                 continue;
@@ -369,12 +293,7 @@ pub(crate) mod tests {
         block(&mut stream, b"<Permissions/>");
         let mut metadata = Vec::new();
         metadata.extend_from_slice(&0u32.to_le_bytes());
-        block(
-            &mut metadata,
-            metadata_xml
-                .unwrap_or("<LocalPackageMetadataFile/>")
-                .as_bytes(),
-        );
+        block(&mut metadata, metadata_xml.unwrap_or("<LocalPackageMetadataFile/>").as_bytes());
         block(&mut metadata, &zip_with(&[]));
         block(&mut stream, &metadata);
         block(&mut stream, &[]);
@@ -389,10 +308,7 @@ pub(crate) mod tests {
         zip_with(&[
             ("[Content_Types].xml", b"<Types/>"),
             ("customXml/item1.xml", b"<b:Sources xmlns:b=\"x\"/>"),
-            (
-                "customXml/itemProps2.xml",
-                b"<ds:datastoreItem xmlns:ds=\"y\"/>",
-            ),
+            ("customXml/itemProps2.xml", b"<ds:datastoreItem xmlns:ds=\"y\"/>"),
             ("customXml/item2.xml", &utf16),
         ])
     }
@@ -408,29 +324,14 @@ pub(crate) mod tests {
         let xlsx = xlsx_with_queries(section, Some(metadata));
         let mashup = read_mashup_from_xlsx(&xlsx).unwrap().expect("queries");
         assert_eq!(mashup.part, "customXml/item2.xml");
-        assert_eq!(
-            mashup
-                .queries
-                .iter()
-                .map(|q| q.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Sales", "Top Rows"]
-        );
+        assert_eq!(mashup.queries.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), ["Sales", "Top Rows"]);
         assert_eq!(
             mashup.settings["Sales"],
-            QuerySettings {
-                load_to_sheet: true,
-                target_table: Some("Sales_2".into()),
-                load_to_data_model: false
-            }
+            QuerySettings { load_to_sheet: true, target_table: Some("Sales_2".into()), load_to_data_model: false }
         );
         assert_eq!(
             mashup.settings["Top Rows"],
-            QuerySettings {
-                load_to_sheet: false,
-                target_table: None,
-                load_to_data_model: true
-            }
+            QuerySettings { load_to_sheet: false, target_table: None, load_to_data_model: true }
         );
     }
 
@@ -441,10 +342,7 @@ pub(crate) mod tests {
         assert!(read_data_mashup(&[0, 0, 0]).is_err());
         assert!(read_data_mashup(&[1, 0, 0, 0, 0, 0, 0, 0]).is_err());
         let mut stream = 0u32.to_le_bytes().to_vec();
-        block(
-            &mut stream,
-            &zip_with(&[("Formulas/Section1.m", b"section Section1; shared A = 1;")]),
-        );
+        block(&mut stream, &zip_with(&[("Formulas/Section1.m", b"section Section1; shared A = 1;")]));
         // No permissions or metadata: still reads the queries.
         let mashup = read_data_mashup(&stream).unwrap();
         assert_eq!(mashup.queries.len(), 1);

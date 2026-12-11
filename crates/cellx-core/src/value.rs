@@ -137,17 +137,8 @@ pub fn from_ironcalc(value: ironcalc_base::cell::CellValue) -> Scalar {
 pub fn is_error_literal(s: &str) -> bool {
     matches!(
         s,
-        "#N/A"
-            | "#DIV/0!"
-            | "#VALUE!"
-            | "#REF!"
-            | "#NAME?"
-            | "#NUM!"
-            | "#NULL!"
-            | "#CALC!"
-            | "#SPILL!"
-            | "#CIRC!"
-            | "#ERROR!"
+        "#N/A" | "#DIV/0!" | "#VALUE!" | "#REF!" | "#NAME?" | "#NUM!" | "#NULL!" | "#CALC!"
+            | "#SPILL!" | "#CIRC!" | "#ERROR!"
     )
 }
 
@@ -159,10 +150,7 @@ mod tests {
     fn literals_are_formula_safe() {
         assert_eq!(Scalar::Number(-3.5).to_formula_literal(), "(-3.5)");
         assert_eq!(Scalar::Number(42.0).to_formula_literal(), "42");
-        assert_eq!(
-            Scalar::Text("a\"b".into()).to_formula_literal(),
-            "\"a\"\"b\""
-        );
+        assert_eq!(Scalar::Text("a\"b".into()).to_formula_literal(), "\"a\"\"b\"");
         assert_eq!(Scalar::Error("#N/A".into()).to_formula_literal(), "#N/A");
     }
 

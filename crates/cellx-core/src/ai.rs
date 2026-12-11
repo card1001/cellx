@@ -35,10 +35,7 @@ pub fn check_local_endpoint(address: &str) -> Result<String> {
     } else {
         host_port.split(':').next().unwrap_or("")
     };
-    if !matches!(
-        host.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "::1"
-    ) {
+    if !matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1") {
         return Err(bad("로컬 AI는 이 PC(localhost, 127.0.0.1)의 서버에만 연결합니다. 데이터가 PC 밖으로 나가지 않게 하기 위해서입니다"));
     }
     // A path such as /v1 is the user's to give; the app appends the endpoint.
@@ -63,12 +60,7 @@ fn cell(value: &Scalar) -> String {
 /// type and statistics, then its first [`SAMPLE_ROWS`] rows.
 pub fn table_brief(store: &mut DataStore, table: &str) -> Result<String> {
     let profile = store.profile(table)?;
-    let mut out = format!(
-        "데이터 시트 \"{}\": {}행, {}열\n\n열:\n",
-        profile.table,
-        profile.row_count,
-        profile.columns.len()
-    );
+    let mut out = format!("데이터 시트 \"{}\": {}행, {}열\n\n열:\n", profile.table, profile.row_count, profile.columns.len());
     for c in &profile.columns {
         let range = match (&c.min, &c.max) {
             (Some(min), Some(max)) => format!(", 최솟값 {}, 최댓값 {}", cell(min), cell(max)),
@@ -83,29 +75,14 @@ pub fn table_brief(store: &mut DataStore, table: &str) -> Result<String> {
         ));
     }
     let info = store.table_info(table)?;
-    let columns = info
-        .columns
-        .iter()
-        .map(|c| quote_ident(&c.name))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let columns = info.columns.iter().map(|c| quote_ident(&c.name)).collect::<Vec<_>>().join(", ");
     let (_, rows, _) = store.rows(
-        &format!(
-            "SELECT {columns} FROM {} ORDER BY _rid LIMIT {SAMPLE_ROWS}",
-            quote_ident(&info.name)
-        ),
+        &format!("SELECT {columns} FROM {} ORDER BY _rid LIMIT {SAMPLE_ROWS}", quote_ident(&info.name)),
         &[],
         SAMPLE_ROWS,
     )?;
     out.push_str(&format!("\n처음 {}행 (탭으로 구분):\n", rows.len()));
-    out.push_str(
-        &info
-            .columns
-            .iter()
-            .map(|c| c.name.clone())
-            .collect::<Vec<_>>()
-            .join("\t"),
-    );
+    out.push_str(&info.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>().join("\t"));
     out.push('\n');
     for row in rows {
         out.push_str(&row.iter().map(cell).collect::<Vec<_>>().join("\t"));
@@ -139,10 +116,7 @@ pub fn messages(table: &str, brief: &str, question: &str, mode: AskMode) -> Vec<
     };
     vec![
         ("system".to_string(), system),
-        (
-            "user".to_string(),
-            format!("{brief}\n질문: {}", question.trim()),
-        ),
+        ("user".to_string(), format!("{brief}\n질문: {}", question.trim())),
     ]
 }
 
@@ -164,11 +138,7 @@ pub fn extract_sql(answer: &str) -> Option<String> {
         }
     }
     let trimmed = answer.trim();
-    let first = trimmed
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_uppercase();
+    let first = trimmed.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
     if candidates.is_empty() && (first == "SELECT" || first == "WITH") {
         candidates.push(trimmed.to_string());
     }
@@ -176,11 +146,7 @@ pub fn extract_sql(answer: &str) -> Option<String> {
         .into_iter()
         .map(|s| s.trim().trim_end_matches(';').trim().to_string())
         .find(|s| {
-            let w = s
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_ascii_uppercase();
+            let w = s.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
             w == "SELECT" || w == "WITH"
         })
 }
@@ -191,18 +157,9 @@ mod tests {
 
     #[test]
     fn talks_only_to_this_machine() {
-        assert_eq!(
-            check_local_endpoint("http://localhost:11434/").unwrap(),
-            "http://localhost:11434"
-        );
-        assert_eq!(
-            check_local_endpoint("http://127.0.0.1:1234/v1").unwrap(),
-            "http://127.0.0.1:1234"
-        );
-        assert_eq!(
-            check_local_endpoint("http://[::1]:8080").unwrap(),
-            "http://[::1]:8080"
-        );
+        assert_eq!(check_local_endpoint("http://localhost:11434/").unwrap(), "http://localhost:11434");
+        assert_eq!(check_local_endpoint("http://127.0.0.1:1234/v1").unwrap(), "http://127.0.0.1:1234");
+        assert_eq!(check_local_endpoint("http://[::1]:8080").unwrap(), "http://[::1]:8080");
         assert!(check_local_endpoint("https://api.example.com/v1").is_err());
         assert!(check_local_endpoint("http://localhost.example.com").is_err());
         assert!(check_local_endpoint("http://user@localhost:11434").is_err());
@@ -212,23 +169,11 @@ mod tests {
     #[test]
     fn describes_a_data_sheet_with_a_sample() {
         let mut s = DataStore::open_in_memory().unwrap();
-        s.create_table_from_sql(
-            "sales",
-            "SELECT * FROM (VALUES ('서울', 10.5), ('부산', NULL)) AS t(region, amount)",
-        )
-        .unwrap();
+        s.create_table_from_sql("sales", "SELECT * FROM (VALUES ('서울', 10.5), ('부산', NULL)) AS t(region, amount)").unwrap();
         let brief = table_brief(&mut s, "sales").unwrap();
         assert!(brief.contains("데이터 시트 \"sales\": 2행, 2열"), "{brief}");
-        assert!(
-            brief.contains(
-                "- amount (DECIMAL(3,1)): 비어 있음 1, 고유값 1, 최솟값 10.5, 최댓값 10.5"
-            ),
-            "{brief}"
-        );
-        assert!(
-            brief.contains("region\tamount\n서울\t10.5\n부산\t\n"),
-            "{brief}"
-        );
+        assert!(brief.contains("- amount (DECIMAL(3,1)): 비어 있음 1, 고유값 1, 최솟값 10.5, 최댓값 10.5"), "{brief}");
+        assert!(brief.contains("region\tamount\n서울\t10.5\n부산\t\n"), "{brief}");
         assert!(!brief.contains("_rid"));
     }
 
@@ -238,10 +183,7 @@ mod tests {
             extract_sql("이렇게 하면 됩니다:\n```sql\nSELECT \"region\", sum(\"amount\") FROM \"sales\" GROUP BY 1;\n```\n지역별 합계입니다."),
             Some("SELECT \"region\", sum(\"amount\") FROM \"sales\" GROUP BY 1".into())
         );
-        assert_eq!(
-            extract_sql("```\nWITH t AS (SELECT 1) SELECT * FROM t\n```"),
-            Some("WITH t AS (SELECT 1) SELECT * FROM t".into())
-        );
+        assert_eq!(extract_sql("```\nWITH t AS (SELECT 1) SELECT * FROM t\n```"), Some("WITH t AS (SELECT 1) SELECT * FROM t".into()));
         assert_eq!(extract_sql("SELECT 1"), Some("SELECT 1".into()));
         assert_eq!(extract_sql("```sql\nDELETE FROM sales\n```"), None);
         assert_eq!(extract_sql("모르겠습니다"), None);

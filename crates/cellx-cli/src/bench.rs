@@ -27,18 +27,8 @@ const REGIONS: &[&str] = &[
     "전북", "전남", "경북", "경남", "제주",
 ];
 const CATEGORIES: &[&str] = &[
-    "생활가전",
-    "주방가전",
-    "디지털",
-    "패션",
-    "뷰티",
-    "식품",
-    "도서",
-    "스포츠",
-    "완구",
-    "가구",
-    "반려동물",
-    "자동차용품",
+    "생활가전", "주방가전", "디지털", "패션", "뷰티", "식품", "도서", "스포츠", "완구", "가구",
+    "반려동물", "자동차용품",
 ];
 
 fn civil(days_since_epoch: i64) -> (i64, i64, i64) {
@@ -58,10 +48,7 @@ fn civil(days_since_epoch: i64) -> (i64, i64, i64) {
 pub fn generate(rows: u64, out: &Path) -> Result<()> {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut w = BufWriter::with_capacity(1 << 20, std::fs::File::create(out)?);
-    writeln!(
-        w,
-        "id,customer_id,product_id,order_date,category,region,quantity,unit_price,amount,status"
-    )?;
+    writeln!(w, "id,customer_id,product_id,order_date,category,region,quantity,unit_price,amount,status")?;
     // 2024-01-01 is day 19723 since 1970-01-01.
     for id in 1..=rows {
         let (y, m, d) = civil(19723 + rng.below(900) as i64);
@@ -72,11 +59,7 @@ pub fn generate(rows: u64, out: &Path) -> Result<()> {
             90..=96 => "취소",
             _ => "환불",
         };
-        let amount = if rng.below(100) == 0 {
-            String::new()
-        } else {
-            (qty * price).to_string()
-        };
+        let amount = if rng.below(100) == 0 { String::new() } else { (qty * price).to_string() };
         writeln!(
             w,
             "{id},{},{},{y:04}-{m:02}-{d:02},{},{},{qty},{price},{amount},{status}",
@@ -113,26 +96,14 @@ fn p95(mut v: Vec<f64>) -> f64 {
 
 pub const DATA_FORMULAS: &[(&str, &str)] = &[
     ("SUM 전체", "=SUM(orders[amount])"),
-    (
-        "SUMIFS 조건 1개",
-        "=SUMIFS(orders[amount], orders[region], \"서울\")",
-    ),
+    ("SUMIFS 조건 1개", "=SUMIFS(orders[amount], orders[region], \"서울\")"),
     (
         "SUMIFS 조건 2개(날짜)",
         "=SUMIFS(orders[amount], orders[region], \"서울\", orders[order_date], \">=2025-01-01\")",
     ),
-    (
-        "COUNTIFS 와일드카드",
-        "=COUNTIFS(orders[status], \"취소\", orders[category], \"*가전\")",
-    ),
-    (
-        "AVERAGEIFS",
-        "=AVERAGEIFS(orders[amount], orders[quantity], \">=10\")",
-    ),
-    (
-        "XLOOKUP",
-        "=XLOOKUP(500000, orders[id], orders[amount], \"없음\")",
-    ),
+    ("COUNTIFS 와일드카드", "=COUNTIFS(orders[status], \"취소\", orders[category], \"*가전\")"),
+    ("AVERAGEIFS", "=AVERAGEIFS(orders[amount], orders[quantity], \">=10\")"),
+    ("XLOOKUP", "=XLOOKUP(500000, orders[id], orders[amount], \"없음\")"),
     (
         "DQUERY 그룹 집계",
         "=DQUERY(\"SELECT region, SUM(amount) AS total FROM orders GROUP BY 1 ORDER BY 2 DESC\")",
@@ -167,11 +138,7 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
     let _ = std::fs::remove_file(db.with_extension("duckdb.wal"));
     wb.persist_data_to(db)?;
     let list = |items: &[&str]| {
-        items
-            .iter()
-            .map(|s| format!("'{s}'"))
-            .collect::<Vec<_>>()
-            .join(", ")
+        items.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")
     };
     // hash(i, k) gives each column its own pseudo-random stream.
     let sql = format!(
@@ -217,22 +184,14 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
 fn bench_sorted_page_view(wb: &mut Workbook, runs: usize) -> Result<()> {
     use cellx_core::data::Sort;
     const PAGE: u64 = 256;
-    let sort = Sort {
-        column: "amount".into(),
-        descending: true,
-    };
+    let sort = Sort { column: "amount".into(), descending: true };
     let total = wb.data_page("orders", 0, 1, Some(&sort), &[])?.total;
     let depths = [0_u64, 10, 100, 1_000, 10_000, 25_000];
     println!("\\n정렬된 표 페이지 조회 (저장 정렬 뷰 경로, 페이지 크기 {PAGE})");
-    println!(
-        "{:<16} {:>12} {:>12} {:>12} {:>12}",
-        "페이지", "준비 ms", "중앙값 ms", "P95 ms", "행 수"
-    );
+    println!("{:<16} {:>12} {:>12} {:>12} {:>12}", "페이지", "준비 ms", "중앙값 ms", "P95 ms", "행 수");
     for page_index in depths {
         let offset = page_index.saturating_mul(PAGE);
-        if offset >= total {
-            continue;
-        }
+        if offset >= total { continue; }
         let started = Instant::now();
         let expected = wb.data_page("orders", offset, PAGE, Some(&sort), &[])?;
         let warmup_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -244,17 +203,8 @@ fn bench_sorted_page_view(wb: &mut Workbook, runs: usize) -> Result<()> {
             times.push(started.elapsed().as_secs_f64() * 1000.0);
             last_ids = result.row_ids;
         }
-        if expected.row_ids != last_ids {
-            anyhow::bail!("정렬 페이지 결과가 반복 조회 간 일치하지 않습니다: page={page_index}");
-        }
-        println!(
-            "{:<16} {:>12.2} {:>12.2} {:>12.2} {:>12}",
-            page_index,
-            warmup_ms,
-            median(times.clone()),
-            p95(times),
-            last_ids.len()
-        );
+        if expected.row_ids != last_ids { anyhow::bail!("정렬 페이지 결과가 반복 조회 간 일치하지 않습니다: page={page_index}"); }
+        println!("{:<16} {:>12.2} {:>12.2} {:>12.2} {:>12}", page_index, warmup_ms, median(times.clone()), p95(times), last_ids.len());
     }
     Ok(())
 }
@@ -263,103 +213,27 @@ fn bench_sorted_page_view(wb: &mut Workbook, runs: usize) -> Result<()> {
 fn bench_grid(wb: &mut Workbook, runs: usize) -> Result<()> {
     use cellx_core::data::{ColumnFilter, Sort};
     let total = wb.data_page("orders", 0, 1, None, &[])?.total;
-    let f = |c: &str, v: &str| ColumnFilter {
-        column: c.into(),
-        criterion: v.into(),
-    };
+    let f = |c: &str, v: &str| ColumnFilter { column: c.into(), criterion: v.into() };
     let region_filter = vec![f("region", "서울")];
     let combined_filter = vec![f("region", "서울"), f("category", "*가전")];
     let region_total = wb.data_page("orders", 0, 1, None, &region_filter)?.total;
-    let combined_total = wb
-        .data_page(
-            "orders",
-            0,
-            1,
-            Some(&Sort {
-                column: "order_date".into(),
-                descending: false,
-            }),
-            &combined_filter,
-        )?
-        .total;
+    let combined_total = wb.data_page(
+        "orders", 0, 1, Some(&Sort { column: "order_date".into(), descending: false }), &combined_filter
+    )?.total;
     let cases: Vec<(&str, u64, Option<Sort>, Vec<ColumnFilter>)> = vec![
         ("첫 화면 (100행)", 0, None, vec![]),
         ("가운데로 스크롤", total / 2, None, vec![]),
-        (
-            "금액 내림차순 정렬",
-            0,
-            Some(Sort {
-                column: "amount".into(),
-                descending: true,
-            }),
-            vec![],
-        ),
-        (
-            "정렬 후 가운데",
-            total / 2,
-            Some(Sort {
-                column: "amount".into(),
-                descending: true,
-            }),
-            vec![],
-        ),
-        (
-            "정렬 후 깊은 위치",
-            total.saturating_sub(100),
-            Some(Sort {
-                column: "amount".into(),
-                descending: true,
-            }),
-            vec![],
-        ),
-        (
-            "정렬 후 임의 점프",
-            total.saturating_mul(3) / 4,
-            Some(Sort {
-                column: "amount".into(),
-                descending: true,
-            }),
-            vec![],
-        ),
-        (
-            "오름차순 깊은 위치",
-            total.saturating_mul(3) / 4,
-            Some(Sort {
-                column: "amount".into(),
-                descending: false,
-            }),
-            vec![],
-        ),
+        ("금액 내림차순 정렬", 0, Some(Sort { column: "amount".into(), descending: true }), vec![]),
+        ("정렬 후 가운데", total / 2, Some(Sort { column: "amount".into(), descending: true }), vec![]),
+        ("정렬 후 깊은 위치", total.saturating_sub(100), Some(Sort { column: "amount".into(), descending: true }), vec![]),
+        ("정렬 후 임의 점프", total.saturating_mul(3) / 4, Some(Sort { column: "amount".into(), descending: true }), vec![]),
+        ("오름차순 깊은 위치", total.saturating_mul(3) / 4, Some(Sort { column: "amount".into(), descending: false }), vec![]),
         ("필터 지역=서울", 0, None, region_filter.clone()),
-        (
-            "필터 지역=서울 깊은 위치",
-            region_total / 2,
-            None,
-            region_filter,
-        ),
-        (
-            "필터 2개 + 정렬",
-            0,
-            Some(Sort {
-                column: "order_date".into(),
-                descending: false,
-            }),
-            combined_filter.clone(),
-        ),
-        (
-            "필터 + 정렬 깊은 위치",
-            combined_total / 2,
-            Some(Sort {
-                column: "order_date".into(),
-                descending: false,
-            }),
-            combined_filter,
-        ),
+        ("필터 지역=서울 깊은 위치", region_total / 2, None, region_filter),
+        ("필터 2개 + 정렬", 0, Some(Sort { column: "order_date".into(), descending: false }), combined_filter.clone()),
+        ("필터 + 정렬 깊은 위치", combined_total / 2, Some(Sort { column: "order_date".into(), descending: false }), combined_filter),
     ];
-    println!(
-        "\n{:<30} {:>12} {:>12} {:>12} {:>14}",
-        "격자 작업", "첫 요청 ms", "중앙값 ms", "P95 ms", "일치 행"
-    );
+    println!("\n{:<30} {:>12} {:>12} {:>12} {:>14}", "격자 작업", "첫 요청 ms", "중앙값 ms", "P95 ms", "일치 행");
     for (label, offset, sort, filters) in cases {
         let mut times = Vec::with_capacity(runs);
         let mut matched = 0;
@@ -369,23 +243,14 @@ fn bench_grid(wb: &mut Workbook, runs: usize) -> Result<()> {
             times.push(t.elapsed().as_secs_f64() * 1000.0);
             matched = page.total;
         }
-        println!(
-            "{:<24} {:>12.1} {:>12.1} {:>14}",
-            label,
-            times[0],
-            median(times.clone()),
-            matched
-        );
+        println!("{:<24} {:>12.1} {:>12.1} {:>14}", label, times[0], median(times.clone()), matched);
     }
     Ok(())
 }
 
 fn bench_formulas(wb: &mut Workbook, runs: usize) -> Result<()> {
     bench_grid(wb, runs)?;
-    println!(
-        "\n{:<24} {:>12} {:>12} {:>12} {:>14}  결과",
-        "수식", "첫 계산 ms", "중앙값 ms", "P95 ms", "캐시 적중 ms"
-    );
+    println!("\n{:<24} {:>12} {:>12} {:>12} {:>14}  결과", "수식", "첫 계산 ms", "중앙값 ms", "P95 ms", "캐시 적중 ms");
     for (i, (label, formula)) in DATA_FORMULAS.iter().enumerate() {
         let row = i as i32 + 1;
         let stats = wb.set_input(0, row, 1, formula)?;
@@ -461,17 +326,10 @@ pub fn bench_calc(rows: i32) -> Result<()> {
     let lookups = (rows / 10).clamp(100, 5000);
     let mut cells = Vec::new();
     for r in 1..=lookups {
-        cells.push((
-            r,
-            7,
-            format!("=VLOOKUP({},A$1:B${rows},2,FALSE)", (r * 31) % 1000),
-        ));
+        cells.push((r, 7, format!("=VLOOKUP({},A$1:B${rows},2,FALSE)", (r * 31) % 1000)));
     }
     let s = wb.set_inputs(0, &cells)?;
-    println!(
-        "VLOOKUP {lookups}개 (범위 {rows}행) 추가 후 전체 계산: {:.0} ms",
-        s.calc_ms
-    );
+    println!("VLOOKUP {lookups}개 (범위 {rows}행) 추가 후 전체 계산: {:.0} ms", s.calc_ms);
     Ok(())
 }
 
@@ -482,14 +340,7 @@ pub fn make_demo(csv: &Path, out: &Path) -> Result<()> {
     wb.rename_sheet(0, "요약")?;
     let mut cells: Vec<(i32, i32, String)> = vec![
         (1, 1, "지역별 매출 요약 — 데이터 시트 orders".into()),
-        (
-            2,
-            1,
-            format!(
-                "원본 {}행 · 수식은 orders[열]을 참조하고 DuckDB에서 계산됩니다",
-                info.rows
-            ),
-        ),
+        (2, 1, format!("원본 {}행 · 수식은 orders[열]을 참조하고 DuckDB에서 계산됩니다", info.rows)),
         (4, 1, "지역".into()),
         (4, 2, "매출 합계".into()),
         (4, 3, "주문 수".into()),
@@ -501,26 +352,14 @@ pub fn make_demo(csv: &Path, out: &Path) -> Result<()> {
     for (i, region) in REGIONS.iter().enumerate() {
         let r = 5 + i as i32;
         cells.push((r, 1, region.to_string()));
-        cells.push((
-            r,
-            2,
-            format!("=SUMIFS(orders[amount], orders[region], A{r})"),
-        ));
+        cells.push((r, 2, format!("=SUMIFS(orders[amount], orders[region], A{r})")));
         cells.push((r, 3, format!("=COUNTIFS(orders[region], A{r})")));
         cells.push((
             r,
             4,
-            format!(
-                "=ROUND(COUNTIFS(orders[region], A{r}, orders[status], \"취소\") / C{r} * 100, 2)"
-            ),
+            format!("=ROUND(COUNTIFS(orders[region], A{r}, orders[status], \"취소\") / C{r} * 100, 2)"),
         ));
-        cells.push((
-            r,
-            5,
-            format!(
-                "=SUMIFS(orders[amount], orders[region], A{r}, orders[order_date], \">=\"&$H$4)"
-            ),
-        ));
+        cells.push((r, 5, format!("=SUMIFS(orders[amount], orders[region], A{r}, orders[order_date], \">=\"&$H$4)")));
     }
     let last = 4 + REGIONS.len() as i32;
     cells.push((last + 1, 1, "합계".into()));
@@ -535,15 +374,7 @@ pub fn make_demo(csv: &Path, out: &Path) -> Result<()> {
     ));
     let t = Instant::now();
     let stats = wb.set_inputs(0, &cells)?;
-    for (col, w) in [
-        (1, 150.0),
-        (2, 150.0),
-        (3, 110.0),
-        (4, 100.0),
-        (5, 160.0),
-        (7, 70.0),
-        (8, 100.0),
-    ] {
+    for (col, w) in [(1, 150.0), (2, 150.0), (3, 110.0), (4, 100.0), (5, 160.0), (7, 70.0), (8, 100.0)] {
         wb.set_column_width(0, col, col, w)?;
     }
     println!(
@@ -575,16 +406,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
     use cellx_core::workbook::CellRange;
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     let mut wb = Workbook::new()?;
-    let header = [
-        "주문번호",
-        "지역",
-        "카테고리",
-        "주문일",
-        "수량",
-        "단가",
-        "금액",
-        "구분",
-    ];
+    let header = ["주문번호", "지역", "카테고리", "주문일", "수량", "단가", "금액", "구분"];
     let mut cells = Vec::with_capacity(rows as usize * 8 + 8);
     for (i, h) in header.iter().enumerate() {
         cells.push((1, i as i32 + 1, h.to_string()));
@@ -592,16 +414,8 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
     for r in 2..=rows + 1 {
         let (y, m, d) = civil(19723 + rng.below(900) as i64);
         cells.push((r, 1, format!("{}", 100000 + r)));
-        cells.push((
-            r,
-            2,
-            REGIONS[rng.below(REGIONS.len() as u64) as usize].to_string(),
-        ));
-        cells.push((
-            r,
-            3,
-            CATEGORIES[rng.below(CATEGORIES.len() as u64) as usize].to_string(),
-        ));
+        cells.push((r, 2, REGIONS[rng.below(REGIONS.len() as u64) as usize].to_string()));
+        cells.push((r, 3, CATEGORIES[rng.below(CATEGORIES.len() as u64) as usize].to_string()));
         cells.push((r, 4, format!("{y:04}-{m:02}-{d:02}")));
         cells.push((r, 5, format!("{}", 1 + rng.below(20))));
         cells.push((r, 6, format!("{}", 1000 + rng.below(199) * 1000)));
@@ -609,17 +423,8 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
         cells.push((r, 8, format!("=IF(G{r}>=100000,\"대\",\"소\")")));
     }
     let last = rows + 1;
-    let all = CellRange {
-        r0: 1,
-        c0: 1,
-        r1: last,
-        c1: 8,
-    };
-    println!(
-        "시트: {rows}행 × 8열 (값 {}개, 수식 {}개)\n",
-        rows * 6,
-        rows * 2
-    );
+    let all = CellRange { r0: 1, c0: 1, r1: last, c1: 8 };
+    println!("시트: {rows}행 × 8열 (값 {}개, 수식 {}개)\n", rows * 6, rows * 2);
     let report = |label: &str, v: f64| println!("{} {v:>9.0} ms", pad(label, 40));
 
     let t = Instant::now();
@@ -648,12 +453,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
         std::hint::black_box(wb.viewport(0, r0, 1, r0 + 50, 20)?);
         times.push(ms(t));
     }
-    println!(
-        "{} {:>9.2} ms (P95 {:.2})",
-        pad("화면 한 장(50행×20열) 그리기", 40),
-        median(times.clone()),
-        p95(times)
-    );
+    println!("{} {:>9.2} ms (P95 {:.2})", pad("화면 한 장(50행×20열) 그리기", 40), median(times.clone()), p95(times));
 
     let t = Instant::now();
     wb.set_input(0, 2, 5, "7")?;
@@ -665,34 +465,13 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
         wb.set_input(0, r, 5, &format!("{}", 1 + i % 9))?;
         edits.push(ms(t));
     }
-    println!(
-        "{} {:>9.2} ms (계산한 수식 {}개)",
-        pad("셀 하나 수정 + 재계산 (중앙값)", 40),
-        median(edits),
-        wb.last_recalc
-            .evaluated
-            .map_or("전체".into(), |n| n.to_string())
-    );
+    println!("{} {:>9.2} ms (계산한 수식 {}개)", pad("셀 하나 수정 + 재계산 (중앙값)", 40), median(edits), wb.last_recalc.evaluated.map_or("전체".into(), |n| n.to_string()));
     let t = Instant::now();
     wb.set_input(0, 2, 6, "=SUM(G3:G1000)")?;
     report("수식 하나 입력", ms(t));
 
     let t = Instant::now();
-    wb.sort_range(
-        0,
-        all,
-        &[
-            SortKey {
-                col: 2,
-                descending: false,
-            },
-            SortKey {
-                col: 6,
-                descending: true,
-            },
-        ],
-        true,
-    )?;
+    wb.sort_range(0, all, &[SortKey { col: 2, descending: false }, SortKey { col: 6, descending: true }], true)?;
     report("정렬 (지역 오름차순, 단가 내림차순)", ms(t));
     let t = Instant::now();
     wb.undo()?;
@@ -700,15 +479,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
 
     let t = Instant::now();
     wb.toggle_auto_filter(0, all)?;
-    wb.set_filter_column(
-        0,
-        ColumnFilter {
-            col: 2,
-            values: Some(vec!["서울".into()]),
-            conditions: vec![],
-            and: true,
-        },
-    )?;
+    wb.set_filter_column(0, ColumnFilter { col: 2, values: Some(vec!["서울".into()]), conditions: vec![], and: true })?;
     report("자동 필터 (지역 = 서울)", ms(t));
     wb.toggle_auto_filter(0, all)?;
 
@@ -733,31 +504,12 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
     wb.undo()?;
 
     let t = Instant::now();
-    wb.set_style(
-        0,
-        CellRange {
-            r0: 2,
-            c0: 7,
-            r1: last,
-            c1: 7,
-        },
-        "num_fmt",
-        "#,##0",
-    )?;
+    wb.set_style(0, CellRange { r0: 2, c0: 7, r1: last, c1: 7 }, "num_fmt", "#,##0")?;
     report("열 전체 서식 (#,##0)", ms(t));
 
     let n = rows.min(10_000);
     let t = Instant::now();
-    let text = wb.copy(
-        0,
-        CellRange {
-            r0: 2,
-            c0: 1,
-            r1: n + 1,
-            c1: 8,
-        },
-        false,
-    )?;
+    let text = wb.copy(0, CellRange { r0: 2, c0: 1, r1: n + 1, c1: 8 }, false)?;
     wb.paste(0, 2, 10, &text)?;
     report(&format!("{n}행 × 8열 복사 + 붙여넣기"), ms(t));
 
@@ -915,11 +667,7 @@ fn bench_project(wb: &mut Workbook, dir: &Path, rows: u64) -> Result<ProjectResu
     let _ = std::fs::remove_dir_all(&proj_dir);
     std::fs::create_dir_all(&proj_dir)?;
     let path = proj_dir.join("bench.cellx");
-    let assets = ProjectAssets {
-        pipelines,
-        reports: vec![report],
-        ..Default::default()
-    };
+    let assets = ProjectAssets { pipelines, reports: vec![report], ..Default::default() };
     let (_, save_ms) = elapsed_ms(|| project::save_project_assets(wb, &path, &assets))?;
     let project_mb = std::fs::metadata(&path)?.len() as f64 / 1e6;
     let (opened, open_ms) = elapsed_ms(|| project::open_project_assets(&path))?;
@@ -930,26 +678,10 @@ fn bench_project(wb: &mut Workbook, dir: &Path, rows: u64) -> Result<ProjectResu
     let t = Instant::now();
     let record = cellx_run::runner::run(&path, &options);
     let run_ms = ms(t);
-    anyhow::ensure!(
-        record.exit_code == 0,
-        "보고서 실행이 실패했습니다: {:?} {:?}",
-        record.error,
-        record.problems
-    );
-    let run_save_ms = record
-        .steps
-        .iter()
-        .filter(|s| s.kind == "save")
-        .map(|s| s.ms as f64)
-        .sum();
+    anyhow::ensure!(record.exit_code == 0, "보고서 실행이 실패했습니다: {:?} {:?}", record.error, record.problems);
+    let run_save_ms = record.steps.iter().filter(|s| s.kind == "save").map(|s| s.ms as f64).sum();
     let _ = std::fs::remove_dir_all(&proj_dir);
-    Ok(ProjectResult {
-        save_ms,
-        open_ms,
-        run_ms,
-        run_save_ms,
-        project_mb,
-    })
+    Ok(ProjectResult { save_ms, open_ms, run_ms, run_save_ms, project_mb })
 }
 
 /// A 20-line statement for the read-only check (design 8: 10 ms).
@@ -980,46 +712,20 @@ fn bench_sql(wb: &mut Workbook) -> Result<SqlResult> {
     use cellx_core::transform::{TransformPipeline, TransformStep};
     anyhow::ensure!(SQL_CHECK.lines().count() == 20);
     let (analysis, check_ms) = elapsed_ms(|| wb.data().analyze_user_select(SQL_CHECK))?;
-    anyhow::ensure!(
-        analysis.tables.len() == 2,
-        "SQL 검사가 읽는 시트를 찾지 못했습니다: {:?}",
-        analysis.tables
-    );
-    let (preview, preview_filter_ms) =
-        elapsed_ms(|| wb.preview_sql("SELECT * FROM orders WHERE region = '서울'", 200))?;
-    anyhow::ensure!(
-        preview.rows.len() == 200 && preview.truncated,
-        "미리 보기 행 수가 이상합니다: {}",
-        preview.rows.len()
-    );
-    let (preview, preview_group_ms) = elapsed_ms(|| {
-        wb.preview_sql(
-            "SELECT region, count(*) AS n, sum(amount) AS total FROM orders GROUP BY region",
-            200,
-        )
-    })?;
-    anyhow::ensure!(
-        preview.rows.len() == REGIONS.len(),
-        "GROUP BY 미리 보기 행 수가 이상합니다: {}",
-        preview.rows.len()
-    );
+    anyhow::ensure!(analysis.tables.len() == 2, "SQL 검사가 읽는 시트를 찾지 못했습니다: {:?}", analysis.tables);
+    let (preview, preview_filter_ms) = elapsed_ms(|| wb.preview_sql("SELECT * FROM orders WHERE region = '서울'", 200))?;
+    anyhow::ensure!(preview.rows.len() == 200 && preview.truncated, "미리 보기 행 수가 이상합니다: {}", preview.rows.len());
+    let (preview, preview_group_ms) =
+        elapsed_ms(|| wb.preview_sql("SELECT region, count(*) AS n, sum(amount) AS total FROM orders GROUP BY region", 200))?;
+    anyhow::ensure!(preview.rows.len() == REGIONS.len(), "GROUP BY 미리 보기 행 수가 이상합니다: {}", preview.rows.len());
     let window = "SELECT o.id, o.region, o.category, o.amount, c.region AS customer_region, \
                   row_number() OVER (PARTITION BY o.region ORDER BY o.amount DESC) AS rn \
                   FROM orders o LEFT JOIN customers c ON c.cid = o.customer_id % 100000 + 1";
     let (run, save_window_ms) = elapsed_ms(|| wb.run_sql_to_table(window, "sql_window", true))?;
     let rows = wb.data().table_info("orders")?.rows;
-    anyhow::ensure!(
-        run.rows == rows,
-        "조인+윈도 결과 행 수가 다릅니다: {} / {rows}",
-        run.rows
-    );
-    let (run, save_copy_ms) =
-        elapsed_ms(|| wb.run_sql_to_table("SELECT * FROM orders", "sql_copy", true))?;
-    anyhow::ensure!(
-        run.rows == rows,
-        "SELECT * 결과 행 수가 다릅니다: {} / {rows}",
-        run.rows
-    );
+    anyhow::ensure!(run.rows == rows, "조인+윈도 결과 행 수가 다릅니다: {} / {rows}", run.rows);
+    let (run, save_copy_ms) = elapsed_ms(|| wb.run_sql_to_table("SELECT * FROM orders", "sql_copy", true))?;
+    anyhow::ensure!(run.rows == rows, "SELECT * 결과 행 수가 다릅니다: {} / {rows}", run.rows);
     wb.drop_table("sql_window")?;
     wb.drop_table("sql_copy")?;
 
@@ -1036,15 +742,7 @@ fn bench_sql(wb: &mut Workbook) -> Result<SqlResult> {
     let (info, step_run_ms) = elapsed_ms(|| wb.data().execute_transform("sql_step", &pipeline))?;
     anyhow::ensure!(info.rows > 0, "SQL 단계 결과가 비었습니다");
     wb.drop_table("sql_step")?;
-    Ok(SqlResult {
-        check_ms,
-        preview_filter_ms,
-        preview_group_ms,
-        save_window_ms,
-        save_copy_ms,
-        step_probe_ms,
-        step_run_ms,
-    })
+    Ok(SqlResult { check_ms, preview_filter_ms, preview_group_ms, save_window_ms, save_copy_ms, step_probe_ms, step_run_ms })
 }
 
 /// Builds a star schema from the imported `orders` table and measures the data
@@ -1052,13 +750,7 @@ fn bench_sql(wb: &mut Workbook) -> Result<SqlResult> {
 fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
     use cellx_core::extras::{Aggregate, PivotDef, PivotSource, PivotValue};
     use cellx_core::Scalar;
-    let list = |items: &[&str]| {
-        items
-            .iter()
-            .map(|i| format!("'{i}'"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let list = |items: &[&str]| items.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
     let n = DIMENSION_ROWS;
     for (table, sql) in [
         (
@@ -1082,14 +774,9 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
     }
     let (_, relate_ms) = elapsed_ms(|| wb.add_relationship("sales", "cid", "customers", "cid"))?;
     wb.add_relationship("sales", "pid", "products", "pid")?;
-    let (_, relate_big_ms) =
-        elapsed_ms(|| wb.add_relationship("refs", "order_id", "orders", "id"))?;
+    let (_, relate_big_ms) = elapsed_ms(|| wb.add_relationship("refs", "order_id", "orders", "id"))?;
 
-    let sum = |field: &str| PivotValue {
-        field: field.to_string(),
-        agg: Aggregate::Sum,
-        measure: None,
-    };
+    let sum = |field: &str| PivotValue { field: field.to_string(), agg: Aggregate::Sum, measure: None };
     let pivot = PivotDef {
         id: 0,
         source: PivotSource::Model,
@@ -1108,35 +795,18 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
         lookup: None,
     };
     let (_, pivot_ms) = elapsed_ms(|| wb.save_pivot(pivot, true))?;
-    let (value, measure_ms) = elapsed_ms(|| {
-        wb.measure_preview("CALCULATE(SUM(sales[amount]), customers[region] = \"서울\")")
-    })?;
-    anyhow::ensure!(
-        matches!(value, Scalar::Number(v) if v > 0.0),
-        "측정값 결과가 이상합니다: {}",
-        value.display()
-    );
+    let (value, measure_ms) = elapsed_ms(|| wb.measure_preview("CALCULATE(SUM(sales[amount]), customers[region] = \"서울\")"))?;
+    anyhow::ensure!(matches!(value, Scalar::Number(v) if v > 0.0), "측정값 결과가 이상합니다: {}", value.display());
 
     let mut formula = |row: i32, input: &str| -> Result<f64> {
         let (_, ms) = elapsed_ms(|| wb.set_input(0, row, 1, input))?;
         let value = wb.value(0, row, 1)?;
-        anyhow::ensure!(
-            matches!(value, Scalar::Number(v) if v > 0.0),
-            "{input}의 결과가 이상합니다: {}",
-            value.display()
-        );
+        anyhow::ensure!(matches!(value, Scalar::Number(v) if v > 0.0), "{input}의 결과가 이상합니다: {}", value.display());
         Ok(ms)
     };
     let sumifs_ms = formula(1, r#"=SUMIFS(sales[amount], sales[region], "서울")"#)?;
     let related_sumifs_ms = formula(2, r#"=SUMIFS(sales[amount], customers[region], "서울")"#)?;
-    Ok(ModelResult {
-        relate_ms,
-        relate_big_ms,
-        pivot_ms,
-        measure_ms,
-        sumifs_ms,
-        related_sumifs_ms,
-    })
+    Ok(ModelResult { relate_ms, relate_big_ms, pivot_ms, measure_ms, sumifs_ms, related_sumifs_ms })
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1171,72 +841,29 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
             f()?;
             Ok(t.elapsed().as_secs_f64() * 1000.0)
         };
-        let import_ms = timed(&mut || {
-            wb.import_data(&csv, "orders")
-                .map(|_| ())
-                .map_err(Into::into)
-        })?;
-        let first_page_ms = timed(&mut || {
-            wb.data_page("orders", 0, 100, None, &[])
-                .map(|_| ())
-                .map_err(Into::into)
-        })?;
-        let sort = Sort {
-            column: "amount".into(),
-            descending: true,
-        };
-        let sort_ms = timed(&mut || {
-            wb.data_page("orders", 0, 100, Some(&sort), &[])
-                .map(|_| ())
-                .map_err(Into::into)
-        })?;
-        let filter = vec![ColumnFilter {
-            column: "region".into(),
-            criterion: "서울".into(),
-        }];
-        let filter_ms = timed(&mut || {
-            wb.data_page("orders", 0, 100, None, &filter)
-                .map(|_| ())
-                .map_err(Into::into)
-        })?;
+        let import_ms = timed(&mut || wb.import_data(&csv, "orders").map(|_| ()).map_err(Into::into))?;
+        let first_page_ms = timed(&mut || wb.data_page("orders", 0, 100, None, &[]).map(|_| ()).map_err(Into::into))?;
+        let sort = Sort { column: "amount".into(), descending: true };
+        let sort_ms = timed(&mut || wb.data_page("orders", 0, 100, Some(&sort), &[]).map(|_| ()).map_err(Into::into))?;
+        let filter = vec![ColumnFilter { column: "region".into(), criterion: "서울".into() }];
+        let filter_ms = timed(&mut || wb.data_page("orders", 0, 100, None, &filter).map(|_| ()).map_err(Into::into))?;
         let group_ms = timed(&mut || {
             wb.data()
-                .rows(
-                    "SELECT region, category, count(*), sum(amount) FROM orders GROUP BY ALL",
-                    &[],
-                    1000,
-                )
+                .rows("SELECT region, category, count(*), sum(amount) FROM orders GROUP BY ALL", &[], 1000)
                 .map(|_| ())
                 .map_err(Into::into)
         })?;
         let out = dir.join(format!("scale-{rows}-out.csv"));
         let export_ms = timed(&mut || wb.data().export("orders", &out).map_err(Into::into))?;
         let xlsx = dir.join(format!("scale-{rows}-out.xlsx"));
-        let xlsx_ms = timed(&mut || {
-            wb.data()
-                .export_view("orders", &xlsx, None, None, &[])
-                .map_err(Into::into)
-        })?;
+        let xlsx_ms = timed(&mut || wb.data().export_view("orders", &xlsx, None, None, &[]).map_err(Into::into))?;
         let _ = std::fs::remove_file(&csv);
         let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_file(&xlsx);
         let project = bench_project(&mut wb, dir, rows)?;
         let model = bench_model(&mut wb)?;
         let sql = bench_sql(&mut wb)?;
-        let r = ScaleResult {
-            rows,
-            csv_mb,
-            import_ms,
-            first_page_ms,
-            sort_ms,
-            filter_ms,
-            group_ms,
-            export_ms,
-            xlsx_ms,
-            model,
-            project,
-            sql,
-        };
+        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms, model, project, sql };
         println!(
             "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms · xlsx {:.0} ms",
             r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms, r.xlsx_ms
@@ -1244,30 +871,18 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
         println!(
             "{:>11}    데이터 모델: {}",
             "",
-            MODEL_METRICS
-                .iter()
-                .map(|(name, get)| format!("{name} {:.1}", get(&r)))
-                .collect::<Vec<_>>()
-                .join(" · ")
+            MODEL_METRICS.iter().map(|(name, get)| format!("{name} {:.1}", get(&r))).collect::<Vec<_>>().join(" · ")
         );
         println!(
             "{:>11}    프로젝트({:.0} MB): {}",
             "",
             r.project.project_mb,
-            PROJECT_METRICS
-                .iter()
-                .map(|(name, get)| format!("{name} {:.0}", get(&r)))
-                .collect::<Vec<_>>()
-                .join(" · ")
+            PROJECT_METRICS.iter().map(|(name, get)| format!("{name} {:.0}", get(&r))).collect::<Vec<_>>().join(" · ")
         );
         println!(
             "{:>11}    SQL: {}",
             "",
-            SQL_METRICS
-                .iter()
-                .map(|(name, get)| format!("{name} {:.1}", get(&r)))
-                .collect::<Vec<_>>()
-                .join(" · ")
+            SQL_METRICS.iter().map(|(name, get)| format!("{name} {:.1}", get(&r))).collect::<Vec<_>>().join(" · ")
         );
         results.push(r);
     }
@@ -1276,19 +891,10 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
 
 /// A Markdown table of the report, with a ⚠ where a value is more than
 /// `tolerance` times its baseline (runners vary, so this warns rather than fails).
-pub fn scale_markdown(
-    report: &ScaleReport,
-    baseline: Option<&ScaleReport>,
-    tolerance: f64,
-) -> (String, usize) {
+pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tolerance: f64) -> (String, usize) {
     let mut md = format!("### 대용량 처리 벤치마크 (DuckDB {})\n", report.duckdb);
     let mut slower = 0;
-    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 4] = [
-        &SCALE_METRICS,
-        &PROJECT_METRICS,
-        &MODEL_METRICS,
-        &SQL_METRICS,
-    ];
+    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 4] = [&SCALE_METRICS, &PROJECT_METRICS, &MODEL_METRICS, &SQL_METRICS];
     for metrics in groups {
         md.push_str("\n| 행 수 | CSV |");
         for (name, _) in metrics {
@@ -1315,9 +921,7 @@ pub fn scale_markdown(
         }
     }
     if baseline.is_some() {
-        md.push_str(&format!(
-            "\n기준보다 {tolerance:.1}배 넘게 느린 항목: {slower}개\n"
-        ));
+        md.push_str(&format!("\n기준보다 {tolerance:.1}배 넘게 느린 항목: {slower}개\n"));
     }
     (md, slower)
 }
