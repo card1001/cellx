@@ -160,6 +160,15 @@
 - [x] 3D 참조 의존성: `SUM(Sheet1:Sheet3!A1)` 같은 수식을 항상 재계산하지 않고, 범위 안 시트마다 같은 칸을 의존성에 기록(범위 밖 시트·칸을 고치면 다시 계산하지 않음). 시트를 추가·삭제·이동하면 수식을 다시 읽으므로 의존성도 다시 만듦. 없는 시트 이름이 있으면 예전처럼 항상 재계산 (#114)
 - [x] T에 범위를 주면(`T(H12:J12)`) 수식 행·열과 교차하지 않고 왼쪽 위 칸의 값으로 판단(T는 값이 아니라 참조를 받음, 이전에는 행이 안 맞으면 #VALUE!, 동적 수식에서는 늘 ""), 파일에서 읽은 SUMIF의 조건이 범위면(`SUMIF(AA7:AA13,C10:D10,C7)`) COUNTIF처럼 암시적 교집합(행이 안 맞으면 조건이 #VALUE!이고 #VALUE! 칸과 맞음, 이전에는 조건마다 펼친 첫 값). 다른 함수의 배열 인수 안(`SUMPRODUCT(SUMIF(...))`)과 직접 입력한 수식은 그대로 펼침 (POI FormulaEvalTestData_Copy 4개, T는 POI `T.java`의 왼쪽 위 칸 규칙 — 파일의 세 경우는 왼쪽 위 칸이 모두 텍스트가 아니라 이 규칙과 '늘 ""'을 구분하지 못함, Excel 365 동적 수식에서 직접 확인하지 못함) (#115)
 
+## 새로 찾은 항목 (2026-12-11, IronCalc·POI 호환성 측정과 #194)
+- [ ] TEXTJOIN을 Excel 저장값에 맞추기 (IronCalc TEXTJOIN_check_issue_1852 불일치 5개): 빈 인수 자리(`TEXTJOIN("-",FALSE,"a",,"b")`)는 빈 문자열로 넣어 "a--b", 빈 칸 무시(TRUE)면 수식이 돌려준 ""도 건너뜀(`B1:B4`의 `=""`), 결과가 32,767자를 넘으면 #CALC!, 구분자에 범위(`TEXTJOIN(D1:D2,…)`)를 주면 구분자를 차례로 돌려 씀("a,b;c,d") — 지금은 파일에서 읽을 때 첫 인수에 `@`가 붙어 #VALUE!이고 FORMULATEXT도 달라짐
+- [ ] FIND의 찾을 문자열이 ""이면 시작 위치를 돌려줌(`FIND("","abc",4)`=4, `FIND("","")`=1, 시작 위치가 글자 수+1을 넘으면 #VALUE!) (IronCalc FIND_SEARCH_issue_1881 9개). SEARCH도 같은 규칙인지 같은 파일로 확인
+- [ ] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개)
+- [ ] SUMPRODUCT의 인수가 모두 한 칸 범위(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 보고 텍스트 칸("4")이 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0
+- [ ] 일본어·중국어(간체·번체) 화면에서 영어로 대신 보이는 라벨 채우기: `tr()` 라벨 중 약 140개(리본 56, App 35, ObjectDialogs 23, DataDialogs 13~17 등)가 그 언어 사전에 없어 영어로 보임. `i18n.test.ts`의 'has every UI label' 검사가 영어 대체도 통과시키므로 ja-JP·zh-CN·zh-TW는 자기 사전에 있어야 통과하게 바꾸기
+- [ ] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 지금은 CLI(`cellx compare --report`)만 있음 (#194 '확인하지 못한 것')
+- [ ] (opus) 반복 계산 결과를 Excel에 맞추기: POI 57535(`iterate="1"`, 기본 100회·0.001)에서 Excel E5=1.33333326, CellX 1.3333333326 — 계산 순서와 멈추는 조건이 Excel과 다름. Excel 반복 순서 근거(시트 순·calcChain 순 등)를 찾은 뒤 맞추기
+
 ## 사용자 확인 필요
 - Power Query가 든 Excel 샘플 파일: `docs/design/power-query.md` 4절의 DataMashup 이진 구조·UTF-16 인코딩·메타데이터 모양은 명세를 기억에 따라 구현했고 Excel이 만든 파일로 확인하지 못했습니다(호환성 코퍼스에 없음). 쿼리 몇 개(필터·형식 변경·그룹·병합·피벗 해제)가 든 xlsx를 주시면 테스트 자료로 넣어 확인하겠습니다.
 - 데이터 모델의 xlsx 저장(`docs/design/data-model.md` 4절): 관계·측정값·모델 피벗은 `.cellx`에만 저장하고 xlsx에는 결과 값만 씁니다. Excel이 여는 `xl/model/item.data`(MS-XLDM 이진 형식)를 쓰려면 큰 작업이 필요하고 1억 행을 xlsx에 넣는 것은 제품 방향과도 맞지 않아 하지 않기로 설계했습니다. 그래서 Excel에서는 모델 피벗을 새로 고칠 수 없습니다 — 이대로 괜찮은지 확인이 필요합니다.
