@@ -161,7 +161,7 @@
 - [x] T에 범위를 주면(`T(H12:J12)`) 수식 행·열과 교차하지 않고 왼쪽 위 칸의 값으로 판단(T는 값이 아니라 참조를 받음, 이전에는 행이 안 맞으면 #VALUE!, 동적 수식에서는 늘 ""), 파일에서 읽은 SUMIF의 조건이 범위면(`SUMIF(AA7:AA13,C10:D10,C7)`) COUNTIF처럼 암시적 교집합(행이 안 맞으면 조건이 #VALUE!이고 #VALUE! 칸과 맞음, 이전에는 조건마다 펼친 첫 값). 다른 함수의 배열 인수 안(`SUMPRODUCT(SUMIF(...))`)과 직접 입력한 수식은 그대로 펼침 (POI FormulaEvalTestData_Copy 4개, T는 POI `T.java`의 왼쪽 위 칸 규칙 — 파일의 세 경우는 왼쪽 위 칸이 모두 텍스트가 아니라 이 규칙과 '늘 ""'을 구분하지 못함, Excel 365 동적 수식에서 직접 확인하지 못함) (#115)
 
 ## 새로 찾은 항목 (2026-12-11, IronCalc·POI 호환성 측정과 #194)
-- [ ] TEXTJOIN을 Excel 저장값에 맞추기 (IronCalc TEXTJOIN_check_issue_1852 불일치 5개): 빈 인수 자리(`TEXTJOIN("-",FALSE,"a",,"b")`)는 빈 문자열로 넣어 "a--b", 빈 칸 무시(TRUE)면 수식이 돌려준 ""도 건너뜀(`B1:B4`의 `=""`), 결과가 32,767자를 넘으면 #CALC!, 구분자에 범위(`TEXTJOIN(D1:D2,…)`)를 주면 구분자를 차례로 돌려 씀("a,b;c,d") — 지금은 파일에서 읽을 때 첫 인수에 `@`가 붙어 #VALUE!이고 FORMULATEXT도 달라짐
+- [ ] TEXTJOIN을 Excel 저장값에 맞추기 (IronCalc TEXTJOIN_check_issue_1852 불일치 5개): 빈 인수 자리(`TEXTJOIN("-",FALSE,"a",,"b")`)는 빈 문자열로 넣어 "a--b", 빈 칸 무시(TRUE)면 수식이 돌려준 ""도 건너뜀(`B1:B4`의 `=""`), 결과가 32,767자를 넘으면 #CALC!, 구분자에 범위(`TEXTJOIN(D1:D2,…)`)를 주면 구분자를 차례로 돌려 씀("a,b;c,d") — 지금은 파일에서 읽을 때 첫 인수에 `@`가 붙어 #VALUE!이고 FORMULATEXT도 달라짐 (진행 중)
 - [ ] FIND의 찾을 문자열이 ""이면 시작 위치를 돌려줌(`FIND("","abc",4)`=4, `FIND("","")`=1, 시작 위치가 글자 수+1을 넘으면 #VALUE!) (IronCalc FIND_SEARCH_issue_1881 9개). SEARCH도 같은 규칙인지 같은 파일로 확인
 - [ ] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개)
 - [ ] SUMPRODUCT의 인수가 모두 한 칸 범위(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 보고 텍스트 칸("4")이 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0
