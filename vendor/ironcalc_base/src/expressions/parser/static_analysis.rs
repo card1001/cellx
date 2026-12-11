@@ -925,8 +925,8 @@ fn args_signature_textafter(arg_count: usize) -> Vec<Signature> {
 
 fn args_signature_textjoin(arg_count: usize) -> Vec<Signature> {
     if arg_count >= 3 {
+        // The delimiter can be a range or an array, used in turn.
         let mut result = vec![Signature::Vector; arg_count];
-        result[0] = Signature::Scalar;
         result[1] = Signature::Scalar;
         result
     } else {

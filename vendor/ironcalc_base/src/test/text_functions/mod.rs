@@ -9,6 +9,7 @@ mod fn_regex;
 mod fn_text_arrays;
 mod fn_textbefore;
 mod fn_textjoin;
+mod fn_find_substitute_excel;
 mod fn_textsplit;
 mod fn_unicode;
 

@@ -152,7 +152,15 @@ fn find_element(
         return Err(Error::VALUE);
     }
     let start_num = start_num as usize;
-    if start_num > within_text.len() {
+    // CellX: positions count characters. An empty find_text is found right
+    // at start_num, which FIND (not SEARCH) also allows one past the end:
+    // FIND("","abc",4) is 4, FIND("","") is 1, SEARCH("","") is #VALUE!
+    // (Excel's values in IronCalc FIND_SEARCH_issue_1881.xlsx).
+    let length = within_text.chars().count();
+    if find_text.is_empty() && !is_search && start_num == length + 1 {
+        return Ok(ArrayNode::Number(start_num as f64));
+    }
+    if start_num > length {
         return Err(Error::VALUE);
     }
     let position = if is_search {
@@ -1041,18 +1049,71 @@ impl<'a> Model<'a> {
 
     // TEXTJOIN(delimiter, ignore_empty, text1, [text2], …)
     pub(crate) fn fn_textjoin(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // CellX: rules from Excel's saved values (IronCalc
+        // TEXTJOIN_check_issue_1852.xlsx): a range or array of delimiters is
+        // used in turn, an omitted ignore_empty counts as TRUE, an empty
+        // argument is an empty text, ignore_empty also skips "" from formulas
+        // and a result over 32767 characters is #CALC!.
         let arg_count = args.len();
         if arg_count < 3 {
             return CalcResult::new_args_number_error(cell);
         }
-        let delimiter = match self.get_string(&args[0], cell) {
-            Ok(s) => s,
-            Err(error) => return error,
+        let delimiters = match self.evaluate_node_in_context(&args[0], cell) {
+            CalcResult::Range { left, right } => {
+                if left.sheet != right.sheet {
+                    return CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Ranges are in different sheets".to_string(),
+                    );
+                }
+                let mut list = Vec::new();
+                for row in left.row..=right.row {
+                    for column in left.column..=right.column {
+                        let value = self.evaluate_cell(CellReferenceIndex {
+                            sheet: left.sheet,
+                            row,
+                            column,
+                        });
+                        match self.cast_to_string(value, cell) {
+                            Ok(s) => list.push(s),
+                            Err(error) => return error,
+                        }
+                    }
+                }
+                list
+            }
+            CalcResult::Array(array) => {
+                let mut list = Vec::new();
+                for value in array.into_iter().flatten() {
+                    match value {
+                        ArrayNode::Number(v) => list.push(crate::number_format::excel_number_to_text(v)),
+                        ArrayNode::String(v) => list.push(v),
+                        ArrayNode::Boolean(v) => list.push(if v { "TRUE" } else { "FALSE" }.to_string()),
+                        ArrayNode::Empty => list.push(String::new()),
+                        ArrayNode::Error(e) => return CalcResult::new_error(e, cell, String::new()),
+                    }
+                }
+                list
+            }
+            other => match self.cast_to_string(other, cell) {
+                Ok(s) => vec![s],
+                Err(error) => return error,
+            },
         };
-        let ignore_empty = match self.get_boolean(&args[1], cell) {
-            Ok(b) => b,
-            Err(error) => return error,
+        let ignore_empty = if matches!(args[1], Node::EmptyArgKind) {
+            true
+        } else {
+            match self.get_boolean(&args[1], cell) {
+                Ok(b) => b,
+                Err(error) => return error,
+            }
         };
+        fn push(values: &mut Vec<String>, value: String, ignore_empty: bool) {
+            if !(ignore_empty && value.is_empty()) {
+                values.push(value);
+            }
+        }
         let mut values = Vec::new();
         for arg in &args[2..] {
             match self.evaluate_node_in_context(arg, cell) {
@@ -1086,21 +1147,15 @@ impl<'a> Model<'a> {
                                 CalcResult::Number(value) => {
                                     values.push(crate::number_format::excel_number_to_text(value));
                                 }
-                                CalcResult::String(value) => values.push(value),
+                                CalcResult::String(value) => push(&mut values, value, ignore_empty),
                                 CalcResult::Boolean(value) => {
-                                    if value {
-                                        values.push("TRUE".to_string())
-                                    } else {
-                                        values.push("FALSE".to_string())
-                                    }
+                                    values.push(if value { "TRUE" } else { "FALSE" }.to_string())
                                 }
-                                CalcResult::EmptyCell => {
-                                    if !ignore_empty {
-                                        values.push("".to_string())
-                                    }
+                                CalcResult::EmptyCell | CalcResult::EmptyArg => {
+                                    push(&mut values, String::new(), ignore_empty)
                                 }
                                 error @ CalcResult::Error { .. } => return error,
-                                CalcResult::EmptyArg | CalcResult::Range { .. } => {}
+                                CalcResult::Range { .. } => {}
                                 CalcResult::Array(_) | CalcResult::Lambda(_) => {
                                     return CalcResult::Error {
                                         error: Error::NIMPL,
@@ -1113,43 +1168,25 @@ impl<'a> Model<'a> {
                     }
                 }
                 error @ CalcResult::Error { .. } => return error,
-                CalcResult::String(value) => values.push(value),
+                CalcResult::String(value) => push(&mut values, value, ignore_empty),
                 CalcResult::Boolean(value) => {
-                    if value {
-                        values.push("TRUE".to_string())
-                    } else {
-                        values.push("FALSE".to_string())
-                    }
+                    values.push(if value { "TRUE" } else { "FALSE" }.to_string())
                 }
-                CalcResult::EmptyCell => {
-                    if !ignore_empty {
-                        values.push("".to_string())
-                    }
+                CalcResult::EmptyCell | CalcResult::EmptyArg => {
+                    push(&mut values, String::new(), ignore_empty)
                 }
-                CalcResult::EmptyArg => {}
                 // CellX: arrays from functions join element by element.
                 CalcResult::Array(array) => {
-                    use crate::expressions::parser::ArrayNode;
-                    for row in array {
-                        for value in row {
-                            match value {
-                                ArrayNode::Number(v) => values.push(crate::number_format::excel_number_to_text(v)),
-                                ArrayNode::String(v) => {
-                                    if !(ignore_empty && v.is_empty()) {
-                                        values.push(v)
-                                    }
-                                }
-                                ArrayNode::Boolean(v) => {
-                                    values.push(if v { "TRUE" } else { "FALSE" }.to_string())
-                                }
-                                ArrayNode::Empty => {
-                                    if !ignore_empty {
-                                        values.push("".to_string())
-                                    }
-                                }
-                                ArrayNode::Error(e) => {
-                                    return CalcResult::new_error(e, cell, String::new())
-                                }
+                    for value in array.into_iter().flatten() {
+                        match value {
+                            ArrayNode::Number(v) => values.push(crate::number_format::excel_number_to_text(v)),
+                            ArrayNode::String(v) => push(&mut values, v, ignore_empty),
+                            ArrayNode::Boolean(v) => {
+                                values.push(if v { "TRUE" } else { "FALSE" }.to_string())
+                            }
+                            ArrayNode::Empty => push(&mut values, String::new(), ignore_empty),
+                            ArrayNode::Error(e) => {
+                                return CalcResult::new_error(e, cell, String::new())
                             }
                         }
                     }
@@ -1159,7 +1196,16 @@ impl<'a> Model<'a> {
                 }
             };
         }
-        let result = values.join(&delimiter);
+        let mut result = String::new();
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 && !delimiters.is_empty() {
+                result.push_str(&delimiters[(index - 1) % delimiters.len()]);
+            }
+            result.push_str(value);
+        }
+        if result.chars().count() > 32767 {
+            return CalcResult::new_error(Error::CALC, cell, "Text too long".to_string());
+        }
         CalcResult::String(result)
     }
 
@@ -1199,9 +1245,12 @@ impl<'a> Model<'a> {
                 text.elem(i, j),
                 old_text.elem(i, j),
                 new_text.elem(i, j),
-                instance_num
-                    .as_ref()
-                    .map(|n| self.text_number(n.elem(i, j))),
+                // CellX: a logical instance_num is #VALUE! in Excel (IronCalc
+                // SUBSTITUTE_issue_1889.xlsx), not 1 or 0.
+                instance_num.as_ref().map(|n| match n.elem(i, j) {
+                    ArrayNode::Boolean(_) => Err(Error::VALUE),
+                    other => self.text_number(other),
+                }),
             )
         })
     }
