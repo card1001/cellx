@@ -21,10 +21,27 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
 
+        // CellX: when every argument is a single cell or a constant, Excel
+        // multiplies them as values and a text is #VALUE! instead of 0
+        // (POI FormulaEvalTestData_Copy.xlsx: Excel's saved
+        // SUMPRODUCT(G1330:G1330,I1330:I1330) with G1330 = "4" is #VALUE!;
+        // POI `Sumproduct.java` has the same rule).
+        let maybe_scalar_product = args.iter().all(|arg| {
+            matches!(
+                arg,
+                Node::ReferenceKind { .. }
+                    | Node::RangeKind { .. }
+                    | Node::StringKind(_)
+                    | Node::NumberKind(_)
+                    | Node::BooleanKind(_)
+            )
+        });
+
         // Evaluate all arrays up front.
         let mut arrays: Vec<Vec<Vec<f64>>> = Vec::with_capacity(args.len());
         let mut ref_rows: Option<usize> = None;
         let mut ref_cols: Option<usize> = None;
+        let mut scalar_text = false;
 
         for arg in args {
             let arr = match self.eval_to_array(arg, cell) {
@@ -45,6 +62,14 @@ impl<'a> Model<'a> {
             } else {
                 ref_rows = Some(rows);
                 ref_cols = Some(cols);
+            }
+
+            if maybe_scalar_product
+                && rows == 1
+                && cols == 1
+                && matches!(arr[0][0], ArrayNode::String(_))
+            {
+                scalar_text = true;
             }
 
             // Coerce to f64: non-numeric → 0.0, errors propagate.
@@ -72,6 +97,13 @@ impl<'a> Model<'a> {
 
         let rows = ref_rows.unwrap_or(0);
         let cols = ref_cols.unwrap_or(0);
+        if scalar_text && rows == 1 && cols == 1 {
+            return CalcResult::new_error(
+                Error::VALUE,
+                cell,
+                "SUMPRODUCT: text in a single-cell product".to_string(),
+            );
+        }
         let mut total = 0.0f64;
 
         for i in 0..rows {
