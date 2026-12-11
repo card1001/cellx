@@ -931,7 +931,7 @@ mod tests {
     use super::*;
 
     /// The whole scale run on a small table, including the SQL editor
-    /// measurements, and an older baseline without them still compares.
+    /// measurements, and a baseline without them for some sizes still compares.
     #[test]
     fn scale_run_measures_sql_and_reads_old_baseline() {
         let dir = std::env::temp_dir().join(format!("cellx-bench-test-{}", std::process::id()));
@@ -941,7 +941,6 @@ mod tests {
         assert!(sql.save_window_ms > 0.0 && sql.save_copy_ms > 0.0 && sql.step_run_ms > 0.0);
         let baseline: ScaleReport =
             serde_json::from_str(include_str!("../../../docs/bench-baseline.json")).unwrap();
-        assert!(baseline.results.iter().all(|r| r.sql.check_ms == 0.0));
         let (md, _) = scale_markdown(&report, Some(&baseline), 2.0);
         assert!(md.contains("SQL 단계 실행 (ms)"), "{md}");
     }
