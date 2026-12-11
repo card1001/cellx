@@ -97,7 +97,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
-import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, FORM_ORDER, moveStep, selectionAfterSteps, stepKindLabel, type StepKind } from "./transformSteps";
+import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
@@ -4273,12 +4273,20 @@ function DataBar(props: { source: DataSource; onChange(): void }) {
 }
 
 function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: string): Promise<void>; onExecuted(table: TableInfo): Promise<void>; onOpenDashboard(): void }) {
+  // Bumped when the editor saves a recipe, so the data cleaning list reloads.
+  const [recipes, setRecipes] = useState(0);
+  const saveRecipe = async (sql: string) => {
+    const pipeline = await api.sqlRecipe(sql);
+    const name = `${tr("SQL 레시피")}: ${sqlSummary(sql, 80)}`;
+    await api.saveTransformPipeline({ id: crypto.randomUUID(), name, pipeline });
+    setRecipes((n) => n + 1);
+  };
   return (
     <aside className="side">
       <button onClick={props.onOpenDashboard}>{tr("대시보드 열기")}</button>
       <h3>SQL</h3>
       <p className="muted">{tr("SELECT 문만 실행합니다. 결과는 새 데이터 시트가 됩니다.")}</p>
-      <SqlEditor tables={props.tables} onSaved={props.onExecuted} />
+      <SqlEditor tables={props.tables} onSaved={props.onExecuted} onRecipe={saveRecipe} />
       <h4>{tr("데이터 시트")}</h4>
       {props.tables.length === 0 && <p className="muted">{tr("아직 없습니다. 데이터 탭의 「데이터 가져오기」로 CSV를 여세요.")}</p>}
       {props.tables.map((t) => (
@@ -4302,7 +4310,7 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
         <li>{tr("=XLOOKUP(A2, 표[주문번호], 표[금액])")}</li>
         <li>{tr("=DQUERY(\"SELECT ... FROM 표\")")}</li>
       </ul>
-      <TransformPanel tables={props.tables} onExecuted={props.onExecuted} />
+      <TransformPanel tables={props.tables} onExecuted={props.onExecuted} recipes={recipes} />
       <AiPanel tables={props.tables} onCreate={props.onCreate} />
     </aside>
   );
@@ -4310,7 +4318,7 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
 
 const DATE_PART_KINDS: DatePartKind[] = ["year", "quarter", "month", "day", "weekday", "iso_week", "year_month", "hour"];
 
-function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInfo): Promise<void> }) {
+function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInfo): Promise<void>; recipes?: number }) {
   const [source, setSource] = useState(props.tables[0]?.name ?? "");
   const [columnsText, setColumnsText] = useState(props.tables[0]?.columns.map((c) => c.name).join(", ") ?? "");
   const [filterColumn, setFilterColumn] = useState("");
@@ -4379,6 +4387,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   // while the form's fields make the pipeline (one of each step, fixed order).
   const [stepList, setStepList] = useState<TransformPipeline["steps"] | null>(null);
   const [addKind, setAddKind] = useState<StepKind>("filter");
+  // The SQL step being edited in the step list (its index), or null while adding one.
+  const [sqlEditing, setSqlEditing] = useState<number | null>(null);
+  // The `input` a SQL step reads: the result columns of the steps before it.
+  const [sqlInput, setSqlInput] = useState<{ name: string; columns: { name: string }[] } | null>(null);
   const [name, setName] = useState("정제 파이프라인");
   const [output, setOutput] = useState("clean_result");
   const [incrementalMode, setIncrementalMode] = useState(false);
@@ -4419,6 +4431,9 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     }
   }, [props.tables, source]);
   useEffect(() => {
+    if (props.recipes) void api.transformPipelines().then(setSaved).catch((e) => setError(errorText(e)));
+  }, [props.recipes]);
+  useEffect(() => {
     void api.transformPipelines().then(setSaved).catch((e) => setError(errorText(e)));
     void api.dataConnectors().then(setConnectors).catch((e) => setError(errorText(e)));
     void api.dataConnectorStatuses().then(setConnectorStatuses).catch((e) => setError(errorText(e)));
@@ -4426,6 +4441,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
   }, []);
   useEffect(() => {
     const stored = saved.find((item) => item.id === selectedId && item.pipeline.source_table === source);
+    setSqlEditing(null);
     if (!selectedId) {
       setStepList(null);
       setUnionTable("");
@@ -4677,6 +4693,33 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     } catch (e) {
       setError(errorText(e));
     }
+  };
+  // Steps before the SQL step being written: all of them when adding one.
+  const sqlWriting = stepList !== null && (sqlEditing !== null || addKind === "sql");
+  const stepsBeforeSql = useMemo(
+    () => (stepList ?? []).slice(0, sqlEditing ?? stepList?.length ?? 0),
+    [stepList, sqlEditing],
+  );
+  useEffect(() => {
+    if (!sqlWriting || !source) { setSqlInput(null); return; }
+    let live = true;
+    api.previewTransform({ source_table: source, steps: stepsBeforeSql })
+      .then((result) => live && setSqlInput({ name: "input", columns: result.columns.map((name) => ({ name })) }))
+      .catch(() => live && setSqlInput(null));
+    return () => { live = false; };
+  }, [sqlWriting, source, stepsBeforeSql]);
+  const previewSqlStep = async (sql: string) => {
+    const started = performance.now();
+    const result = await api.previewTransform({ source_table: source, steps: [...stepsBeforeSql, { type: "sql", sql, tables: [] }] });
+    return transformPreviewAsSql(result, performance.now() - started);
+  };
+  const submitSqlStep = (sql: string) => {
+    const step: TransformPipeline["steps"][number] = { type: "sql", sql: sql.trim(), tables: [] };
+    setStepList((list) => {
+      const steps = list ?? [];
+      return sqlEditing === null ? [...steps, step] : steps.map((s, i) => (i === sqlEditing ? step : s));
+    });
+    setSqlEditing(null);
   };
   const runBusy = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -5457,19 +5500,35 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
                 <span>{describeStep(step)}</span>
                 <button title={tr("위로")} aria-label={tr("위로")} disabled={index === 0} onClick={() => setStepList(moveStep(stepList, index, -1))}>↑</button>
                 <button title={tr("아래로")} aria-label={tr("아래로")} disabled={index === stepList.length - 1} onClick={() => setStepList(moveStep(stepList, index, 1))}>↓</button>
-                <button title={tr("삭제")} aria-label={tr("삭제")} onClick={() => setStepList(stepList.filter((_, i) => i !== index))}>✕</button>
+                {step.type === "sql" && <button title={tr("SQL 편집")} aria-label={tr("SQL 편집")} onClick={() => setSqlEditing(index)}>✎</button>}
+                <button title={tr("삭제")} aria-label={tr("삭제")} onClick={() => { setSqlEditing(null); setStepList(stepList.filter((_, i) => i !== index)); }}>✕</button>
               </li>
             ))}
           </ol>
           {!stepList.length && <p className="muted">{tr("단계가 없습니다.")}</p>}
           <label>{tr("추가할 단계")}
             <select value={addKind} onChange={(e) => setAddKind(e.target.value as StepKind)}>
-              {FORM_ORDER.map((kind) => <option key={kind} value={kind}>{stepKindLabel(kind)}</option>)}
+              {LIST_KINDS.map((kind) => <option key={kind} value={kind}>{stepKindLabel(kind)}</option>)}
             </select>
           </label>
+          {sqlWriting && <>
+            <p className="muted">{tr("앞 단계 결과를 input으로 읽는 SELECT 문입니다. 다른 데이터 시트도 읽을 수 있습니다. 증분 실행은 할 수 없습니다.")}</p>
+            <SqlEditor
+              key={sqlEditing ?? "new"}
+              tables={props.tables}
+              step={{
+                input: sqlInput,
+                preview: previewSqlStep,
+                submitLabel: sqlEditing === null ? tr("SQL 단계 추가") : tr("SQL 단계 바꾸기"),
+                onSubmit: submitSqlStep,
+                initialSql: sqlEditing === null ? undefined : (stepList[sqlEditing] as { sql?: string } | undefined)?.sql,
+              }}
+            />
+            {sqlEditing !== null && <button onClick={() => setSqlEditing(null)}>{tr("편집 취소")}</button>}
+          </>}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button disabled={busy || !source} onClick={addListStep}>{tr("위 입력란으로 단계 추가")}</button>
-            <button disabled={busy} onClick={() => setStepList(null)}>{tr("입력란으로 돌아가기")}</button>
+            {addKind !== "sql" && <button disabled={busy || !source} onClick={addListStep}>{tr("위 입력란으로 단계 추가")}</button>}
+            <button disabled={busy} onClick={() => { setSqlEditing(null); setStepList(null); }}>{tr("입력란으로 돌아가기")}</button>
           </div>
           <p className="muted">{tr("단계는 목록 순서대로 실행됩니다. 위 입력란에 단계 내용을 넣고 종류를 골라 추가하세요. 입력란으로 돌아가면 목록은 버려집니다.")}</p>
         </>}

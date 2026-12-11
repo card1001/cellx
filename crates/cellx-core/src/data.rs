@@ -985,6 +985,47 @@ impl DataStore {
         sql_guard::analyze_json_in_scope(&json, &["input"], |name| self.canonical_table(name))
     }
 
+    /// Sets each SQL step's `tables` to the data sheets its statement reads
+    /// now (4.3), so a saved recipe orders automatic reports and guards its
+    /// inputs even when the screen sent an empty or stale list.
+    pub fn fill_sql_step_tables(&self, pipeline: &mut TransformPipeline) -> Result<()> {
+        for step in &mut pipeline.steps {
+            if let TransformStep::Sql { sql, tables } = step {
+                *tables = self.analyze_step_sql(sql)?.tables;
+            }
+        }
+        Ok(())
+    }
+
+    /// The SQL editor's "save as recipe" (design 2): a pipeline of one SQL
+    /// step whose source is the first data sheet the statement reads. The
+    /// statement keeps reading its sheets by name; a `SELECT *` that carries
+    /// the internal row id is wrapped to leave it out, as the editor's own
+    /// run does. A statement that reads no data sheet, or one named `input`
+    /// (the step's CTE would hide it), cannot be a recipe.
+    pub fn sql_recipe_pipeline(&self, sql: &str) -> Result<TransformPipeline> {
+        let (analysis, query, _) = self.prepare_user_select(sql)?;
+        if analysis.tables.iter().any(|t| t.eq_ignore_ascii_case("input")) {
+            return Err(CellxError::Bridge(
+                "input 데이터 시트를 읽는 SQL은 레시피로 저장할 수 없습니다 (SQL 단계에서는 앞 단계 결과를 뜻합니다)".into(),
+            ));
+        }
+        let Some(source) = analysis.tables.first().cloned() else {
+            return Err(CellxError::Bridge("데이터 시트를 읽는 SQL만 레시피로 저장할 수 있습니다".into()));
+        };
+        let step_sql = if query.starts_with("SELECT * EXCLUDE (_rid) FROM (") {
+            query
+        } else {
+            sql_guard::trim_statement(sql)?.to_string()
+        };
+        let mut pipeline = TransformPipeline {
+            source_table: source,
+            steps: vec![TransformStep::Sql { sql: step_sql, tables: Vec::new() }],
+        };
+        self.fill_sql_step_tables(&mut pipeline)?;
+        Ok(pipeline)
+    }
+
     /// The distinct non-null values of `column` in the pipeline's output, as
     /// text in first-appearance (row) order, at most `limit` of them: Power
     /// Query's `List.Distinct(t[열])` for a pivot's value list.
@@ -4407,6 +4448,49 @@ mod tests {
             assert!(error.to_string().contains("덮어쓸 수 없습니다"), "{error}");
         }
         assert_eq!(store.table_info("managers").unwrap().rows, 2);
+    }
+
+    #[test]
+    fn sql_recipe_is_one_sql_step_over_the_first_sheet_read() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("sales", "SELECT * FROM (VALUES ('Seoul', 10), ('Busan', 3)) AS t(region, amount)").unwrap();
+        store.create_table_from_sql("managers", "SELECT * FROM (VALUES ('Seoul', 'Kim')) AS t(region, manager)").unwrap();
+
+        let sql = "SELECT s.region, m.manager FROM Sales AS s LEFT JOIN managers AS m USING (region) ORDER BY s.amount;";
+        let pipeline = store.sql_recipe_pipeline(sql).unwrap();
+        assert_eq!(pipeline.source_table, "sales");
+        assert_eq!(pipeline.steps, vec![TransformStep::Sql {
+            sql: sql.trim_end_matches(';').to_string(),
+            tables: vec!["sales".into(), "managers".into()],
+        }]);
+        let info = store.execute_transform("recipe_out", &pipeline).unwrap();
+        assert_eq!(info.rows, 2);
+
+        // `SELECT *` carries the row id; the recipe leaves it out like the editor does.
+        let star = store.sql_recipe_pipeline("SELECT * FROM sales").unwrap();
+        let TransformStep::Sql { sql: star_sql, .. } = &star.steps[0] else { panic!() };
+        assert!(star_sql.contains("EXCLUDE (_rid)"), "{star_sql}");
+        assert_eq!(store.plan_transform(&star).unwrap().output_columns, vec!["region", "amount"]);
+
+        assert!(store.sql_recipe_pipeline("SELECT 1 AS x").unwrap_err().to_string().contains("데이터 시트를 읽는"));
+        store.create_table_from_sql("input", "SELECT 1 AS x").unwrap();
+        assert!(store.sql_recipe_pipeline("SELECT x FROM input").unwrap_err().to_string().contains("input"));
+    }
+
+    #[test]
+    fn fill_sql_step_tables_replaces_a_stale_list() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("sales", "SELECT * FROM (VALUES ('Seoul', 10)) AS t(region, amount)").unwrap();
+        store.create_table_from_sql("managers", "SELECT * FROM (VALUES ('Seoul', 'Kim')) AS t(region, manager)").unwrap();
+        let mut pipeline = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![TransformStep::Sql {
+                sql: "SELECT i.*, m.manager FROM input AS i JOIN MANAGERS AS m USING (region)".into(),
+                tables: vec!["old".into()],
+            }],
+        };
+        store.fill_sql_step_tables(&mut pipeline).unwrap();
+        assert_eq!(pipeline.required_join_tables(), vec!["managers"]);
     }
 
     #[test]

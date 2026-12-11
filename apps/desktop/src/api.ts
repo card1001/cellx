@@ -665,7 +665,9 @@ export type TransformStep =
   | { type: "merge_columns"; columns: string[]; as_name: string; separator: string; skip_nulls: boolean }
   | { type: "pivot_column"; column: string; values: string[]; value_column: string | null; function: AggregateFunction }
   | { type: "unpivot_columns"; columns: string[]; name_column: string; value_column: string; keep_nulls: boolean }
-  | { type: "date_part"; column: string; part: DatePartKind; as_name: string };
+  | { type: "date_part"; column: string; part: DatePartKind; as_name: string }
+  /** The user's own SELECT; the previous steps' result is the CTE `input`. `tables`: other data sheets it reads (filled on save). */
+  | { type: "sql"; sql: string; tables: string[] };
 export type DatePartKind = "year" | "quarter" | "month" | "day" | "weekday" | "iso_week" | "year_month" | "hour";
 export interface TransformPipeline { source_table: string; steps: TransformStep[] }
 export interface SavedPipeline {
@@ -1121,6 +1123,8 @@ export const api = {
   previewDataFile: (path: string, locale: string, encoding: string | null) =>
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
   sqlPreview: (sql: string) => invoke<SqlPreview>("sql_preview", { sql }),
+  /** A one-step SQL pipeline for the editor's "save as recipe" (not saved yet). */
+  sqlRecipe: (sql: string) => invoke<TransformPipeline>("sql_recipe", { sql }),
   sqlToTable: (sql: string, name: string, replace: boolean) => invoke<SqlRun>("sql_to_table", { sql, name, replace }),
   sqlFunctions: () => invoke<string[]>("sql_functions"),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),

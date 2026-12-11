@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TransformStep } from "./api";
-import { AGGREGATE_FUNCTIONS, describeStep, fitsForm, moveStep, selectionAfterSteps } from "./transformSteps";
+import { AGGREGATE_FUNCTIONS, describeStep, fitsForm, FORM_ORDER, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, transformPreviewAsSql } from "./transformSteps";
 
 describe("selection after transform steps", () => {
   it("replaces unpivoted columns with the name and value columns", () => {
@@ -127,5 +127,33 @@ describe("percent of total", () => {
     expect(fitsForm([share, group])).toBe(false);
     expect(describeStep(share)).toBe("윈도 함수: 전체 대비 비율 total → share");
     expect(describeStep({ ...share, partition_by: ["region"] } as TransformStep)).toBe("윈도 함수: 전체 대비 비율 total / region → share");
+  });
+});
+
+describe("SQL step", () => {
+  it("describes the statement on one line, cut short", () => {
+    expect(describeStep({ type: "sql", sql: "SELECT region,\n  SUM(amount) AS total\nFROM input\nGROUP BY 1", tables: [] }))
+      .toBe("SQL: SELECT region, SUM(amount) AS total FROM input GROUP BY 1");
+    expect(sqlSummary("SELECT " + "x, ".repeat(40) + "y FROM input", 20)).toBe("SELECT x, x, x, x, …");
+  });
+
+  it("is added only from the step list", () => {
+    expect(LIST_KINDS).toContain("sql");
+    expect(FORM_ORDER).not.toContain("sql");
+    expect(fitsForm([{ type: "sql", sql: "SELECT * FROM input", tables: [] }])).toBe(false);
+  });
+
+  it("shows a pipeline preview in the SQL editor grid with guessed kinds", () => {
+    const preview = transformPreviewAsSql({
+      columns: ["region", "total", "flag"],
+      rows: [
+        [{ t: "Text", v: "Seoul" }, { t: "Empty" }, { t: "Bool", v: true }],
+        [{ t: "Text", v: "Busan" }, { t: "Number", v: 3 }, { t: "Empty" }],
+      ],
+      truncated: true,
+    }, 12);
+    expect(preview.columns.map((c) => c.kind)).toEqual(["Text", "Number", "Bool"]);
+    expect(preview.truncated).toBe(true);
+    expect(preview.elapsed_ms).toBe(12);
   });
 });

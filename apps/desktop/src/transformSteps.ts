@@ -1,4 +1,4 @@
-import type { AggregateFunction, CastType, LetterCase, TransformStep } from "./api";
+import type { AggregateFunction, CastType, ColumnKind, LetterCase, SqlPreview, TransformPreview, TransformStep } from "./api";
 import { tr } from "./i18n";
 import { conditionalDraft, describeConditional } from "./conditionalColumn";
 import { describeExtract } from "./textExtract";
@@ -177,6 +177,7 @@ export function stepKindLabel(kind: StepKind): string {
     case "date_part": return tr("날짜 부분");
     case "unpivot_columns": return tr("열 피벗 해제");
     case "pivot_column": return tr("열 피벗");
+    case "sql": return "SQL";
   }
 }
 
@@ -225,10 +226,20 @@ export function describeStep(step: TransformStep): string {
       case "date_part": return `${step.column} → ${step.as_name}`;
       case "unpivot_columns": return `${list(step.columns)} → ${step.name_column}, ${step.value_column}`;
       case "pivot_column": return describePivot(step);
+      case "sql": return sqlSummary(step.sql);
     }
   })();
   return detail ? `${stepKindLabel(step.type)}: ${detail}` : stepKindLabel(step.type);
 }
+
+/** A SQL step's statement on one line, cut to `max` characters. */
+export function sqlSummary(sql: string, max = 60): string {
+  const line = sql.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/** The step kinds the step list can add: the form's, then a SQL step (which has no form fields). */
+export const LIST_KINDS: StepKind[] = [...FORM_ORDER, "sql"];
 
 /** The list with the step at `index` moved by `delta` (−1 up, +1 down); unchanged at either end. */
 export function moveStep<T>(steps: T[], index: number, delta: number): T[] {
@@ -237,4 +248,22 @@ export function moveStep<T>(steps: T[], index: number, delta: number): T[] {
   const next = [...steps];
   [next[index], next[target]] = [next[target], next[index]];
   return next;
+}
+
+/**
+ * A pipeline preview shown in the SQL editor's grid. The pipeline preview has
+ * no column types, so a column whose first non-empty value is a number or a
+ * logical value is shown as one (numbers right-aligned), anything else as text.
+ */
+export function transformPreviewAsSql(preview: TransformPreview, elapsedMs: number): SqlPreview {
+  const kindAt = (index: number): ColumnKind => {
+    const first = preview.rows.map((row) => row[index]).find((value) => value && value.t !== "Empty");
+    return first?.t === "Number" ? "Number" : first?.t === "Bool" ? "Bool" : "Text";
+  };
+  return {
+    columns: preview.columns.map((name, index) => ({ name, sql_type: "", kind: kindAt(index) })),
+    rows: preview.rows,
+    truncated: preview.truncated,
+    elapsed_ms: elapsedMs,
+  };
 }

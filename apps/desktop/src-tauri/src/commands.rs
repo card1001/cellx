@@ -605,6 +605,14 @@ pub async fn sql_to_table(
     data_jobs::run(&state, &jobs, "query", label, true, |wb| wb.run_sql_to_table(&sql, &name, replace))
 }
 
+/// The SQL editor's "save as recipe": a one-step SQL pipeline to save
+/// (`docs/design/sql-editor.md` 2). The screen names and saves it.
+#[tauri::command]
+pub async fn sql_recipe(state: State<'_, AppState>, sql: String) -> CmdResult<cellx_core::transform::TransformPipeline> {
+    let mut book = lock(&state)?;
+    book.wb.data().sql_recipe_pipeline(&sql).map_err(err)
+}
+
 /// DuckDB function names for SQL editor completion.
 #[tauri::command]
 pub async fn sql_functions(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
