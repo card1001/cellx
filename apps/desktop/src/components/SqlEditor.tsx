@@ -1,6 +1,9 @@
 // SQL editor (docs/design/sql-editor.md 6.4): DuckDB SELECT over the data
 // sheets with completion, a 200-row preview, saving the result as a data
 // sheet, elapsed time and cancel while it runs, and the error's line.
+// The same editor writes a data cleaning SQL step (`step`): there the
+// previous steps' result is `input`, the preview runs the pipeline, and the
+// statement goes into the step list instead of making a data sheet.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api, errorText, type SqlPreview, type TableInfo } from "../api";
@@ -56,10 +59,29 @@ type Status =
   | { kind: "running"; started: number; label: string }
   | { kind: "previewed"; rows: number; truncated: boolean; ms: number }
   | { kind: "saved"; table: string; rows: number; ms: number }
+  | { kind: "recipe" }
   | { kind: "cancelled" };
 
-export function SqlEditor(props: { tables: TableInfo[]; onSaved(table: TableInfo): Promise<void> }) {
-  const [sql, setSql] = useState(() => defaultSql(props.tables));
+/** A data cleaning SQL step being written (design 6.4). */
+export interface SqlStepMode {
+  /** The previous steps' result columns, completed as `input`; null while unknown. */
+  input: CompletionTable | null;
+  /** The pipeline's preview with this statement as the step. */
+  preview(sql: string): Promise<SqlPreview>;
+  submitLabel: string;
+  onSubmit(sql: string): void;
+  initialSql?: string;
+}
+
+export function SqlEditor(props: {
+  tables: TableInfo[];
+  onSaved?(table: TableInfo): Promise<void>;
+  /** "Save as recipe": a one-step SQL pipeline for data cleaning. */
+  onRecipe?(sql: string): Promise<void>;
+  step?: SqlStepMode;
+}) {
+  const step = props.step;
+  const [sql, setSql] = useState(() => step ? step.initialSql ?? "SELECT *\nFROM input" : defaultSql(props.tables));
   const [name, setName] = useState("result");
   const [preview, setPreview] = useState<SqlPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +144,7 @@ export function SqlEditor(props: { tables: TableInfo[]; onSaved(table: TableInfo
 
   const runPreview = async () => {
     if (running || !sql.trim()) return;
-    const result = await execute(tr("미리 보기"), () => api.sqlPreview(sql));
+    const result = await execute(tr("미리 보기"), () => (step ? step.preview(sql) : api.sqlPreview(sql)));
     if (!result) return;
     setPreview(result);
     setStatus({ kind: "previewed", rows: result.rows.length, truncated: result.truncated, ms: result.elapsed_ms });
@@ -136,11 +158,23 @@ export function SqlEditor(props: { tables: TableInfo[]; onSaved(table: TableInfo
     const result = await execute(target, () => api.sqlToTable(sql, target, !!existing));
     if (!result) return;
     setStatus({ kind: "saved", table: result.table.name, rows: result.rows, ms: result.elapsed_ms });
-    await props.onSaved(result.table);
+    await props.onSaved?.(result.table);
+  };
+
+  const runRecipe = async () => {
+    if (running || !sql.trim() || !props.onRecipe) return;
+    setError(null);
+    remember(sql);
+    try {
+      await props.onRecipe(sql);
+      setStatus({ kind: "recipe" });
+    } catch (e) {
+      setError(errorText(e));
+    }
   };
 
   const refreshCompletion = (text: string, cursor: number, force: boolean) => {
-    const next = complete(text, cursor, { tables, functions });
+    const next = complete(text, cursor, { tables, functions, leading: step?.input ? [step.input] : undefined });
     const typed = text[cursor - 1];
     const show = next && (force || next.prefix.length > 0 || (next.context !== "general" && (typed === "." || typed === " ")));
     setCompletion(show ? next : null);
@@ -252,20 +286,40 @@ export function SqlEditor(props: { tables: TableInfo[]; onSaved(table: TableInfo
           </select>
         )}
       </div>
-      <label>
-        {tr("결과 시트 이름")}
-        <input value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <button disabled={running || !name.trim()} onClick={() => void runSave()}>
-        {tr("데이터 시트로 저장")}
-      </button>
+      {step ? (
+        <>
+          {props.tables.some((t) => t.name.toLowerCase() === "input") && (
+            <p className="muted">{tr("SQL 단계 안에서 input은 앞 단계 결과입니다. 같은 이름의 데이터 시트는 읽을 수 없습니다.")}</p>
+          )}
+          <button disabled={running || !sql.trim()} onClick={() => step.onSubmit(sql)}>
+            {step.submitLabel}
+          </button>
+        </>
+      ) : (
+        <>
+          <label>
+            {tr("결과 시트 이름")}
+            <input value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <div className="sql-actions">
+            <button disabled={running || !name.trim()} onClick={() => void runSave()}>
+              {tr("데이터 시트로 저장")}
+            </button>
+            {props.onRecipe && (
+              <button disabled={running || !sql.trim()} onClick={() => void runRecipe()} title={tr("데이터 정리에서 다시 실행할 수 있는 SQL 단계 레시피로 저장합니다")}>
+                {tr("레시피로 저장")}
+              </button>
+            )}
+          </div>
+        </>
+      )}
       <div className="sql-status" aria-live="polite">
         {status.kind === "running" && (
           <>
             <span>
               {status.label} {formatElapsed(now - status.started)}
             </span>
-            <button onClick={() => void api.cancelDataJob()}>{tr("취소")}</button>
+            {!step && <button onClick={() => void api.cancelDataJob()}>{tr("취소")}</button>}
           </>
         )}
         {status.kind === "previewed" && (
@@ -279,6 +333,7 @@ export function SqlEditor(props: { tables: TableInfo[]; onSaved(table: TableInfo
             {status.table} {formatCount(status.rows)} {tr("행")} · {formatSeconds(status.ms)}
           </span>
         )}
+        {status.kind === "recipe" && <span>{tr("레시피로 저장했습니다. 데이터 정리의 저장된 파이프라인에서 실행하세요.")}</span>}
         {status.kind === "cancelled" && <span className="muted">{tr("취소했습니다")}</span>}
       </div>
       {error && (

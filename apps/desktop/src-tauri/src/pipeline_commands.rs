@@ -64,7 +64,10 @@ pub async fn save_transform_pipeline(state: State<'_, AppState>, saved: SavedPip
     if saved.name.trim().is_empty() || saved.name.len() > 120 {
         return Err("파이프라인 이름은 1~120자여야 합니다".into());
     }
+    let mut saved = saved;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
+    // SQL steps record the data sheets they read as the check finds them now.
+    book.wb.data().fill_sql_step_tables(&mut saved.pipeline).map_err(|e| e.to_string())?;
     // Validate the complete recipe against the live source schema before persisting it.
     book.wb.data().plan_transform(&saved.pipeline).map_err(|e| e.to_string())?;
     if let Some(existing) = book.pipelines.iter_mut().find(|item| item.id == saved.id) {

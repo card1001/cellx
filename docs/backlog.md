@@ -82,7 +82,7 @@
   - [x] (opus) 1. 코어: `sql_guard.rs`(설계 4.1 검사·`SqlAnalysis`, 문자열 안 `;` 허용, 금지 함수 감시 테스트), `validate_user_select`를 그 위로 옮겨 `DQUERY`·AI·SQL 패널도 강화, `preview_user_select`, `run_sql_to_table`(덮어쓰기 규칙·취소 시 기존 시트 유지·걸린 시간), `READ ONLY` 트랜잭션 가능 여부 확인, `json_serialize_sql` 실제 모양으로 설계 9절 고치기 (#185)
   - [x] 2. SQL 편집기 화면: `SqlEditor.tsx`(미리 보기 200행·데이터 시트로 저장·덮어쓰기 확인·경과 시간·취소·오류 줄), Tauri 명령 `sql_preview`·`sql_to_table`·`sql_functions`, `sqlComplete.ts` 자동 완성(표·열·별칭·함수·키워드)과 vitest, 실행 기록(최근 20개), 기능 문서 (#186)
   - [x] (opus) 3. 파이프라인 SQL 단계 코어: `TransformStep::Sql`, `input` CTE, 결과 열 탐침(설계 4.3), `required_join_tables`에 SQL이 읽는 시트, 증분 거부, 자동 보고서 의존 순서 테스트 (#187)
-  - [ ] 4. 데이터 정리 화면의 'SQL' 단계(같은 편집기, `input`·앞 단계 열 자동 완성), 편집기의 '레시피로 저장', 기능 문서
+  - [x] 4. 데이터 정리 화면의 'SQL' 단계(같은 편집기, `input`·앞 단계 열 자동 완성), 편집기의 '레시피로 저장', 기능 문서 (#188)
   - [ ] 5. 벤치마크: `cellx bench-scale`에 검사·미리 보기·조인+윈도 결과 저장·SQL 단계 실행 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절)
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응
 

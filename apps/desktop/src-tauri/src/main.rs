@@ -121,6 +121,7 @@ fn main() {
             commands::sql_preview,
             commands::sql_to_table,
             commands::sql_functions,
+            commands::sql_recipe,
             pipeline_commands::profile_data_table,
             powerquery_commands::power_queries,
             powerquery_commands::apply_power_queries,
