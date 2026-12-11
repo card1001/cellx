@@ -1,6 +1,6 @@
 # 설계: 통합 문서 비교·수식 감사
 
-상태: 1~2단계 구현(#191: 설계, 코어 비교·감사 엔진과 CLI `cellx compare`·`cellx audit`). 3단계(화면)부터 남음. 백로그 '확장'의 통합 문서 비교·감사 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1~3단계 구현(#191: 설계, 코어 비교·감사 엔진과 CLI `cellx compare`·`cellx audit`; 3단계: 화면). 4단계(열 정렬·규칙 비교)부터 남음. 백로그 '확장'의 통합 문서 비교·감사 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 
@@ -67,9 +67,10 @@
 
 ## 7. 데이터 구조
 
-- `compare.rs`: `CompareOptions { max_diffs, align_rows, formats, impact_cells }`, `CompareReport { sheets: Vec<SheetDiff>, counts: DiffCounts, truncated }`, `SheetDiff { name, status, old_index, new_index, inserted_rows, deleted_rows, aligned, counts, cells }`, `CellDiff { kind, col, cell, old, new: Option<CellSide { row, input, value }>, format, impact }`, `align_rows(&[u64], &[u64])`, `Workbook::compare_with`.
+- `compare.rs`: `CompareOptions { max_diffs, align_rows, formats, impact_cells }`, `CompareReport { sheets: Vec<SheetDiff>, counts: DiffCounts, truncated }`, `SheetDiff { name, status, old_index, new_index, inserted_rows, deleted_rows, aligned, row_runs, counts, cells }`(`row_runs`: 짝지은 행 구간 `[이전 행, 새 행, 길이]` — 나란히 보기가 맞춘 행을 같은 줄에 놓는 데 씀), `CellDiff { kind, col, cell, old, new: Option<CellSide { row, input, value }>, format, impact }`, `align_rows(&[u64], &[u64])`, `Workbook::compare_with`.
 - `formula_audit.rs`: `AuditOptions { max_findings, blank_references }`, `AuditReport { formula_cells, distinct_formulas, counts, findings, truncated }`, `Finding { kind, sheet, sheet_name, row, col, cell, input, detail }`, `Workbook::audit_formulas`.
 - JSON은 serde 직렬화 그대로(종류는 snake_case) — 화면(3단계)과 CLI `--json`이 같은 모양을 씁니다.
+- 화면(3단계): Tauri `compare_commands.rs`의 `compare_workbooks(old_path, new_path?, formats, align_rows)`(새 쪽이 없으면 열린 통합 문서), `compare_cells(side, sheet, rows, cols)`(나란히 보기 창, 한 번에 4,000칸까지), `compare_close`, `audit_formulas(blank_references)`. 비교한 파일은 대화상자가 열린 동안 `CompareState`에 두어 창을 옮길 때 다시 열지 않습니다. 열린 통합 문서 쪽은 그때그때 읽으므로 비교 뒤에 고치면 나란히 보기가 어긋날 수 있습니다(다시 「비교」). 화면은 항상 서식까지 비교하고 「서식 차이 표시」는 목록에서만 거릅니다.
 
 ## 8. 단계별 PR
 

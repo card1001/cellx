@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod compare_commands;
 mod recovery;
 mod pipeline_commands;
 mod powerquery_commands;
@@ -58,6 +59,7 @@ fn main() {
         .manage(report_commands::ReportRunState::default())
         .manage(schedule_commands::SchedulerState::default())
         .manage(data_jobs::DataJobState::default())
+        .manage(compare_commands::CompareState::default())
         .setup(|app| {
             // 자동 복구 files live with the app's local data.
             let dir = app
@@ -216,6 +218,10 @@ fn main() {
             commands::set_date1904,
             commands::set_iteration,
             commands::relationships,
+            compare_commands::compare_workbooks,
+            compare_commands::compare_cells,
+            compare_commands::compare_close,
+            compare_commands::audit_formulas,
             commands::suggest_relationships,
             commands::add_relationship,
             commands::delete_relationship,

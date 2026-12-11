@@ -905,6 +905,25 @@ export type Direction = "Up" | "Down" | "Left" | "Right";
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+// 검토 → 통합 문서 비교·수식 감사 (docs/design/workbook-compare.md, compare_commands.rs)
+export type DiffKind = "added" | "removed" | "value_changed" | "formula_changed" | "formula_to_constant" | "constant_to_formula" | "format_changed";
+export interface CompareCellSide { row: number; input: string; value: string }
+export interface CellDiff { kind: DiffKind; col: number; cell: string; old?: CompareCellSide; new?: CompareCellSide; format?: string[]; impact?: number }
+export interface DiffCounts {
+  added: number; removed: number; values: number; formulas: number; formula_to_constant: number;
+  constant_to_formula: number; formats: number; inserted_rows: number; deleted_rows: number;
+}
+export interface SheetDiff {
+  name: string; status: "same" | "changed" | "added" | "removed"; old_index?: number; new_index?: number;
+  inserted_rows: number[]; deleted_rows: number[]; aligned: boolean; row_runs: [number, number, number][];
+  counts: DiffCounts; cells: CellDiff[];
+}
+export interface CompareReport { sheets: SheetDiff[]; counts: DiffCounts; truncated: boolean }
+export interface WindowCell { input: string; text: string }
+export type FindingKind = "ref_error" | "missing_sheet" | "error_value" | "external_link" | "blank_reference" | "constant_in_formula_run" | "inconsistent_formula";
+export interface AuditFinding { kind: FindingKind; sheet: number; sheet_name: string; row: number; col: number; cell: string; input: string; detail: string }
+export interface AuditReport { formula_cells: number; distinct_formulas: number; counts: Partial<Record<FindingKind, number>>; findings: AuditFinding[]; truncated: boolean }
+
 export const api = {
   bookInfo: () => invoke<BookInfo>("book_info"),
   newBook: () => invoke<BookInfo>("new_book"),
@@ -1200,6 +1219,12 @@ export const api = {
     filters: ColumnFilter[] = [],
   ) => invoke<void>("export_table", { table, path, locale, encoding, sort, filters }),
   dropTable: (table: string) => invoke<BookInfo>("drop_table", { table }),
+  compareWorkbooks: (oldPath: string, newPath: string | null, formats: boolean, alignRows: boolean) =>
+    invoke<CompareReport>("compare_workbooks", { oldPath, newPath, formats, alignRows }),
+  compareCells: (side: "old" | "new", sheet: number, rows: [number, number], cols: [number, number]) =>
+    invoke<WindowCell[][]>("compare_cells", { side, sheet, rows, cols }),
+  compareClose: () => invoke<void>("compare_close"),
+  auditFormulas: (blankReferences: boolean) => invoke<AuditReport>("audit_formulas", { blankReferences }),
   relationships: () => invoke<RelationshipStatus[]>("relationships"),
   suggestRelationships: () => invoke<RelationshipKeys[]>("suggest_relationships"),
   addRelationship: (k: RelationshipKeys) =>

@@ -110,6 +110,8 @@ import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
 import { RelationsDialog } from "./components/RelationsDialog";
+import { CompareDialog } from "./components/CompareDialog";
+import { AuditPanel } from "./components/AuditPanel";
 import { ReportsDialog } from "./components/ReportsDialog";
 import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
@@ -231,6 +233,8 @@ export default function App() {
   // A page of a sorted or filtered data sheet can take seconds (saving the
   // row order of a very large table): the progress window follows it too.
   const [gridBusy, setGridBusy] = useState(false);
+  // 검토 → 수식 감사 (a floating window, not a modal dialog).
+  const [auditOpen, setAuditOpen] = useState(false);
   const projectPath = info?.path && /\.cellx$/i.test(info.path) ? info.path : null;
   useEffect(() => {
     setFailedReports([]);
@@ -2775,6 +2779,8 @@ export default function App() {
       void run("통합 문서 보호 해제", () => api.unprotectBook(null)).then(() => refreshInfo());
     },
     customViews: () => setDialog({ kind: "customViews" }),
+    compareBooks: () => setDialog({ kind: "compare" }),
+    auditFormulas: () => setAuditOpen(true),
     iterate: () => setDialog({ kind: "iteration" }),
     date1904: () => {
       const on = !info?.date1904;
@@ -3844,6 +3850,8 @@ export default function App() {
           }}
         />
       )}
+      {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
+      {auditOpen && <AuditPanel onGoTo={(ref) => void goTo(ref)} onClose={() => setAuditOpen(false)} />}
       {dialog?.kind === "customViews" && (
         <CustomViewsDialog
           active={sheetIndex >= 0 ? sheetIndex : 0}
