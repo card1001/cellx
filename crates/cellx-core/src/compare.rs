@@ -156,6 +156,11 @@ pub struct SheetDiff {
     /// False when the sheet was too large to align and rows were compared
     /// by position.
     pub aligned: bool,
+    /// Paired rows as runs `[old_row, new_row, length]`: row `old_row + k`
+    /// of the old sheet lines up with `new_row + k` of the new one. Rows
+    /// in no run (empty or not) have no counterpart. The side-by-side view
+    /// uses it to show matching rows next to each other.
+    pub row_runs: Vec<[i32; 3]>,
     pub counts: DiffCounts,
     pub cells: Vec<CellDiff>,
 }
@@ -446,12 +451,19 @@ fn compare_sheet(old: &Workbook, new: &Workbook, os: u32, ns: u32, name: &str, o
         inserted_rows: Vec::new(),
         deleted_rows: Vec::new(),
         aligned,
+        row_runs: Vec::new(),
         counts: DiffCounts::default(),
         cells: Vec::new(),
     };
     for (oi, ni) in pairs {
         let orow = oi.map(|k| k as i32 + 1);
         let nrow = ni.map(|k| k as i32 + 1);
+        if let (Some(o), Some(n)) = (orow, nrow) {
+            match diff.row_runs.last_mut() {
+                Some(run) if run[0] + run[2] == o && run[1] + run[2] == n => run[2] += 1,
+                _ => diff.row_runs.push([o, n, 1]),
+            }
+        }
         let ocells: BTreeMap<i32, &Snap> = orow.map(|r| sides.old.row(r).map(|((_, c), s)| (*c, s)).collect()).unwrap_or_default();
         let ncells: BTreeMap<i32, &Snap> = nrow.map(|r| sides.new.row(r).map(|((_, c), s)| (*c, s)).collect()).unwrap_or_default();
         match (orow, nrow) {
@@ -520,6 +532,7 @@ fn one_sided_sheet(wb: &Workbook, sheet: u32, name: &str, added: bool, budget: &
         inserted_rows: Vec::new(),
         deleted_rows: Vec::new(),
         aligned: true,
+        row_runs: Vec::new(),
         counts,
         cells,
     })
@@ -642,6 +655,8 @@ mod tests {
         let s = &r.sheets[0];
         assert_eq!(s.inserted_rows, vec![3]);
         assert!(s.deleted_rows.is_empty());
+        // Old rows 1-2 sit at new rows 1-2, old rows 3-4 moved to 4-5.
+        assert_eq!(s.row_runs, vec![[1, 1, 2], [3, 4, 2]]);
         let changed: Vec<_> = s.cells.iter().filter(|d| d.kind != DiffKind::Added).collect();
         // Only the edited quantity and the formula that now shows another
         // value; the moved formulas (=B4*2 → =B5*2) are the same formula.

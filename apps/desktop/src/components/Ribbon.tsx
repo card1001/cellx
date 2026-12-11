@@ -123,6 +123,8 @@ export interface RibbonActions {
   date1904(): void;
   iterate(): void;
   customViews(): void;
+  compareBooks(): void;
+  auditFormulas(): void;
   orientation(landscape: boolean): void;
   fitWidth(fit: FitMode): void;
   printGrid(v: boolean): void;
@@ -1017,6 +1019,14 @@ export function Ribbon(props: Props) {
               </Btn>
               <Btn big title={tr("통합 문서 보호: 시트 추가·삭제·이름 바꾸기·이동·숨기기를 막습니다")} on={props.protectedBook} onClick={a.protectBook}>
                 <span className="ic">📕</span>{tr("통합 문서 보호")}
+              </Btn>
+            </Group>
+            <Group label={tr("검사")}>
+              <Btn big title={tr("통합 문서 비교: 두 xlsx 파일(또는 파일과 열린 통합 문서)의 값·수식·서식 차이를 나란히 봅니다")} onClick={a.compareBooks}>
+                <span className="ic">⇆</span>{tr("통합 문서 비교")}
+              </Btn>
+              <Btn big title={tr("수식 감사: 끊긴 참조·오류·다른 통합 문서 연결·일관되지 않은 수식·상수로 덮인 수식을 찾습니다")} onClick={a.auditFormulas}>
+                <span className="ic">🔎</span>{tr("수식 감사")}
               </Btn>
             </Group>
           </>
