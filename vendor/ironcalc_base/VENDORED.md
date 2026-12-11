@@ -47,3 +47,4 @@ CellX에서 바꾼 부분:
 39. VALUE·VALUETOTEXT: 범위·배열 인수는 칸마다 결과를 펼침(`functions/text/common.rs`의 `broadcast_text`). VALUETOTEXT의 두 번째 인수 format(0 간단, 1 엄격: 문자열을 따옴표로 감싸고 안의 따옴표는 두 번, 그 밖의 값은 #VALUE!)을 받음.
 40. ISFORMULA: 여러 칸 범위는 칸마다 TRUE/FALSE를 펼침(이전에는 한 행·한 열이면 첫 칸만, 그 밖에는 #VALUE!). 근거는 IronCalc IS_family_array.xlsx(Excel이 저장한 `ISFORMULA(A2:A16)`의 칸별 값). 정적 분석도 인수 모양을 따름(`scalar_arguments`).
 41. TEXTJOIN·FIND·SUBSTITUTE를 Excel 저장값에 맞춤(IronCalc TEXTJOIN_check_issue_1852, FIND_SEARCH_issue_1881, SUBSTITUTE_issue_1889): TEXTJOIN은 구분자 범위·배열을 차례로 쓰고(첫 인수 서명 Vector, 파일에서 읽을 때 `@`를 붙이지 않음), ignore_empty를 비우면 TRUE, 빈 인수 자리는 빈 문자열, 빈 칸 무시면 수식의 ""도 건너뜀, 32,767자를 넘으면 #CALC!. FIND의 찾을 문자열이 ""이면 시작 위치를 돌려주고 글자 수+1까지 받음(SEARCH는 글자 수까지), 위치는 바이트가 아니라 글자로 셈. SUBSTITUTE의 instance_num이 논리값이면 #VALUE!.
+42. SUMPRODUCT: 인수가 모두 셀·한 칸 범위·상수이고 1×1이면 텍스트 값은 0이 아니라 #VALUE!(POI FormulaEvalTestData_Copy J1328의 Excel 저장값, POI `Sumproduct.java`).

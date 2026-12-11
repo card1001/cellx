@@ -163,7 +163,7 @@
 - [x] TEXTJOIN을 Excel 저장값에 맞추기 (IronCalc TEXTJOIN_check_issue_1852 불일치 5개): 빈 인수 자리(`TEXTJOIN("-",FALSE,"a",,"b")`)는 빈 문자열로 넣어 "a--b", ignore_empty를 비우면(`TEXTJOIN("-",,…)`) TRUE, 빈 칸 무시(TRUE)면 수식이 돌려준 ""도 건너뜀, 결과가 32,767자를 넘으면 #CALC!, 구분자에 범위·배열(`TEXTJOIN(D1:D2,…)`)을 주면 차례로 돌려 씀("a,b;c,d", 파일에서 읽을 때 `@`를 붙이지 않음) (#197)
 - [x] FIND의 찾을 문자열이 ""이면 시작 위치를 돌려줌(`FIND("","abc",4)`=4, `FIND("","")`=1, 시작 위치가 글자 수+1을 넘으면 #VALUE!). SEARCH는 같은 파일에서 글자 수까지만 받음(`SEARCH("","")`·`SEARCH("","abc",4)`는 #VALUE!). 위치 검사를 바이트가 아니라 글자 수로 (IronCalc FIND_SEARCH_issue_1881 9개) (#197)
 - [x] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE·FALSE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개) (#197)
-- [ ] SUMPRODUCT의 인수가 모두 한 칸 범위(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 보고 텍스트 칸("4")이 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0
+- [x] SUMPRODUCT의 인수가 모두 한 칸 범위·셀·상수(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 곱하고 텍스트("4")가 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0. 한 칸 곱에서 빈 칸·논리값은 근거가 없어 그대로(0·무시) (#198)
 - [x] 일본어·중국어(간체·번체) 화면에서 영어로 대신 보이던 `tr()` 라벨 140개 번역(ja 137, zh-CN 131, zh-TW 134: 리본·테두리·인쇄·보호·차트·데이터 파이프라인 등). `i18n.test.ts`에 ja-JP·zh-CN·zh-TW는 영어 대체가 아니라 자기 사전에 있어야 통과하는 검사를 추가(`hasOwnTranslation`). Excel 용어는 각 언어판 Excel의 이름을 기억에 따라 썼고 원어민 검토는 하지 못함 (#199)
 - [ ] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 지금은 CLI(`cellx compare --report`)만 있음 (#194 '확인하지 못한 것')
 - [ ] (opus) 반복 계산 결과를 Excel에 맞추기: POI 57535(`iterate="1"`, 기본 100회·0.001)에서 Excel E5=1.33333326, CellX 1.3333333326 — 계산 순서와 멈추는 조건이 Excel과 다름. Excel 반복 순서 근거(시트 순·calcChain 순 등)를 찾은 뒤 맞추기
