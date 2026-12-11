@@ -165,7 +165,7 @@
 - [x] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE·FALSE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개) (#197)
 - [x] SUMPRODUCT의 인수가 모두 한 칸 범위·셀·상수(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 곱하고 텍스트("4")가 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0. 한 칸 곱에서 빈 칸·논리값은 근거가 없어 그대로(0·무시) (#198)
 - [ ] 일본어·중국어(간체·번체) 화면에서 영어로 대신 보이는 라벨 채우기: `tr()` 라벨 중 약 140개(리본 56, App 35, ObjectDialogs 23, DataDialogs 13~17 등)가 그 언어 사전에 없어 영어로 보임. `i18n.test.ts`의 'has every UI label' 검사가 영어 대체도 통과시키므로 ja-JP·zh-CN·zh-TW는 자기 사전에 있어야 통과하게 바꾸기
-- [ ] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 지금은 CLI(`cellx compare --report`)만 있음 (#194 '확인하지 못한 것')
+- [ ] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 지금은 CLI(`cellx compare --report`)만 있음 (#194 '확인하지 못한 것') (진행 중)
 - [ ] (opus) 반복 계산 결과를 Excel에 맞추기: POI 57535(`iterate="1"`, 기본 100회·0.001)에서 Excel E5=1.33333326, CellX 1.3333333326 — 계산 순서와 멈추는 조건이 Excel과 다름. Excel 반복 순서 근거(시트 순·calcChain 순 등)를 찾은 뒤 맞추기
 
 ## 사용자 확인 필요
