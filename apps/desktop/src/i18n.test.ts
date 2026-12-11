@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as TypeScript from "typescript";
-import { DEFAULT_LOCALE, formatLocaleDate, formatLocaleNumber, formatLocaleTime, normalizeLocale, translate, translateText } from "./i18n";
+import { DEFAULT_LOCALE, formatLocaleDate, formatLocaleNumber, formatLocaleTime, hasOwnTranslation, normalizeLocale, translate, translateText } from "./i18n";
 
 describe("locale selection", () => {
   it("starts in Korean until the user picks a language", () => {
@@ -101,6 +101,12 @@ describe("translation coverage", () => {
   it.each(["en-US", "ja-JP", "zh-CN", "zh-TW"] as const)("has every UI label in %s", (locale) => {
     expect(keys.size).toBeGreaterThan(400);
     const missing = [...keys].filter((k) => /[가-힣]/.test(k) && !untranslatable(k) && translateText(locale, k) === k);
+    expect(missing).toEqual([]);
+  });
+  // Japanese and Chinese fall back to English: a label missing from their
+  // own dictionary shows in English, so it must be there too.
+  it.each(["ja-JP", "zh-CN", "zh-TW"] as const)("has every UI label in %s's own dictionary", (locale) => {
+    const missing = [...keys].filter((k) => /[가-힣]/.test(k) && !untranslatable(k) && !hasOwnTranslation(locale, k));
     expect(missing).toEqual([]);
   });
   it("rejects untranslated Korean text in JSX content and user-facing attributes", () => {
