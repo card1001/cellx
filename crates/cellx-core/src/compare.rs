@@ -1085,7 +1085,8 @@ mod tests {
         let opts = CompareOptions { align_cols: false, ..CompareOptions::default() };
         let r = old.compare_with(&new, &opts).unwrap();
         assert!(r.sheets[0].counts.total_cells() > 3);
-        assert!(r.sheets[0].inserted_cols.is_empty());
+        // By position, only the extra last column has no counterpart.
+        assert_eq!(r.sheets[0].inserted_cols, vec![4]);
     }
 
     #[test]
