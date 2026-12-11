@@ -196,13 +196,22 @@ impl<'a> Model<'a> {
                 message: "3D ranges not supported".to_string(),
             };
         }
-        if left.row != right.row && left.column != right.column {
-            // FIXME: Implicit intersection or dynamic arrays
-            return CalcResult::Error {
-                error: Error::VALUE,
-                origin: cell,
-                message: "argument must be a reference to a single cell".to_string(),
-            };
+        // CellX: a range gives TRUE/FALSE for each cell, as Excel does
+        // (IronCalc IS_family_array.xlsx: `ISFORMULA(A2:A16)` saved by Excel
+        // with one value per cell). Formulas from before dynamic arrays get an
+        // `@` and reach here as a single cell.
+        if left.row != right.row || left.column != right.column {
+            use crate::expressions::parser::ArrayNode;
+            let mut rows = Vec::new();
+            for row in left.row..=right.row {
+                let mut data_row = Vec::new();
+                for column in left.column..=right.column {
+                    let is_formula = matches!(self.get_cell_formula(left.sheet, row, column), Ok(Some(_)));
+                    data_row.push(ArrayNode::Boolean(is_formula));
+                }
+                rows.push(data_row);
+            }
+            return CalcResult::Array(rows);
         }
         let is_formula = if let Ok(f) = self.get_cell_formula(left.sheet, left.row, left.column) {
             f.is_some()

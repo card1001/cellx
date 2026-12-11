@@ -45,3 +45,4 @@ CellX에서 바꾼 부분:
 37. 분산·표준편차(VAR·VAR.P·VAR.S·VARA·VARPA·STDEV 계열 12개, DEVSQ, DVAR·DVARP·DSTDEV·DSTDEVP): x와 x²를 더해 빼던 계산을 Welford 방식으로 바꿈. 1000000001~1000000004처럼 큰 값이 서로 가까우면 결과가 0이 되던 문제(IronCalc issue 1790).
 38. 구조적 참조의 지정자 두 개: `표[[#Headers],[#Data],[열]]`, `표[[#Data],[#Totals]]` (`TableSpecifier::HeadersData`, `DataTotals`). `표[[#Totals]]`처럼 지정자만 있는 이중 괄호의 바깥 `]`를 읽지 않아 #ERROR!가 되던 문제도 고침(issue 1735).
 39. VALUE·VALUETOTEXT: 범위·배열 인수는 칸마다 결과를 펼침(`functions/text/common.rs`의 `broadcast_text`). VALUETOTEXT의 두 번째 인수 format(0 간단, 1 엄격: 문자열을 따옴표로 감싸고 안의 따옴표는 두 번, 그 밖의 값은 #VALUE!)을 받음.
+40. ISFORMULA: 여러 칸 범위는 칸마다 TRUE/FALSE를 펼침(이전에는 한 행·한 열이면 첫 칸만, 그 밖에는 #VALUE!). 근거는 IronCalc IS_family_array.xlsx(Excel이 저장한 `ISFORMULA(A2:A16)`의 칸별 값). 정적 분석도 인수 모양을 따름(`scalar_arguments`).
