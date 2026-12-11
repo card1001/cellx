@@ -11,6 +11,8 @@
 //! cellx run <프로젝트.cellx> [옵션]      창 없이 자동 보고서 실행(종료 코드 0~5)
 //! cellx eval <파일.xlsx> <셀>             파일을 열어 한 셀의 값 확인
 //! cellx compare <이전.xlsx> <새.xlsx>      두 통합 문서의 값·수식·서식 차이(행 삽입 정렬)
+//!   [--report 보고서.xlsx] [--marked 사본.xlsx]  차이 보고서·색칠한 사본 내보내기
+//! cellx bench-compare --rows 100000       큰 시트 비교·보고서 시간 측정
 //! cellx audit <파일.xlsx>                  수식 감사(#REF!·외부 연결·빈 셀 참조·덮인 수식·불일치 수식)
 //! ```
 
@@ -102,6 +104,14 @@ enum Command {
         #[arg(long, default_value_t = 25_000)]
         rows: i32,
     },
+    /// 큰 시트 두 판(행 삽입·삭제·수정)의 비교·차이 보고서·색칠한 사본 시간을 측정합니다.
+    BenchCompare {
+        #[arg(long, default_value_t = 100_000)]
+        rows: i32,
+        /// 측정용 xlsx를 잠시 저장할 폴더
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
     /// 큰 일반 시트에서 저장·열기·정렬·필터·행 삽입 등 작업 시간을 측정합니다.
     BenchSheet {
         #[arg(long, default_value_t = 100_000)]
@@ -146,6 +156,15 @@ enum Command {
         /// 차이가 있으면 종료 코드 1
         #[arg(long)]
         fail_on_diff: bool,
+        /// 차이 보고서 xlsx 저장(요약, 시트별 목록, 규칙)
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// 새 문서의 사본에 차이 셀을 종류별 색으로 칠하고 이전 내용을 메모로 달아 저장
+        #[arg(long)]
+        marked: Option<PathBuf>,
+        /// 차이 목록을 터미널에 출력하지 않음(요약만)
+        #[arg(long)]
+        quiet: bool,
     },
     /// xlsx의 수식 문제(#REF!·없는 시트·오류 값·외부 연결·빈 셀 참조·덮인 수식·불일치 수식)를 찾습니다.
     Audit {
@@ -206,9 +225,10 @@ fn main() -> Result<()> {
         }
         Command::BenchCalc { rows } => bench::bench_calc(rows)?,
         Command::BenchSheet { rows, dir } => bench::bench_sheet(rows, &dir)?,
+        Command::BenchCompare { rows, dir } => bench::bench_compare(rows, &dir)?,
         Command::Run { .. } => unreachable!(),
         Command::MakeDemo { csv, out } => bench::make_demo(&csv, &out)?,
-        Command::Compare { old, new, json, limit, no_format, no_align, no_rules, fail_on_diff } => {
+        Command::Compare { old, new, json, limit, no_format, no_align, no_rules, fail_on_diff, report, marked, quiet } => {
             let opts = cellx_core::compare::CompareOptions {
                 max_diffs: limit,
                 align_rows: !no_align,
@@ -217,7 +237,8 @@ fn main() -> Result<()> {
                 formats: !no_format,
                 ..Default::default()
             };
-            let same = inspect::compare(&old, &new, &opts, json.as_deref())?;
+            let out = inspect::CompareOutputs { json: json.as_deref(), report: report.as_deref(), marked: marked.as_deref(), quiet };
+            let same = inspect::compare(&old, &new, &opts, &out)?;
             if fail_on_diff && !same {
                 std::process::exit(1);
             }

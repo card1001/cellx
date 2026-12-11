@@ -15,6 +15,7 @@ pub mod dashboard;
 pub mod data;
 pub mod datatools;
 pub mod compare;
+pub mod compare_export;
 pub mod error;
 pub mod extras;
 pub mod formula_audit;

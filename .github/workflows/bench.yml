@@ -33,6 +33,10 @@ jobs:
             --baseline docs/bench-baseline.json \
             --json bench.json --markdown bench.md
           cat bench.md >> "$GITHUB_STEP_SUMMARY"
+      - name: 통합 문서 비교 (10만 행)
+        run: |
+          target/release/cellx bench-compare --rows 100000 --dir "$RUNNER_TEMP" | tee compare.txt
+          { echo; echo '### 통합 문서 비교 (10만 행)'; echo '```'; cat compare.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: bench-${{ github.sha }}

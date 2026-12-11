@@ -3,22 +3,11 @@
 use std::path::Path;
 
 use anyhow::Result;
-use cellx_core::compare::{CompareOptions, CompareReport, DiffKind, RuleChange, RuleKind, RuleSide, SheetStatus};
+use cellx_core::compare::{CompareOptions, CompareReport, RuleSide, SheetStatus};
+use cellx_core::compare_export::{report_workbook, runs_text};
 use cellx_core::formula_audit::{AuditOptions, AuditReport, FindingKind};
 use cellx_core::refs::column_name;
 use cellx_core::Workbook;
-
-fn kind_label(k: DiffKind) -> &'static str {
-    match k {
-        DiffKind::Added => "추가",
-        DiffKind::Removed => "삭제",
-        DiffKind::ValueChanged => "값",
-        DiffKind::FormulaChanged => "수식",
-        DiffKind::FormulaToConstant => "수식→상수",
-        DiffKind::ConstantToFormula => "상수→수식",
-        DiffKind::FormatChanged => "서식",
-    }
-}
 
 fn finding_label(k: FindingKind) -> &'static str {
     match k {
@@ -32,14 +21,9 @@ fn finding_label(k: FindingKind) -> &'static str {
     }
 }
 
-pub fn print_compare(r: &CompareReport) {
+pub fn print_compare(r: &CompareReport, quiet: bool) {
     for s in &r.sheets {
-        let status = match s.status {
-            SheetStatus::Same => "같음",
-            SheetStatus::Changed => "바뀜",
-            SheetStatus::Added => "새 시트",
-            SheetStatus::Removed => "없어진 시트",
-        };
+        let status = s.status.label();
         println!("[{}] {status}", s.name);
         if s.status == SheetStatus::Same {
             continue;
@@ -52,10 +36,10 @@ pub fn print_compare(r: &CompareReport) {
             if s.aligned { "" } else { " (너무 커서 맞춤 없이 위치로 비교)" }
         );
         if !s.inserted_rows.is_empty() {
-            println!("  삽입된 행(새 문서): {}", rows_text(&s.inserted_rows));
+            println!("  삽입된 행(새 문서): {}", runs_text(&s.inserted_rows));
         }
         if !s.deleted_rows.is_empty() {
-            println!("  삭제된 행(이전 문서): {}", rows_text(&s.deleted_rows));
+            println!("  삭제된 행(이전 문서): {}", runs_text(&s.deleted_rows));
         }
         if !s.inserted_cols.is_empty() {
             println!("  삽입된 열(새 문서): {}", cols_text(&s.inserted_cols));
@@ -63,10 +47,10 @@ pub fn print_compare(r: &CompareReport) {
         if !s.deleted_cols.is_empty() {
             println!("  삭제된 열(이전 문서): {}", cols_text(&s.deleted_cols));
         }
-        for d in &s.cells {
+        for d in s.cells.iter().filter(|_| !quiet) {
             let old = d.old.as_ref().map(|o| format!("{} [{}{}]", shown(&o.input, &o.value), column_name(o.col), o.row)).unwrap_or_default();
             let new = d.new.as_ref().map(|n| shown(&n.input, &n.value)).unwrap_or_default();
-            let mut line = format!("  {:<6} {:<9} {old} → {new}", d.cell, kind_label(d.kind));
+            let mut line = format!("  {:<6} {:<9} {old} → {new}", d.cell, d.kind.label());
             if !d.format.is_empty() {
                 line.push_str(&format!(" (서식: {})", d.format.join(",")));
             }
@@ -76,19 +60,10 @@ pub fn print_compare(r: &CompareReport) {
             println!("{line}");
         }
     }
-    if !r.rules.is_empty() {
+    if !r.rules.is_empty() && !quiet {
         println!("[규칙]");
         for d in &r.rules {
-            let kind = match d.kind {
-                RuleKind::Name => "이름",
-                RuleKind::Validation => "유효성",
-                RuleKind::ConditionalFormat => "조건부 서식",
-            };
-            let change = match d.change {
-                RuleChange::Added => "추가",
-                RuleChange::Removed => "삭제",
-                RuleChange::Changed => "변경",
-            };
+            let (kind, change) = (d.kind.label(), d.change.label());
             let at = d.sheet.as_ref().map(|s| format!("{s}!")).unwrap_or_default();
             let side = |s: &Option<RuleSide>| s.as_ref().map(|s| format!("{at}{} {}", s.range, s.rule)).unwrap_or_default();
             println!("  {kind:<6} {change} {} → {}", side(&d.old), side(&d.new));
@@ -115,29 +90,46 @@ fn cols_text(cols: &[i32]) -> String {
     cols.iter().map(|c| column_name(*c)).collect::<Vec<_>>().join(", ")
 }
 
-fn rows_text(rows: &[i32]) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < rows.len() {
-        let mut j = i;
-        while j + 1 < rows.len() && rows[j + 1] == rows[j] + 1 {
-            j += 1;
-        }
-        parts.push(if i == j { rows[i].to_string() } else { format!("{}-{}", rows[i], rows[j]) });
-        i = j + 1;
-    }
-    parts.join(", ")
+/// Where `cellx compare` writes its results besides the terminal.
+#[derive(Default)]
+pub struct CompareOutputs<'a> {
+    pub json: Option<&'a Path>,
+    /// 차이 보고서 xlsx (요약·시트별 목록·규칙)
+    pub report: Option<&'a Path>,
+    /// 새 문서를 색칠한 사본
+    pub marked: Option<&'a Path>,
+    /// Counts only, no cell list.
+    pub quiet: bool,
 }
 
-/// Prints the comparison; true when the workbooks are the same.
-pub fn compare(old: &Path, new: &Path, opts: &CompareOptions, json: Option<&Path>) -> Result<bool> {
+/// Prints the comparison and writes the asked outputs; true when the
+/// workbooks are the same.
+pub fn compare(old: &Path, new: &Path, opts: &CompareOptions, out: &CompareOutputs) -> Result<bool> {
     let a = Workbook::open_xlsx(old)?;
-    let b = Workbook::open_xlsx(new)?;
+    let mut b = Workbook::open_xlsx(new)?;
     let report = a.compare_with(&b, opts)?;
-    print_compare(&report);
-    if let Some(path) = json {
+    print_compare(&report, out.quiet);
+    if let Some(path) = out.json {
         std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
         println!("JSON 저장: {}", path.display());
+    }
+    if let Some(path) = out.report {
+        let label = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let (wb, stats) = report_workbook(&report, &label(old), &label(new))?;
+        wb.save_xlsx(path)?;
+        println!("차이 보고서 저장: {} (목록 시트 {}개, 차이 {}줄)", path.display(), stats.list_sheets, stats.rows);
+    }
+    if let Some(path) = out.marked {
+        drop(a);
+        let stats = b.mark_differences(&report, true)?;
+        b.save_xlsx(path)?;
+        println!(
+            "색칠한 사본 저장: {} (셀 {}개, 메모 {}개{})",
+            path.display(),
+            stats.cells,
+            stats.notes,
+            if stats.unplaced > 0 { format!(", 삭제된 행·열의 셀 {}개는 목록에만", stats.unplaced) } else { String::new() }
+        );
     }
     Ok(report.is_identical())
 }
@@ -171,11 +163,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_runs() {
-        assert_eq!(rows_text(&[3, 4, 5, 9, 11, 12]), "3-5, 9, 11-12");
-    }
-
-    #[test]
     fn compare_and_audit_saved_files() {
         let dir = std::env::temp_dir().join(format!("cellx-inspect-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -185,10 +172,21 @@ mod tests {
         a.save_xlsx(&dir.join("a.xlsx")).unwrap();
         a.set_input(0, 2, 1, "2").unwrap();
         a.save_xlsx(&dir.join("b.xlsx")).unwrap();
-        let same = compare(&dir.join("a.xlsx"), &dir.join("b.xlsx"), &CompareOptions::default(), Some(&dir.join("c.json"))).unwrap();
+        let out = CompareOutputs {
+            json: Some(&dir.join("c.json")),
+            report: Some(&dir.join("report.xlsx")),
+            marked: Some(&dir.join("marked.xlsx")),
+            quiet: false,
+        };
+        let same = compare(&dir.join("a.xlsx"), &dir.join("b.xlsx"), &CompareOptions::default(), &out).unwrap();
         assert!(!same);
         let json = std::fs::read_to_string(dir.join("c.json")).unwrap();
         assert!(json.contains("\"formula_to_constant\""), "{json}");
+        let report = Workbook::open_xlsx(&dir.join("report.xlsx")).unwrap();
+        assert_eq!(report.sheet_names(), vec!["요약", "Sheet1"]);
+        assert_eq!(report.input(1, 2, 2).unwrap(), "수식→상수");
+        let marked = Workbook::open_xlsx(&dir.join("marked.xlsx")).unwrap();
+        assert!(marked.memos(0).unwrap().iter().any(|m| m.row == 2 && m.text.contains("=A1*2")));
         audit(&dir.join("a.xlsx"), &AuditOptions::default(), None).unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }

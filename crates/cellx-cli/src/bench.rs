@@ -945,3 +945,121 @@ mod tests {
         assert!(md.contains("SQL 단계 실행 (ms)"), "{md}");
     }
 }
+
+/// Times `cellx compare` on a large sheet (통합 문서 비교 5단계): two
+/// versions of a `rows` × 8 sheet (6 value columns, 2 formula columns) with
+/// rows inserted and deleted through the sheet, values edited, formulas
+/// overwritten and cells reformatted, then open, compare, report workbook
+/// and colored copy.
+pub fn bench_compare(rows: i32, dir: &Path) -> Result<()> {
+    use cellx_core::compare::CompareOptions;
+    use cellx_core::workbook::CellRange;
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut wb = Workbook::new()?;
+    let header = ["주문번호", "지역", "카테고리", "주문일", "수량", "단가", "금액", "구분"];
+    let mut cells = Vec::with_capacity(rows as usize * 8 + 8);
+    for (i, h) in header.iter().enumerate() {
+        cells.push((1, i as i32 + 1, h.to_string()));
+    }
+    for r in 2..=rows + 1 {
+        let (y, m, d) = civil(19723 + rng.below(900) as i64);
+        cells.push((r, 1, format!("{}", 100000 + r)));
+        cells.push((r, 2, REGIONS[rng.below(REGIONS.len() as u64) as usize].to_string()));
+        cells.push((r, 3, CATEGORIES[rng.below(CATEGORIES.len() as u64) as usize].to_string()));
+        cells.push((r, 4, format!("{y:04}-{m:02}-{d:02}")));
+        cells.push((r, 5, format!("{}", 1 + rng.below(20))));
+        cells.push((r, 6, format!("{}", 1000 + rng.below(199) * 1000)));
+        cells.push((r, 7, format!("=E{r}*F{r}")));
+        cells.push((r, 8, format!("=IF(G{r}>=100000,\"대\",\"소\")")));
+    }
+    wb.set_inputs(0, &cells)?;
+    drop(cells);
+    let old_path = dir.join(format!("bench-compare-old-{rows}.xlsx"));
+    let new_path = dir.join(format!("bench-compare-new-{rows}.xlsx"));
+    wb.save_xlsx(&old_path)?;
+
+    // The new version: 10 rows inserted and 10 deleted spread over the
+    // sheet, 100 quantities edited, 20 totals typed over, 20 cells bold.
+    let (ins, del, edits, typed, bold) = (10, 10, 100, 20, 20);
+    for k in 0..ins {
+        let r = 2 + (k + 1) * rows / (ins + 1);
+        wb.insert_rows(0, r, 1)?;
+        let row: Vec<(i32, i32, String)> = vec![
+            (r, 1, format!("{}", 900000 + k)),
+            (r, 2, "서울".into()),
+            (r, 3, "도서".into()),
+            (r, 4, "2026-01-01".into()),
+            (r, 5, "3".into()),
+            (r, 6, "5000".into()),
+            (r, 7, format!("=E{r}*F{r}")),
+            (r, 8, format!("=IF(G{r}>=100000,\"대\",\"소\")")),
+        ];
+        wb.set_inputs(0, &row)?;
+    }
+    let last = rows + 1 + ins;
+    for k in 0..del {
+        wb.delete_rows(0, 3 + (2 * k + 1) * (last - 4) / (2 * del + 1), 1)?;
+    }
+    let last = last - del;
+    let mut cells = Vec::new();
+    for i in 0..edits {
+        cells.push((2 + rng.below(last as u64 - 1) as i32, 5, format!("{}", 21 + i % 9)));
+    }
+    for _ in 0..typed {
+        cells.push((2 + rng.below(last as u64 - 1) as i32, 7, "12345".to_string()));
+    }
+    wb.set_inputs(0, &cells)?;
+    for _ in 0..bold {
+        let r = 2 + rng.below(last as u64 - 1) as i32;
+        wb.set_style(0, CellRange { r0: r, c0: 2, r1: r, c1: 2 }, "font.b", "true")?;
+    }
+    wb.save_xlsx(&new_path)?;
+    drop(wb);
+    println!("시트: {rows}행 × 8열, 새 문서는 행 삽입 {ins}·삭제 {del}, 수량 수정 {edits}, 금액 덮어쓰기 {typed}, 굵게 {bold}\n");
+    let report = |label: &str, v: f64| println!("{} {v:>9.0} ms", pad(label, 40));
+
+    let t = Instant::now();
+    let a = Workbook::open_xlsx(&old_path)?;
+    let mut b = Workbook::open_xlsx(&new_path)?;
+    report("두 파일 열기", ms(t));
+    let mut cmp = None;
+    for (label, opts) in [
+        ("비교 (맞춤·서식·규칙, 기본)", CompareOptions::default()),
+        ("비교 (서식 제외)", CompareOptions { formats: false, ..Default::default() }),
+        ("비교 (맞춤 없이 위치로)", CompareOptions { align_rows: false, align_cols: false, ..Default::default() }),
+    ] {
+        let t = Instant::now();
+        let r = a.compare_with(&b, &opts)?;
+        let c = &r.counts;
+        report(label, ms(t));
+        println!(
+            "  셀 차이 {} (값 {} 수식 {} 수식→상수 {} 서식 {} 추가 {} 삭제 {}), 행 +{} -{}, 맞춤 {}",
+            c.total_cells(), c.values, c.formulas, c.formula_to_constant, c.formats, c.added, c.removed,
+            c.inserted_rows, c.deleted_rows, r.sheets.iter().all(|s| s.aligned)
+        );
+        cmp.get_or_insert(r);
+    }
+    let r = cmp.expect("기본 비교");
+    let t = Instant::now();
+    let (rep, stats) = cellx_core::compare_export::report_workbook(&r, "old.xlsx", "new.xlsx")?;
+    let build = ms(t);
+    let rep_path = dir.join(format!("bench-compare-report-{rows}.xlsx"));
+    let t = Instant::now();
+    rep.save_xlsx(&rep_path)?;
+    report(&format!("차이 보고서 만들기 (목록 {}줄)", stats.rows), build);
+    report("차이 보고서 저장", ms(t));
+    drop(a);
+    let t = Instant::now();
+    let m = b.mark_differences(&r, true)?;
+    report(&format!("색칠한 사본 만들기 (셀 {}개)", m.cells), ms(t));
+    let marked_path = dir.join(format!("bench-compare-marked-{rows}.xlsx"));
+    let t = Instant::now();
+    b.save_xlsx(&marked_path)?;
+    report("색칠한 사본 저장", ms(t));
+    if std::env::var_os("CELLX_KEEP_BENCH_FILE").is_none() {
+        for p in [&old_path, &new_path, &rep_path, &marked_path] {
+            std::fs::remove_file(p).ok();
+        }
+    }
+    Ok(())
+}
