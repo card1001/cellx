@@ -710,6 +710,33 @@ mod tests {
     }
 
     #[test]
+    fn sql_steps_order_pipelines_by_the_sheets_they_read() {
+        use crate::transform::TransformStep;
+        // `report` reads `orders_clean` only inside its SQL step, so it runs
+        // after `clean`, which writes that sheet, though written first.
+        let s = spec(r#"{"id":"a","name":"a","pipelines":[
+            {"pipeline_id":"report","output_table":"report_out"},
+            {"pipeline_id":"clean","output_table":"orders_clean"}]}"#);
+        let mut report = saved("report", "customers");
+        report.pipeline.steps.push(TransformStep::Sql {
+            sql: "SELECT c.*, o.total FROM input c JOIN orders_clean o USING (id)".into(),
+            tables: vec!["Orders_Clean".into()],
+        });
+        let list = [report.clone(), saved("clean", "orders")];
+        assert_eq!(s.pipeline_order(&list).unwrap(), vec![1, 0]);
+        // Without the clean pipeline the SQL step's sheet must already exist.
+        let alone = spec(r#"{"id":"a","name":"a","pipelines":[{"pipeline_id":"report","output_table":"report_out"}]}"#);
+        let mut wb = Workbook::new().unwrap();
+        wb.data().create_table_from_sql("customers", "SELECT 1 AS id").unwrap();
+        let problems = alone.validate(&mut wb, &[report.clone()], &[], None);
+        assert!(problems.iter().any(|p| p.message.contains("Orders_Clean")), "{problems:?}");
+        // A SQL step may not write the sheet it reads.
+        let onto = spec(r#"{"id":"a","name":"a","pipelines":[{"pipeline_id":"report","output_table":"orders_clean"}]}"#);
+        let problems = onto.validate(&mut wb, &[report], &[], None);
+        assert!(problems.iter().any(|p| p.message.contains("결과 표가")), "{problems:?}");
+    }
+
+    #[test]
     fn hash_ignores_key_order_but_not_content() {
         let a = spec(r#"{"id":"a","name":"n","outputs":[{"kind":"workbook","path":"o.xlsx"}]}"#);
         let b = spec(r#"{"name":"n","outputs":[{"path":"o.xlsx","kind":"workbook"}],"id":"a"}"#);

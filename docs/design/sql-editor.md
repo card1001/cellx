@@ -91,7 +91,7 @@ Excel에는 통합 문서 안 데이터에 SQL을 직접 쓰는 기능이 없습
 ### 4.3 SQL 단계의 결과 열
 - `plan_transform`이 SQL 단계 앞까지 계획(`prefix plan`)한 뒤 `WITH input AS (SELECT * EXCLUDE (_rid) FROM (<prefix sql>)) <user sql>`을 `DESCRIBE`(또는 `LIMIT 0` 준비)해 열 이름을 얻고, `compile_with_options`에 `sql_columns: HashMap<단계 번호, Vec<String>>`로 넘깁니다(열 피벗 해제의 `text_unpivots`와 같은 방식).
 - 앞 단계 계획의 매개변수(`TransformPlan::parameters`)는 그대로 이어 붙입니다. 사용자 SQL에는 매개변수가 없으므로(4.1) 번호가 겹치지 않습니다.
-- 결과 열 이름이 겹치면(`SELECT a, a`) 기존 `ensure_unique_columns` 오류. `_rid` 열을 내보내면 거부합니다(CellX 내부 열).
+- 결과 열 이름이 겹치면(`SELECT a, a`) DuckDB가 감싼 하위 질의에서 `a_1`처럼 바꿉니다(3단계 확인, 편집기의 '데이터 시트로 저장'과 같은 결과). 탐침 결과에는 `ensure_unique_columns`를 한 번 더 겁니다. `_rid` 열을 내보내면 거부합니다(CellX 내부 열).
 
 ## 5. 자동 완성
 
@@ -203,6 +203,13 @@ pub enum TransformStep {
 - `PIVOT t ON …` 문장은 직렬화 오류(위 4.1 3). `TABLESAMPLE`은 `BASE_TABLE`의 `sample`.
 - `BEGIN TRANSACTION READ ONLY` 지원(4.1).
 - 함수 감시(`forbidden_function_watch`): 이름에 `read`·`file`·`env`·`setting`·`glob`·`query`가 든 스칼라·매크로 함수는 `current_setting`(금지), `current_query`·`current_query_id`·`parse_filename`(무해로 검토)뿐입니다. `getenv`는 이 빌드에 없지만(CLI 전용) 금지 목록에 둡니다. `read_*`·`glob`·`query`·`query_table`·`parquet_file_metadata`·`duckdb_settings` 등은 테이블 함수라 `TABLE_FUNCTION`으로 걸립니다.
+
+### 3단계에서 확인
+- SQL 단계는 사용자 문장을 `WITH input AS (SELECT <앞 단계 열> FROM (<앞 단계>)) SELECT * FROM (\n<문장>\n)`으로 감싸고 `row_number() OVER ()`로 `_rid`를 새로 매깁니다. 30만 행을 `ORDER BY n DESC`로 낸 결과의 `_rid`가 그 순서와 모두 맞았습니다(`sql_step_numbers_rows_in_the_statement_order`).
+- 검사(4.1)는 `input`을 바깥 CTE로 둔 채 합니다(`analyze_json_in_scope`). 그래서 `input`이라는 데이터 시트가 있어도 단계 안에서는 CTE가 가리고, `tables`에 들지 않습니다.
+- 결과 덮어쓰기 금지는 저장된 `tables`(자동 보고서 검사·순서)와, 실행할 때 다시 검사한 목록(`execute_transform`) 둘 다로 합니다.
+- Power Query 가져오기는 `Sql` 단계를 만들지 않고 `compile_with_schemas`(SQL 열 맵 없음)를 그대로 씁니다. 영향 없음(기존 `powerquery` 테스트 통과).
+- 알려진 제약: 끝의 `;` 뒤에 주석이 오면(`SELECT 1; -- x`) 감싼 문장이 깨져 실행 오류가 납니다(1단계 `run_sql_to_table`과 같음).
 
 ### 확인하지 못한 것
 - Excel·Power Query 쪽 동작(네이티브 쿼리 승인, 고급 편집기 자동 완성): 이 환경에 Excel이 없어 알려진 동작으로만 적었습니다.

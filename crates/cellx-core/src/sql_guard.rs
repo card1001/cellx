@@ -48,6 +48,17 @@ pub fn trim_statement(sql: &str) -> Result<&str> {
 /// Steps 2-5 on the output of `json_serialize_sql`. `resolve` maps a name to
 /// the canonical name of an existing data sheet.
 pub fn analyze_json(json: &str, resolve: impl Fn(&str) -> Option<String>) -> Result<SqlAnalysis> {
+    analyze_json_in_scope(json, &[], resolve)
+}
+
+/// Like `analyze_json`, with `outer` CTE names visible to the whole statement
+/// (a pipeline SQL step's `input`). They hide data sheets of the same name and
+/// are not listed in `ctes`.
+pub fn analyze_json_in_scope(
+    json: &str,
+    outer: &[&str],
+    resolve: impl Fn(&str) -> Option<String>,
+) -> Result<SqlAnalysis> {
     let parsed: Value = serde_json::from_str(json).map_err(|e| CellxError::UnsafeSql(e.to_string()))?;
     if parsed.get("error").and_then(Value::as_bool) == Some(true) {
         let message = parsed
@@ -62,7 +73,8 @@ pub fn analyze_json(json: &str, resolve: impl Fn(&str) -> Option<String>) -> Res
         1 => {}
         _ => return Err(CellxError::UnsafeSql("여러 문장은 실행할 수 없습니다".into())),
     }
-    let mut walker = Walker { resolve: &resolve, scope: Vec::new(), out: SqlAnalysis::default() };
+    let scope = outer.iter().map(|name| name.to_string()).collect();
+    let mut walker = Walker { resolve: &resolve, scope, out: SqlAnalysis::default() };
     walker.walk(&statements[0])?;
     Ok(walker.out)
 }
