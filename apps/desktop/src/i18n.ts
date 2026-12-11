@@ -3596,6 +3596,39 @@ Object.assign(traditionalChinese, {
   "쿼리":"查詢",
   "쿼리가 읽는 파일 (다른 PC의 경로라면 지금 위치를 고르세요)":"查詢讀取的檔案（若為其他電腦的路徑，請選擇目前位置）",
 });
+// 검토 → 통합 문서 비교: 내보내기.
+Object.assign(english, {
+  "비교 보고서":"comparison report",
+  "차이 표시":"differences",
+  "보고서 내보내기...":"Export Report...",
+  "색칠한 사본 저장...":"Save Highlighted Copy...",
+  "요약, 시트별 차이 목록, 규칙 차이를 xlsx로 저장합니다":"Saves the summary, the differences of each sheet and the rule differences as xlsx",
+  "새 통합 문서의 사본에서 차이를 색으로 표시하고 이전 내용을 메모로 남깁니다":"Colors the differences in a copy of the new workbook and keeps the old contents in notes",
+});
+Object.assign(japanese, {
+  "비교 보고서":"比較レポート",
+  "차이 표시":"相違の表示",
+  "보고서 내보내기...":"レポートのエクスポート...",
+  "색칠한 사본 저장...":"色分けしたコピーを保存...",
+  "요약, 시트별 차이 목록, 규칙 차이를 xlsx로 저장합니다":"概要、シートごとの相違の一覧、ルールの相違を xlsx として保存します",
+  "새 통합 문서의 사본에서 차이를 색으로 표시하고 이전 내용을 메모로 남깁니다":"新しいブックのコピーで相違を色分けし、以前の内容をメモに残します",
+});
+Object.assign(simplifiedChinese, {
+  "비교 보고서":"比较报告",
+  "차이 표시":"差异标记",
+  "보고서 내보내기...":"导出报告...",
+  "색칠한 사본 저장...":"保存标色副本...",
+  "요약, 시트별 차이 목록, 규칙 차이를 xlsx로 저장합니다":"将摘要、各工作表的差异列表和规则差异保存为 xlsx",
+  "새 통합 문서의 사본에서 차이를 색으로 표시하고 이전 내용을 메모로 남깁니다":"在新工作簿的副本中用颜色标记差异，并将旧内容保留在注释中",
+});
+Object.assign(traditionalChinese, {
+  "비교 보고서":"比較報告",
+  "차이 표시":"差異標示",
+  "보고서 내보내기...":"匯出報告...",
+  "색칠한 사본 저장...":"儲存標色複本...",
+  "요약, 시트별 차이 목록, 규칙 차이를 xlsx로 저장합니다":"將摘要、各工作表的差異清單和規則差異儲存為 xlsx",
+  "새 통합 문서의 사본에서 차이를 색으로 표시하고 이전 내용을 메모로 남깁니다":"在新活頁簿的複本中以色彩標示差異，並將先前內容保留在附註中",
+});
 // Labels that showed in English in these languages (translation coverage test).
 Object.assign(japanese, {
   "1904 날짜 체계":"1904 年からの日付システム",

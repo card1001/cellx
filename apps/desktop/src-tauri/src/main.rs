@@ -219,6 +219,7 @@ fn main() {
             commands::set_iteration,
             commands::relationships,
             compare_commands::compare_workbooks,
+            compare_commands::compare_export,
             compare_commands::compare_cells,
             compare_commands::compare_close,
             compare_commands::audit_formulas,
