@@ -1070,11 +1070,14 @@ mod tests {
         assert!(s.deleted_cols.is_empty());
         assert_eq!(s.col_runs, vec![[1, 1, 1], [2, 3, 2]]);
         assert!(s.inserted_rows.is_empty() && s.deleted_rows.is_empty());
-        // Only the new column's cells and the one changed value.
+        // Only the new column's cells, the changed constant and the value of
+        // the formula that reads it (the formula itself is the same).
         assert_eq!(s.counts.added, 2);
-        assert_eq!(s.counts.values, 1);
+        assert_eq!(s.counts.values, 2, "{:?}", s.cells);
         assert_eq!(s.counts.formulas, 0, "{:?}", s.cells);
-        let v = s.cells.iter().find(|d| d.kind == DiffKind::ValueChanged).unwrap();
+        let cells: Vec<&str> = s.cells.iter().filter(|d| d.kind == DiffKind::ValueChanged).map(|d| d.cell.as_str()).collect();
+        assert_eq!(cells, vec!["C3", "D3"]);
+        let v = s.cells.iter().find(|d| d.cell == "C3").unwrap();
         assert_eq!(v.cell, "C3");
         assert_eq!(v.old.as_ref().unwrap().col, 2);
         assert_eq!(v.new.as_ref().unwrap().col, 3);
