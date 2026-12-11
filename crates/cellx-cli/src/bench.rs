@@ -545,6 +545,28 @@ pub struct ScaleResult {
     /// Saving, opening and running a project on this table. Missing in older reports.
     #[serde(default)]
     pub project: ProjectResult,
+    /// The SQL editor and the pipeline SQL step. Missing in older reports.
+    #[serde(default)]
+    pub sql: SqlResult,
+}
+
+/// SQL editor work on the `orders` table (`docs/design/sql-editor.md` section 8).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+pub struct SqlResult {
+    /// The read-only check (parse and JSON walk) of a 20-line statement.
+    pub check_ms: f64,
+    /// Preview, first 200 rows of one filter.
+    pub preview_filter_ms: f64,
+    /// Preview of a GROUP BY region.
+    pub preview_group_ms: f64,
+    /// Saving a join plus `row_number() OVER (PARTITION BY …)`, all rows.
+    pub save_window_ms: f64,
+    /// Saving `SELECT *`, all rows.
+    pub save_copy_ms: f64,
+    /// Planning a pipeline with one SQL step (its `LIMIT 0` column probe).
+    pub step_probe_ms: f64,
+    /// Running that pipeline into a data sheet.
+    pub step_run_ms: f64,
 }
 
 /// A project with the `orders` data sheet and one report, measured end to end.
@@ -584,6 +606,16 @@ const PROJECT_METRICS: [(&str, fn(&ScaleResult) -> f64); 4] = [
     ("프로젝트 열기", |r| r.project.open_ms),
     ("보고서 실행", |r| r.project.run_ms),
     ("실행 중 저장", |r| r.project.run_save_ms),
+];
+
+const SQL_METRICS: [(&str, fn(&ScaleResult) -> f64); 7] = [
+    ("SQL 검사", |r| r.sql.check_ms),
+    ("미리 보기 필터", |r| r.sql.preview_filter_ms),
+    ("미리 보기 GROUP BY", |r| r.sql.preview_group_ms),
+    ("조인+윈도 저장", |r| r.sql.save_window_ms),
+    ("SELECT * 저장", |r| r.sql.save_copy_ms),
+    ("SQL 단계 탐침", |r| r.sql.step_probe_ms),
+    ("SQL 단계 실행", |r| r.sql.step_run_ms),
 ];
 
 const MODEL_METRICS: [(&str, fn(&ScaleResult) -> f64); 6] = [
@@ -650,6 +682,67 @@ fn bench_project(wb: &mut Workbook, dir: &Path, rows: u64) -> Result<ProjectResu
     let run_save_ms = record.steps.iter().filter(|s| s.kind == "save").map(|s| s.ms as f64).sum();
     let _ = std::fs::remove_dir_all(&proj_dir);
     Ok(ProjectResult { save_ms, open_ms, run_ms, run_save_ms, project_mb })
+}
+
+/// A 20-line statement for the read-only check (design 8: 10 ms).
+const SQL_CHECK: &str = "WITH recent AS (
+    SELECT id, customer_id, region, category, amount, status, order_date
+    FROM orders
+    WHERE order_date >= DATE '2024-06-01'
+),
+ranked AS (
+    SELECT r.*,
+           row_number() OVER (PARTITION BY region ORDER BY amount DESC) AS rn,
+           sum(amount) OVER (PARTITION BY region) AS region_total
+    FROM recent r
+    WHERE status = '정상' AND amount IS NOT NULL
+)
+SELECT k.region, k.category, c.region AS customer_region,
+       count(*) AS orders, sum(k.amount) AS total,
+       avg(k.amount) AS average, max(k.region_total) AS region_total
+FROM ranked k
+LEFT JOIN customers c ON c.cid = k.customer_id % 100000 + 1
+WHERE k.rn <= 1000
+GROUP BY ALL
+ORDER BY total DESC";
+
+/// The SQL editor and pipeline SQL step on the imported `orders` table, after
+/// [`bench_model`] made `customers` (`docs/design/sql-editor.md` section 8).
+fn bench_sql(wb: &mut Workbook) -> Result<SqlResult> {
+    use cellx_core::transform::{TransformPipeline, TransformStep};
+    anyhow::ensure!(SQL_CHECK.lines().count() == 20);
+    let (analysis, check_ms) = elapsed_ms(|| wb.data().analyze_user_select(SQL_CHECK))?;
+    anyhow::ensure!(analysis.tables.len() == 2, "SQL 검사가 읽는 시트를 찾지 못했습니다: {:?}", analysis.tables);
+    let (preview, preview_filter_ms) = elapsed_ms(|| wb.preview_sql("SELECT * FROM orders WHERE region = '서울'", 200))?;
+    anyhow::ensure!(preview.rows.len() == 200 && preview.truncated, "미리 보기 행 수가 이상합니다: {}", preview.rows.len());
+    let (preview, preview_group_ms) =
+        elapsed_ms(|| wb.preview_sql("SELECT region, count(*) AS n, sum(amount) AS total FROM orders GROUP BY region", 200))?;
+    anyhow::ensure!(preview.rows.len() == REGIONS.len(), "GROUP BY 미리 보기 행 수가 이상합니다: {}", preview.rows.len());
+    let window = "SELECT o.id, o.region, o.category, o.amount, c.region AS customer_region, \
+                  row_number() OVER (PARTITION BY o.region ORDER BY o.amount DESC) AS rn \
+                  FROM orders o LEFT JOIN customers c ON c.cid = o.customer_id % 100000 + 1";
+    let (run, save_window_ms) = elapsed_ms(|| wb.run_sql_to_table(window, "sql_window", true))?;
+    let rows = wb.data().table_info("orders")?.rows;
+    anyhow::ensure!(run.rows == rows, "조인+윈도 결과 행 수가 다릅니다: {} / {rows}", run.rows);
+    let (run, save_copy_ms) = elapsed_ms(|| wb.run_sql_to_table("SELECT * FROM orders", "sql_copy", true))?;
+    anyhow::ensure!(run.rows == rows, "SELECT * 결과 행 수가 다릅니다: {} / {rows}", run.rows);
+    wb.drop_table("sql_window")?;
+    wb.drop_table("sql_copy")?;
+
+    let pipeline = TransformPipeline {
+        source_table: "orders".into(),
+        steps: vec![TransformStep::Sql {
+            sql: "SELECT id, region, amount, row_number() OVER (PARTITION BY region ORDER BY amount DESC) AS rn \
+                  FROM input WHERE status = '정상'"
+                .into(),
+            tables: Vec::new(),
+        }],
+    };
+    let (_, step_probe_ms) = elapsed_ms(|| wb.data().plan_transform(&pipeline))?;
+    let (info, step_run_ms) = elapsed_ms(|| wb.data().execute_transform("sql_step", &pipeline))?;
+    anyhow::ensure!(info.rows > 0, "SQL 단계 결과가 비었습니다");
+    wb.drop_table("sql_step")?;
+    Ok(SqlResult { check_ms, preview_filter_ms, preview_group_ms, save_window_ms, save_copy_ms, step_probe_ms, step_run_ms })
 }
 
 /// Builds a star schema from the imported `orders` table and measures the data
@@ -769,7 +862,8 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
         let _ = std::fs::remove_file(&xlsx);
         let project = bench_project(&mut wb, dir, rows)?;
         let model = bench_model(&mut wb)?;
-        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms, model, project };
+        let sql = bench_sql(&mut wb)?;
+        let r = ScaleResult { rows, csv_mb, import_ms, first_page_ms, sort_ms, filter_ms, group_ms, export_ms, xlsx_ms, model, project, sql };
         println!(
             "{rows:>11} 행 ({csv_mb:.0} MB): 가져오기 {:.0} ms · 첫 화면 {:.1} · 정렬 {:.1} · 필터 {:.1} · 집계 {:.1} · 내보내기 {:.0} ms · xlsx {:.0} ms",
             r.import_ms, r.first_page_ms, r.sort_ms, r.filter_ms, r.group_ms, r.export_ms, r.xlsx_ms
@@ -785,6 +879,11 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
             r.project.project_mb,
             PROJECT_METRICS.iter().map(|(name, get)| format!("{name} {:.0}", get(&r))).collect::<Vec<_>>().join(" · ")
         );
+        println!(
+            "{:>11}    SQL: {}",
+            "",
+            SQL_METRICS.iter().map(|(name, get)| format!("{name} {:.1}", get(&r))).collect::<Vec<_>>().join(" · ")
+        );
         results.push(r);
     }
     Ok(ScaleReport { duckdb, results })
@@ -795,7 +894,7 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
 pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tolerance: f64) -> (String, usize) {
     let mut md = format!("### 대용량 처리 벤치마크 (DuckDB {})\n", report.duckdb);
     let mut slower = 0;
-    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 3] = [&SCALE_METRICS, &PROJECT_METRICS, &MODEL_METRICS];
+    let groups: [&[(&str, fn(&ScaleResult) -> f64)]; 4] = [&SCALE_METRICS, &PROJECT_METRICS, &MODEL_METRICS, &SQL_METRICS];
     for metrics in groups {
         md.push_str("\n| 행 수 | CSV |");
         for (name, _) in metrics {
@@ -825,4 +924,25 @@ pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tole
         md.push_str(&format!("\n기준보다 {tolerance:.1}배 넘게 느린 항목: {slower}개\n"));
     }
     (md, slower)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The whole scale run on a small table, including the SQL editor
+    /// measurements, and an older baseline without them still compares.
+    #[test]
+    fn scale_run_measures_sql_and_reads_old_baseline() {
+        let dir = std::env::temp_dir().join(format!("cellx-bench-test-{}", std::process::id()));
+        let report = bench_scale(&[5000], &dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let sql = &report.results[0].sql;
+        assert!(sql.save_window_ms > 0.0 && sql.save_copy_ms > 0.0 && sql.step_run_ms > 0.0);
+        let baseline: ScaleReport =
+            serde_json::from_str(include_str!("../../../docs/bench-baseline.json")).unwrap();
+        assert!(baseline.results.iter().all(|r| r.sql.check_ms == 0.0));
+        let (md, _) = scale_markdown(&report, Some(&baseline), 2.0);
+        assert!(md.contains("SQL 단계 실행 (ms)"), "{md}");
+    }
 }

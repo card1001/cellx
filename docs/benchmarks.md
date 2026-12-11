@@ -65,6 +65,26 @@ CI가 PR마다 두 코퍼스로 `cellx compat`를 돌립니다(`scripts/compat-d
 - 판단: 저장이 실행 시간의 절반을 넘지 않아 압축 수준·저장 생략 항목은 올리지 않습니다. 다만 1,000만 행에서 48%로 경계에 가깝고 한 번 잰 값입니다.
 - 같은 실행에서 500만 행의 정렬·필터·그룹 집계가 기준보다 느리다고 표시됐습니다(89/52, 31/19, 118/68 ms). 100만·1,000만 행에는 표시가 없어 러너 편차로 보이나 다시 재서 확인하지는 않았습니다.
 
+## SQL 편집기·SQL 단계 (`cellx bench-scale`, SQL 편집기 5단계)
+
+`cellx bench-scale`이 가져온 `orders` 표와 데이터 모델 측정이 만든 `customers`(10만 행)로 잽니다. 목표는 [설계 8절](design/sql-editor.md)(1천만 행)입니다. 결과 표의 SQL 열과 `docs/bench-baseline.json` 비교(⚠)에 들어갑니다(기준 파일에는 아직 SQL 값이 없어 표시하지 않음).
+
+| 작업 | 잰 것 | 목표 (1,000만 행) |
+|---|---|---:|
+| SQL 검사 | 20줄 SQL(CTE 2개·윈도·조인·GROUP BY)의 읽기 전용 검사(`analyze_user_select`) | 10 ms |
+| 미리 보기 필터 | `WHERE region = '서울'` 처음 200행(`preview_sql`) | 100 ms |
+| 미리 보기 GROUP BY | 지역별 건수·합계 | 250 ms |
+| 조인+윈도 저장 | `orders` LEFT JOIN `customers` + `row_number() OVER (PARTITION BY region ORDER BY amount DESC)`, 전체 행을 데이터 시트로(`run_sql_to_table`) | 5초 |
+| `SELECT *` 저장 | 전체 행 복사 | 3초 |
+| SQL 단계 탐침 | SQL 단계 1개 파이프라인 계획(결과 열 `LIMIT 0` 탐침 포함, `plan_transform`) | 20 ms |
+| SQL 단계 실행 | 그 파이프라인(`input`에서 '정상' 행 + 윈도)을 데이터 시트로(`execute_transform`) | (목표 없음) |
+
+- 디버그 빌드, 이 작업 환경(2 vCPU, 2026-12-11), 한 번 잰 값:
+  - 10만 행: 검사 2.0 · 필터 4.7 · GROUP BY 5.2 · 조인+윈도 137 · `SELECT *` 54 · 탐침 3.5 · 단계 실행 50 ms
+  - 100만 행: 검사 2.1 · 필터 5.6 · GROUP BY 13.6 · 조인+윈도 676 · `SELECT *` 320 · 탐침 3.6 · 단계 실행 343 ms
+- 1,000만 행 릴리스 값은 GitHub Actions `벤치마크` 작업(매주, 또는 수동 실행)에서 잽니다. 이 PR에서는 아직 재지 않았습니다.
+- 재지 않는 것: 취소 요청 후 멈출 때까지(목표 1초)는 실행 중인 작업을 다른 스레드에서 취소해야 해 이 측정에 넣지 않았고, 자동 완성(키 입력당 5 ms)은 화면 쪽 계산이라 `sqlComplete.ts` vitest 범위입니다.
+
 ## 성능 재측정 (2026-12-03, main #124, 릴리스 빌드, 2 vCPU)
 
 | 측정 | 이전 | 이번 |
