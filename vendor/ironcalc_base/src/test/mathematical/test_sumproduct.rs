@@ -88,3 +88,27 @@ fn test_sumproduct_2d() {
     // 1*5 + 2*6 + 3*7 + 4*8 = 5+12+21+32 = 70
     assert_eq!(model._get_text("E1"), "70");
 }
+
+// POI FormulaEvalTestData_Copy.xlsx (Excel's saved values): single cells
+// multiply as values, so a text is #VALUE!; in larger ranges it is 0.
+#[test]
+fn single_cell_text_is_value_error() {
+    let mut model = new_empty_model();
+    model._set("G1", "'4");
+    model._set("I1", "2");
+    model._set("G2", "'4");
+    model._set("I2", "3");
+    model._set("A1", "=SUMPRODUCT(G1:G1,I1:I1)");
+    model._set("A2", "=SUMPRODUCT(G1,I1)");
+    model._set("A3", "=SUMPRODUCT(G1:G2,I1:I2)");
+    model._set("A4", "=SUMPRODUCT(3,I1,I2)");
+    model._set("A5", "=SUMPRODUCT(2,I1:I2)");
+    model._set("A6", "=SUMPRODUCT(--G1,I1)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"#VALUE!");
+    assert_eq!(model._get_text("A2"), *"#VALUE!");
+    assert_eq!(model._get_text("A3"), *"0");
+    assert_eq!(model._get_text("A4"), *"18");
+    assert_eq!(model._get_text("A5"), *"#VALUE!");
+    assert_eq!(model._get_text("A6"), *"8");
+}
