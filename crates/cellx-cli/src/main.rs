@@ -5,7 +5,7 @@
 //! cellx gen-data --rows 1000000 -o x.csv  합성 주문 데이터 생성
 //! cellx bench-data x.csv                  데이터 시트 + 수식→SQL 성능 측정
 //! cellx bench-data-gen --rows 100000000 --db x.duckdb   같은 측정을 DuckDB 안에서 만든 데이터로
-//! cellx bench-scale --rows 1000000,5000000   100만·500만 행 가져오기·정렬·필터·집계·내보내기
+//! cellx bench-scale --rows 1000000,5000000   100만·500만 행 가져오기·정렬·필터·집계·내보내기·SQL 편집기
 //! cellx bench-calc --rows 25000           계산 엔진 성능 측정
 //! cellx bench-sheet --rows 100000         큰 시트 작업(저장·열기·정렬·필터…) 측정
 //! cellx run <프로젝트.cellx> [옵션]      창 없이 자동 보고서 실행(종료 코드 0~5)

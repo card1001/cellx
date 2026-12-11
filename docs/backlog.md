@@ -77,13 +77,13 @@
   - [x] 6. xlsx 다시 저장 시 `customXml` DataMashup 부분과 `xl/connections.xml`·`queryTable` 보존 여부 확인·구현 (#182)
   - [x] 7. `Table.Pivot`의 값 목록이 `List.Distinct(t[열])`일 때 적용 시점에 데이터에서 계산 (4단계 다음) (#183)
   - [x] 8. 변환 함수 추가: `Table.AddIndexColumn`·`Table.Skip`·`Table.DuplicateColumn`·`Table.TransformColumnNames`(Upper·Lower·Trim), `#date`·`#datetime` 비교 값, `&` 텍스트 결합 열(설계 3절 끝) (#183)
-- [ ] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함. 아래 단계로 진행(설계 `docs/design/sql-editor.md`)
+- [x] (opus) SQL 편집기: 데이터 시트 전체에 DuckDB SQL을 직접 쓰고 결과를 새 데이터 시트로(읽기 전용 쿼리만, 열 자동 완성, 실행 취소·시간 표시). 데이터 정리 파이프라인의 'SQL 단계'로도 넣을지 설계에서 정함. 아래 단계로 진행(설계 `docs/design/sql-editor.md`)
   - [x] (opus) 설계: SQL 단계로도 넣음(앞 단계 결과는 CTE `input`, 증분 실행 제외), 읽기 전용은 DuckDB 파서 검사로 보장(단일 SELECT·테이블 함수 금지·`FROM`은 데이터 시트와 CTE만으로 replacement scan 차단·매개변수와 금지 함수 거부), 쿼리가 읽는 시트에는 덮어쓰기 금지, 자동 완성은 화면에서만(편집기 라이브러리 없음), 실행 기록은 프로젝트 밖 (#184)
   - [x] (opus) 1. 코어: `sql_guard.rs`(설계 4.1 검사·`SqlAnalysis`, 문자열 안 `;` 허용, 금지 함수 감시 테스트), `validate_user_select`를 그 위로 옮겨 `DQUERY`·AI·SQL 패널도 강화, `preview_user_select`, `run_sql_to_table`(덮어쓰기 규칙·취소 시 기존 시트 유지·걸린 시간), `READ ONLY` 트랜잭션 가능 여부 확인, `json_serialize_sql` 실제 모양으로 설계 9절 고치기 (#185)
   - [x] 2. SQL 편집기 화면: `SqlEditor.tsx`(미리 보기 200행·데이터 시트로 저장·덮어쓰기 확인·경과 시간·취소·오류 줄), Tauri 명령 `sql_preview`·`sql_to_table`·`sql_functions`, `sqlComplete.ts` 자동 완성(표·열·별칭·함수·키워드)과 vitest, 실행 기록(최근 20개), 기능 문서 (#186)
   - [x] (opus) 3. 파이프라인 SQL 단계 코어: `TransformStep::Sql`, `input` CTE, 결과 열 탐침(설계 4.3), `required_join_tables`에 SQL이 읽는 시트, 증분 거부, 자동 보고서 의존 순서 테스트 (#187)
   - [x] 4. 데이터 정리 화면의 'SQL' 단계(같은 편집기, `input`·앞 단계 열 자동 완성), 편집기의 '레시피로 저장', 기능 문서 (#188)
-  - [ ] 5. 벤치마크: `cellx bench-scale`에 검사·미리 보기·조인+윈도 결과 저장·SQL 단계 실행 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절)
+  - [x] 5. 벤치마크: `cellx bench-scale`에 검사·미리 보기·조인+윈도 결과 저장·SQL 단계 실행 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절) (#189)
 - [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응
 
 ## 보통
