@@ -165,8 +165,7 @@
 - [x] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE·FALSE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개) (#197)
 - [x] SUMPRODUCT의 인수가 모두 한 칸 범위·셀·상수(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 곱하고 텍스트("4")가 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0. 한 칸 곱에서 빈 칸·논리값은 근거가 없어 그대로(0·무시) (#198)
 - [ ] 일본어·중국어(간체·번체) 화면에서 영어로 대신 보이는 라벨 채우기: `tr()` 라벨 중 약 140개(리본 56, App 35, ObjectDialogs 23, DataDialogs 13~17 등)가 그 언어 사전에 없어 영어로 보임. `i18n.test.ts`의 'has every UI label' 검사가 영어 대체도 통과시키므로 ja-JP·zh-CN·zh-TW는 자기 사전에 있어야 통과하게 바꾸기
-- [ ] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 지금은 CLI(`cellx compare --report`)만 있음 (#194 '확인하지 못한 것') (진행 중)
-- [ ] (opus) 반복 계산 결과를 Excel에 맞추기: POI 57535(`iterate="1"`, 기본 100회·0.001)에서 Excel E5=1.33333326, CellX 1.3333333326 — 계산 순서와 멈추는 조건이 Excel과 다름. Excel 반복 순서 근거(시트 순·calcChain 순 등)를 찾은 뒤 맞추기
+- [x] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 비교 창의 「보고서 내보내기...」·「색칠한 사본 저장...」(Tauri `compare_export`, CLI `--report`·`--marked`와 같은 파일). 새 쪽이 열린 통합 문서면 저장 위치에 xlsx로 쓴 뒤 다시 읽어 칠함(열린 문서는 그대로) (#200)
 
 ## 사용자 확인 필요
 - Power Query가 든 Excel 샘플 파일: `docs/design/power-query.md` 4절의 DataMashup 이진 구조·UTF-16 인코딩·메타데이터 모양은 명세를 기억에 따라 구현했고 Excel이 만든 파일로 확인하지 못했습니다(호환성 코퍼스에 없음). 쿼리 몇 개(필터·형식 변경·그룹·병합·피벗 해제)가 든 xlsx를 주시면 테스트 자료로 넣어 확인하겠습니다.
@@ -179,6 +178,7 @@
 - 서버(창 없는 Linux 등)에서 실행할 때 자격 증명을 환경 변수(`CELLX_SECRET_<키>`, 출처 고정)로 받기로 했습니다. crontab·서비스 파일에 평문으로 남게 되므로 이 방식이 괜찮은지 확인이 필요합니다.
 
 ## 나중
+- [ ] (opus) 반복 계산 결과를 Excel에 맞추기: POI 57535(`iterate="1"`, 기본 100회·0.001)에서 Excel E5=1.33333326, CellX 1.3333333326. 2026-12-11 조사: E5=0.1*(E4+E6), E6=E4+E5를 0에서 차례로 반복하면 Excel 값은 정확히 8번째, CellX 값은 10번째 반복 값. 최대 변화 0.001 규칙이면 5번째에서 멈춰야 하므로(변화 0.00066), 저장값은 편집하며 여러 번 다시 계산한 횟수(다시 계산할 때마다 한 번 이상 반복)에 달린 것으로 보임 — 파일만으로는 재현할 수 없어 보류. Excel의 반복 순서·종료 규칙 문서 근거를 찾으면 다시 봄
 - [ ] (opus) BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617). 2026-12-11 조사: Excel은 Numerical Recipes `bessj`와 같은 구조 — n<x면 J0·J1에서 위로 점화(Excel의 J7(10)이 Excel J0(10)·J1(10)에서 점화한 값과 끝자리까지 같음), n≥x면 따로 계산(J10(10)은 맞음). x<8의 J0·J1은 NR 유리 근사와 끝자리까지 같음. x≥8에서는 J0도 NR과 6e-11 다르고(상수 π/4·2/π를 정밀값으로 바꿔도 안 맞음), A&S 9.4.3/9.4.6 근사·한켈 점근 전개(항 수 0~7)·작은 x 근사를 x=10에 쓴 값 모두 Excel J1과 다름. x≥8의 J1 근사식 근거를 찾기 전에는 보류(J1을 맞추면 J7도 점화로 따라옴)
 - [ ] 자동 보고서의 통합 문서 출력에 데이터 시트를 탭으로 함께 넣기(요약 시트 + 원자료 한 파일): 일반 시트 xlsx(IronCalc 저장)와 데이터 시트 xlsx(스트림 쓰기)를 합치는 새 쓰기 코드가 필요(`docs/design/auto-report.md` 2절). 지금은 데이터 시트를 별도 xlsx로
 - [ ] (opus) xlsx 데이터 모델의 관계 읽기: `workbook.xml`의 `x15:dataModel`(`modelRelationships`)과 모델 표의 원본(시트 표)을 읽어 데이터 시트와 관계로 만들기. Excel이 만든 샘플 파일이 없어 연결 파트 구조를 확인할 수 없음('사용자 확인 필요' 참고). 측정값·모델 안 데이터(`item.data`)는 대상 아님(`docs/design/data-model.md` 4절)

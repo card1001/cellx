@@ -1227,6 +1227,8 @@ export const api = {
     invoke<CompareReport>("compare_workbooks", { oldPath, newPath, formats, alignRows }),
   compareCells: (side: "old" | "new", sheet: number, rows: [number, number], cols: [number, number]) =>
     invoke<WindowCell[][]>("compare_cells", { side, sheet, rows, cols }),
+  /** Saves the last comparison: the 차이 보고서 or a colored copy of the new side. */
+  compareExport: (kind: "report" | "marked", path: string) => invoke<void>("compare_export", { kind, path }),
   compareClose: () => invoke<void>("compare_close"),
   auditFormulas: (blankReferences: boolean) => invoke<AuditReport>("audit_formulas", { blankReferences }),
   relationships: () => invoke<RelationshipStatus[]>("relationships"),

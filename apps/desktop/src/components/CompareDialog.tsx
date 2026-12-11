@@ -1,6 +1,6 @@
 // 검토 → 통합 문서 비교: two xlsx files (or a file and the open workbook)
 // side by side, like Excel's Spreadsheet Compare (docs/design/workbook-compare.md).
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { CellDiff, CompareReport, SheetDiff, WindowCell } from "../api";
@@ -112,12 +112,29 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
     if (p && !Array.isArray(p)) set(p);
   };
 
+  const [saved, setSaved] = useState("");
+  // 차이 보고서 xlsx or the new workbook with its differences colored.
+  const exportAs = async (kind: "report" | "marked") => {
+    const stem = baseName(newPath ?? props.bookPath ?? "Book1").replace(/\.[^.]+$/, "");
+    const path = await saveDialog({ defaultPath: `${stem}-${kind === "report" ? tr("비교 보고서") : tr("차이 표시")}.xlsx`, filters: [{ name: "Excel", extensions: ["xlsx"] }] });
+    if (!path) return;
+    setError("");
+    setSaved("");
+    try {
+      await api.compareExport(kind, path);
+      setSaved(`${tr("저장했습니다:")} ${baseName(path)}`);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
   const run = async () => {
     setBusy(true);
     setError("");
     try {
       const r = await api.compareWorkbooks(oldPath, newPath, true, align);
       setReport(r);
+      setSaved("");
       const first = r.sheets.findIndex((s) => s.status !== "same");
       setSheetIdx(Math.max(0, first));
       setPos(0);
@@ -223,6 +240,9 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
               </label>
               <button disabled={all.length === 0} onClick={() => step(-1)} title={tr("이전 차이")}>▲ {tr("이전 차이")}</button>
               <button disabled={all.length === 0} onClick={() => step(1)} title={tr("다음 차이")}>▼ {tr("다음 차이")}</button>
+              <button onClick={() => void exportAs("report")} title={tr("요약, 시트별 차이 목록, 규칙 차이를 xlsx로 저장합니다")}>{tr("보고서 내보내기...")}</button>
+              <button onClick={() => void exportAs("marked")} title={tr("새 통합 문서의 사본에서 차이를 색으로 표시하고 이전 내용을 메모로 남깁니다")}>{tr("색칠한 사본 저장...")}</button>
+              {saved && <span className="muted">{saved}</span>}
             </div>
             <div className="cmp-main">
               <table className="cf-table cmp-sheets">

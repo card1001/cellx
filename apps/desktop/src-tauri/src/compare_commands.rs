@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use cellx_core::compare::{CompareOptions, CompareReport};
+use cellx_core::compare_export::report_workbook;
 use cellx_core::formula_audit::{AuditOptions, AuditReport};
 use cellx_core::Workbook;
 use parking_lot::Mutex;
@@ -18,6 +19,15 @@ struct Session {
     old: Workbook,
     /// None: the workbook open in the app.
     new: Option<Workbook>,
+    /// The new side's file, read again for the colored copy (None: the open workbook).
+    new_path: Option<String>,
+    report: CompareReport,
+    old_label: String,
+    new_label: String,
+}
+
+fn file_label(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -42,14 +52,16 @@ pub async fn compare_workbooks(
         None => None,
     };
     let opts = CompareOptions { formats, align_rows, align_cols: align_rows, ..CompareOptions::default() };
-    let report = match &new {
-        Some(n) => old.compare_with(n, &opts).map_err(err)?,
+    let (report, new_label) = match &new {
+        Some(n) => (old.compare_with(n, &opts).map_err(err)?, new_path.as_deref().map(|p| file_label(Path::new(p))).unwrap_or_default()),
         None => {
             let book = lock(&state)?;
-            old.compare_with(&book.wb, &opts).map_err(err)?
+            let label = book.path.as_deref().map(file_label).unwrap_or_else(|| "열린 통합 문서".into());
+            (old.compare_with(&book.wb, &opts).map_err(err)?, label)
         }
     };
-    *compare.0.lock() = Some(Session { old, new });
+    let old_label = file_label(Path::new(&old_path));
+    *compare.0.lock() = Some(Session { old, new, new_path, report: report.clone(), old_label, new_label });
     Ok(report)
 }
 
@@ -111,6 +123,52 @@ pub async fn compare_cells(
     }
 }
 
+/// Writes the 차이 보고서 (summary, a list sheet per changed sheet, rules)
+/// to `path`, as `cellx compare --report` does.
+fn write_report(s: &Session, path: &Path) -> CmdResult<()> {
+    let (wb, _) = report_workbook(&s.report, &s.old_label, &s.new_label).map_err(err)?;
+    wb.save_xlsx(path).map_err(err)
+}
+
+/// Writes a copy of the new side with its differences colored and the old
+/// contents in memos (`cellx compare --marked`). The open workbook is first
+/// written to `path` and read back, so it is not changed.
+fn write_marked(s: &Session, open: Option<&Workbook>, path: &Path) -> CmdResult<()> {
+    let mut copy = match (&s.new_path, open) {
+        (Some(p), _) => Workbook::open_xlsx(Path::new(p)).map_err(err)?,
+        (None, Some(wb)) => {
+            std::fs::write(path, wb.xlsx_bytes().map_err(err)?).map_err(err)?;
+            Workbook::open_xlsx(path).map_err(err)?
+        }
+        (None, None) => return Err("열린 통합 문서가 없습니다".into()),
+    };
+    copy.mark_differences(&s.report, true).map_err(err)?;
+    copy.save_xlsx(path).map_err(err)
+}
+
+/// Saves the last comparison: `kind` "report" (차이 보고서 xlsx) or
+/// "marked" (색칠한 사본 of the new side).
+#[tauri::command]
+pub async fn compare_export(
+    state: State<'_, AppState>,
+    compare: State<'_, CompareState>,
+    kind: String,
+    path: String,
+) -> CmdResult<()> {
+    let session = compare.0.lock();
+    let s = session.as_ref().ok_or("비교 결과가 없습니다")?;
+    let path = Path::new(&path);
+    match kind.as_str() {
+        "report" => write_report(s, path),
+        "marked" if s.new_path.is_some() => write_marked(s, None, path),
+        "marked" => {
+            let book = lock(&state)?;
+            write_marked(s, Some(&book.wb), path)
+        }
+        _ => Err(format!("알 수 없는 내보내기: {kind}")),
+    }
+}
+
 /// Frees the workbooks kept for the side-by-side view.
 #[tauri::command]
 pub async fn compare_close(compare: State<'_, CompareState>) -> CmdResult<()> {
@@ -128,6 +186,50 @@ pub async fn audit_formulas(state: State<'_, AppState>, blank_references: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exports_report_and_marked_copy() {
+        let dir = std::env::temp_dir().join(format!("cellx-cmp-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = Workbook::new().unwrap();
+        a.set_input(0, 1, 1, "1").unwrap();
+        a.set_input(0, 2, 1, "2").unwrap();
+        let mut b = Workbook::new().unwrap();
+        b.set_input(0, 1, 1, "1").unwrap();
+        b.set_input(0, 2, 1, "3").unwrap();
+        let (old_path, new_path) = (dir.join("old.xlsx"), dir.join("new.xlsx"));
+        a.save_xlsx(&old_path).unwrap();
+        b.save_xlsx(&new_path).unwrap();
+        let old = Workbook::open_xlsx(&old_path).unwrap();
+        let new = Workbook::open_xlsx(&new_path).unwrap();
+        let report = old.compare_with(&new, &CompareOptions::default()).unwrap();
+        let mut s = Session {
+            old,
+            new: Some(new),
+            new_path: Some(new_path.to_string_lossy().to_string()),
+            report,
+            old_label: "old.xlsx".into(),
+            new_label: "new.xlsx".into(),
+        };
+        let out = dir.join("report.xlsx");
+        write_report(&s, &out).unwrap();
+        let r = Workbook::open_xlsx(&out).unwrap();
+        assert!(r.sheet_names().len() >= 2, "summary and a list sheet");
+        // The colored copy keeps the new values and gets a memo with the old one.
+        let marked = dir.join("marked.xlsx");
+        write_marked(&s, None, &marked).unwrap();
+        let m = Workbook::open_xlsx(&marked).unwrap();
+        assert_eq!(m.input(0, 2, 1).unwrap(), "3");
+        assert_eq!(Workbook::open_xlsx(&new_path).unwrap().input(0, 2, 1).unwrap(), "3");
+        // The open workbook as the new side is copied, not changed.
+        s.new_path = None;
+        let open = s.new.take().unwrap();
+        let marked_open = dir.join("marked-open.xlsx");
+        write_marked(&s, Some(&open), &marked_open).unwrap();
+        assert_eq!(Workbook::open_xlsx(&marked_open).unwrap().input(0, 2, 1).unwrap(), "3");
+        assert!(write_marked(&s, None, &marked_open).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn window_reads_inputs_and_shown_values() {
