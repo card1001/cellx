@@ -10,10 +10,13 @@
 //! cellx bench-sheet --rows 100000         큰 시트 작업(저장·열기·정렬·필터…) 측정
 //! cellx run <프로젝트.cellx> [옵션]      창 없이 자동 보고서 실행(종료 코드 0~5)
 //! cellx eval <파일.xlsx> <셀>             파일을 열어 한 셀의 값 확인
+//! cellx compare <이전.xlsx> <새.xlsx>      두 통합 문서의 값·수식·서식 차이(행 삽입 정렬)
+//! cellx audit <파일.xlsx>                  수식 감사(#REF!·외부 연결·빈 셀 참조·덮인 수식·불일치 수식)
 //! ```
 
 mod bench;
 mod compat;
+mod inspect;
 
 use std::path::PathBuf;
 
@@ -121,6 +124,39 @@ enum Command {
     },
     /// xlsx를 열고 다시 계산한 뒤 셀 값을 출력합니다. 예: Sheet1!B3
     Eval { file: PathBuf, cell: String },
+    /// 두 xlsx의 값·수식·서식 차이를 시트·셀 단위로 비교합니다(행 삽입·삭제 정렬).
+    Compare {
+        old: PathBuf,
+        new: PathBuf,
+        /// 결과를 JSON으로 저장
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// 출력·저장할 셀 차이 수 상한(개수는 끝까지 셈)
+        #[arg(long, default_value_t = 10_000)]
+        limit: usize,
+        /// 서식 차이 무시
+        #[arg(long)]
+        no_format: bool,
+        /// 행 맞춤 없이 같은 위치끼리 비교
+        #[arg(long)]
+        no_align: bool,
+        /// 차이가 있으면 종료 코드 1
+        #[arg(long)]
+        fail_on_diff: bool,
+    },
+    /// xlsx의 수식 문제(#REF!·없는 시트·오류 값·외부 연결·빈 셀 참조·덮인 수식·불일치 수식)를 찾습니다.
+    Audit {
+        file: PathBuf,
+        /// 결과를 JSON으로 저장
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// 출력·저장할 항목 수 상한
+        #[arg(long, default_value_t = 10_000)]
+        limit: usize,
+        /// 빈 셀 참조 검사 끄기
+        #[arg(long)]
+        no_blank: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -169,6 +205,22 @@ fn main() -> Result<()> {
         Command::BenchSheet { rows, dir } => bench::bench_sheet(rows, &dir)?,
         Command::Run { .. } => unreachable!(),
         Command::MakeDemo { csv, out } => bench::make_demo(&csv, &out)?,
+        Command::Compare { old, new, json, limit, no_format, no_align, fail_on_diff } => {
+            let opts = cellx_core::compare::CompareOptions {
+                max_diffs: limit,
+                align_rows: !no_align,
+                formats: !no_format,
+                ..Default::default()
+            };
+            let same = inspect::compare(&old, &new, &opts, json.as_deref())?;
+            if fail_on_diff && !same {
+                std::process::exit(1);
+            }
+        }
+        Command::Audit { file, json, limit, no_blank } => {
+            let opts = cellx_core::formula_audit::AuditOptions { max_findings: limit, blank_references: !no_blank };
+            inspect::audit(&file, &opts, json.as_deref())?;
+        }
         Command::Eval { file, cell } => {
             let mut wb = cellx_core::Workbook::open_xlsx(&file)?;
             wb.recalc()?;
