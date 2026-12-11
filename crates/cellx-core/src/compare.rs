@@ -97,6 +97,31 @@ pub enum DiffKind {
     FormatChanged,
 }
 
+impl DiffKind {
+    pub const ALL: [DiffKind; 7] = [
+        DiffKind::Added,
+        DiffKind::Removed,
+        DiffKind::ValueChanged,
+        DiffKind::FormulaChanged,
+        DiffKind::FormulaToConstant,
+        DiffKind::ConstantToFormula,
+        DiffKind::FormatChanged,
+    ];
+
+    /// Short Korean label (CLI, report workbook).
+    pub fn label(self) -> &'static str {
+        match self {
+            DiffKind::Added => "추가",
+            DiffKind::Removed => "삭제",
+            DiffKind::ValueChanged => "값",
+            DiffKind::FormulaChanged => "수식",
+            DiffKind::FormulaToConstant => "수식→상수",
+            DiffKind::ConstantToFormula => "상수→수식",
+            DiffKind::FormatChanged => "서식",
+        }
+    }
+}
+
 /// One side of a changed cell.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct CellSide {
@@ -189,6 +214,17 @@ pub enum SheetStatus {
     Removed,
 }
 
+impl SheetStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            SheetStatus::Same => "같음",
+            SheetStatus::Changed => "바뀜",
+            SheetStatus::Added => "새 시트",
+            SheetStatus::Removed => "없어진 시트",
+        }
+    }
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct SheetDiff {
     pub name: String,
@@ -247,12 +283,32 @@ pub enum RuleKind {
     ConditionalFormat,
 }
 
+impl RuleKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            RuleKind::Name => "이름",
+            RuleKind::Validation => "유효성",
+            RuleKind::ConditionalFormat => "조건부 서식",
+        }
+    }
+}
+
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleChange {
     Added,
     Removed,
     Changed,
+}
+
+impl RuleChange {
+    pub fn label(self) -> &'static str {
+        match self {
+            RuleChange::Added => "추가",
+            RuleChange::Removed => "삭제",
+            RuleChange::Changed => "변경",
+        }
+    }
 }
 
 /// One side of a changed rule.
@@ -428,8 +484,101 @@ fn same_value(a: &Scalar, b: &Scalar) -> bool {
 /// are paired in order (a changed row) and the rest are inserts or deletes.
 /// The flag is false when the middle section was too large and rows were
 /// paired by position.
+///
+/// Middle sections too large for the LCS table are first split at anchor
+/// rows (keys that occur exactly once on each side, kept in order: patience
+/// diff), and each piece between anchors is aligned on its own. Only a piece
+/// that is still too large and has no anchor is paired by position.
 pub fn align_rows(old: &[u64], new: &[u64]) -> (Vec<(Option<usize>, Option<usize>)>, bool) {
-    align_by(old.len(), new.len(), |i, j| old[i] == new[j])
+    let mut out = Vec::with_capacity(old.len().max(new.len()));
+    let aligned = align_keys(old, new, 0, 0, 0, &mut out);
+    (out, aligned)
+}
+
+/// Deepest nesting of anchor splits before a piece is paired by position.
+const MAX_ANCHOR_DEPTH: usize = 32;
+
+/// Aligns `old` and `new` (slices starting at `oo` and `no` of the whole
+/// sequences) into `out`; false when some piece was paired by position.
+fn align_keys(old: &[u64], new: &[u64], oo: usize, no: usize, depth: usize, out: &mut Vec<(Option<usize>, Option<usize>)>) -> bool {
+    let (n, m) = (old.len(), new.len());
+    let mut p = 0;
+    while p < n && p < m && old[p] == new[p] {
+        p += 1;
+    }
+    let mut s = 0;
+    while s < n - p && s < m - p && old[n - 1 - s] == new[m - 1 - s] {
+        s += 1;
+    }
+    let (a, b) = (&old[p..n - s], &new[p..m - s]);
+    let anchors = if a.len().saturating_mul(b.len()) > MAX_ALIGN_PAIRS && depth < MAX_ANCHOR_DEPTH { unique_anchors(a, b) } else { Vec::new() };
+    if anchors.is_empty() {
+        let (pairs, aligned) = align_by(n, m, |i, j| old[i] == new[j]);
+        out.extend(pairs.into_iter().map(|(i, j)| (i.map(|i| i + oo), j.map(|j| j + no))));
+        return aligned;
+    }
+    for k in 0..p {
+        out.push((Some(oo + k), Some(no + k)));
+    }
+    let mut aligned = true;
+    let (mut i, mut j) = (0, 0);
+    for &(ai, aj) in &anchors {
+        aligned &= align_keys(&a[i..ai], &b[j..aj], oo + p + i, no + p + j, depth + 1, out);
+        out.push((Some(oo + p + ai), Some(no + p + aj)));
+        i = ai + 1;
+        j = aj + 1;
+    }
+    aligned &= align_keys(&a[i..], &b[j..], oo + p + i, no + p + j, depth + 1, out);
+    for k in 0..s {
+        out.push((Some(oo + n - s + k), Some(no + m - s + k)));
+    }
+    aligned
+}
+
+/// Keys that occur exactly once in `a` and once in `b`, as (index in `a`,
+/// index in `b`) pairs, reduced to the longest run that is increasing on
+/// both sides (patience sorting).
+fn unique_anchors(a: &[u64], b: &[u64]) -> Vec<(usize, usize)> {
+    // key -> (count in a, index in a, count in b, index in b)
+    let mut seen: HashMap<u64, (u32, usize, u32, usize)> = HashMap::with_capacity(a.len() + b.len());
+    for (i, k) in a.iter().enumerate() {
+        let e = seen.entry(*k).or_insert((0, i, 0, 0));
+        e.0 += 1;
+    }
+    for (j, k) in b.iter().enumerate() {
+        if let Some(e) = seen.get_mut(k) {
+            e.2 += 1;
+            e.3 = j;
+        }
+    }
+    // Candidates in the order of `b`; keep the longest increasing run of `a` indices.
+    let cand: Vec<(usize, usize)> = b
+        .iter()
+        .enumerate()
+        .filter_map(|(j, k)| seen.get(k).filter(|e| e.0 == 1 && e.2 == 1 && e.3 == j).map(|e| (e.1, j)))
+        .collect();
+    // tails[l]: index into cand of the smallest tail of an increasing run of length l + 1.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut prev: Vec<Option<usize>> = vec![None; cand.len()];
+    for (x, &(ai, _)) in cand.iter().enumerate() {
+        let l = tails.partition_point(|&t| cand[t].0 < ai);
+        if l > 0 {
+            prev[x] = Some(tails[l - 1]);
+        }
+        if l == tails.len() {
+            tails.push(x);
+        } else {
+            tails[l] = x;
+        }
+    }
+    let mut run = Vec::with_capacity(tails.len());
+    let mut at = tails.last().copied();
+    while let Some(x) = at {
+        run.push(cand[x]);
+        at = prev[x];
+    }
+    run.reverse();
+    run
 }
 
 /// `align_rows` with any match test (`same(old index, new index)`).
@@ -954,6 +1103,37 @@ mod tests {
         assert_eq!(p, vec![(Some(0), Some(0)), (Some(1), Some(1)), (Some(2), Some(2))]);
         let (p, _) = align_rows(&[], &[5]);
         assert_eq!(p, vec![(None, Some(0))]);
+    }
+
+    #[test]
+    fn large_sheets_are_aligned_at_unique_rows() {
+        // 3,000 × 3,000 rows is past the LCS limit: anchors split it.
+        let old: Vec<u64> = (0..3000).collect();
+        let mut new = old.clone();
+        new.insert(10, 90_001);
+        new.remove(2501); // old row 2500
+        new[1500] = 90_002; // changed in place (old row 1499)
+        // Repeated keys (empty-looking rows) between anchors.
+        let mut old2 = old.clone();
+        let mut new2 = new.clone();
+        old2.extend([7_000_000; 5]);
+        new2.extend([7_000_000; 5]);
+        for (o, n) in [(&old, &new), (&old2, &new2)] {
+            let (p, ok) = align_rows(o, n);
+            assert!(ok);
+            assert_eq!(p.iter().filter(|(i, j)| i.is_some() && j.is_none()).map(|(i, _)| i.unwrap()).collect::<Vec<_>>(), vec![2500]);
+            assert_eq!(p.iter().filter(|(i, j)| i.is_none() && j.is_some()).map(|(_, j)| j.unwrap()).collect::<Vec<_>>(), vec![10]);
+            assert!(p.contains(&(Some(1499), Some(1500))));
+            // Every row of each side appears once, in order.
+            let olds: Vec<usize> = p.iter().filter_map(|x| x.0).collect();
+            let news: Vec<usize> = p.iter().filter_map(|x| x.1).collect();
+            assert_eq!(olds, (0..o.len()).collect::<Vec<_>>());
+            assert_eq!(news, (0..n.len()).collect::<Vec<_>>());
+        }
+        // No unique keys at all: still paired by position and flagged.
+        let (p, ok) = align_rows(&[1; 2500].iter().chain(&[2; 2500]).copied().collect::<Vec<_>>(), &[2; 2500].iter().chain(&[1; 2500]).copied().collect::<Vec<_>>());
+        assert!(!ok);
+        assert_eq!(p.len(), 5000);
     }
 
     #[test]
