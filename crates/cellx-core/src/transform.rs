@@ -148,6 +148,19 @@ pub enum TransformStep {
         #[serde(default)]
         round: Option<i32>,
     },
+    /// The user's own SELECT (`docs/design/sql-editor.md` 4.3): the previous
+    /// steps' result is the CTE `input` (it hides a data sheet of that name
+    /// inside the step). `tables` are the other data sheets the statement
+    /// reads, as the read-only check found them when the step was saved; they
+    /// order automatic reports and keep the result off its inputs. Planning
+    /// checks the statement again and uses what it finds. The step's rows get
+    /// a new row number in the statement's output order (its `ORDER BY`, or
+    /// DuckDB's insertion order), and it cannot run incrementally.
+    Sql {
+        sql: String,
+        #[serde(default)]
+        tables: Vec<String>,
+    },
 }
 
 /// One side of a computed column.
@@ -506,8 +519,21 @@ pub struct TransformPlan {
 const MAX_PIPELINE_LIMIT: u64 = 100_000_000;
 
 impl TransformPipeline {
-    /// Tables referenced by Join and Union steps; callers resolve these against the live data catalog.
+    /// Tables read besides the source: Join and Union inputs and the data
+    /// sheets SQL steps read (as saved in the step); callers resolve these
+    /// against the live data catalog.
     pub fn required_join_tables(&self) -> Vec<String> {
+        let mut tables = self.join_union_tables();
+        for step in &self.steps {
+            if let TransformStep::Sql { tables: read, .. } = step {
+                tables.extend(read.iter().cloned());
+            }
+        }
+        tables
+    }
+
+    /// Tables referenced by Join and Union steps, whose schemas compiling needs.
+    pub fn join_union_tables(&self) -> Vec<String> {
         self.steps.iter().filter_map(|step| match step {
             TransformStep::Join { table, .. } | TransformStep::Union { table, .. } => Some(table.clone()),
             _ => None,
@@ -525,18 +551,21 @@ impl TransformPipeline {
         source_columns: &[String],
         joined_schemas: &HashMap<String, Vec<String>>,
     ) -> Result<TransformPlan> {
-        self.compile_with_options(source_columns, joined_schemas, &HashSet::new())
+        self.compile_with_options(source_columns, joined_schemas, &HashSet::new(), &HashMap::new())
     }
 
     /// Like `compile_with_schemas`; `text_unpivots` holds the indexes of unpivot
     /// steps whose columns have types DuckDB cannot put in one list (number and
-    /// text, say). Their values are turned into text. The caller finds these
-    /// from the column types, which the recipe alone does not know.
+    /// text, say). Their values are turned into text. `sql_columns` holds the
+    /// result columns of each SQL step by index. The caller finds both from
+    /// DuckDB (`DataStore::plan_transform`), as the recipe alone does not know
+    /// them; it must also have checked each SQL step's statement (4.1).
     pub fn compile_with_options(
         &self,
         source_columns: &[String],
         joined_schemas: &HashMap<String, Vec<String>>,
         text_unpivots: &HashSet<usize>,
+        sql_columns: &HashMap<usize, Vec<String>>,
     ) -> Result<TransformPlan> {
         if !is_valid_table_name(&self.source_table) {
             return Err(CellxError::InvalidName(self.source_table.clone()));
@@ -1290,6 +1319,19 @@ impl TransformPipeline {
                     );
                     columns = output;
                 }
+                TransformStep::Sql { sql: statement, .. } => {
+                    let output = sql_columns.get(&step_index).ok_or_else(|| {
+                        CellxError::Bridge("SQL 단계의 열을 알 수 없습니다".into())
+                    })?;
+                    check_sql_step_columns(output)?;
+                    let body = sql_step_query(&sql, &columns, statement)?;
+                    sql = format!(
+                        "SELECT row_number() OVER () AS {}, * FROM ({body}) AS {}",
+                        quote_ident("_rid"),
+                        quote_ident("_cellx_step")
+                    );
+                    columns = output.clone();
+                }
             }
         }
 
@@ -1299,6 +1341,34 @@ impl TransformPipeline {
             output_columns: columns,
         })
     }
+}
+
+/// The query a SQL step runs, without row numbers: the previous steps' result
+/// (`previous`, whose visible columns are `columns`) as the CTE `input`, then
+/// the user's statement wrapped unchanged. The statement goes on its own lines
+/// so a trailing `--` comment cannot swallow the closing parenthesis.
+pub(crate) fn sql_step_query(previous: &str, columns: &[String], statement: &str) -> Result<String> {
+    let statement = crate::sql_guard::trim_statement(statement)?;
+    let visible = columns.iter().map(|name| quote_ident(name)).collect::<Vec<_>>().join(", ");
+    Ok(format!(
+        "WITH input AS (SELECT {visible} FROM ({previous}) AS {}) SELECT * FROM (\n{statement}\n) AS {}",
+        quote_ident("_cellx_input"),
+        quote_ident("_cellx_sql")
+    ))
+}
+
+/// A SQL step's result columns must be distinct and leave out `_rid`, the
+/// row number CellX adds.
+pub(crate) fn check_sql_step_columns(columns: &[String]) -> Result<()> {
+    if columns.is_empty() {
+        return Err(CellxError::Bridge("SQL 단계의 결과에 열이 없습니다".into()));
+    }
+    if columns.iter().any(|name| name.eq_ignore_ascii_case("_rid")) {
+        return Err(CellxError::Bridge(
+            "SQL 단계는 _rid 열을 내보낼 수 없습니다 (CellX 내부 행 번호입니다)".into(),
+        ));
+    }
+    ensure_unique_columns(columns)
 }
 
 fn check_new_column(columns: &[String], name: &str) -> Result<()> {
@@ -2050,4 +2120,34 @@ mod tests {
         assert!(duplicate_name.compile(&schema()).is_err());
     }
 
+    #[test]
+    fn sql_step_compiles_only_with_probed_columns() {
+        let step: TransformStep = serde_json::from_str(r#"{"type":"sql","sql":"SELECT region FROM input"}"#).unwrap();
+        assert_eq!(step, TransformStep::Sql { sql: "SELECT region FROM input".into(), tables: Vec::new() });
+        let pipeline = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![
+                TransformStep::Join { table: "regions".into(), left_column: "region".into(), right_column: "region".into(), kind: JoinKind::Left, suffix: "_r".into() },
+                TransformStep::Sql { sql: "SELECT * FROM input JOIN managers USING (region)".into(), tables: vec!["managers".into()] },
+            ],
+        };
+        assert_eq!(pipeline.required_join_tables(), vec!["regions", "managers"]);
+        assert_eq!(pipeline.join_union_tables(), vec!["regions"]);
+
+        let only_sql = TransformPipeline {
+            source_table: "orders".into(),
+            steps: vec![TransformStep::Sql { sql: "SELECT region AS r FROM input -- note".into(), tables: Vec::new() }],
+        };
+        let error = only_sql.compile(&schema()).unwrap_err();
+        assert!(error.to_string().contains("SQL 단계의 열을 알 수 없습니다"));
+        let probed = HashMap::from([(0, vec!["r".to_string()])]);
+        let plan = only_sql.compile_with_options(&schema(), &HashMap::new(), &HashSet::new(), &probed).unwrap();
+        assert_eq!(plan.output_columns, vec!["r"]);
+        assert!(plan.sql.contains("WITH input AS (SELECT"), "{}", plan.sql);
+        assert!(plan.sql.contains("-- note\n)"), "the statement ends on its own line: {}", plan.sql);
+        for bad in [vec!["_RID".to_string()], vec!["a".into(), "A".into()], vec![]] {
+            let probed = HashMap::from([(0, bad)]);
+            assert!(only_sql.compile_with_options(&schema(), &HashMap::new(), &HashSet::new(), &probed).is_err());
+        }
+    }
 }

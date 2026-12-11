@@ -897,45 +897,92 @@ impl DataStore {
     /// Planning does not execute SQL or modify the source table. The caller can
     /// inspect the generated SQL and bound parameters before scheduling execution.
     pub fn plan_transform(&mut self, pipeline: &TransformPipeline) -> Result<TransformPlan> {
+        self.plan_transform_reading(pipeline).map(|(plan, _)| plan)
+    }
+
+    /// `plan_transform`, with the data sheets the pipeline's SQL steps read
+    /// as checked now (canonical names, first-seen order).
+    fn plan_transform_reading(&mut self, pipeline: &TransformPipeline) -> Result<(TransformPlan, Vec<String>)> {
         let info = self.table_info(&pipeline.source_table)?;
         let columns = info.columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>();
         let mut joined_schemas = HashMap::new();
-        for table in pipeline.required_join_tables() {
+        for table in pipeline.join_union_tables() {
             let joined = self.table_info(&table)?;
             joined_schemas.insert(
                 joined.name,
                 joined.columns.iter().map(|column| column.name.clone()).collect(),
             );
         }
-        // Unpivot puts several columns in one value column. DuckDB needs one type
-        // for it, so when the columns' types do not combine (number and text, say)
-        // the values become text. Bind a probe of each unpivot's input to find out.
+        // Some steps need facts the recipe does not hold, found by binding a
+        // probe of the steps before them, in step order (a later probe compiles
+        // the earlier steps with what was found).
+        // - Unpivot puts several columns in one value column. DuckDB needs one
+        //   type for it, so when the columns' types do not combine (number and
+        //   text, say) the values become text.
+        // - A SQL step's result columns (docs/design/sql-editor.md 4.3).
         let mut text_unpivots = HashSet::new();
+        let mut sql_columns = HashMap::new();
+        let mut sql_tables: Vec<String> = Vec::new();
         for (index, step) in pipeline.steps.iter().enumerate() {
-            let TransformStep::UnpivotColumns { columns: selected, .. } = step else { continue };
+            if !matches!(step, TransformStep::UnpivotColumns { .. } | TransformStep::Sql { .. }) {
+                continue;
+            }
             let prefix = TransformPipeline {
                 source_table: pipeline.source_table.clone(),
                 steps: pipeline.steps[..index].to_vec(),
             };
-            let plan = prefix.compile_with_options(&columns, &joined_schemas, &text_unpivots)?;
-            let Some(values) = selected.iter().map(|name| {
-                plan.output_columns.iter().find(|column| column.eq_ignore_ascii_case(name)).map(|column| quote_ident(column))
-            }).collect::<Option<Vec<_>>>() else { continue };
-            let probe = format!(
-                "SELECT [{}] FROM ({}) AS {} LIMIT 0",
-                values.join(", "),
-                plan.sql,
-                quote_ident("_cellx_probe")
-            );
+            let plan = prefix.compile_with_options(&columns, &joined_schemas, &text_unpivots, &sql_columns)?;
             let parameters = duckdb_parameters(&plan.parameters);
-            let combines = self.conn.prepare(&probe)
-                .and_then(|mut statement| statement.query(params_from_iter(parameters.iter())).map(|_| ()))
-                .is_ok();
-            if !combines {
-                text_unpivots.insert(index);
+            match step {
+                TransformStep::UnpivotColumns { columns: selected, .. } => {
+                    let Some(values) = selected.iter().map(|name| {
+                        plan.output_columns.iter().find(|column| column.eq_ignore_ascii_case(name)).map(|column| quote_ident(column))
+                    }).collect::<Option<Vec<_>>>() else { continue };
+                    let probe = format!(
+                        "SELECT [{}] FROM ({}) AS {} LIMIT 0",
+                        values.join(", "),
+                        plan.sql,
+                        quote_ident("_cellx_probe")
+                    );
+                    let combines = self.conn.prepare(&probe)
+                        .and_then(|mut statement| statement.query(params_from_iter(parameters.iter())).map(|_| ()))
+                        .is_ok();
+                    if !combines {
+                        text_unpivots.insert(index);
+                    }
+                }
+                TransformStep::Sql { sql, .. } => {
+                    let analysis = self.analyze_step_sql(sql)?;
+                    for table in analysis.tables {
+                        if !sql_tables.contains(&table) {
+                            sql_tables.push(table);
+                        }
+                    }
+                    let body = crate::transform::sql_step_query(&plan.sql, &plan.output_columns, sql)?;
+                    let probe = format!("SELECT * FROM ({body}) AS {} LIMIT 0", quote_ident("_cellx_probe"));
+                    let mut statement = self.conn.prepare(&probe)?;
+                    statement.execute(params_from_iter(parameters.iter()))?;
+                    let names = statement.column_names();
+                    crate::transform::check_sql_step_columns(&names)?;
+                    sql_columns.insert(index, names);
+                }
+                _ => {}
             }
         }
-        pipeline.compile_with_options(&columns, &joined_schemas, &text_unpivots)
+        let plan = pipeline.compile_with_options(&columns, &joined_schemas, &text_unpivots, &sql_columns)?;
+        Ok((plan, sql_tables))
+    }
+
+    /// The read-only check (4.1) of a pipeline SQL step's statement, in which
+    /// the previous steps' result is the CTE `input`.
+    pub fn analyze_step_sql(&self, sql: &str) -> Result<sql_guard::SqlAnalysis> {
+        let statement = sql_guard::trim_statement(sql)?;
+        let json: String = self.conn.query_row(
+            "SELECT json_serialize_sql(?::VARCHAR)",
+            [statement],
+            |r| r.get(0),
+        )?;
+        sql_guard::analyze_json_in_scope(&json, &["input"], |name| self.canonical_table(name))
     }
 
     /// The distinct non-null values of `column` in the pipeline's output, as
@@ -1019,7 +1066,14 @@ impl DataStore {
             ));
         }
 
-        let plan = self.plan_transform(pipeline)?;
+        let (plan, sql_tables) = self.plan_transform_reading(pipeline)?;
+        // The SQL steps' tables as checked now, which may differ from the
+        // saved list if the statement was edited outside CellX.
+        if sql_tables.iter().any(|table| output_table.eq_ignore_ascii_case(table)) {
+            return Err(CellxError::Bridge(
+                "변환 결과를 SQL 단계가 읽는 데이터 시트에 덮어쓸 수 없습니다".into(),
+            ));
+        }
         let parameters = plan
             .parameters
             .iter()
@@ -1096,10 +1150,11 @@ impl DataStore {
             step,
             TransformStep::Join { .. } | TransformStep::Union { .. } | TransformStep::Window { .. } |
             TransformStep::GroupBy { .. } | TransformStep::Sort { .. } | TransformStep::Limit { .. } | TransformStep::Skip { .. } | TransformStep::AddIndex { .. } |
-            TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. } | TransformStep::PivotColumn { .. }
+            TransformStep::UnpivotColumns { .. } | TransformStep::FillDown { .. } | TransformStep::PivotColumn { .. } |
+            TransformStep::Sql { .. }
         )) {
             return Err(CellxError::Bridge(
-                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗, 열 피벗 해제, 아래로·위로 채우기는 전체 실행을 사용하세요".into()
+                "증분 실행은 행 단위 필터·열 선택·이름 변경·형 변환만 지원합니다. 조인, UNION, 윈도 함수, 집계, 정렬, 행 제한, 열 피벗, 열 피벗 해제, 아래로·위로 채우기, SQL 단계는 전체 실행을 사용하세요".into()
             ));
         }
         let source_watermark = self.max_row_id(&pipeline.source_table)?;
@@ -4275,5 +4330,120 @@ mod tests {
         s2.import_file_with_locale(&cp, "o", "ko-KR").unwrap();
         eprintln!("MEASURE cp949 import {:?}", t.elapsed());
         let _ = fs::remove_file(&cp);
+    }
+
+    fn sql_step(sql: &str) -> TransformStep {
+        TransformStep::Sql { sql: sql.into(), tables: Vec::new() }
+    }
+
+    #[test]
+    fn sql_step_reads_the_previous_steps_as_input() {
+        use crate::transform::{CompareOperator, FilterExpr};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql(
+            "sales",
+            "SELECT * FROM (VALUES ('Seoul', 10), ('Busan', 3), ('Seoul', 7), ('Daegu', 20), ('Busan', 9)) AS t(region, amount)",
+        ).unwrap();
+        // A data sheet named `input` is hidden by the CTE inside the step.
+        store.create_table_from_sql("input", "SELECT 'wrong' AS region, 0 AS amt").unwrap();
+        let pipeline = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![
+                TransformStep::Filter { predicate: FilterExpr::Compare { column: "amount".into(), operator: CompareOperator::GreaterThan, value: TransformValue::Number(5.0) } },
+                TransformStep::RenameColumn { from: "amount".into(), to: "amt".into() },
+                sql_step("SELECT region, sum(amt) AS total, count(*) AS n FROM input GROUP BY region ORDER BY total DESC -- 큰 지역부터"),
+                TransformStep::AddIndex { as_name: "rank".into(), start: 1, increment: 1 },
+            ],
+        };
+        let plan = store.plan_transform(&pipeline).unwrap();
+        assert_eq!(plan.output_columns, vec!["region", "total", "n", "rank"]);
+        assert_eq!(plan.parameters.len(), 1, "the filter's parameter carries through");
+        let info = store.execute_transform("by_region", &pipeline).unwrap();
+        assert_eq!(info.rows, 3);
+        let (_, rows, _) = store.rows("SELECT _rid, region, total, rank FROM by_region ORDER BY _rid", &[], 10).unwrap();
+        let text = |v: &str| Scalar::Text(v.into());
+        assert_eq!(rows, vec![
+            vec![Scalar::Number(1.0), text("Daegu"), Scalar::Number(20.0), Scalar::Number(1.0)],
+            vec![Scalar::Number(2.0), text("Seoul"), Scalar::Number(17.0), Scalar::Number(2.0)],
+            vec![Scalar::Number(3.0), text("Busan"), Scalar::Number(9.0), Scalar::Number(3.0)],
+        ]);
+
+        // A later unpivot is probed with the SQL step's columns.
+        let long = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![
+                sql_step("SELECT region, amount AS a, 'x' AS b FROM input WHERE region = 'Seoul'"),
+                TransformStep::UnpivotColumns { columns: vec!["a".into(), "b".into()], name_column: "k".into(), value_column: "v".into(), keep_nulls: false },
+            ],
+        };
+        assert_eq!(store.execute_transform("seoul_long", &long).unwrap().rows, 4);
+
+        let error = store.execute_transform_incremental("by_region_inc", &pipeline, None, None).unwrap_err();
+        assert!(error.to_string().contains("SQL 단계"), "{error}");
+    }
+
+    #[test]
+    fn sql_step_reading_other_sheets_guards_its_inputs() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("sales", "SELECT * FROM (VALUES ('Seoul', 10), ('Busan', 3)) AS t(region, amount)").unwrap();
+        store.create_table_from_sql("managers", "SELECT * FROM (VALUES ('Seoul', 'Kim'), ('Busan', 'Lee')) AS t(region, manager)").unwrap();
+        let sql = "SELECT i.region, m.manager, i.amount FROM input AS i JOIN Managers AS m USING (region) ORDER BY i.amount";
+        assert_eq!(store.analyze_step_sql(sql).unwrap().tables, vec!["managers"]);
+        let pipeline = TransformPipeline { source_table: "sales".into(), steps: vec![sql_step(sql)] };
+        let info = store.execute_transform("with_manager", &pipeline).unwrap();
+        assert_eq!(info.rows, 2);
+        let (_, rows, _) = store.rows("SELECT manager FROM with_manager ORDER BY _rid", &[], 10).unwrap();
+        assert_eq!(rows, vec![vec![Scalar::Text("Lee".into())], vec![Scalar::Text("Kim".into())]]);
+
+        // The saved list guards the result, and so does a fresh check when
+        // the saved list is stale or empty.
+        let saved = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![TransformStep::Sql { sql: sql.into(), tables: vec!["managers".into()] }],
+        };
+        assert_eq!(saved.required_join_tables(), vec!["managers"]);
+        for p in [&saved, &pipeline] {
+            let error = store.execute_transform("managers", p).unwrap_err();
+            assert!(error.to_string().contains("덮어쓸 수 없습니다"), "{error}");
+        }
+        assert_eq!(store.table_info("managers").unwrap().rows, 2);
+    }
+
+    #[test]
+    fn sql_step_refuses_unsafe_or_unusable_statements() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("sales", "SELECT * FROM (VALUES ('Seoul', 10)) AS t(region, amount)").unwrap();
+        let fails = |store: &mut DataStore, sql: &str| {
+            let pipeline = TransformPipeline { source_table: "sales".into(), steps: vec![sql_step(sql)] };
+            store.plan_transform(&pipeline).unwrap_err().to_string()
+        };
+        assert!(fails(&mut store, "SELECT * FROM sales").contains("_rid"));
+        // DuckDB renames a repeated name, as when the SQL editor saves a sheet.
+        let twice = TransformPipeline { source_table: "sales".into(), steps: vec![sql_step("SELECT region, amount AS region FROM input")] };
+        assert_eq!(store.plan_transform(&twice).unwrap().output_columns, vec!["region", "region_1"]);
+        assert!(fails(&mut store, "SELECT * FROM read_csv('a.csv')").contains("테이블 함수"));
+        assert!(fails(&mut store, "SELECT * FROM 'a.csv'").contains("가져오기"));
+        assert!(fails(&mut store, "SELECT * FROM nowhere").contains("nowhere"));
+        assert!(fails(&mut store, "SELECT getenv('HOME')").contains("getenv"));
+        assert!(!fails(&mut store, "DELETE FROM sales").is_empty());
+        assert!(!fails(&mut store, "SELECT 1; DROP TABLE sales").is_empty());
+        assert!(fails(&mut store, "  ;").contains("비어"));
+        let tail = TransformPipeline { source_table: "sales".into(), steps: vec![sql_step("SELECT region FROM input; -- x")] };
+        // Known limit, as in run_sql_to_table: a comment after the last `;`.
+        assert!(store.execute_transform("tail_out", &tail).is_err());
+        assert_eq!(store.table_info("sales").unwrap().rows, 1);
+    }
+
+    #[test]
+    fn sql_step_numbers_rows_in_the_statement_order() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("big", "SELECT range AS n FROM range(1, 300001)").unwrap();
+        let pipeline = TransformPipeline {
+            source_table: "big".into(),
+            steps: vec![sql_step("SELECT n, n % 7 AS m FROM input ORDER BY n DESC")],
+        };
+        assert_eq!(store.execute_transform("big_desc", &pipeline).unwrap().rows, 300_000);
+        let (_, rows, _) = store.rows("SELECT count(*) FROM big_desc WHERE n <> 300001 - _rid", &[], 1).unwrap();
+        assert_eq!(rows, vec![vec![Scalar::Number(0.0)]]);
     }
 }
