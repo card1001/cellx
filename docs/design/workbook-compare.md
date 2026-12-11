@@ -1,6 +1,6 @@
 # 설계: 통합 문서 비교·수식 감사
 
-상태: 1~3단계 구현(#191: 설계, 코어 비교·감사 엔진과 CLI `cellx compare`·`cellx audit`; 3단계: 화면). 4단계(열 정렬·규칙 비교)부터 남음. 백로그 '확장'의 통합 문서 비교·감사 항목과 그 하위 단계가 이 문서를 따릅니다.
+상태: 1~4단계 구현(#191: 설계, 코어 비교·감사 엔진과 CLI `cellx compare`·`cellx audit`; #192: 화면; 4단계: 열 맞춤·규칙 비교). 5단계(차이 보고서 내보내기·벤치마크)가 남음. 백로그 '확장'의 통합 문서 비교·감사 항목과 그 하위 단계가 이 문서를 따릅니다.
 
 ## 1. 목표
 
@@ -12,15 +12,16 @@
 
 ### 범위
 - 시트 짝: 이름(대소문자 무시)으로 맞춤. 새 문서 순서, 없어진 시트는 끝.
+- 열 맞춤(4단계): 행보다 먼저 열을 맞춥니다(5.1절). 행 지문에는 양쪽 모두 있는 열만, 맞춘 열의 순번으로 넣어 열이 끼어들어도 행 지문이 바뀌지 않습니다.
 - 행 맞춤: 행마다 내용 지문(열 번호 + 수식은 R1C1 상대형, 상수는 입력 그대로)을 만들고, 같은 위·아래를 떼어 낸 뒤 가운데를 LCS로 맞춥니다. 맞은 행 사이의 남은 행은 순서대로 짝지어 '바뀐 행'으로 보고, 나머지만 삽입·삭제입니다.
 - 셀 차이 종류: 추가, 삭제, 값 변경(상수 변경 또는 같은 수식의 값 변경), 수식 변경, 수식→상수, 상수→수식, 서식만 변경. 서식은 표시 형식·글꼴·채우기·테두리·맞춤·따옴표 접두어 중 무엇이 바뀌었는지 적습니다.
+- 규칙 비교(4단계): 이름 정의(이름과 범위 시트로 짝), 시트별 데이터 유효성·조건부 서식 규칙(5.2절).
 - 감사 종류: 6절 표.
-- CLI: `cellx compare <이전.xlsx> <새.xlsx> [--json 파일] [--limit N] [--no-format] [--no-align] [--fail-on-diff]`, `cellx audit <파일.xlsx> [--json 파일] [--limit N] [--no-blank]`.
+- CLI: `cellx compare <이전.xlsx> <새.xlsx> [--json 파일] [--limit N] [--no-format] [--no-align] [--no-rules] [--fail-on-diff]`(`--no-align`은 행·열 맞춤을 함께 끔), `cellx audit <파일.xlsx> [--json 파일] [--limit N] [--no-blank]`.
 
 ### 제외 (이유)
-- **열 삽입 정렬**: 실무 비교의 대부분은 행 추가입니다. 같은 방법을 열에 적용할 수 있지만 행·열 동시 맞춤은 모호해 다음 단계(백로그 하위 항목)로 둡니다.
 - **다시 계산한 값 비교**: 파일에 저장된 값을 비교합니다(Spreadsheet Compare와 같음). 다시 계산하면 CellX와 Excel의 계산 차이가 섞입니다.
-- **VBA·연결·이름 정의·차트·피벗 비교**: Spreadsheet Compare는 이름·매크로·연결도 비교합니다. 셀 비교가 먼저이고, 이름 정의 비교는 다음 단계로 둡니다.
+- **VBA·연결·차트·피벗 비교**: Spreadsheet Compare는 매크로·연결도 비교합니다. 이름 정의·데이터 유효성·조건부 서식은 4단계에서 넣었습니다.
 - **암호 걸린 파일**: 여는 쪽(`open_xlsx`)이 지원하지 않습니다.
 
 ## 3. Excel 대응과 근거
@@ -51,6 +52,20 @@
 - 상한: 목록은 `max_diffs`(기본 1만)까지, 개수는 끝까지 셉니다(`truncated`).
 - 영향 범위: 새 문서에서 상수가 바뀐(추가·값 변경·수식→상수) 셀 최대 500개에 대해, 그 셀에 의존하는 수식 수(간접 포함, 1만에서 멈춤). 엔진의 `cell_dependents`는 계산 전 문서에서 부를 때마다 색인을 다시 만들므로, 모든 수식의 `cell_precedents`를 한 번 뒤집은 `audit::DependentIndex`를 씁니다.
 
+### 5.1 열 맞춤
+
+- 열 지문은 두 가지입니다: 위에서 아래로 이어 붙인 값의 해시(행 번호 없음)와, 서로 다른 값 해시 중 가장 작은 128개(bottom-k 스케치).
+- 같은 위·아래 열을 떼어 낸 뒤 가운데를 LCS로 맞추는데, 두 열은 지문이 같거나 스케치로 어림한 Jaccard 유사도가 0.5 이상이면 같은 열로 봅니다. 행이 끼어들거나 몇 칸이 바뀌어도 열은 맞춰집니다(정확한 지문만 쓰면 행 하나만 끼어도 모든 열이 달라져 동시 맞춤이 안 됨).
+- 짝이 없는 열 중 내용이 있는 것이 삽입·삭제된 열(`inserted_cols`·`deleted_cols`)이고, 짝지은 열은 `col_runs`(`[이전 열, 새 열, 길이]`)로 화면에 넘깁니다. 셀 차이의 `CellSide.col`은 그쪽 열, `CellDiff.col`·`cell`은 새 쪽(삭제면 이전 쪽) 열입니다.
+- 한계: 값이 거의 같은 열(0/1 표시 열 여러 개)은 서로 바뀌어 맞을 수 있습니다(LCS 순서 유지로 줄어듦). 열이 끼어들어 상대 참조 거리(R1C1)가 바뀐 수식은 수식 변경으로 나옵니다(행 삽입과 같음).
+
+### 5.2 규칙 비교
+
+- 데이터 유효성은 설정(종류·연산자·수식·메시지 등 빈 값이 아닌 것)을 짧은 글로, 조건부 서식은 규칙과 서식 내용(`dxf_id` 대신 실제 서식)을 짧은 글로 바꿔 비교합니다. 파일마다 서식 번호가 달라도 같은 서식이면 같습니다.
+- 짝짓기 순서: ① 범위와 규칙이 모두 같으면 차이 아님 ② 범위가 같으면 변경 ③ 규칙이 같고 범위만 다르면 변경(옮김) ④ 나머지는 추가·삭제. 범위는 대소문자를 무시합니다.
+- 이름 정의는 범위 시트(없으면 통합 문서)별로 같은 이름끼리만 변경으로 짝짓고, 이름이 바뀐 것은 삭제와 추가입니다.
+- 결과는 `CompareReport.rules`(`RuleDiff { kind, change, sheet, old, new }`), 개수는 `counts.rules`. 시트의 유효성·조건부 서식이 바뀌면 그 시트도 '바뀜'입니다. 새 시트·없어진 시트의 규칙은 따로 적지 않습니다.
+
 ## 6. 감사 규칙
 
 | 종류 | 조건 | `detail` |
@@ -67,7 +82,7 @@
 
 ## 7. 데이터 구조
 
-- `compare.rs`: `CompareOptions { max_diffs, align_rows, formats, impact_cells }`, `CompareReport { sheets: Vec<SheetDiff>, counts: DiffCounts, truncated }`, `SheetDiff { name, status, old_index, new_index, inserted_rows, deleted_rows, aligned, row_runs, counts, cells }`(`row_runs`: 짝지은 행 구간 `[이전 행, 새 행, 길이]` — 나란히 보기가 맞춘 행을 같은 줄에 놓는 데 씀), `CellDiff { kind, col, cell, old, new: Option<CellSide { row, input, value }>, format, impact }`, `align_rows(&[u64], &[u64])`, `Workbook::compare_with`.
+- `compare.rs`: `CompareOptions { max_diffs, align_rows, align_cols, rules, formats, impact_cells }`, `CompareReport { sheets: Vec<SheetDiff>, rules: Vec<RuleDiff>, counts: DiffCounts, truncated }`, `SheetDiff { name, status, old_index, new_index, inserted_rows, deleted_rows, inserted_cols, deleted_cols, aligned, row_runs, col_runs, counts, cells }`(`row_runs`: 짝지은 행 구간 `[이전 행, 새 행, 길이]` — 나란히 보기가 맞춘 행을 같은 줄에 놓는 데 씀), `CellDiff { kind, col, cell, old, new: Option<CellSide { row, col, input, value }>, format, impact }`, `align_rows(&[u64], &[u64])`, `Workbook::compare_with`.
 - `formula_audit.rs`: `AuditOptions { max_findings, blank_references }`, `AuditReport { formula_cells, distinct_formulas, counts, findings, truncated }`, `Finding { kind, sheet, sheet_name, row, col, cell, input, detail }`, `Workbook::audit_formulas`.
 - JSON은 serde 직렬화 그대로(종류는 snake_case) — 화면(3단계)과 CLI `--json`이 같은 모양을 씁니다.
 - 화면(3단계): Tauri `compare_commands.rs`의 `compare_workbooks(old_path, new_path?, formats, align_rows)`(새 쪽이 없으면 열린 통합 문서), `compare_cells(side, sheet, rows, cols)`(나란히 보기 창, 한 번에 4,000칸까지), `compare_close`, `audit_formulas(blank_references)`. 비교한 파일은 대화상자가 열린 동안 `CompareState`에 두어 창을 옮길 때 다시 열지 않습니다. 열린 통합 문서 쪽은 그때그때 읽으므로 비교 뒤에 고치면 나란히 보기가 어긋날 수 있습니다(다시 「비교」). 화면은 항상 서식까지 비교하고 「서식 차이 표시」는 목록에서만 거릅니다.
@@ -82,5 +97,5 @@
 
 ## 9. 확인한 것과 확인하지 못한 것
 
-- 확인: 단위 테스트(행 삽입 뒤 수식 이동은 차이 아님, 수식→상수, 서식 부분, 시트 추가·삭제, 상한, 감사 규칙 7종, 외부 연결과 구조화 참조 구분).
-- 확인하지 못함: Excel Spreadsheet Compare·Inquire 실제 출력과의 대조(Windows Office Professional Plus 필요). 실무 큰 파일(10만 행 이상)의 비교 시간.
+- 확인: 단위 테스트(행 삽입 뒤 수식 이동은 차이 아님, 수식→상수, 서식 부분, 시트 추가·삭제, 상한, 감사 규칙 7종, 외부 연결과 구조화 참조 구분, 열 삽입, 열 삭제와 행 삽입을 함께, 유효성·조건부 서식·이름의 변경·옮김·추가·삭제).
+- 확인하지 못함: Excel Spreadsheet Compare·Inquire 실제 출력과의 대조(Windows Office Professional Plus 필요). Spreadsheet Compare가 열 삽입과 규칙 변경을 어떤 단위로 보여 주는지. 실무 큰 파일(10만 행 이상)의 비교 시간.

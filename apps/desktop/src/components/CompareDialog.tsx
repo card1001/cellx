@@ -8,12 +8,15 @@ import {
   DIFF_CLASS,
   DIFF_LABELS,
   FORMAT_PART_LABELS,
+  RULE_CHANGE_LABELS,
+  RULE_KIND_LABELS,
   colName,
   diffAnchor,
   flatDiffs,
   pairedRow,
   rowSegments,
   sheetDiffCount,
+  sideKey,
   visibleDiffs,
   windowStart,
 } from "../compare";
@@ -29,23 +32,28 @@ const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 interface SideGrid {
   /** Row number of each shown row on this side; null where the other side has a row with no counterpart. */
   rows: (number | null)[];
-  cells: Map<number, WindowCell[]>;
+  /** Column of each shown column on this side; null likewise. */
+  cols: (number | null)[];
+  /** Cells by `row:col`. */
+  cells: Map<string, WindowCell>;
 }
 
-/** Reads the shown rows of one side, a run of consecutive rows per call. */
-async function loadSide(side: "old" | "new", sheet: number | undefined, rows: (number | null)[], col: number): Promise<SideGrid> {
-  const cells = new Map<number, WindowCell[]>();
+/** Reads the shown cells of one side, a block of consecutive rows and columns per call. */
+async function loadSide(side: "old" | "new", sheet: number | undefined, rows: (number | null)[], cols: (number | null)[]): Promise<SideGrid> {
+  const cells = new Map<string, WindowCell>();
   if (sheet !== undefined) {
     for (const [a, b] of rowSegments(rows)) {
-      const got = await api.compareCells(side, sheet, [a, b], [col, col + WIN_COLS - 1]);
-      got.forEach((r, i) => cells.set(a + i, r));
+      for (const [c, d] of rowSegments(cols)) {
+        const got = await api.compareCells(side, sheet, [a, b], [c, d]);
+        got.forEach((r, i) => r.forEach((cell, j) => cells.set(`${a + i}:${c + j}`, cell)));
+      }
     }
   }
-  return { rows, cells };
+  return { rows, cols, cells };
 }
 
-function Grid(props: { title: string; grid: SideGrid | null; col: number; marks: Map<string, string>; current: string | null; rowMarks: Set<number>; rowClass: string }) {
-  const cols = Array.from({ length: WIN_COLS }, (_, i) => props.col + i);
+function Grid(props: { title: string; grid: SideGrid | null; marks: Map<string, string>; current: string | null; rowMarks: Set<number>; colMarks: Set<number>; rowClass: string }) {
+  const cols = props.grid?.cols ?? [];
   return (
     <div className="cmp-side">
       <div className="cmp-side-title" title={props.title}>{props.title}</div>
@@ -53,23 +61,25 @@ function Grid(props: { title: string; grid: SideGrid | null; col: number; marks:
         <thead>
           <tr>
             <th />
-            {cols.map((c) => (
-              <th key={c}>{colName(c)}</th>
+            {cols.map((c, j) => (
+              <th key={j} className={c === null ? "cmp-gap" : props.colMarks.has(c) ? props.rowClass : ""}>
+                {c === null ? "" : colName(c)}
+              </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {(props.grid?.rows ?? []).map((r, i) => {
-            const cells = r === null ? undefined : props.grid!.cells.get(r);
             return (
               <tr key={i} className={r === null ? "cmp-gap" : props.rowMarks.has(r) ? props.rowClass : ""}>
                 <th>{r ?? ""}</th>
                 {cols.map((c, j) => {
                   const key = `${r}:${c}`;
-                  const cell = cells?.[j];
-                  const cls = [props.marks.get(key) ?? "", props.current === key ? "cmp-current" : ""].join(" ").trim();
+                  const cell = r === null || c === null ? undefined : props.grid!.cells.get(key);
+                  const gap = c === null ? "cmp-gap" : props.colMarks.has(c) ? props.rowClass : "";
+                  const cls = [gap, props.marks.get(key) ?? "", props.current === key ? "cmp-current" : ""].join(" ").trim();
                   return (
-                    <td key={c} className={cls} title={cell?.input || undefined}>
+                    <td key={j} className={cls} title={cell?.input || undefined}>
                       {cell?.text ?? ""}
                     </td>
                   );
@@ -91,7 +101,7 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
   const [report, setReport] = useState<CompareReport | null>(null);
   const [sheetIdx, setSheetIdx] = useState(0);
   const [pos, setPos] = useState(0);
-  const [grids, setGrids] = useState<{ old: SideGrid | null; new: SideGrid | null; col: number } | null>(null);
+  const [grids, setGrids] = useState<{ old: SideGrid | null; new: SideGrid | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -127,17 +137,20 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
   useEffect(() => {
     if (!sheet) return setGrids(null);
     let stale = false;
-    const anchor = current ? diffAnchor(current) : { side: "new" as const, row: 1 };
-    const start = windowStart(anchor.row, current?.col ?? 1, WIN_ROWS, WIN_COLS);
+    const anchor = current ? diffAnchor(current) : { side: "new" as const, row: 1, col: 1 };
+    const start = windowStart(anchor.row, anchor.col, WIN_ROWS, WIN_COLS);
     const own = Array.from({ length: WIN_ROWS }, (_, i) => start.row + i);
+    const ownCols = Array.from({ length: WIN_COLS }, (_, i) => start.col + i);
     const other = anchor.side === "new" ? "old" : "new";
     const unpairedOwn = anchor.side === "new" ? sheet.inserted_rows : sheet.deleted_rows;
+    const unpairedOwnCols = (anchor.side === "new" ? sheet.inserted_cols : sheet.deleted_cols) ?? [];
     const otherRows = own.map((r) => pairedRow(sheet.row_runs, anchor.side, r, unpairedOwn));
+    const otherCols = ownCols.map((c) => pairedRow(sheet.col_runs ?? [], anchor.side, c, unpairedOwnCols));
     const index = (s: "old" | "new") => (s === "old" ? sheet.old_index : sheet.new_index);
     void (async () => {
       try {
-        const [a, b] = await Promise.all([loadSide(anchor.side, index(anchor.side), own, start.col), loadSide(other, index(other), otherRows, start.col)]);
-        if (!stale) setGrids(anchor.side === "new" ? { new: a, old: b, col: start.col } : { old: a, new: b, col: start.col });
+        const [a, b] = await Promise.all([loadSide(anchor.side, index(anchor.side), own, ownCols), loadSide(other, index(other), otherRows, otherCols)]);
+        if (!stale) setGrids(anchor.side === "new" ? { new: a, old: b } : { old: a, new: b });
       } catch (e) {
         if (!stale) setError(String(e));
       }
@@ -151,8 +164,10 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
     const o = new Map<string, string>();
     const n = new Map<string, string>();
     for (const d of diffs) {
-      if (d.old) o.set(`${d.old.row}:${d.col}`, DIFF_CLASS[d.kind]);
-      if (d.new) n.set(`${d.new.row}:${d.col}`, DIFF_CLASS[d.kind]);
+      const ok = sideKey(d, "old");
+      const nk = sideKey(d, "new");
+      if (ok) o.set(ok, DIFF_CLASS[d.kind]);
+      if (nk) n.set(nk, DIFF_CLASS[d.kind]);
     }
     return { o, n };
   }, [diffs]);
@@ -186,7 +201,7 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
             {newPath && <button onClick={() => setNewPath(null)}>{tr("열린 통합 문서")}</button>}
           </label>
           <label className="rcheck">
-            <input type="checkbox" checked={align} onChange={(e) => setAlign(e.target.checked)} /> {tr("삽입·삭제된 행 맞추기")}
+            <input type="checkbox" checked={align} onChange={(e) => setAlign(e.target.checked)} /> {tr("삽입·삭제된 행·열 맞추기")}
           </label>
           <button className="primary" disabled={busy || !oldPath} onClick={() => void run()}>{busy ? tr("비교 중…") : tr("비교")}</button>
         </div>
@@ -194,11 +209,12 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
         {report && (
           <>
             <div className="cmp-summary">
-              {report.sheets.every((s) => s.status === "same") ? (
+              {report.sheets.every((s) => s.status === "same") && report.rules.length === 0 ? (
                 <span>{tr("두 통합 문서가 같습니다.")}</span>
               ) : (
                 <span>
-                  {tr("셀 차이")} {all.length.toLocaleString()} · {tr("삽입된 행")} {report.counts.inserted_rows} · {tr("삭제된 행")} {report.counts.deleted_rows}
+                  {tr("셀 차이")} {all.length.toLocaleString()} · {tr("삽입된 행")} {report.counts.inserted_rows} · {tr("삭제된 행")} {report.counts.deleted_rows} · {tr("삽입된 열")} {report.counts.inserted_cols ?? 0} · {tr("삭제된 열")} {report.counts.deleted_cols ?? 0}
+                  {report.rules.length > 0 && ` · ${tr("규칙 차이")} ${report.rules.length}`}
                   {report.truncated && ` · ${tr("목록은 상한까지만 표시합니다")}`}
                 </span>
               )}
@@ -226,10 +242,10 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
                 </tbody>
               </table>
               <div className="cmp-view">
-                {sheet && !sheet.aligned && <p className="muted">{tr("시트가 커서 행을 맞추지 않고 위치대로 비교했습니다.")}</p>}
+                {sheet && !sheet.aligned && <p className="muted">{tr("시트가 커서 행·열을 맞추지 않고 위치대로 비교했습니다.")}</p>}
                 <div className="cmp-grids">
-                  <Grid title={`${tr("이전")}: ${baseName(oldPath)}`} grid={grids?.old ?? null} col={grids?.col ?? 1} marks={marks.o} current={current?.old ? `${current.old.row}:${current.col}` : null} rowMarks={new Set(sheet?.deleted_rows)} rowClass="cmp-removed" />
-                  <Grid title={`${tr("새")}: ${newLabel}`} grid={grids?.new ?? null} col={grids?.col ?? 1} marks={marks.n} current={current?.new ? `${current.new.row}:${current.col}` : null} rowMarks={new Set(sheet?.inserted_rows)} rowClass="cmp-added" />
+                  <Grid title={`${tr("이전")}: ${baseName(oldPath)}`} grid={grids?.old ?? null} marks={marks.o} current={current ? sideKey(current, "old") : null} rowMarks={new Set(sheet?.deleted_rows)} colMarks={new Set(sheet?.deleted_cols)} rowClass="cmp-removed" />
+                  <Grid title={`${tr("새")}: ${newLabel}`} grid={grids?.new ?? null} marks={marks.n} current={current ? sideKey(current, "new") : null} rowMarks={new Set(sheet?.inserted_rows)} colMarks={new Set(sheet?.inserted_cols)} rowClass="cmp-added" />
                 </div>
                 <div className="cmp-list">
                   <table className="cf-table">
@@ -265,6 +281,32 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
                 </div>
               </div>
             </div>
+            {report.rules.length > 0 && (
+              <div className="cmp-list cmp-rules">
+                <table className="cf-table">
+                  <thead>
+                    <tr>
+                      <th>{tr("규칙")}</th>
+                      <th>{tr("종류")}</th>
+                      <th>{tr("시트")}</th>
+                      <th>{tr("이전")}</th>
+                      <th>{tr("새")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rules.map((r, i) => (
+                      <tr key={i}>
+                        <td>{tr(RULE_KIND_LABELS[r.kind])}</td>
+                        <td>{tr(RULE_CHANGE_LABELS[r.change])}</td>
+                        <td>{r.sheet ?? ""}</td>
+                        <td title={r.old?.rule}>{r.old ? `${r.old.range} ${r.old.rule}` : ""}</td>
+                        <td title={r.new?.rule}>{r.new ? `${r.new.range} ${r.new.rule}` : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <div className="cmp-legend">
               <span className="cmp-added">{tr("추가")}</span>
               <span className="cmp-removed">{tr("삭제")}</span>

@@ -137,9 +137,12 @@ enum Command {
         /// 서식 차이 무시
         #[arg(long)]
         no_format: bool,
-        /// 행 맞춤 없이 같은 위치끼리 비교
+        /// 행·열 맞춤 없이 같은 위치끼리 비교
         #[arg(long)]
         no_align: bool,
+        /// 이름 정의·데이터 유효성·조건부 서식 규칙 비교 안 함
+        #[arg(long)]
+        no_rules: bool,
         /// 차이가 있으면 종료 코드 1
         #[arg(long)]
         fail_on_diff: bool,
@@ -205,10 +208,12 @@ fn main() -> Result<()> {
         Command::BenchSheet { rows, dir } => bench::bench_sheet(rows, &dir)?,
         Command::Run { .. } => unreachable!(),
         Command::MakeDemo { csv, out } => bench::make_demo(&csv, &out)?,
-        Command::Compare { old, new, json, limit, no_format, no_align, fail_on_diff } => {
+        Command::Compare { old, new, json, limit, no_format, no_align, no_rules, fail_on_diff } => {
             let opts = cellx_core::compare::CompareOptions {
                 max_diffs: limit,
                 align_rows: !no_align,
+                align_cols: !no_align,
+                rules: !no_rules,
                 formats: !no_format,
                 ..Default::default()
             };

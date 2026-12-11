@@ -1,5 +1,5 @@
 // Helpers for 검토 → 통합 문서 비교 and 수식 감사 (docs/design/workbook-compare.md).
-import type { AuditFinding, CellDiff, CompareReport, DiffKind, FindingKind, SheetDiff } from "./api";
+import type { AuditFinding, CellDiff, CompareReport, DiffKind, FindingKind, RuleDiff, RuleKind, SheetDiff } from "./api";
 
 export const DIFF_LABELS: Record<DiffKind, string> = {
   added: "추가",
@@ -57,9 +57,15 @@ export function colName(c: number): string {
   return s;
 }
 
-/** The row a difference sits on, and on which side (`new` unless removed). */
-export function diffAnchor(d: CellDiff): { side: "old" | "new"; row: number } {
-  return d.new ? { side: "new", row: d.new.row } : { side: "old", row: d.old!.row };
+/** The cell a difference sits on, and on which side (`new` unless removed). */
+export function diffAnchor(d: CellDiff): { side: "old" | "new"; row: number; col: number } {
+  return d.new ? { side: "new", row: d.new.row, col: d.new.col ?? d.col } : { side: "old", row: d.old!.row, col: d.old!.col ?? d.col };
+}
+
+/** `row:col` of a difference on one side, to mark it in that side's grid. */
+export function sideKey(d: CellDiff, side: "old" | "new"): string | null {
+  const s = side === "old" ? d.old : d.new;
+  return s ? `${s.row}:${s.col ?? d.col}` : null;
 }
 
 /** Differences shown in the list; format-only ones can be hidden. */
@@ -78,8 +84,20 @@ export function flatDiffs(report: CompareReport, formats: boolean): { sheet: num
   return report.sheets.flatMap((s, sheet) => visibleDiffs(s, formats).map((diff) => ({ sheet, diff })));
 }
 
+export const RULE_KIND_LABELS: Record<RuleKind, string> = {
+  name: "이름 정의",
+  validation: "데이터 유효성",
+  conditional_format: "조건부 서식",
+};
+
+export const RULE_CHANGE_LABELS: Record<RuleDiff["change"], string> = {
+  added: "추가",
+  removed: "삭제",
+  changed: "변경",
+};
+
 /**
- * The row on the other side that lines up with `row` of side `from`, using
+ * The row (or column) on the other side that lines up with `row` of side `from`, using
  * the comparison's paired-row runs. Rows past every run (below both sheets'
  * content) keep the offset of the last run; `unpaired` (the inserted rows
  * of the new side or the deleted rows of the old side) have none.
