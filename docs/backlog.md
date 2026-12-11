@@ -84,7 +84,12 @@
   - [x] (opus) 3. 파이프라인 SQL 단계 코어: `TransformStep::Sql`, `input` CTE, 결과 열 탐침(설계 4.3), `required_join_tables`에 SQL이 읽는 시트, 증분 거부, 자동 보고서 의존 순서 테스트 (#187)
   - [x] 4. 데이터 정리 화면의 'SQL' 단계(같은 편집기, `input`·앞 단계 열 자동 완성), 편집기의 '레시피로 저장', 기능 문서 (#188)
   - [x] 5. 벤치마크: `cellx bench-scale`에 검사·미리 보기·조인+윈도 결과 저장·SQL 단계 실행 추가, `docs/benchmarks.md`에 기록(목표는 설계 8절) (#189)
-- [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응 (진행 중)
+- [ ] (opus) 통합 문서 비교·감사: 두 xlsx의 값·수식·서식 차이(시트·셀 단위, 행 삽입 정렬), 수식 감사(끊긴 참조·#REF!·상수로 덮인 수식·일관되지 않은 수식 열), 기존 수식 의존성 그래프 활용. Excel Spreadsheet Compare·Inquire 대응 — 설계 `docs/design/workbook-compare.md`
+  - [x] 1. 설계: 시트는 이름으로 짝, 행 지문(수식은 R1C1 상대형) LCS 행 맞춤·남은 행은 '바뀐 행'으로 짝, 저장된 값 비교(다시 계산 안 함), 감사 규칙 7종, 영향 범위는 엔진 `cell_precedents`를 한 번 뒤집은 색인 (#PR)
+  - [x] 2. 코어와 CLI: `refs::relative_form`, `compare.rs`(`align_rows`·`compare_workbooks`·셀 차이 7종·서식 부분·영향 범위), `formula_audit.rs`(`audit_formulas`), `audit::DependentIndex`, `cellx compare`·`cellx audit`(`--json`) (#PR)
+  - [ ] 3. 화면: '검토 → 통합 문서 비교…'(파일 고르기, 시트별 개수, 좌우 격자 차이 색, 다음/이전 차이, 서식 차이 켜고 끄기), '수식 감사' 창(종류별 목록, 클릭하면 셀로 이동), Tauri 명령, 기능 문서 (설계 8절)
+  - [ ] 4. 열 삽입 정렬, 이름 정의·데이터 유효성·조건부 서식 규칙 비교
+  - [ ] 5. 차이 보고서 xlsx 내보내기(시트별 목록·색칠한 사본), 벤치마크(10만 행 비교 시간)
 
 ## 보통
 - [x] 피벗 필터·정렬·상위 N을 xlsx 피벗 정의(pivotTable XML)에 기록하고 다시 읽기 (#66)

@@ -300,6 +300,46 @@ pub fn offset_refs(formula: &str, drow: i32, dcol: i32) -> String {
     })
 }
 
+/// The formula as seen from cell (`row`, `col`), with every A1 reference written
+/// R1C1-style (`R[-1]C`, `R5C[2]`, `C[1]:C[1]`): two cells whose formulas were filled
+/// from one another get the same text. Used to align and compare formulas across
+/// moved rows (통합 문서 비교) and to spot a formula that breaks a filled run
+/// (수식 감사). Sheet prefixes, names and structured references stay as written;
+/// ASCII letters outside string literals are upper-cased.
+pub fn relative_form(formula: &str, row: i32, col: i32) -> String {
+    let corner = |c: Corner| -> String {
+        let mut s = String::new();
+        let part = |s: &mut String, tag: char, v: Option<(i32, bool)>, at: i32| match v {
+            Some((v, true)) => s.push_str(&format!("{tag}{v}")),
+            Some((v, false)) if v == at => s.push(tag),
+            Some((v, false)) => s.push_str(&format!("{tag}[{}]", v - at)),
+            None => {}
+        };
+        part(&mut s, 'R', c.row, row);
+        part(&mut s, 'C', c.col, col);
+        s
+    };
+    let text = rewrite(formula, |r| {
+        let mut s = r.sheet_text.clone();
+        s.push_str(&corner(r.a));
+        if let Some(b) = r.b {
+            s.push(':');
+            s.push_str(&corner(b));
+        }
+        Some(s)
+    });
+    // Upper-case outside "…" so `sum(` and `SUM(` compare equal.
+    let mut out = String::with_capacity(text.len());
+    let mut in_str = false;
+    for ch in text.chars() {
+        if ch == '"' {
+            in_str = !in_str;
+        }
+        out.push(if in_str { ch } else { ch.to_ascii_uppercase() });
+    }
+    out
+}
+
 /// Paste with "행/열 바꿈": a formula copied from `src` to `dst` (row, col). Fully
 /// relative references swap their row and column offsets, as Excel does; others move
 /// like a normal paste.
@@ -535,6 +575,18 @@ mod tests {
         assert_eq!(t, "=SUM(A1");
         let (t, _) = cycle_absolute("=A1:B2+1", 3).unwrap();
         assert_eq!(t, "=$A$1:$B$2+1");
+    }
+
+    #[test]
+    fn relative_form_matches_filled_formulas() {
+        let a = relative_form("=A1*$B$1+SUM(A1:A3)", 1, 2);
+        let b = relative_form("=a2*$B$1+sum(A2:A4)", 2, 2);
+        assert_eq!(a, b);
+        assert_eq!(a, "=RC[-1]*R1C2+SUM(RC[-1]:R[2]C[-1])");
+        assert_eq!(relative_form("=B$1+Sheet2!$A2", 3, 2), "=R1C+SHEET2!R[-1]C1");
+        assert_ne!(relative_form("=A1", 2, 2), relative_form("=A1", 3, 2));
+        // Strings keep their case.
+        assert_eq!(relative_form("=\"a\"&A1", 1, 1), "=\"a\"&RC");
     }
 
     #[test]

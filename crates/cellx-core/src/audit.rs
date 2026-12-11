@@ -165,6 +165,73 @@ impl Workbook {
     }
 }
 
+type CellKey = (u32, i32, i32);
+
+/// Which formulas read a cell, for many lookups at once: the engine's
+/// precedents of every formula (as written, ranges kept whole), inverted
+/// once. Asking the engine cell by cell rebuilds its index each time on a
+/// workbook that has not been calculated since it was opened.
+pub(crate) struct DependentIndex {
+    single: std::collections::HashMap<CellKey, Vec<CellKey>>,
+    /// (sheet) → (row1, col1, row2, col2, formula) for multi-cell areas.
+    ranges: std::collections::HashMap<u32, Vec<(i32, i32, i32, i32, CellKey)>>,
+}
+
+impl DependentIndex {
+    pub(crate) fn build(wb: &Workbook) -> Self {
+        let mut single: std::collections::HashMap<CellKey, Vec<CellKey>> = Default::default();
+        let mut ranges: std::collections::HashMap<u32, Vec<_>> = Default::default();
+        let model = wb.model();
+        for (sheet, ws) in model.workbook.worksheets.iter().enumerate() {
+            let sheet = sheet as u32;
+            for (row, col, cell) in ws.sheet_data.cells() {
+                if cell.get_formula().is_none() {
+                    continue;
+                }
+                for a in model.cell_precedents(sheet, row, col) {
+                    if a.row1 == a.row2 && a.column1 == a.column2 {
+                        single.entry((a.sheet, a.row1, a.column1)).or_default().push((sheet, row, col));
+                    } else {
+                        ranges.entry(a.sheet).or_default().push((a.row1, a.column1, a.row2, a.column2, (sheet, row, col)));
+                    }
+                }
+            }
+        }
+        DependentIndex { single, ranges }
+    }
+
+    /// The formulas that read `cell` directly.
+    pub(crate) fn direct(&self, cell: CellKey) -> Vec<CellKey> {
+        let mut out: Vec<CellKey> = self.single.get(&cell).cloned().unwrap_or_default();
+        for &(r1, c1, r2, c2, f) in self.ranges.get(&cell.0).into_iter().flatten() {
+            if (r1..=r2).contains(&cell.1) && (c1..=c2).contains(&cell.2) {
+                out.push(f);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// How many formulas depend on `cell`, directly or through other
+    /// formulas, counting up to `cap`.
+    pub(crate) fn downstream(&self, cell: CellKey, cap: usize) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        let mut queue = vec![cell];
+        while let Some(c) = queue.pop() {
+            for d in self.direct(c) {
+                if d != cell && seen.insert(d) {
+                    if seen.len() >= cap {
+                        return cap;
+                    }
+                    queue.push(d);
+                }
+            }
+        }
+        seen.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +262,21 @@ mod tests {
         assert_eq!(graph.nodes.len(), 400);
         assert_eq!(graph.edges.len(), 20_000); // the edge cap
         assert!(graph.truncated);
+    }
+
+    #[test]
+    fn dependent_index_counts_downstream_formulas() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_input(0, 1, 1, "10").unwrap();
+        wb.set_input(0, 2, 1, "=A1*2").unwrap();
+        wb.set_input(0, 3, 1, "=SUM(A1:A2)").unwrap();
+        wb.set_input(0, 4, 1, "=A3+A3").unwrap();
+        wb.set_input(0, 1, 2, "=B2").unwrap(); // reads a cell nothing else reads
+        let index = DependentIndex::build(&wb);
+        assert_eq!(index.direct((0, 1, 1)), vec![(0, 2, 1), (0, 3, 1)]);
+        assert_eq!(index.downstream((0, 1, 1), 100), 3);
+        assert_eq!(index.downstream((0, 1, 1), 2), 2);
+        assert_eq!(index.downstream((0, 4, 1), 100), 0);
     }
 
     #[test]
