@@ -144,7 +144,6 @@
 - [x] 극 근처 삼각함수: Excel은 인수를 64비트 가수 π(x87 확장 정밀도, π보다 5.0e-20 큼)로 줄이므로 SIN·COS·TAN·COT·CSC·SEC를 그 π로 줄여 계산(`TAN(PI()/2)`=16324552277619072, `SIN(PI())`=1.22514845490862E-16), T.INV.2T의 p가 1에 가까울 때 중심 확률로 뉴턴 보정 (IronCalc TRIGONOMETRIC·TAN·T_DIST 11개) (#103)
 - [x] XLOOKUP의 돌려줄 배열이 찾는 열보다 넓으면(`XLOOKUP(B2,B5:B14,C5:D14)`) 찾은 행 전체를 펼침(세로로 찾을 때는 행 수만, 가로로 찾을 때는 열 수만 같으면 됨, 이전에는 #VALUE!) (POI xlookup.xlsx) (#106)
 - [x] 이름에 역슬래시(`HSI\10_1\1460_1___val`)가 있는 정의되지 않은 이름은 #NAME?(지금은 수식을 못 읽어 #ERROR!) (POI 46535.xlsx 3개) (#107)
-- [ ] (opus) BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
 - [x] SWITCH의 비교 값이 범위·배열이면(`SWITCH(A1:A3,1,"a","b")`) 값마다 결과를 펼침(이전에는 결과 하나), 오류 값은 그 자리에 그대로, 결과가 범위면 같은 자리의 값 (vendor `switch.rs`의 TODO) (#105). Excel 365에서 직접 확인하지 못함(IF·CHOOSE와 같은 스칼라 인수 펼치기 규칙)
 - [x] `vendor/ironcalc`(xlsx 읽기·쓰기) 단위 테스트를 CI에서 돌리기: `src/export/mod.rs`의 `mod test;` 파일이 빠져 `cargo test -p ironcalc`가 컴파일되지 않음(#104의 rich value 테스트는 로컬에서 빈 파일을 만들어 확인) → GitHub v0.9.1의 `src/export/test/` 3개 파일(59개 테스트)을 가져와 CI에서 실행 (#108)
 - [x] (opus) ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 칸마다 TRUE/FALSE를 펼침(이전에는 #VALUE!·첫 칸 하나). 근거: IronCalc IS_family_array.xlsx에 Excel이 저장한 `ISFORMULA(A2:A16)`의 칸별 값(수식 칸만 TRUE). 예전 수식은 그대로 암시적 교집합 (#196)
@@ -161,9 +160,9 @@
 - [x] T에 범위를 주면(`T(H12:J12)`) 수식 행·열과 교차하지 않고 왼쪽 위 칸의 값으로 판단(T는 값이 아니라 참조를 받음, 이전에는 행이 안 맞으면 #VALUE!, 동적 수식에서는 늘 ""), 파일에서 읽은 SUMIF의 조건이 범위면(`SUMIF(AA7:AA13,C10:D10,C7)`) COUNTIF처럼 암시적 교집합(행이 안 맞으면 조건이 #VALUE!이고 #VALUE! 칸과 맞음, 이전에는 조건마다 펼친 첫 값). 다른 함수의 배열 인수 안(`SUMPRODUCT(SUMIF(...))`)과 직접 입력한 수식은 그대로 펼침 (POI FormulaEvalTestData_Copy 4개, T는 POI `T.java`의 왼쪽 위 칸 규칙 — 파일의 세 경우는 왼쪽 위 칸이 모두 텍스트가 아니라 이 규칙과 '늘 ""'을 구분하지 못함, Excel 365 동적 수식에서 직접 확인하지 못함) (#115)
 
 ## 새로 찾은 항목 (2026-12-11, IronCalc·POI 호환성 측정과 #194)
-- [ ] TEXTJOIN을 Excel 저장값에 맞추기 (IronCalc TEXTJOIN_check_issue_1852 불일치 5개): 빈 인수 자리(`TEXTJOIN("-",FALSE,"a",,"b")`)는 빈 문자열로 넣어 "a--b", 빈 칸 무시(TRUE)면 수식이 돌려준 ""도 건너뜀(`B1:B4`의 `=""`), 결과가 32,767자를 넘으면 #CALC!, 구분자에 범위(`TEXTJOIN(D1:D2,…)`)를 주면 구분자를 차례로 돌려 씀("a,b;c,d") — 지금은 파일에서 읽을 때 첫 인수에 `@`가 붙어 #VALUE!이고 FORMULATEXT도 달라짐 (진행 중)
-- [ ] FIND의 찾을 문자열이 ""이면 시작 위치를 돌려줌(`FIND("","abc",4)`=4, `FIND("","")`=1, 시작 위치가 글자 수+1을 넘으면 #VALUE!) (IronCalc FIND_SEARCH_issue_1881 9개). SEARCH도 같은 규칙인지 같은 파일로 확인
-- [ ] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개)
+- [x] TEXTJOIN을 Excel 저장값에 맞추기 (IronCalc TEXTJOIN_check_issue_1852 불일치 5개): 빈 인수 자리(`TEXTJOIN("-",FALSE,"a",,"b")`)는 빈 문자열로 넣어 "a--b", ignore_empty를 비우면(`TEXTJOIN("-",,…)`) TRUE, 빈 칸 무시(TRUE)면 수식이 돌려준 ""도 건너뜀, 결과가 32,767자를 넘으면 #CALC!, 구분자에 범위·배열(`TEXTJOIN(D1:D2,…)`)을 주면 차례로 돌려 씀("a,b;c,d", 파일에서 읽을 때 `@`를 붙이지 않음) (PR_NUM)
+- [x] FIND의 찾을 문자열이 ""이면 시작 위치를 돌려줌(`FIND("","abc",4)`=4, `FIND("","")`=1, 시작 위치가 글자 수+1을 넘으면 #VALUE!). SEARCH는 같은 파일에서 글자 수까지만 받음(`SEARCH("","")`·`SEARCH("","abc",4)`는 #VALUE!). 위치 검사를 바이트가 아니라 글자 수로 (IronCalc FIND_SEARCH_issue_1881 9개) (PR_NUM)
+- [x] SUBSTITUTE의 instance_num에 논리값(`SUBSTITUTE("a-b-c","-","+",TRUE)`, TRUE·FALSE가 든 칸)을 주면 #VALUE! (IronCalc SUBSTITUTE_issue_1889 3개) (PR_NUM)
 - [ ] SUMPRODUCT의 인수가 모두 한 칸 범위(`SUMPRODUCT(G1330:G1330,I1330:I1330)`)면 값으로 보고 텍스트 칸("4")이 있으면 #VALUE! (POI FormulaEvalTestData_Copy J1328, Excel 저장값 #VALUE!, POI `Sumproduct.java`의 한 칸 처리). 여러 칸 범위의 텍스트는 지금처럼 0
 - [ ] 일본어·중국어(간체·번체) 화면에서 영어로 대신 보이는 라벨 채우기: `tr()` 라벨 중 약 140개(리본 56, App 35, ObjectDialogs 23, DataDialogs 13~17 등)가 그 언어 사전에 없어 영어로 보임. `i18n.test.ts`의 'has every UI label' 검사가 영어 대체도 통과시키므로 ja-JP·zh-CN·zh-TW는 자기 사전에 있어야 통과하게 바꾸기
 - [ ] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 지금은 CLI(`cellx compare --report`)만 있음 (#194 '확인하지 못한 것')
@@ -180,6 +179,7 @@
 - 서버(창 없는 Linux 등)에서 실행할 때 자격 증명을 환경 변수(`CELLX_SECRET_<키>`, 출처 고정)로 받기로 했습니다. crontab·서비스 파일에 평문으로 남게 되므로 이 방식이 괜찮은지 확인이 필요합니다.
 
 ## 나중
+- [ ] (opus) BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617). 2026-12-11 조사: Excel은 Numerical Recipes `bessj`와 같은 구조 — n<x면 J0·J1에서 위로 점화(Excel의 J7(10)이 Excel J0(10)·J1(10)에서 점화한 값과 끝자리까지 같음), n≥x면 따로 계산(J10(10)은 맞음). x<8의 J0·J1은 NR 유리 근사와 끝자리까지 같음. x≥8에서는 J0도 NR과 6e-11 다르고(상수 π/4·2/π를 정밀값으로 바꿔도 안 맞음), A&S 9.4.3/9.4.6 근사·한켈 점근 전개(항 수 0~7)·작은 x 근사를 x=10에 쓴 값 모두 Excel J1과 다름. x≥8의 J1 근사식 근거를 찾기 전에는 보류(J1을 맞추면 J7도 점화로 따라옴)
 - [ ] 자동 보고서의 통합 문서 출력에 데이터 시트를 탭으로 함께 넣기(요약 시트 + 원자료 한 파일): 일반 시트 xlsx(IronCalc 저장)와 데이터 시트 xlsx(스트림 쓰기)를 합치는 새 쓰기 코드가 필요(`docs/design/auto-report.md` 2절). 지금은 데이터 시트를 별도 xlsx로
 - [ ] (opus) xlsx 데이터 모델의 관계 읽기: `workbook.xml`의 `x15:dataModel`(`modelRelationships`)과 모델 표의 원본(시트 표)을 읽어 데이터 시트와 관계로 만들기. Excel이 만든 샘플 파일이 없어 연결 파트 구조를 확인할 수 없음('사용자 확인 필요' 참고). 측정값·모델 안 데이터(`item.data`)는 대상 아님(`docs/design/data-model.md` 4절)
 - [ ] (opus) `CUBEVALUE`·`CUBEMEMBER` 일부: 모델 읽기가 생기기 전에는 Excel 파일의 큐브 함수를 계산할 수 없어 효과가 적음. CellX 안에서는 관련 표 조건의 `SUMIFS`(데이터 모델 7단계)로 대신함
