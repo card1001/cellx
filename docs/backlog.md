@@ -147,7 +147,7 @@
 - [ ] (opus) BESSELJ(10,1)·BESSELJ(10,7)(±10, 4개): Excel J1(10)=0.04347224965(실제 0.04347274617, Numerical Recipes 근사 0.04347274634). J0와 x=32는 맞음. 계수 오타 하나로는 설명되지 않아 Excel 근사식 근거가 더 필요
 - [x] SWITCH의 비교 값이 범위·배열이면(`SWITCH(A1:A3,1,"a","b")`) 값마다 결과를 펼침(이전에는 결과 하나), 오류 값은 그 자리에 그대로, 결과가 범위면 같은 자리의 값 (vendor `switch.rs`의 TODO) (#105). Excel 365에서 직접 확인하지 못함(IF·CHOOSE와 같은 스칼라 인수 펼치기 규칙)
 - [x] `vendor/ironcalc`(xlsx 읽기·쓰기) 단위 테스트를 CI에서 돌리기: `src/export/mod.rs`의 `mod test;` 파일이 빠져 `cargo test -p ironcalc`가 컴파일되지 않음(#104의 rich value 테스트는 로컬에서 빈 파일을 만들어 확인) → GitHub v0.9.1의 `src/export/test/` 3개 파일(59개 테스트)을 가져와 CI에서 실행 (#108)
-- [x] (opus) ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 칸마다 TRUE/FALSE를 펼침(이전에는 #VALUE!·첫 칸 하나). 근거: IronCalc IS_family_array.xlsx에 Excel이 저장한 `ISFORMULA(A2:A16)`의 칸별 값(수식 칸만 TRUE). 예전 수식은 그대로 암시적 교집합 (PR_NUM)
+- [x] (opus) ISFORMULA에 여러 칸 범위를 주면(`ISFORMULA(A1:A2)`) 칸마다 TRUE/FALSE를 펼침(이전에는 #VALUE!·첫 칸 하나). 근거: IronCalc IS_family_array.xlsx에 Excel이 저장한 `ISFORMULA(A2:A16)`의 칸별 값(수식 칸만 TRUE). 예전 수식은 그대로 암시적 교집합 (#196)
 - [x] 차트에서 숨긴 행·열의 데이터 빼기: Excel 기본값(`plotVisOnly` 1, 숨겨진 셀 데이터 표시 끔)처럼 숨긴 행·열의 항목·계열을 그리지 않고, xlsx의 `plotVisOnly`를 읽고 쓰기 (README '알려진 한계') (#116)
 - [x] 표를 범위로 변환한 뒤 실행 취소하면 수식의 구조화 참조(`표1[열]`)도 되돌리기 (README '알려진 한계') (#117)
 - [x] VALUE·VALUETOTEXT에 범위·배열을 주면(`VALUE(A1:A3)`) 칸마다 펼치기(이전 VALUE는 #VALUE!·#N/IMPL!, VALUETOTEXT는 #N/IMPL!), VALUETOTEXT의 두 번째 인수(1이면 문자열을 따옴표로 감쌈)를 받기(이전에는 인수 2개면 #ERROR!) (#109). Excel 365에서 직접 확인하지 못함(다른 텍스트 함수와 같은 스칼라 인수 펼치기 규칙)
