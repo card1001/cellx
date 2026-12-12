@@ -291,6 +291,7 @@ fn main() {
             commands::goal_seek,
             commands::open_link,
             commands::print_page,
+            commands::save_png,
             commands::outline,
             commands::group,
             commands::ungroup,

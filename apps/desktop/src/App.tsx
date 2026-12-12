@@ -3563,7 +3563,7 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <DataJobProgress active={dataJob || gridBusy} />
-      {dashboardOpen && <DashboardView tables={info?.tables ?? []} sheetCount={info?.sheets.length ?? 0} refresh={info} onClose={() => setDashboardOpen(false)} />}
+      {dashboardOpen && <DashboardView tables={info?.tables ?? []} sheetCount={info?.sheets.length ?? 0} refresh={info} onBeforePrint={() => setPrintJob(null)} onClose={() => setDashboardOpen(false)} />}
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}

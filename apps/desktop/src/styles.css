@@ -320,6 +320,9 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 @media print {
   .print-page { page-break-after: always; }
   .print-page:last-child { page-break-after: auto; }
+  .print-dashboard-page { page-break-after: always; break-inside: avoid; }
+  .print-dashboard-page:last-child { page-break-after: auto; }
+  .print-dashboard-page > svg { display: block; width: 277mm; height: 189mm; }
 }
 
 /* 파일 탭 정보 */
