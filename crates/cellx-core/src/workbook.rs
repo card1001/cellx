@@ -334,16 +334,27 @@ pub(crate) struct StoredClipboard {
 }
 
 struct ModelCells<'m, 'a> {
-    model: &'m Model<'a>,
+    /// Mutable only to evaluate expression arguments ([`CellResolver::evaluate`]).
+    model: std::cell::RefCell<&'m mut Model<'a>>,
     sheet: u32,
+    /// The cell of the formula, the context of expression arguments.
+    row: i32,
+    column: i32,
 }
 
 impl CellResolver for ModelCells<'_, '_> {
+    fn evaluate(&self, expression: &str) -> Option<Scalar> {
+        self.model
+            .borrow_mut()
+            .evaluate_expression(expression, self.sheet, self.row, self.column)
+            .map(from_ironcalc)
+    }
+
     fn cell_value(&self, cell: &CellRef) -> Scalar {
+        let model = self.model.borrow();
         let sheet = match &cell.sheet {
             None => Some(self.sheet),
-            Some(name) => self
-                .model
+            Some(name) => model
                 .workbook
                 .get_worksheet_names()
                 .iter()
@@ -351,8 +362,7 @@ impl CellResolver for ModelCells<'_, '_> {
                 .map(|i| i as u32),
         };
         match sheet {
-            Some(s) => self
-                .model
+            Some(s) => model
                 .get_cell_value_by_index(s, cell.row, cell.column)
                 .map(from_ironcalc)
                 .unwrap_or(Scalar::Error("#REF!".into())),
@@ -1397,7 +1407,7 @@ impl Workbook {
         let keys: Vec<Key> = self.bridges.keys().copied().collect();
         for key in keys {
             let formula = self.bridges[&key].formula.clone();
-            let (rewritten, error) = self.rewrite(&formula, key.0, stats);
+            let (rewritten, error) = self.rewrite(&formula, key, stats);
             let cell = self.bridges.get_mut(&key).expect("bridge cell exists");
             cell.error = error;
             if cell.rewritten.as_deref() != Some(rewritten.as_str()) {
@@ -1409,7 +1419,7 @@ impl Workbook {
     }
 
     /// Replaces every bridge call in `formula` by its current result.
-    fn rewrite(&mut self, formula: &str, sheet: u32, stats: &mut RecalcStats) -> (String, Option<String>) {
+    fn rewrite(&mut self, formula: &str, (sheet, row, column): Key, stats: &mut RecalcStats) -> (String, Option<String>) {
         let mut current = formula.to_string();
         // Evaluate nested data-sheet calls from the inside out.
         for _ in 0..32 {
@@ -1421,7 +1431,12 @@ impl Workbook {
             let mut last = 0;
             for call in calls {
                 let result = call.and_then(|call| {
-                    let resolver = ModelCells { model: self.um.get_model(), sheet };
+                    let resolver = ModelCells {
+                        model: std::cell::RefCell::new(self.um.get_model_mut()),
+                        sheet,
+                        row,
+                        column,
+                    };
                     let mut joins = crate::model::ModelJoins {
                         rels: &self.data_model.relationships,
                         key_cache: &mut self.key_cache,
@@ -2179,6 +2194,47 @@ mod tests {
         wb.set_input(0, 1, 2, "부산").unwrap();
         assert_eq!(wb.value(0, 2, 2).unwrap(), Scalar::Number(500.0));
         assert_eq!(wb.value(0, 3, 2).unwrap(), Scalar::Number(501.0));
+    }
+
+    #[test]
+    fn bridge_arguments_may_be_any_expression_without_data_sheets() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql(
+                "orders",
+                "SELECT * FROM (VALUES (DATE '2025-12-31', '서울', 100.0::DOUBLE), (DATE '2026-01-15', '부산', 250.0), \
+                 (DATE '2026-02-01', '서울', 300.0), (DATE '2026-02-28', '서울', 40.0)) AS t(day, region, amount)",
+            )
+            .unwrap();
+        // A1: a date; B1: a month text.
+        wb.set_input(0, 1, 1, "2026-02-10").unwrap();
+        let cases = [
+            ("=SUMIFS(orders[amount], orders[day], \">=\"&DATE(2026,1,1))", 590.0),
+            ("=SUMIFS(orders[amount], orders[day], \">=\"&DATE(YEAR(A1),MONTH(A1),1), orders[day], \"<=\"&EOMONTH(A1,0))", 340.0),
+            ("=COUNTIFS(orders[day], \"<\"&A1-30)", 1.0),
+            ("=SUMIFS(orders[amount], orders[amount], \">\"&MAX(50,A2), orders[region], LEFT(\"서울시\",2))", 400.0),
+            ("=ROUND(AVERAGEIFS(orders[amount], orders[day], \">=\"&TEXT(A1,\"yyyy-mm\")&\"-01\"), 0)", 170.0),
+            ("=XLOOKUP(DATE(2026,1,15), orders[day], orders[region])", f64::NAN),
+        ];
+        for (i, (formula, want)) in cases.iter().enumerate() {
+            let row = 3 + i as i32;
+            wb.set_input(0, row, 3, formula).unwrap();
+            let got = wb.value(0, row, 3).unwrap();
+            let error = wb.detail(0, row, 3).unwrap().bridge_error;
+            if want.is_nan() {
+                assert_eq!(got, Scalar::Text("부산".into()), "{formula}: {error:?}");
+            } else {
+                assert_eq!(got, Scalar::Number(*want), "{formula}: {error:?}");
+            }
+        }
+        // The expression follows its inputs.
+        wb.set_input(0, 1, 1, "2026-01-20").unwrap();
+        assert_eq!(wb.value(0, 4, 3).unwrap(), Scalar::Number(250.0));
+        // An expression that does not parse reports why.
+        wb.set_input(0, 10, 3, "=SUMIFS(orders[amount], orders[region], A1+)").unwrap();
+        assert!(matches!(wb.value(0, 10, 3).unwrap(), Scalar::Error(_)));
+        let error = wb.detail(0, 10, 3).unwrap().bridge_error.unwrap();
+        assert!(error.contains("A1+"), "{error}");
     }
 
     #[test]
