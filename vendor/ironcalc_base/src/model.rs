@@ -794,6 +794,66 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// CellX: evaluates an expression (without `=`) as if it were written in
+    /// the cell (`sheet`, `row`, `column`) and returns its single value. The
+    /// expression may be in the user's language or in English. A one-cell
+    /// range gives that cell's value; a larger range or array gives its top
+    /// left value only when it is a single value, otherwise `#VALUE!`. Errors
+    /// are returned as their text (`#DIV/0!`). Returns `None` when the
+    /// expression does not parse. Assumes the workbook has been evaluated.
+    pub fn evaluate_expression(
+        &mut self,
+        expression: &str,
+        sheet: u32,
+        row: i32,
+        column: i32,
+    ) -> Option<CellValue> {
+        let body = expression.trim();
+        if body.is_empty() {
+            return None;
+        }
+        let sheet_name = self.workbook.worksheets.get(sheet as usize)?.get_name();
+        let context_rc = CellReferenceRC {
+            sheet: sheet_name,
+            row,
+            column,
+        };
+        let mut node = self.parser.parse(body, &context_rc);
+        if let Node::ParseErrorKind { .. } = node {
+            node = self.parse_internal_formula(body, &context_rc);
+        }
+        if let Node::ParseErrorKind { .. } = node {
+            return None;
+        }
+        let context = CellReferenceIndex { sheet, row, column };
+        let value = match self.evaluate_node_in_context(&node, context) {
+            CalcResult::Range { left, right } => {
+                if left == right {
+                    return self
+                        .get_cell_value_by_index(left.sheet, left.row, left.column)
+                        .ok();
+                }
+                CalcResult::new_error(Error::VALUE, context, String::new())
+            }
+            CalcResult::Array(array) => {
+                if array.len() == 1 && array[0].len() == 1 {
+                    top_left_of_array(&array, context)
+                } else {
+                    CalcResult::new_error(Error::VALUE, context, String::new())
+                }
+            }
+            other => other,
+        };
+        Some(match value {
+            CalcResult::String(s) => CellValue::String(s),
+            CalcResult::Number(n) => CellValue::Number(n),
+            CalcResult::Boolean(b) => CellValue::Boolean(b),
+            CalcResult::EmptyCell | CalcResult::EmptyArg => CellValue::None,
+            CalcResult::Error { error, .. } => CellValue::String(error.to_string()),
+            _ => CellValue::String(Error::VALUE.to_string()),
+        })
+    }
+
     pub(crate) fn evaluate_node_in_context(
         &mut self,
         node: &Node,
