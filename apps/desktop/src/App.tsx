@@ -45,6 +45,7 @@ import {
   type TableProfile,
   type TransformJobSnapshot,
   type CombineSource,
+  TEXT_ENCODINGS,
   type FormulaProblem,
 } from "./api";
 import { colorScaleRule, dataBarRule, highlightRule, ICON_SETS, iconSetRule, ratingRule } from "./cf";
@@ -402,7 +403,7 @@ export default function App() {
           const last = lastAutoRefresh.current.get(connector.id) ?? opened;
           if (Date.now() - last < (connector.refresh_minutes ?? 0) * 60_000) continue;
           lastAutoRefresh.current.set(connector.id, Date.now());
-          const local = (connector.source_type ?? "local_file") === "local_file";
+          const local = ["local_file", "local_folder"].includes(connector.source_type ?? "local_file");
           const status = statuses.find((item) => item.id === connector.id);
           if (local && (!status?.available || !status.changed)) continue;
           try {
@@ -4768,6 +4769,29 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     }
     await connect(connector);
   });
+  // 폴더 연결: every file of a folder that matches the pattern, in one data sheet.
+  const [folderPattern, setFolderPattern] = useState("*.csv");
+  const [folderEncoding, setFolderEncoding] = useState("");
+  const [folderSheet, setFolderSheet] = useState("");
+  const addFolderConnector = () => runBusy(async () => {
+    const picked = await openDialog({ directory: true, multiple: false });
+    if (typeof picked !== "string") return;
+    const folderName = picked.split(/[\\/]/).filter(Boolean).pop() ?? "folder";
+    await connect({
+      id: crypto.randomUUID(),
+      name: folderName.slice(0, 120),
+      path: picked,
+      table_name: `data_${folderName.toLowerCase().replace(/[^\p{L}\p{N}_]/gu, "_")}`.slice(0, 64),
+      locale: getActiveLocale(),
+      schema: [],
+      fingerprint: "",
+      sheet: folderSheet.trim() || null,
+      header: true,
+      source_type: "local_folder",
+      pattern: folderPattern.trim() || "*",
+      encoding: folderEncoding || null,
+    });
+  });
   const connectApi = () => runBusy(async () => {
     const connector: SavedConnector = {
       id: crypto.randomUUID(), name: apiName.trim(), path: apiEndpoint.trim(),
@@ -5015,6 +5039,18 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       <h4>{tr("로컬 파일 연결")}</h4>
       <p className="muted">{tr("CSV, TSV, Parquet, Excel 파일을 로컬에서 가져오고 필요할 때 다시 불러옵니다. 파일 경로는 .cellx 프로젝트에 이 PC의 로컬 경로로 저장됩니다. CellX가 자동 전송하지 않지만 프로젝트 파일을 공유하면 경로 문자열도 함께 전달될 수 있습니다.")}</p>
       <button disabled={busy} onClick={() => void addConnector()}>{tr("로컬 파일 연결 추가")}</button>
+      <p className="muted">{tr("폴더 연결은 폴더에서 패턴에 맞는 파일을 모두 한 데이터 시트로 합치고(source_file 열 추가), 새로 고칠 때 새로 생긴 파일까지 넣습니다. 하위 폴더는 읽지 않습니다.")}</p>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "end", gap: 6 }}>
+        <label>{tr("파일 패턴")}<input value={folderPattern} onChange={(e) => setFolderPattern(e.target.value)} placeholder="*.csv, sales_*.xlsx" /></label>
+        <label>{tr("CSV 인코딩")}
+          <select value={folderEncoding} onChange={(e) => setFolderEncoding(e.target.value)}>
+            <option value="">{tr("자동 감지")}</option>
+            {TEXT_ENCODINGS.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
+          </select>
+        </label>
+        <label>{tr("Excel 시트 (비우면 첫 시트)")}<input value={folderSheet} onChange={(e) => setFolderSheet(e.target.value)} /></label>
+        <button disabled={busy} onClick={() => void addFolderConnector()}>{tr("폴더 연결 추가")}</button>
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginTop: 8 }}>
         <label>{tr("API 이름")}<input value={apiName} onChange={(e) => setApiName(e.target.value)} /></label>
         <label>{tr("대상 테이블")}<input value={apiTable} onChange={(e) => setApiTable(e.target.value)} /></label>
@@ -5077,10 +5113,10 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
       )}
       {connectors.map((connector) => (
         <div key={connector.id} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
-          <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}</span>
+          <span style={{ flex: 1 }}>{connector.name} <span className="muted">→ {connector.table_name}{connector.source_type === "local_folder" ? ` · ${connector.pattern ?? "*"}` : ""}</span>
             <span className="muted"> · {(() => {
               const status = connectorStatuses.find((item) => item.id === connector.id);
-              return tr(["postgres", "mysql", "sqlserver"].includes(connector.source_type ?? "") ? "DB 연결 설정됨" : connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? "원본 파일 없음" : status.changed ? "파일 변경 감지" : "최신 상태");
+              return tr(["postgres", "mysql", "sqlserver"].includes(connector.source_type ?? "") ? "DB 연결 설정됨" : connector.source_type === "rest_api" ? "API 연결 설정됨" : !status ? "상태 확인 중" : !status.available ? (connector.source_type === "local_folder" ? "맞는 파일 없음" : "원본 파일 없음") : status.changed ? "파일 변경 감지" : "최신 상태");
             })()}</span>
           </span>
           <select title={tr("자동 새로 고침 간격")} value={connector.refresh_minutes ?? 0} disabled={busy} onChange={(e) => void runBusy(async () => {

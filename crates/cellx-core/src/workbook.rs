@@ -1769,6 +1769,22 @@ impl Workbook {
         Ok(info)
     }
 
+    /// Imports the files of a folder source (see [`crate::data::DataStore::combine`]).
+    pub fn import_checked_combined_data(
+        &mut self,
+        sources: &[crate::data::CombineSource],
+        table: &str,
+        locale: &str,
+        accept: &dyn Fn(&[(String, String)]) -> bool,
+    ) -> Result<(Option<TableInfo>, Vec<(String, String)>)> {
+        let (info, schema) = self.data.combine(sources, table, locale, accept)?;
+        if info.is_some() {
+            self.reclassify_bridges()?;
+            self.recalc()?;
+        }
+        Ok((info, schema))
+    }
+
     /// Imports a worksheet of an xlsx, xlsm, xlsb, xls or ods file as a data sheet.
     pub fn import_spreadsheet_data(
         &mut self,

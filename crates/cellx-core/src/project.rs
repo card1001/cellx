@@ -109,6 +109,14 @@ pub struct SavedConnector {
     /// adding them (`None`: fetch everything again).
     #[serde(default)]
     pub incremental_key: Option<String>,
+    /// For a folder connection (`local_folder`, `path` is the folder): the
+    /// file name pattern, such as `*.csv`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    /// For a folder connection: the text encoding of its CSV files (`None`:
+    /// detected file by file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
 
 fn default_connector_source() -> String { "local_file".into() }
@@ -542,6 +550,8 @@ mod tests {
             credential_ref: None,
             refresh_minutes: Some(15),
             incremental_key: Some("id".into()),
+            pattern: None,
+            encoding: None,
         };
         let saved_run = SavedTransformRun {
             id: "transform-1".into(),

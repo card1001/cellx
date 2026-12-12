@@ -904,6 +904,13 @@ fn dry_run(
             }
             continue;
         }
+        if c.source_type == "local_folder" {
+            match refresh::folder_files(c) {
+                Ok(_) => record.step("check", &c.name, started, StepStatus::Ok, None, None),
+                Err(e) => fail(record, &c.name, started, exit::STEP_FAILED, e.to_string()),
+            }
+            continue;
+        }
         let Some(key) = c.credential_ref.as_deref() else {
             record.step("check", &c.name, started, StepStatus::Ok, None, None);
             continue;

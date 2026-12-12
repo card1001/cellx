@@ -18,6 +18,7 @@ pub mod compare;
 pub mod compare_export;
 pub mod error;
 pub mod extras;
+pub mod folder;
 pub mod formula_audit;
 pub mod job;
 pub mod measure;
