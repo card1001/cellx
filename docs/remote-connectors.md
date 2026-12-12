@@ -33,6 +33,7 @@ The endpoint and JSON path are stored in the project metadata. The token itself 
 ## SQL Server
 
 - Address: `sqlserver://user@host:1433/database?sslmode=require` (`mssql://` also works); SQL Server authentication. Passwords, TLS and their origin work as above.
+- Named instances: `sqlserver://user@host\\SQLEXPRESS/database`. SQL Browser (UDP 1434) on the server is asked for the instance's TCP port, so that service must be running and reachable; a port in the address is used instead of asking. A saved password belongs to `user@host\\INSTANCE`.
 - SQL Server has no read-only transaction. The query (one SELECT/WITH statement) runs inside a transaction that is always rolled back, so `SELECT … INTO` leaves nothing; the connection asks for read-only application intent. **Use a login that can only read**: that is the real guard.
 - Values: numbers as they are, dates and times in ISO form, `bit` as TRUE/FALSE, binary as hex.
 - Tests: `CELLX_TEST_SQLSERVER` and `CELLX_TEST_SQLSERVER_PASSWORD`; CI starts SQL Server 2022 as a service.
@@ -43,4 +44,4 @@ A database import or refresh can be cancelled from the connection panel. Postgre
 
 ## Not yet
 
-Windows authentication for SQL Server, named instances.
+Windows authentication for SQL Server.

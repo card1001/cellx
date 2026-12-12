@@ -32,6 +32,8 @@ pub enum TlsMode {
 pub struct SqlSource {
     pub host: String,
     pub port: u16,
+    /// A SQL Server named instance whose port SQL Browser is asked for.
+    pub instance: Option<String>,
     pub database: String,
     pub user: String,
     pub tls: TlsMode,
@@ -115,6 +117,7 @@ impl SqlSource {
         Ok(SqlSource {
             host: host.trim_matches(['[', ']']).to_string(),
             port: url.port().unwrap_or(default_port),
+            instance: None,
             database,
             user,
             tls,
@@ -123,7 +126,11 @@ impl SqlSource {
 
     /// Where a saved password belongs: it is sent only to the server it was entered for.
     pub fn origin(&self, scheme: &str) -> String {
-        format!("{scheme}://{}@{}:{}", self.user, self.host, self.port)
+        // A named instance keeps its name: its port changes between restarts.
+        match &self.instance {
+            Some(instance) => format!("{scheme}://{}@{}\\{}", self.user, self.host, instance.to_ascii_uppercase()),
+            None => format!("{scheme}://{}@{}:{}", self.user, self.host, self.port),
+        }
     }
 
     /// A password travels unencrypted only to this machine.
