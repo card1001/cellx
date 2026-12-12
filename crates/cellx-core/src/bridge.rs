@@ -49,6 +49,12 @@ pub enum Term {
     Column { table: String, column: String },
     /// A scalar Excel function evaluated before its enclosing data-sheet function.
     Function { name: String, args: Vec<Arg> },
+    /// A whole argument that reads no data sheet but is more than strings,
+    /// numbers, cells and `&` (`">="&DATE(2025,1,1)`, `B1-30`): the
+    /// calculation engine evaluates it ([`CellResolver::evaluate`]). `parsed`
+    /// is the same argument in the bridge's own syntax when it has one, used
+    /// when no engine is at hand.
+    Expr { text: String, parsed: Option<Box<Arg>> },
 }
 
 /// One argument: terms joined with `&`.
@@ -200,7 +206,7 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
             // the rewritten formula so the enclosing call is parsed on the next pass.
             i = j + 1;
         } else if refers_to_table {
-            let parsed = parse_args(inner).map(|args| BridgeCall {
+            let parsed = parse_call_args(inner, is_table).map(|args| BridgeCall {
                 function: name.clone(),
                 args,
                 span: (off, close),
@@ -491,6 +497,93 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Splits a call's argument text at its top-level commas (outside strings,
+/// parentheses, braces and brackets).
+fn split_top_level(inner: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut in_sheet_name = false;
+    let mut start = 0;
+    let mut chars = inner.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if in_sheet_name {
+            // 'Q1, Q2'!A1: a doubled quote stays inside the name.
+            if c == '\'' {
+                if matches!(chars.peek(), Some((_, '\''))) {
+                    chars.next();
+                } else {
+                    in_sheet_name = false;
+                }
+            }
+            continue;
+        }
+        if in_string {
+            if c == '"' {
+                if matches!(chars.peek(), Some((_, '"'))) {
+                    chars.next();
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '\'' => in_sheet_name = true,
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    parts
+}
+
+fn has_function(arg: &Arg) -> bool {
+    arg.0.iter().any(|t| matches!(t, Term::Function { .. } | Term::Expr { .. }))
+}
+
+/// Parses the arguments of a data-sheet call. An argument in the bridge's
+/// own syntax (strings, numbers, cells, `표[열]`, `&`) is kept as parsed; any
+/// other argument that reads no data sheet (a function such as `DATE`,
+/// arithmetic, a name) becomes [`Term::Expr`] for the calculation engine.
+fn parse_call_args(inner: &str, is_table: &dyn Fn(&str) -> bool) -> Result<Vec<Arg>> {
+    if inner.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = Vec::new();
+    for raw in split_top_level(inner) {
+        let text = raw.trim();
+        let strict = parse_one_arg(text);
+        match strict {
+            Ok(arg) if !has_function(&arg) => args.push(arg),
+            strict if !text.is_empty() && !mentions_table(text, is_table) => {
+                args.push(Arg(vec![Term::Expr {
+                    text: text.to_string(),
+                    parsed: strict.ok().map(Box::new),
+                }]));
+            }
+            strict => args.push(strict?),
+        }
+    }
+    Ok(args)
+}
+
+fn parse_one_arg(text: &str) -> Result<Arg> {
+    let mut p = Parser { s: text, pos: 0 };
+    let arg = p.arg()?;
+    p.skip_ws();
+    match p.bump() {
+        None => Ok(arg),
+        Some(c) => p.err(&format!("예상하지 못한 문자입니다: {c}")),
+    }
+}
+
 fn parse_args(inner: &str) -> Result<Vec<Arg>> {
     let mut p = Parser { s: inner, pos: 0 };
     let mut args = Vec::new();
@@ -539,6 +632,11 @@ pub fn parse_a1(s: &str) -> Option<(i32, i32)> {
 /// Resolves cell references to their current values in the calculation engine.
 pub trait CellResolver {
     fn cell_value(&self, cell: &CellRef) -> Scalar;
+    /// Evaluates an Excel expression that reads no data sheet in the context
+    /// of the formula's cell. `None` when there is no engine or it does not parse.
+    fn evaluate(&self, _expression: &str) -> Option<Scalar> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -570,6 +668,22 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
                 )))
             }
             Term::Function { name, args } => evaluate_scalar_function(name, args, store, cells)?,
+            Term::Expr { text, parsed } => match cells.evaluate(text) {
+                Some(v) => v,
+                None => match parsed {
+                    Some(arg) => match resolve_arg(arg, store, cells)? {
+                        Resolved::Value(v) => v,
+                        Resolved::Column(..) => {
+                            return Err(CellxError::Bridge(format!("{text}는 값이어야 합니다")))
+                        }
+                    },
+                    None => {
+                        return Err(CellxError::Bridge(format!(
+                            "인수를 계산하지 못했습니다: {text}"
+                        )))
+                    }
+                },
+            },
         });
     }
     if values.len() == 1 {
@@ -1072,6 +1186,48 @@ mod tests {
             run("=AVERAGEIFS(sales[amount], sales[region], \"제주\")"),
             BridgeValue::Scalar(Scalar::Error("#DIV/0!".into()))
         );
+    }
+
+    #[test]
+    fn arguments_beyond_the_bridge_syntax_become_engine_expressions() {
+        let is_sales = |n: &str| n.eq_ignore_ascii_case("sales");
+        let formula = "=SUMIFS(sales[amount], sales[order_date], \">=\"&DATE(2026,1,1), sales[amount], B1-30, sales[region], 'Q1, Q2'!A1)";
+        let call = find_calls(formula, &is_sales).remove(0).unwrap();
+        assert_eq!(call.args.len(), 7);
+        assert_eq!(call.args[0].0, vec![Term::Column { table: "sales".into(), column: "amount".into() }]);
+        let expr = |a: &Arg| match &a.0[..] {
+            [Term::Expr { text, .. }] => text.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(expr(&call.args[2]), "\">=\"&DATE(2026,1,1)");
+        assert_eq!(expr(&call.args[4]), "B1-30");
+        // The bridge's own syntax stays as it was; a quoted sheet name keeps its comma.
+        assert!(matches!(&call.args[6].0[..], [Term::Cell(CellRef { sheet: Some(s), .. })] if s == "Q1, Q2"));
+        // An expression over a data-sheet column is still refused.
+        assert!(find_calls("=SUM(sales[amount]*2)", &is_sales)[0].is_err());
+    }
+
+    #[test]
+    fn expressions_use_the_engine_and_fall_back_to_the_bridge_functions() {
+        struct Engine;
+        impl CellResolver for Engine {
+            fn cell_value(&self, _c: &CellRef) -> Scalar {
+                Scalar::Empty
+            }
+            fn evaluate(&self, expression: &str) -> Option<Scalar> {
+                (expression == "\">=\"&DATE(2026,3,1)").then(|| Scalar::Text(">=46082".into()))
+            }
+        }
+        let mut s = store();
+        let is_sales = |n: &str| n.eq_ignore_ascii_case("sales");
+        let call = find_calls("=SUMIFS(sales[amount], sales[order_date], \">=\"&DATE(2026,3,1))", &is_sales)
+            .remove(0)
+            .unwrap();
+        let compiled = compile(&call, &mut s, &Engine).unwrap();
+        assert_eq!(num(execute(&compiled, &s).unwrap()), 350.0);
+        // Without an engine an expression the bridge cannot read is an error with the reason.
+        let err = compile(&call, &mut s, &NoCells).unwrap_err().to_string();
+        assert!(err.contains("DATE"), "{err}");
     }
 
     #[test]
