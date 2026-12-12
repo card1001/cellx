@@ -288,6 +288,7 @@ pub(crate) fn collect(node: &Node, out: &mut Vec<RelArea>) -> bool {
                     | Function::Getpivotdata
                     // Skips hidden rows: hiding a row changes it without touching a cell.
                     | Function::Subtotal
+                    | Function::Aggregate
             );
             let mut known = !dynamic;
             for a in args {
