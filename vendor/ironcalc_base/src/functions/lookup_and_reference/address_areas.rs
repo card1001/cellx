@@ -121,17 +121,18 @@ impl<'a> Model<'a> {
 
     /// `=AREAS(reference)`
     ///
-    /// Returns the number of areas in a reference. IronCalc does not support
-    /// multi-area references, so this always returns 1.
+    /// Returns the number of areas in a reference: 1, or the references of a
+    /// union, which must be on one sheet.
     pub(crate) fn fn_areas(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() != 1 {
             return CalcResult::new_args_number_error(cell);
         }
+        let count = self.union_areas(&args[0]).map_or(1, |areas| areas.len());
         let result = self.evaluate_node_in_context(&args[0], cell);
         if result.is_error() {
             return result;
         }
-        CalcResult::Number(1.0)
+        CalcResult::Number(count as f64)
     }
 }
 

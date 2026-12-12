@@ -105,7 +105,7 @@ impl<'a> Model<'a> {
         cell: CellReferenceIndex,
     ) -> Result<NumberOrArray, CalcResult> {
         // CellX: arithmetic on a union, `=(A1,B1)+1`, is #VALUE! in Excel.
-        if crate::expressions::parser::is_union(node) {
+        if self.is_union_value(node) {
             return Err(CalcResult::new_error(
                 Error::VALUE,
                 cell,

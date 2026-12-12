@@ -127,7 +127,22 @@ impl<'a> Model<'a> {
                     self.get_sheet_index_by_name(n)
                 })
             };
-            let parsed_defined_name_formula = if let Ok(reference) = reference {
+            let context = CellReferenceRC {
+                sheet: self
+                    .workbook
+                    .worksheets
+                    .first()
+                    .map(|ws| ws.get_name())
+                    .unwrap_or_else(|| "Sheet1".to_string()),
+                row: 1,
+                column: 1,
+            };
+            // CellX: a union first, as the reference parser reads only its
+            // first reference.
+            let union = self.parse_union_name(formula.strip_prefix('=').unwrap_or(&formula), &context);
+            let parsed_defined_name_formula = if let Some(union) = union {
+                ParsedDefinedName::Formula(Box::new(union))
+            } else if let Ok(reference) = reference {
                 match reference {
                     ParsedReference::CellReference(cell_reference) => {
                         ParsedDefinedName::CellReference(cell_reference)

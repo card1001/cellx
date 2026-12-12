@@ -21,13 +21,7 @@ impl<'a> Model<'a> {
                 }
                 CalcResult::Array(arr) => match self.values_from_array(arr) {
                     Ok(v) => values.extend(v.into_iter().flatten()),
-                    Err(e) => {
-                        return Err(CalcResult::new_error(
-                            Error::VALUE,
-                            cell,
-                            format!("{:?}", e),
-                        ))
-                    }
+                    Err(e) => return Err(CalcResult::new_error(e, cell, "Error in array".to_string())),
                 },
                 CalcResult::Number(n) => values.push(n),
                 // CellX: as in Excel (Apache POI FormulaEvalTestData), an
