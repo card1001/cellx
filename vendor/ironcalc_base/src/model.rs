@@ -1020,10 +1020,21 @@ impl<'a> Model<'a> {
                 }),
             },
             OpPowerKind { left, right } => self.handle_arithmetic(left, right, cell, &power),
-            FunctionKind { kind, args } => match self.expand_3d_references(kind, args) {
-                Some(expanded) => self.evaluate_function(kind, &expanded, cell),
-                None => self.evaluate_function(kind, args, cell),
-            },
+            FunctionKind { kind, args } => {
+                let result = match self.expand_3d_references(kind, args) {
+                    Some(expanded) => self.evaluate_function(kind, &expanded, cell),
+                    None => self.evaluate_function(kind, args, cell),
+                };
+                // Excel: a numeric overflow (inf/NaN) is a #NUM! error, visible to ISERROR/IFERROR
+                match result {
+                    CalcResult::Number(v) if !v.is_finite() => CalcResult::new_error(
+                        Error::NUM,
+                        cell,
+                        "Numeric overflow".to_string(),
+                    ),
+                    r => r,
+                }
+            }
             NamedFunctionKind { name, args, id } => {
                 let lambda_result = if let Some(var_id) = id {
                     // Bound by LET — look up the variable, which should be a Lambda.

@@ -473,3 +473,29 @@ fn intersected_name_of_a_column_reads_the_formula_row() {
     assert_eq!(m._get_text("F5"), *"in");
     assert_eq!(m._get_text("F12"), *"#VALUE!");
 }
+
+#[test]
+fn overflow_is_num_error() {
+    let mut model = new_empty_model();
+    let f = [
+        "=ISERROR(EXP(1000))",
+        "=IFERROR(FACT(171),\"x\")",
+        "=ISERROR(SINH(1000))",
+        "=ISERROR(SUMSQ(1E+200))",
+        "=ISERROR(PRODUCT(1E+200,1E+200))",
+        "=ISEVEN(1E+20)",
+        "=ISODD(1E+20)",
+        "=ISEVEN(2^63)",
+        "=VLOOKUP(,D1:E3,2,FALSE)",
+    ];
+    for (i, s) in f.iter().enumerate() {
+        model.set_user_input(0, (i + 1) as i32, 1, s.to_string());
+    }
+    model.set_user_input(0, 1, 4, "0".to_string());
+    model.set_user_input(0, 1, 5, "2".to_string());
+    model.evaluate();
+    let v: Vec<String> = (1..=f.len() as i32)
+        .map(|r| model._get_text_at(0, r, 1))
+        .collect();
+    assert_eq!(v, ["TRUE", "x", "TRUE", "TRUE", "TRUE", "TRUE", "FALSE", "TRUE", "2"]);
+}
