@@ -596,7 +596,11 @@ impl<'a> Model<'a> {
         if args.len() > 4 || args.len() < 3 {
             return CalcResult::new_args_number_error(cell);
         }
-        let lookup_value = self.evaluate_node_in_context(&args[0], cell);
+        let mut lookup_value = self.evaluate_node_in_context(&args[0], cell);
+        // An omitted lookup value (`VLOOKUP(,...)`) matches 0 in Excel
+        if matches!(lookup_value, CalcResult::EmptyArg) {
+            lookup_value = CalcResult::Number(0.0);
+        }
         if lookup_value.is_error() {
             return lookup_value;
         }

@@ -163,10 +163,10 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number_no_bools(&args[0], cell) {
-            Ok(f) => f.abs().trunc() as i64,
+            Ok(f) => f.abs().trunc(),
             Err(s) => return s,
         };
-        CalcResult::Boolean(value % 2 == 1)
+        CalcResult::Boolean(value % 2.0 == 1.0)
     }
 
     pub(crate) fn fn_iseven(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
@@ -174,10 +174,10 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number_no_bools(&args[0], cell) {
-            Ok(f) => f.abs().trunc() as i64,
+            Ok(f) => f.abs().trunc(),
             Err(s) => return s,
         };
-        CalcResult::Boolean(value % 2 == 0)
+        CalcResult::Boolean(value % 2.0 == 0.0)
     }
 
     // ISFORMULA arg needs to be a reference or something that evaluates to a reference
