@@ -1099,6 +1099,7 @@ export const api = {
     invoke<GoalSeekResult>("goal_seek", { sheet, setCell, target, changing }),
   openLink: (url: string) => invoke<void>("open_link", { url }),
   printPage: () => invoke<void>("print_page"),
+  savePng: (path: string, data: string) => invoke<void>("save_png", { path, data }),
   outline: (sheet: number) => invoke<OutlineView>("outline", { sheet }),
   group: (sheet: number, rows: boolean, from: number, to: number) => invoke<RecalcStats>("group", { sheet, rows, from, to }),
   ungroup: (sheet: number, rows: boolean, from: number, to: number) => invoke<RecalcStats>("ungroup", { sheet, rows, from, to }),

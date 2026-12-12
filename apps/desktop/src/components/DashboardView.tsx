@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   api,
   errorText,
@@ -12,6 +14,7 @@ import {
   type PivotDef,
   type TableInfo,
 } from "../api";
+import { dashboardSvg, exportItem, PAGE_HEIGHT, svgToPng, type SvgPage } from "../dashboardExport";
 import { tr } from "../i18n";
 import { ChartSvg } from "./Chart";
 
@@ -63,7 +66,7 @@ function DashboardChart(props: { chart: Chart | undefined; refresh: unknown; wid
  * charts and pivot tables, on a four-column grid. Shown values are read again
  * whenever the workbook's data changes (`refresh`).
  */
-export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; refresh: unknown; onClose(): void }) {
+export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; refresh: unknown; onBeforePrint(): void; onClose(): void }) {
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [selected, setSelected] = useState<number>(0);
   const [views, setViews] = useState<DashboardItemView[]>([]);
@@ -195,6 +198,53 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
 
   const width = useMemo(() => 260, []);
 
+  // Printing and saving as a picture draw the dashboard again, as SVG.
+  const [printPages, setPrintPages] = useState<SvgPage[] | null>(null);
+  const exportItems = async () => {
+    if (!current) return null;
+    const list = await api.dashboardView(current.id);
+    return Promise.all(list.map(async (view, i) => {
+      const chart = view.type === "chart" ? charts.find((c) => c.id === view.chart_id) : undefined;
+      return exportItem(current.items[i], view, chart, chart ? await api.chartData(chart.id) : undefined);
+    }));
+  };
+  const print = () =>
+    run(async () => {
+      const items = await exportItems();
+      if (!items) return;
+      props.onBeforePrint();
+      setPrintPages(dashboardSvg(current!.name, items, PAGE_HEIGHT));
+    });
+  const savePicture = () =>
+    run(async () => {
+      const items = await exportItems();
+      if (!items) return;
+      const name = current!.name.replace(/[\\/:*?"<>|]/g, "_");
+      const path = await saveDialog({ defaultPath: `${name}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
+      if (path) await api.savePng(path, await svgToPng(dashboardSvg(current!.name, items)[0]));
+    });
+  useEffect(() => {
+    if (!printPages) return;
+    // Two frames: the pages must be laid out before the print dialog takes them.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => api.printPage().catch(() => window.print()));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [printPages]);
+  // Ctrl+P prints the dashboard, not the sheet behind it.
+  const printRef = useRef(print);
+  printRef.current = print;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "p") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void printRef.current();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
+
   return (
     <div className="dashboard-overlay" role="dialog" aria-label={tr("대시보드")}>
       <header className="dashboard-bar">
@@ -207,11 +257,22 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
         {current && <>
           <button onClick={() => setEditing(!editing)}>{editing ? tr("편집 끝") : tr("편집")}</button>
           <button onClick={() => setTick((t) => t + 1)}>{tr("새로 고침")}</button>
+          <button onClick={() => void print()}>{tr("인쇄")}</button>
+          <button onClick={() => void savePicture()}>{tr("그림으로 저장")}</button>
         </>}
         <span style={{ flex: 1 }} />
         <button onClick={props.onClose}>{tr("닫기")}</button>
       </header>
       {error && <p className="error">{error}</p>}
+      {printPages && createPortal(
+        <div id="print-root">
+          <style>{"@page { size: A4 landscape; margin: 10mm; }"}</style>
+          {printPages.map((page, i) => (
+            <div key={i} className="print-dashboard-page" dangerouslySetInnerHTML={{ __html: page.svg }} />
+          ))}
+        </div>,
+        document.body,
+      )}
       {current && editing && (
         <div className="dashboard-editor">
           <label>{tr("이름")}<input value={current.name} onChange={(e) => setDashboards((list) => list.map((d) => (d.id === current.id ? { ...d, name: e.target.value } : d)))} onBlur={() => void save(current)} /></label>

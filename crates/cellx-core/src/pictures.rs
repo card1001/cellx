@@ -92,6 +92,19 @@ pub(crate) fn extension(mime: &str) -> &'static str {
     }
 }
 
+/// Writes a PNG given as base64 (with or without a data URL prefix) to `path`.
+pub fn save_png_base64(path: &std::path::Path, data: &str) -> Result<()> {
+    use base64::Engine;
+    let b64 = data.split_once(";base64,").map_or(data, |(_, b)| b);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()
+        .filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"))
+        .ok_or_else(|| CellxError::Calc("그림 데이터를 읽을 수 없습니다.".into()))?;
+    std::fs::write(path, bytes)?;
+    Ok(())
+}
+
 impl Workbook {
     pub fn pictures(&self, sheet: u32) -> Vec<Picture> {
         self.pictures.iter().filter(|p| p.sheet == sheet).cloned().collect()
@@ -268,6 +281,16 @@ pub(crate) fn tests_png() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saves_only_png_data() {
+        let dir = std::env::temp_dir().join(format!("cellx-save-png-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.png");
+        super::save_png_base64(&path, "data:image/png;base64,iVBORw0KGgo=").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\x89PNG\r\n\x1a\n");
+        assert!(super::save_png_base64(&path, "data:image/png;base64,aGVsbG8=").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use super::*;
 
     /// A 3 × 2 red PNG.

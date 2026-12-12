@@ -1186,6 +1186,12 @@ pub async fn print_page(window: tauri::WebviewWindow) -> CmdResult<()> {
     window.print().map_err(err)
 }
 
+/// Writes a picture the screen drew (a dashboard) to the chosen file.
+#[tauri::command]
+pub async fn save_png(path: String, data: String) -> CmdResult<()> {
+    cellx_core::pictures::save_png_base64(Path::new(&path), &data).map_err(err)
+}
+
 // ---------------------------------------------------------------- outline, tables, protection, page setup
 
 use cellx_core::outline::{OutlineView, SubtotalOptions};
