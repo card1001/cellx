@@ -8,10 +8,11 @@
 //! the documentation says.
 
 use std::path::Path;
+use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, FromSql, QueryItem};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UdpSocket};
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
@@ -19,15 +20,87 @@ use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlS
 pub const SCHEMES: &[&str] = &["sqlserver", "mssql"];
 pub const DEFAULT_PORT: u16 = 1433;
 
+/// SQL Browser answers on this UDP port with the TCP port of a named instance.
+const BROWSER_PORT: u16 = 1434;
+
+/// Also takes `sqlserver://user@host\SQLEXPRESS/database`. An explicit port
+/// wins over the instance name, as in Microsoft's clients.
 pub fn parse(address: &str) -> Result<SqlSource> {
-    SqlSource::parse(address, DEFAULT_PORT, SCHEMES)
+    let (address, instance) = split_instance(address.trim())?;
+    let explicit_port = url::Url::parse(&address).ok().and_then(|u| u.port()).is_some();
+    let mut source = SqlSource::parse(&address, DEFAULT_PORT, SCHEMES)?;
+    source.instance = instance.filter(|_| !explicit_port);
+    Ok(source)
+}
+
+/// Takes `\NAME` (or `%5CNAME`) out of the host, which a URL cannot hold.
+fn split_instance(address: &str) -> Result<(String, Option<String>)> {
+    let Some(start) = address.find("://").map(|i| i + 3) else { return Ok((address.to_string(), None)) };
+    let end = address[start..].find(['/', '?']).map_or(address.len(), |i| start + i);
+    let host = address[start..end].rfind('@').map_or(start, |i| start + i + 1);
+    let authority = &address[host..end];
+    let found = authority.find('\\').map(|i| (i, 1)).or_else(|| authority.to_ascii_lowercase().find("%5c").map(|i| (i, 3)));
+    let Some((at, width)) = found else { return Ok((address.to_string(), None)) };
+    let rest = &authority[at + width..];
+    let (name, port) = rest.split_at(rest.find(':').unwrap_or(rest.len()));
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '#')) {
+        return Err(err("SQL Server 인스턴스 이름이 올바르지 않습니다 (예: sqlserver://사용자@서버\\SQLEXPRESS/DB)"));
+    }
+    Ok((format!("{}{port}{}", &address[..host + at], &address[end..]), Some(name.to_string())))
+}
+
+/// Asks SQL Browser (MC-SQLR `CLNT_UCAST_INST`) which TCP port `instance` listens on.
+async fn instance_port(host: &str, instance: &str, browser_port: u16) -> Result<u16> {
+    let addresses = tokio::net::lookup_host((host, browser_port))
+        .await
+        .map_err(|e| err(format!("SQL Server 서버 이름을 찾지 못했습니다: {e}")))?;
+    let mut request = vec![0x04];
+    request.extend_from_slice(instance.as_bytes());
+    request.push(0);
+    let mut reply = vec![0u8; 4096];
+    let addresses: Vec<_> = addresses.collect();
+    // UDP can lose a packet, so ask more than once.
+    for _ in 0..3 {
+        for address in &addresses {
+            let local = if address.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+            let Ok(socket) = UdpSocket::bind(local).await else { continue };
+            if socket.connect(address).await.is_err() || socket.send(&request).await.is_err() {
+                continue;
+            }
+            let Ok(Ok(length)) = tokio::time::timeout(Duration::from_secs(1), socket.recv(&mut reply)).await else { continue };
+            return browser_reply_port(&reply[..length])
+                .ok_or_else(|| err(format!("SQL Server 인스턴스 {instance}의 TCP 포트를 알 수 없습니다. 서버에서 TCP/IP 프로토콜이 켜져 있는지 확인해 주세요")));
+        }
+    }
+    Err(err(format!(
+        "SQL Browser(UDP {browser_port})가 인스턴스 {instance}에 대해 응답하지 않습니다. 서비스와 방화벽을 확인하거나 주소에 포트를 적어 주세요"
+    )))
+}
+
+/// `0x05`, a two-byte length, then `key;value;` pairs; `tcp` names the port.
+fn browser_reply_port(reply: &[u8]) -> Option<u16> {
+    if reply.first() != Some(&0x05) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(reply.get(3..)?);
+    let mut fields = text.split(';');
+    while let (Some(key), Some(value)) = (fields.next(), fields.next()) {
+        if key.eq_ignore_ascii_case("tcp") {
+            return value.parse().ok().filter(|p| *p != 0);
+        }
+    }
+    None
 }
 
 /// `cancel` stops it: the connection is dropped, which ends the request on the
 /// server and rolls the transaction back.
 pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    query_via(BROWSER_PORT, source, password, query, out, limits, cancel).await
+}
+
+async fn query_via(browser_port: u16, source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
     let result = tokio::select! {
-        result = run(source, password, query, out, limits) => result,
+        result = run(browser_port, source, password, query, out, limits) => result,
         _ = cancel.cancelled() => Err(cancelled_error()),
     };
     if result.is_err() {
@@ -36,7 +109,7 @@ pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &st
     result
 }
 
-async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
+async fn run(browser_port: u16, source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
     let query = check_read_query(query)?;
     if password.is_some() && !source.may_send_password() {
         return Err(err("암호화하지 않은 연결(sslmode=disable)로는 이 PC(localhost) 밖으로 비밀번호를 보내지 않습니다"));
@@ -54,6 +127,9 @@ async fn run(source: &SqlSource, password: Option<&str>, query: &str, out: &Path
     });
 
     let connect = async {
+        if let Some(instance) = &source.instance {
+            config.port(instance_port(&source.host, instance, browser_port).await?);
+        }
         let tcp = TcpStream::connect(config.get_addr()).await.map_err(|e| err(format!("SQL Server에 연결하지 못했습니다: {e}")))?;
         tcp.set_nodelay(true).ok();
         Client::connect(config, tcp.compat_write()).await.map_err(connect_error)
@@ -201,6 +277,61 @@ mod tests {
     fn server() -> Option<(SqlSource, Option<String>)> {
         let address = std::env::var("CELLX_TEST_SQLSERVER").ok()?;
         Some((parse(&address).unwrap(), std::env::var("CELLX_TEST_SQLSERVER_PASSWORD").ok()))
+    }
+
+    #[test]
+    fn takes_an_instance_name_out_of_the_address() {
+        let named = parse(r"sqlserver://sa@db\SQLExpress/sales?sslmode=disable").unwrap();
+        assert_eq!((named.host.as_str(), named.instance.as_deref(), named.database.as_str()), ("db", Some("SQLExpress"), "sales"));
+        assert_eq!(named.origin("sqlserver"), r"sqlserver://sa@db\SQLEXPRESS");
+        assert_eq!(parse("mssql://sa@db%5CSQLEXPRESS/sales").unwrap().instance.as_deref(), Some("SQLEXPRESS"));
+        // A port in the address is used as it is.
+        let fixed = parse(r"sqlserver://sa@db\SQLEXPRESS:50123/sales").unwrap();
+        assert_eq!((fixed.port, fixed.instance), (50123, None));
+        assert_eq!(parse("sqlserver://sa@db/sales").unwrap().instance, None);
+        assert!(parse(r"sqlserver://sa@db\/sales").is_err());
+        assert!(parse(r"sqlserver://sa@db\a;b/sales").is_err());
+    }
+
+    /// A SQL Browser that knows one instance, listening on `tcp`.
+    async fn fake_browser(instance: &'static str, tcp: u16) -> u16 {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = socket.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut request = [0u8; 64];
+            while let Ok((length, from)) = socket.recv_from(&mut request).await {
+                if request[..length] != [&[0x04][..], instance.as_bytes(), &[0]].concat()[..] {
+                    continue;
+                }
+                let text = format!("ServerName;DB;InstanceName;{instance};IsClustered;No;Version;16.0.1000.6;tcp;{tcp};;");
+                let mut reply = vec![0x05];
+                reply.extend_from_slice(&(text.len() as u16).to_le_bytes());
+                reply.extend_from_slice(text.as_bytes());
+                let _ = socket.send_to(&reply, from).await;
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn sql_browser_gives_the_port_of_an_instance() {
+        let browser = fake_browser("SQLEXPRESS", 50123).await;
+        assert_eq!(instance_port("127.0.0.1", "SQLEXPRESS", browser).await.unwrap(), 50123);
+        assert!(instance_port("127.0.0.1", "OTHER", browser).await.unwrap_err().0.contains("응답하지 않습니다"));
+        assert_eq!(browser_reply_port(b"\x05\x00\x00ServerName;DB;np;pipe;;"), None);
+    }
+
+    /// The CI server is a default instance, so a stand-in SQL Browser names its port.
+    #[tokio::test]
+    async fn a_named_instance_is_reached_through_sql_browser() {
+        let Some((source, password)) = server() else { return };
+        let browser = fake_browser("SQLEXPRESS", source.port).await;
+        let named = SqlSource { instance: Some("SQLEXPRESS".into()), port: DEFAULT_PORT, ..source };
+        let out = std::env::temp_dir().join(format!("cellx-ms-named-{}.csv", std::process::id()));
+        query_via(browser, &named, password.as_deref(), "SELECT 7 AS n", &out, Limits::default(), &Cancel::default()).await.unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(text.lines().nth(1), Some("7"));
     }
 
     #[tokio::test]
