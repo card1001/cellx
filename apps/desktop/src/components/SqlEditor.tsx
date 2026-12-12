@@ -60,6 +60,7 @@ type Status =
   | { kind: "previewed"; rows: number; truncated: boolean; ms: number }
   | { kind: "saved"; table: string; rows: number; ms: number }
   | { kind: "recipe" }
+  | { kind: "explained"; ms: number }
   | { kind: "cancelled" };
 
 /** A data cleaning SQL step being written (design 6.4). */
@@ -84,6 +85,8 @@ export function SqlEditor(props: {
   const [sql, setSql] = useState(() => step ? step.initialSql ?? "SELECT *\nFROM input" : defaultSql(props.tables));
   const [name, setName] = useState("result");
   const [preview, setPreview] = useState<SqlPreview | null>(null);
+  const [plan, setPlan] = useState<string | null>(null);
+  const [analyze, setAnalyze] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [now, setNow] = useState(() => Date.now());
@@ -146,8 +149,18 @@ export function SqlEditor(props: {
     if (running || !sql.trim()) return;
     const result = await execute(tr("미리 보기"), () => (step ? step.preview(sql) : api.sqlPreview(sql)));
     if (!result) return;
+    setPlan(null);
     setPreview(result);
     setStatus({ kind: "previewed", rows: result.rows.length, truncated: result.truncated, ms: result.elapsed_ms });
+  };
+
+  const runExplain = async () => {
+    if (running || !sql.trim()) return;
+    const result = await execute(tr("실행 계획"), () => api.sqlExplain(sql, analyze));
+    if (!result) return;
+    setPreview(null);
+    setPlan(result.text);
+    setStatus({ kind: "explained", ms: result.elapsed_ms });
   };
 
   const runSave = async () => {
@@ -269,6 +282,17 @@ export function SqlEditor(props: {
         <button className="primary" disabled={running} onClick={() => void runPreview()} title="Ctrl+Enter">
           {tr("미리 보기")}
         </button>
+        {!step && (
+          <>
+            <button disabled={running || !sql.trim()} onClick={() => void runExplain()} title={tr("DuckDB가 이 쿼리를 어떻게 실행하는지 보여 줍니다")}>
+              {tr("실행 계획")}
+            </button>
+            <label title={tr("쿼리를 끝까지 실행해 단계별 행 수와 시간을 잽니다")}>
+              <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} />
+              {tr("실행하며 시간 재기")}
+            </label>
+          </>
+        )}
         {history.length > 0 && (
           <select
             aria-label={tr("최근 실행")}
@@ -334,6 +358,7 @@ export function SqlEditor(props: {
           </span>
         )}
         {status.kind === "recipe" && <span>{tr("레시피로 저장했습니다. 데이터 정리의 저장된 파이프라인에서 실행하세요.")}</span>}
+        {status.kind === "explained" && <span>{tr("실행 계획")} · {formatSeconds(status.ms)}</span>}
         {status.kind === "cancelled" && <span className="muted">{tr("취소했습니다")}</span>}
       </div>
       {error && (
@@ -345,6 +370,11 @@ export function SqlEditor(props: {
             </button>
           )}
         </div>
+      )}
+      {plan !== null && (
+        <pre className="sql-plan" aria-label={tr("실행 계획")}>
+          {plan}
+        </pre>
       )}
       {preview && (
         <div className="sql-preview">

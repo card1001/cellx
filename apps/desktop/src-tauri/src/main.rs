@@ -121,6 +121,7 @@ fn main() {
             commands::unmerge,
             commands::import_data,
             commands::sql_preview,
+            commands::sql_explain,
             commands::sql_to_table,
             commands::sql_functions,
             commands::sql_recipe,

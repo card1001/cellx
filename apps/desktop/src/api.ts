@@ -600,6 +600,12 @@ export interface SqlPreview {
   elapsed_ms: number;
 }
 
+/** DuckDB's query plan of a user SELECT. */
+export interface SqlPlan {
+  text: string;
+  elapsed_ms: number;
+}
+
 /** A user SELECT saved as a data sheet. */
 export interface SqlRun {
   table: TableInfo;
@@ -1146,6 +1152,7 @@ export const api = {
   previewDataFile: (path: string, locale: string, encoding: string | null) =>
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
   sqlPreview: (sql: string) => invoke<SqlPreview>("sql_preview", { sql }),
+  sqlExplain: (sql: string, analyze: boolean) => invoke<SqlPlan>("sql_explain", { sql, analyze }),
   /** A one-step SQL pipeline for the editor's "save as recipe" (not saved yet). */
   sqlRecipe: (sql: string) => invoke<TransformPipeline>("sql_recipe", { sql }),
   sqlToTable: (sql: string, name: string, replace: boolean) => invoke<SqlRun>("sql_to_table", { sql, name, replace }),

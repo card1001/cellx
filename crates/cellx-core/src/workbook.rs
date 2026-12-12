@@ -1802,6 +1802,11 @@ impl Workbook {
         self.data.preview_user_select(sql, limit)
     }
 
+    /// The query plan of a user SELECT (SQL editor).
+    pub fn explain_sql(&mut self, sql: &str, analyze: bool) -> Result<crate::data::SqlPlan> {
+        self.data.explain_user_select(sql, analyze)
+    }
+
     /// Function names for SQL editor completion.
     pub fn sql_function_names(&self) -> Result<Vec<String>> {
         self.data.sql_function_names()

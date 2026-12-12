@@ -593,7 +593,8 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .sql-complete li.selected { background: var(--accent, #2b6cb0); color: #fff; }
 .sql-complete li.selected .muted { color: inherit; }
 .sql-kind { display: inline-block; width: 14px; margin-right: 4px; text-align: center; opacity: 0.7; }
-.sql-actions { display: flex; gap: 6px; align-items: center; }
+.sql-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.sql-plan { max-height: 360px; overflow: auto; margin: 0; padding: 6px; border: 1px solid var(--border); font-family: Consolas, "D2Coding", monospace; font-size: 11px; line-height: 1.2; white-space: pre; }
 .sql-actions select { flex: 1; min-width: 0; }
 .sql-status { display: flex; gap: 6px; align-items: center; min-height: 20px; font-size: 12px; }
 .sql-error pre { margin: 0; white-space: pre-wrap; color: #c53030; font-size: 11px; }

@@ -588,6 +588,17 @@ pub async fn sql_preview(
     data_jobs::run(&state, &jobs, "query", String::new(), false, |wb| wb.preview_sql(&sql, SQL_PREVIEW_ROWS))
 }
 
+/// The SQL editor's query plan; `analyze` runs the query to time it.
+#[tauri::command]
+pub async fn sql_explain(
+    state: State<'_, AppState>,
+    jobs: State<'_, DataJobState>,
+    sql: String,
+    analyze: bool,
+) -> CmdResult<cellx_core::data::SqlPlan> {
+    data_jobs::run(&state, &jobs, "query", String::new(), false, |wb| wb.explain_sql(&sql, analyze))
+}
+
 /// Rows the SQL editor previews (`docs/design/sql-editor.md` 2).
 const SQL_PREVIEW_ROWS: usize = 200;
 
