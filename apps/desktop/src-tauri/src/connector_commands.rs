@@ -2,8 +2,6 @@
 //! databases). The refreshing itself is in `cellx_run::refresh`, shared with
 //! runs without a window; these commands lock the workbook, call it and keep
 //! the connection list.
-use std::path::Path;
-
 use cellx_core::data::TableInfo;
 use cellx_core::project::SavedConnector;
 use cellx_run::{credentials, refresh, Credentials, RefreshError};
@@ -21,10 +19,6 @@ fn run_err(e: RefreshError) -> String {
     }
 }
 
-fn file_fingerprint(path: &Path) -> CmdResult<String> {
-    refresh::file_fingerprint(path).map_err(run_err)
-}
-
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ConnectorStatus {
     pub id: String,
@@ -37,22 +31,19 @@ pub struct ConnectorStatus {
 /// without the workbook lock: the lock is held only to copy the connector list.
 #[tauri::command]
 pub async fn data_connector_statuses(state: State<'_, AppState>) -> CmdResult<Vec<ConnectorStatus>> {
-    let connectors: Vec<(String, String, String, String, Option<String>)> = {
+    let connectors: Vec<SavedConnector> = {
         let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
-        book.connectors
-            .iter()
-            .map(|c| (c.id.clone(), c.path.clone(), c.fingerprint.clone(), c.source_type.clone(), c.credential_ref.clone()))
-            .collect()
+        book.connectors.clone()
     };
     Ok(connectors
         .into_iter()
-        .map(|(id, path, saved, source_type, credential_ref)| {
-            if source_type != "local_file" {
-                ConnectorStatus { id, available: true, changed: false }
+        .map(|c| {
+            if !refresh::is_local(&c.source_type) {
+                ConnectorStatus { id: c.id, available: true, changed: false }
             } else {
-                match file_fingerprint(Path::new(&path)) {
-                    Ok(current) => ConnectorStatus { id, available: true, changed: saved.is_empty() || saved != current },
-                    Err(_) => ConnectorStatus { id, available: false, changed: true },
+                match refresh::source_fingerprint(&c) {
+                    Ok(current) => ConnectorStatus { changed: c.fingerprint.is_empty() || c.fingerprint != current, id: c.id, available: true },
+                    Err(_) => ConnectorStatus { id: c.id, available: false, changed: true },
                 }
             }
         })
@@ -73,20 +64,20 @@ pub async fn save_data_connector(state: State<'_, AppState>, mut connector: Save
     if connector.name.trim().is_empty() || connector.name.len() > 120 {
         return Err("연결 이름은 1~120자여야 합니다".into());
     }
-    if connector.source_type != "local_file" {
+    if !refresh::is_local(&connector.source_type) {
         return Err("원격 연결은 원격 커넥터 명령을 사용해야 합니다".into());
     }
     if connector.path.trim().is_empty() {
-        return Err("로컬 파일 경로가 비어 있습니다".into());
+        return Err("로컬 파일·폴더 경로가 비어 있습니다".into());
     }
     // Store the pre-import digest. If the file changes during import, the next
     // status poll detects the mismatch instead of silently blessing new content.
     // Hashing reads the whole file, so it happens before taking the workbook.
-    connector.fingerprint = file_fingerprint(Path::new(&connector.path))?;
+    let fingerprint = refresh::source_fingerprint(&connector).map_err(run_err)?;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
-    // Inspect the source before import and persist a baseline for future drift checks.
-    connector.schema = refresh::source_schema(&mut book.wb, &connector).map_err(run_err)?;
-    let table = refresh::import_source(&mut book.wb, &connector).map_err(run_err)?;
+    // The first import: its column layout is the baseline for later drift checks.
+    connector.schema = Vec::new();
+    let table = refresh::refresh_file(&mut book.wb, &mut connector, fingerprint, true).map_err(run_err)?;
     if let Some(existing) = book.connectors.iter_mut().find(|item| item.id == connector.id) {
         *existing = connector;
     } else {
@@ -110,7 +101,7 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
             return Ok(table);
         }
     }
-    if saved_connector.source_type != "local_file" {
+    if !refresh::is_local(&saved_connector.source_type) {
         // Fetched without the workbook lock; the saved connection is read
         // again afterwards in case it changed meanwhile.
         let temp = fetch_remote_to_temp(&saved_connector).await?;
@@ -125,8 +116,7 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
         book.edits = book.edits.saturating_add(1);
         return Ok(table);
     }
-    let path = saved_connector.path.clone();
-    let fingerprint = file_fingerprint(Path::new(&path))?;
+    let fingerprint = refresh::source_fingerprint(&saved_connector).map_err(run_err)?;
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
     let mut connector = book.connectors.iter().find(|item| item.id == id)
         .ok_or_else(|| "저장된 데이터 연결을 찾을 수 없습니다".to_string())?

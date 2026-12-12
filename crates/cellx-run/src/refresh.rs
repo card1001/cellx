@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cellx_core::data::TableInfo;
+use cellx_core::data::{CombineSource, TableInfo};
 use cellx_core::project::SavedConnector;
 use cellx_core::Workbook;
 use sha2::{Digest, Sha256};
@@ -26,6 +26,65 @@ pub(crate) static TEMP_ID: AtomicU64 = AtomicU64::new(1);
 /// The connection kinds that run SQL on a database server.
 pub fn is_database(source_type: &str) -> bool {
     matches!(source_type, "postgres" | "mysql" | "sqlserver")
+}
+
+/// The connection kinds that read this computer's files.
+pub fn is_local(source_type: &str) -> bool {
+    matches!(source_type, "local_file" | "local_folder")
+}
+
+/// The fingerprint of a local connection's source: the file's, or of a folder
+/// the names and contents of the files matching its pattern, so that a new,
+/// changed or removed file changes it.
+pub fn source_fingerprint(connector: &SavedConnector) -> Result<String> {
+    if connector.source_type != "local_folder" {
+        return file_fingerprint(Path::new(&connector.path));
+    }
+    let files = folder_files(connector)?;
+    let mut hasher = Sha256::new();
+    for file in &files {
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        hasher.update(name.as_bytes());
+        hasher.update([0]);
+        hasher.update(file_fingerprint(file)?.as_bytes());
+        hasher.update([0]);
+    }
+    let digest = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    Ok(format!("folder:{}:{digest}", files.len()))
+}
+
+/// The files a folder connection reads now, ordered by name.
+pub fn folder_files(connector: &SavedConnector) -> Result<Vec<PathBuf>> {
+    let pattern = connector.pattern.as_deref().unwrap_or("*");
+    Ok(cellx_core::folder::folder_files(Path::new(&connector.path), pattern)?)
+}
+
+/// Imports every matching file of a folder connection into its data sheet,
+/// unless the columns differ from the saved layout (see
+/// [`cellx_core::folder::same_layout`]) and the change was not accepted.
+fn refresh_folder(wb: &mut Workbook, connector: &mut SavedConnector, fingerprint: String, accept_schema_change: bool) -> Result<TableInfo> {
+    let sources: Vec<CombineSource> = folder_files(connector)?
+        .into_iter()
+        .map(|path| CombineSource {
+            path: path.to_string_lossy().into_owned(),
+            encoding: connector.encoding.clone(),
+            sheet: connector.sheet.clone(),
+            header: connector.header,
+        })
+        .collect();
+    let saved = connector.schema.clone();
+    let (table, schema) = wb.import_checked_combined_data(&sources, &connector.table_name, &connector.locale, &|now| {
+        accept_schema_change || saved.is_empty() || cellx_core::folder::same_layout(&saved, now)
+    })?;
+    let Some(table) = table else {
+        return Err(RefreshError::SchemaDrift(format!(
+            "SCHEMA_DRIFT: 폴더 파일들의 열 구조가 변경되었습니다. 기존 {}개 열, 현재 {}개 열입니다. 구조 변경을 수락하고 새로 고치시겠습니까?",
+            saved.len(), schema.len()
+        )));
+    };
+    connector.schema = schema;
+    connector.fingerprint = fingerprint;
+    Ok(table)
 }
 
 /// Content-based fingerprint. Size/mtime alone misses same-size replacements and
@@ -81,10 +140,13 @@ pub fn import_source(wb: &mut Workbook, connector: &SavedConnector) -> Result<Ta
     }?)
 }
 
-/// Refreshes a local file connection whose source had `fingerprint` (from
-/// [`file_fingerprint`], taken before; hashing reads the whole file). On
+/// Refreshes a local file or folder connection whose source had `fingerprint`
+/// (from [`source_fingerprint`], taken before; hashing reads the whole file). On
 /// success the connection keeps the new layout and fingerprint.
 pub fn refresh_file(wb: &mut Workbook, connector: &mut SavedConnector, fingerprint: String, accept_schema_change: bool) -> Result<TableInfo> {
+    if connector.source_type == "local_folder" {
+        return refresh_folder(wb, connector, fingerprint, accept_schema_change);
+    }
     let current_schema = source_schema(wb, connector)?;
     if !connector.schema.is_empty() && connector.schema != current_schema && !accept_schema_change {
         return Err(RefreshError::SchemaDrift(format!(
@@ -219,11 +281,11 @@ pub async fn refresh_connector(
             return apply_incremental(wb, connector, &temp);
         }
     }
-    if connector.source_type != "local_file" {
+    if !is_local(&connector.source_type) {
         let temp = fetch_remote_to_temp(connector, credentials, cancel).await?;
         return apply_remote(wb, connector, &temp, accept_schema_change);
     }
-    let fingerprint = file_fingerprint(Path::new(&connector.path))?;
+    let fingerprint = source_fingerprint(connector)?;
     refresh_file(wb, connector, fingerprint, accept_schema_change)
 }
 
@@ -459,4 +521,44 @@ mod tests {
         let e = refresh_connector(&mut wb, &mut c, false, &creds, &cellx_connect::Cancel::new()).await.unwrap_err();
         assert!(matches!(&e, RefreshError::Credential(m) if m.contains("https://api.example.com용")), "{e:?}");
     }
+
+    #[tokio::test]
+    async fn folder_refresh_reads_new_files_and_refuses_drift() {
+        let folder = temp_path("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("m1.csv"), "item,qty\napple,1\npear,2\n").unwrap();
+        std::fs::write(folder.join("skip.txt"), "other\n1\n").unwrap();
+        let mut c = connector("dir", "local_folder", folder.to_str().unwrap());
+        c.pattern = Some("*.csv".into());
+        let mut wb = Workbook::new("Book1").unwrap();
+        let cancel = cellx_connect::Cancel::new();
+        let credentials = Credentials::os_store();
+
+        let first = refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.unwrap();
+        assert_eq!(first.rows, 2);
+        let fingerprint = c.fingerprint.clone();
+        assert_eq!(source_fingerprint(&c).unwrap(), fingerprint);
+
+        // A later month, with a decimal in the whole-number column.
+        std::fs::write(folder.join("m2.csv"), "qty,item\n2.5,plum\n").unwrap();
+        assert_ne!(source_fingerprint(&c).unwrap(), fingerprint);
+        let second = refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.unwrap();
+        assert_eq!(second.rows, 3);
+
+        std::fs::write(folder.join("m3.csv"), "item,qty,note\nfig,4,x\n").unwrap();
+        let drift = refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.unwrap_err();
+        assert!(drift.to_string().contains("SCHEMA_DRIFT"), "{drift}");
+        assert_eq!(wb.data().table_info("t_dir").unwrap().rows, 3);
+        let accepted = refresh_connector(&mut wb, &mut c, true, &credentials, &cancel).await.unwrap();
+        assert_eq!(accepted.rows, 4);
+        assert!(c.schema.iter().any(|(name, _)| name == "note"));
+
+        for name in ["m1.csv", "m2.csv", "m3.csv"] {
+            std::fs::remove_file(folder.join(name)).unwrap();
+        }
+        assert!(refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.is_err());
+        assert_eq!(wb.data().table_info("t_dir").unwrap().rows, 4);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
 }

@@ -803,13 +803,16 @@ export interface SavedConnector {
   /** xlsx, xls, ods: the worksheet (null: the first) and whether row 1 holds column names. */
   sheet?: string | null;
   header?: boolean;
-  source_type?: "local_file" | "rest_api" | "postgres" | "mysql" | "sqlserver";
+  source_type?: "local_file" | "local_folder" | "rest_api" | "postgres" | "mysql" | "sqlserver";
   query?: string | null;
   credential_ref?: string | null;
   /** Refresh every this many minutes while the project is open (null: only when asked). */
   refresh_minutes?: number | null;
   /** Database connections: refresh only the rows past the largest value of this column. */
   incremental_key?: string | null;
+  /** Folder connections (path is the folder): file name pattern and CSV encoding (null: detected). */
+  pattern?: string | null;
+  encoding?: string | null;
 }
 export interface ConnectorStatus { id: string; available: boolean; changed: boolean }
 export interface TransformPreview { columns: string[]; rows: Scalar[][]; truncated: boolean }

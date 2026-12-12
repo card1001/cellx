@@ -539,9 +539,31 @@ impl DataStore {
         if sources.len() < 2 {
             return Err(CellxError::Bridge("합칠 파일을 2개 이상 선택하세요".into()));
         }
+        match self.combine(sources, table, locale, &|_| true)? {
+            (Some(info), _) => Ok(info),
+            (None, _) => unreachable!("every layout is accepted"),
+        }
+    }
+
+    /// [`Self::import_combined`] for one or more files, after `accept` agrees
+    /// with their combined column names and types (returned either way).
+    /// `None`: refused, and nothing changed.
+    pub fn combine(
+        &mut self,
+        sources: &[CombineSource],
+        table: &str,
+        locale: &str,
+        accept: &dyn Fn(&[(String, String)]) -> bool,
+    ) -> Result<(Option<TableInfo>, Vec<(String, String)>)> {
+        if !is_valid_table_name(table) {
+            return Err(CellxError::InvalidName(table.to_string()));
+        }
+        if sources.is_empty() {
+            return Err(CellxError::Bridge("합칠 파일이 없습니다".into()));
+        }
         self.monitored(|store| {
             let parts: Vec<String> = (0..sources.len()).map(|i| format!("_cellx_combine_{i}")).collect();
-            let result = (|| -> Result<TableInfo> {
+            let result = (|| -> Result<(Option<TableInfo>, Vec<(String, String)>)> {
                 let mut columns: Vec<String> = Vec::new();
                 for (source, part) in sources.iter().zip(&parts) {
                     store.monitor.check()?;
@@ -562,6 +584,20 @@ impl DataStore {
                 while columns.iter().any(|c| c.eq_ignore_ascii_case(&origin)) {
                     origin = format!("source_file_{n}");
                     n += 1;
+                }
+                let union = parts.iter().take(sources.len())
+                    .map(|part| format!("SELECT * EXCLUDE (_rid) FROM {}", quote_ident(part)))
+                    .collect::<Vec<_>>()
+                    .join(" UNION ALL BY NAME ");
+                let mut schema = vec![(origin.clone(), "VARCHAR".to_string())];
+                let mut statement = store.conn.prepare(&format!("DESCRIBE {union}"))?;
+                let described = statement
+                    .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                drop(statement);
+                schema.extend(described);
+                if !accept(&schema) {
+                    return Ok((None, schema));
                 }
                 let selects = parts.iter().enumerate().map(|(i, part)| {
                     format!(
@@ -587,7 +623,7 @@ impl DataStore {
                 store.conn.execute(&sql, duckdb::params_from_iter(labels.iter()))?;
                 store.monitor.set_phase(JobPhase::Finishing);
                 store.touch(table);
-                store.table_info(table)
+                Ok((Some(store.table_info(table)?), schema))
             })();
             for part in &parts {
                 let _ = store.conn.execute_batch(&format!("DROP TABLE IF EXISTS {}", quote_ident(part)));

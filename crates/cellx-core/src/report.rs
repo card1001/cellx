@@ -571,6 +571,16 @@ impl ReportSpec {
             if let Some((_, why)) = forbidden.iter().find(|(k, _)| *k == key) {
                 out.push(problem(format!("{field}.path"), why.clone()));
             }
+            // An output inside a folder source would be read back in next time.
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let folder = path.parent().map(path_key).unwrap_or_default();
+            if let Some(c) = connectors.iter().find(|c| {
+                c.source_type == "local_folder"
+                    && path_key(Path::new(&c.path)) == folder
+                    && crate::folder::is_folder_file(c.pattern.as_deref().unwrap_or("*"), &name)
+            }) {
+                out.push(problem(format!("{field}.path"), format!("연결 '{}'이(가) 읽는 폴더에는 쓸 수 없습니다", c.name)));
+            }
             if seen_paths.contains(&key) {
                 out.push(problem(format!("{field}.path"), "두 출력이 같은 파일에 씁니다"));
             }
@@ -766,6 +776,8 @@ mod tests {
             credential_ref: None,
             refresh_minutes: None,
             incremental_key: None,
+            pattern: None,
+            encoding: None,
         }];
         let project = Path::new("/data/매출.cellx");
         let sheet = wb.sheet_names()[0].clone();
@@ -814,6 +826,23 @@ mod tests {
         assert!(has("outputs[5]", "인코딩"));
         assert!(has("schedule.times", "7:00") && has("schedule.times", "24:00"));
         assert!(has("schedule.repeat", "요일"));
+    }
+
+    #[test]
+    fn outputs_stay_out_of_folder_sources() {
+        let mut wb = Workbook::new().unwrap();
+        let folder: SavedConnector = serde_json::from_value(serde_json::json!({
+            "id": "f", "name": "월별", "path": "/data/monthly", "table_name": "m", "locale": "ko",
+            "source_type": "local_folder", "pattern": "*.csv",
+        }))
+        .unwrap();
+        let report = spec(
+            r#"{"id":"r","name":"r","outputs":[{"kind":"sheet_csv","sheet":"없음","path":"monthly/out.csv"},
+                {"kind":"workbook","path":"monthly/out.xlsx"}]}"#,
+        );
+        let problems = report.validate(&mut wb, &[], &[folder], Some(Path::new("/data/p.cellx")));
+        let blocked: Vec<&str> = problems.iter().filter(|p| p.message.contains("폴더에는")).map(|p| p.field.as_str()).collect();
+        assert_eq!(blocked, ["outputs[0].path"]);
     }
 
     #[test]
