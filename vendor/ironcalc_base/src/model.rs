@@ -544,9 +544,99 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// CellX: a defined name's formula that lists references,
+    /// `Sheet1!A1:B2,Sheet1!D6:E7`. Parsed as it is, only the first of them
+    /// would be read.
+    pub(crate) fn parse_union_name(&mut self, body: &str, context: &CellReferenceRC) -> Option<Node> {
+        if !body.contains(',') {
+            return None;
+        }
+        let node = self.parse_internal_formula(&format!("({body})"), context);
+        let references = matches!(node, Node::OpUnionKind { .. })
+            && crate::expressions::parser::union_parts(&node)
+                .into_iter()
+                .all(crate::expressions::parser::is_reference_operand);
+        references.then_some(node)
+    }
+
+    /// CellX: the references of a union, written directly, `(A1,B2:B3)`, or
+    /// through a defined name that stands for one. None if `node` is not a union.
+    pub(crate) fn union_areas(&self, node: &Node) -> Option<Vec<Node>> {
+        self.union_areas_at(node, 0)
+    }
+
+    fn union_areas_at(&self, node: &Node, depth: u32) -> Option<Vec<Node>> {
+        // a name may refer to itself
+        if depth >= 16 {
+            return None;
+        }
+        match node {
+            Node::OpUnionKind { .. } => Some(
+                crate::expressions::parser::union_parts(node)
+                    .into_iter()
+                    .flat_map(|part| {
+                        self.union_areas_at(part, depth + 1)
+                            .unwrap_or_else(|| vec![part.clone()])
+                    })
+                    .collect(),
+            ),
+            Node::ImplicitIntersection { child, .. } => self.union_areas_at(child, depth),
+            Node::DefinedNameKind((name, scope, _)) => {
+                match self.get_parsed_defined_name(name, *scope) {
+                    Ok(Some(ParsedDefinedName::Formula(formula))) => {
+                        self.union_areas_at(&formula, depth + 1)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// CellX: whether `node` is a list of references (a union, or a union
+    /// intersected with a reference), which is not a value: alone in a cell or
+    /// in arithmetic Excel gives #VALUE!.
+    pub(crate) fn is_union_value(&self, node: &Node) -> bool {
+        match node {
+            Node::OpIntersectKind { left, right } => {
+                self.is_union_value(left) || self.is_union_value(right)
+            }
+            Node::ImplicitIntersection { child, .. } => self.is_union_value(child),
+            _ => self.union_areas(node).is_some(),
+        }
+    }
+
     /// CellX: the intersection operator, `C2:D3 D3:E4` is `D3`. References on
     /// different sheets give #VALUE!, references that do not meet give #NULL!.
+    /// A union is intersected area by area, `(A1:A5,A6:A10) A4:A8`, and gives
+    /// the values where they meet.
     fn get_intersection(&mut self, left: &Node, right: &Node, cell: CellReferenceIndex) -> CalcResult {
+        let lefts = self.union_areas(left);
+        let rights = self.union_areas(right);
+        if lefts.is_none() && rights.is_none() {
+            return self.intersect_references(left, right, cell);
+        }
+        let lefts = lefts.unwrap_or_else(|| vec![left.clone()]);
+        let rights = rights.unwrap_or_else(|| vec![right.clone()]);
+        let mut values = Vec::new();
+        for l in &lefts {
+            for r in &rights {
+                match self.intersect_references(l, r, cell) {
+                    CalcResult::Range { left, right } => {
+                        self.push_reference_values(left, right, &mut values)
+                    }
+                    CalcResult::Error { error: Error::NULL, .. } => {}
+                    other => return other,
+                }
+            }
+        }
+        if values.is_empty() {
+            return CalcResult::new_error(Error::NULL, cell, "Empty intersection".to_string());
+        }
+        CalcResult::Array(vec![values])
+    }
+
+    fn intersect_references(&mut self, left: &Node, right: &Node, cell: CellReferenceIndex) -> CalcResult {
         let left_result = self.evaluate_node_with_reference(left, cell);
         let right_result = self.evaluate_node_with_reference(right, cell);
         let (l1, r1, l2, r2) = match (left_result, right_result) {
@@ -581,30 +671,49 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// CellX: the values of a range, appended to `values`. Whole columns stop at
+    /// the used area.
+    fn push_reference_values(
+        &mut self,
+        left: CellReferenceIndex,
+        right: CellReferenceIndex,
+        values: &mut Vec<ArrayNode>,
+    ) {
+        let (mut row2, mut column2) = (left.row.max(right.row), left.column.max(right.column));
+        if let Ok(sheet) = self.workbook.worksheet(left.sheet) {
+            let dimension = sheet.dimension();
+            row2 = row2.min(dimension.max_row);
+            column2 = column2.min(dimension.max_column);
+        }
+        for row in left.row.min(right.row)..=row2 {
+            for column in left.column.min(right.column)..=column2 {
+                let value = self.evaluate_cell(CellReferenceIndex { sheet: left.sheet, row, column });
+                values.push(crate::cast::calc_result_to_array_node(value));
+            }
+        }
+    }
+
     /// CellX: the union operator, `(B1,B2:B3)`. A union cannot be one range, so
     /// it is the values of its references in order, as one row (what RANK, SUM,
-    /// COUNT and the like read from it). Whole columns stop at the used area.
+    /// COUNT and the like read from it). References on different sheets give
+    /// #VALUE!.
     fn get_union(&mut self, node: &Node, cell: CellReferenceIndex) -> CalcResult {
-        use crate::cast::calc_result_to_array_node;
         let mut values = Vec::new();
-        for part in crate::expressions::parser::union_parts(node) {
-            match self.evaluate_node_with_reference(part, cell) {
+        let mut sheet = None;
+        for part in self.union_areas(node).unwrap_or_default() {
+            match self.evaluate_node_with_reference(&part, cell) {
                 CalcResult::Range { left, right } => {
-                    let (mut row2, mut column2) = (left.row.max(right.row), left.column.max(right.column));
-                    if let Ok(sheet) = self.workbook.worksheet(left.sheet) {
-                        let dimension = sheet.dimension();
-                        row2 = row2.min(dimension.max_row);
-                        column2 = column2.min(dimension.max_column);
+                    if *sheet.get_or_insert(left.sheet) != left.sheet {
+                        return CalcResult::new_error(
+                            Error::VALUE,
+                            cell,
+                            "Union of references on different sheets".to_string(),
+                        );
                     }
-                    for row in left.row.min(right.row)..=row2 {
-                        for column in left.column.min(right.column)..=column2 {
-                            let value = self.evaluate_cell(CellReferenceIndex { sheet: left.sheet, row, column });
-                            values.push(calc_result_to_array_node(value));
-                        }
-                    }
+                    self.push_reference_values(left, right, &mut values);
                 }
                 CalcResult::Array(array) => values.extend(array.into_iter().flatten()),
-                other => values.push(calc_result_to_array_node(other)),
+                other => values.push(crate::cast::calc_result_to_array_node(other)),
             }
         }
         CalcResult::Array(vec![values])
@@ -695,7 +804,13 @@ impl<'a> Model<'a> {
         if let Node::ParseErrorKind { .. } = node {
             return Err(format!("Invalid formula: '{formula}'"));
         }
-        let english = to_english_string(&node, context);
+        let mut english = to_english_string(&node, context);
+        // CellX: a list of references is stored without parentheses, as in a
+        // file; the parser above reads only the first of them.
+        if let Some(union) = self.parse_union_name(body, context) {
+            let listed = to_english_string(&union, context);
+            english = listed[1..listed.len() - 1].to_string();
+        }
         Ok(if had_equals {
             format!("={english}")
         } else {
@@ -4076,6 +4191,9 @@ impl<'a> Model<'a> {
             let mut node = self.parser.parse(formula_body, &dummy_ref);
             if let Node::ParseErrorKind { .. } = node {
                 node = self.parse_internal_formula(formula_body, &dummy_ref);
+            }
+            if let Some(union) = self.parse_union_name(formula_body, &dummy_ref) {
+                node = union;
             }
             // CellX: like Excel, a name can stand for any formula or constant.
             // A bare reference must name its sheet (`Sheet1!$A$1`).

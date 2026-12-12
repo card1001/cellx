@@ -1292,7 +1292,7 @@ impl<'a> Model<'a> {
             Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][formula as usize].0);
         // CellX: a union, `=(A1,B1)`, is a list of references, not one value or
         // one range: written alone in a cell Excel gives #VALUE!.
-        if crate::expressions::parser::is_union(&node) {
+        if self.is_union_value(&node) {
             return CalcResult::new_error(
                 Error::VALUE,
                 cell_reference,

@@ -877,13 +877,8 @@ impl<'a> Model<'a> {
         let values = match self.evaluate_node_in_context(&args[0], cell) {
             CalcResult::Array(array) => match self.values_from_array(array) {
                 Ok(v) => v,
-                Err(e) => {
-                    return CalcResult::Error {
-                        error: Error::VALUE,
-                        origin: cell,
-                        message: format!("Unsupported array argument: {}", e),
-                    }
-                }
+                // CellX: an error in the array is the result
+                Err(e) => return CalcResult::new_error(e, cell, "Error in array".to_string()),
             },
             CalcResult::Range { left, right } => match self.values_from_range(left, right) {
                 Ok(v) => v,
@@ -989,13 +984,8 @@ impl<'a> Model<'a> {
         let values = match self.evaluate_node_in_context(&args[0], cell) {
             CalcResult::Array(array) => match self.values_from_array(array) {
                 Ok(v) => v,
-                Err(e) => {
-                    return CalcResult::Error {
-                        error: Error::VALUE,
-                        origin: cell,
-                        message: format!("Unsupported array argument: {}", e),
-                    }
-                }
+                // CellX: an error in the array is the result
+                Err(e) => return CalcResult::new_error(e, cell, "Error in array".to_string()),
             },
             CalcResult::Range { left, right } => match self.values_from_range(left, right) {
                 Ok(v) => v,

@@ -249,16 +249,14 @@ impl<'a> Model<'a> {
 
     // INDEX(array, row_num, [column_num])
     // INDEX(range, row_num, [column_num], [area_num])
-    // At the moment IronCalc does not support references with multiple areas,
-    // so area_num = 1 (or missing).
+    // CellX: area_num picks one reference of a union, `(A1:A3,C1:C3)`.
     pub(crate) fn fn_index(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if !(2..=4).contains(&args.len()) {
             return CalcResult::new_args_number_error(cell);
         }
-        // area_num (4th argument). We only support references with a single area,
-        // so anything other than 1 is out of range.
+        let mut area_num = 1;
         if args.len() == 4 {
-            let area_num = match self.get_number(&args[3], cell) {
+            area_num = match self.get_number(&args[3], cell) {
                 Ok(f) => f.floor() as i64,
                 Err(s) => return s,
             };
@@ -269,13 +267,14 @@ impl<'a> Model<'a> {
                     message: "Argument must be >= 1".to_string(),
                 };
             }
-            if area_num != 1 {
-                return CalcResult::Error {
-                    error: Error::REF,
-                    origin: cell,
-                    message: "Area out of range".to_string(),
-                };
-            }
+        }
+        let areas = self.union_areas(&args[0]);
+        if area_num as usize > areas.as_ref().map_or(1, |a| a.len()) {
+            return CalcResult::Error {
+                error: Error::REF,
+                origin: cell,
+                message: "Area out of range".to_string(),
+            };
         }
         // A missing or empty argument evaluates to 0, which means "the whole
         // row/column". A negative index is an error.
@@ -309,7 +308,11 @@ impl<'a> Model<'a> {
         let row_num = row_num.floor() as usize;
         let col_num = col_num.floor() as usize;
 
-        match self.evaluate_node_in_context(&args[0], cell) {
+        let array = match &areas {
+            Some(areas) => self.evaluate_node_with_reference(&areas[area_num as usize - 1], cell),
+            None => self.evaluate_node_in_context(&args[0], cell),
+        };
+        match array {
             CalcResult::Range { left, right } => {
                 let num_rows = (right.row - left.row + 1) as usize;
                 let (row_eff, col_eff) =
