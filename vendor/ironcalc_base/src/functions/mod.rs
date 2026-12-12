@@ -21,7 +21,8 @@ pub mod pivot;
 mod math_and_trigonometry;
 mod spill_functions;
 mod statistical;
-mod subtotal;
+mod aggregate;
+pub(crate) mod subtotal;
 mod text;
 pub(crate) mod util;
 mod xlookup;
@@ -156,6 +157,7 @@ pub enum Function {
 
     Sheets,
     Getpivotdata,
+    Aggregate,
     N,
     Cell,
     Info,
@@ -578,6 +580,9 @@ macro_rules! impl_function_lookup {
                 // CellX: functions the language files do not name.
                 if key == "GETPIVOTDATA" {
                     return Some(Function::Getpivotdata);
+                }
+                if key == "AGGREGATE" {
+                    return Some(Function::Aggregate);
                 }
                 None
             }
@@ -1245,6 +1250,7 @@ impl Function {
             Function::Type => functions.r#type.clone(),
             Function::Sheets => functions.sheets.clone(),
             Function::Getpivotdata => "GETPIVOTDATA".to_string(),
+            Function::Aggregate => "AGGREGATE".to_string(),
             Function::N => functions.n.clone(),
             Function::Cell => functions.cell.clone(),
             Function::Info => functions.info.clone(),
@@ -1625,7 +1631,7 @@ impl Function {
         }
     }
 
-    pub fn into_iter() -> IntoIter<Function, 498> {
+    pub fn into_iter() -> IntoIter<Function, 499> {
         [
             Function::And,
             Function::False,
@@ -1979,6 +1985,7 @@ impl Function {
             Function::Info,
             Function::Sheets,
             Function::Getpivotdata,
+            Function::Aggregate,
             Function::Daverage,
             Function::Dcount,
             Function::Dget,
@@ -2137,6 +2144,7 @@ impl Function {
     pub fn to_xlsx_string(&self) -> String {
         match self {
             Function::Concat => "_xlfn.CONCAT".to_string(),
+            Function::Aggregate => "_xlfn.AGGREGATE".to_string(),
             Function::Ifna => "_xlfn.IFNA".to_string(),
             Function::Ifs => "_xlfn.IFS".to_string(),
             Function::Lambda => "_xlfn.LAMBDA".to_string(),
@@ -2715,6 +2723,7 @@ impl<'a> Model<'a> {
             Function::Info => self.fn_info(args, cell),
             Function::Sheets => self.fn_sheets(args, cell),
             Function::Getpivotdata => self.fn_getpivotdata(args, cell),
+            Function::Aggregate => self.fn_aggregate(args, cell),
             Function::Daverage => self.fn_daverage(args, cell),
             Function::Dcount => self.fn_dcount(args, cell),
             Function::Dget => self.fn_dget(args, cell),
