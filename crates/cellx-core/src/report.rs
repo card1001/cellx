@@ -96,13 +96,16 @@ pub enum QualityPolicy {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReportOutput {
     /// The sheets as xlsx, as 'Save as xlsx' writes them. `sheets`: only these
-    /// (see `sheet_pick`).
+    /// (see `sheet_pick`). `data_sheets`: every data sheet added as tabs
+    /// after the sheets (values only, split at 1,048,575 rows).
     Workbook {
         path: String,
         #[serde(default)]
         sheets: Option<Vec<String>>,
         #[serde(default)]
         overwrite: Overwrite,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        data_sheets: bool,
     },
     /// A whole data sheet (no filter, in row order).
     DataSheet {

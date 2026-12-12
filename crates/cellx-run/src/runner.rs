@@ -551,6 +551,7 @@ fn sheet_index(wb: &Workbook, name: &str) -> Option<u32> {
 
 fn write_output(wb: &mut Workbook, output: &ReportOutput, temp: &Path) -> cellx_core::Result<()> {
     match output {
+        ReportOutput::Workbook { sheets, data_sheets: true, .. } => wb.save_xlsx_with_data_sheets(temp, sheets.as_deref()),
         ReportOutput::Workbook { sheets, .. } => {
             let bytes = match sheets {
                 Some(names) => wb.xlsx_bytes_of_sheets(names)?,

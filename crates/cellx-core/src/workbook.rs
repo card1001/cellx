@@ -1947,6 +1947,30 @@ impl Workbook {
         crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
     }
 
+    /// Saves as xlsx like [`Workbook::save_xlsx`] (only `sheets`, when given)
+    /// with every data sheet added as tabs after the sheets: all its rows,
+    /// as values, split at 1,048,575 rows (`이름 (2)`, …). Formulas that use
+    /// a data sheet are saved with their values, as always. The rows are
+    /// streamed from the data store, so memory does not grow with them.
+    pub fn save_xlsx_with_data_sheets(&mut self, path: &Path, sheets: Option<&[String]>) -> Result<()> {
+        let book = match sheets {
+            Some(names) => self.xlsx_bytes_of_sheets(names)?,
+            None => self.xlsx_bytes()?,
+        };
+        let tables = self.data.table_names()?;
+        let tmp = path.with_extension("cellx-tmp.xlsx");
+        let written = if tables.is_empty() {
+            std::fs::write(&tmp, &book).map_err(CellxError::from)
+        } else {
+            self.data.write_xlsx_with_data_sheets(&book, &tables, &tmp)
+        }
+        .and_then(|_| std::fs::rename(&tmp, path).map_err(CellxError::from));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
+    }
+
     pub fn bridge_formula_count(&self) -> usize {
         self.bridges.len()
     }
@@ -2494,5 +2518,78 @@ mod tests {
         wb.drop_table("sales").unwrap();
         wb.create_table_from_query("sales", "SELECT 7.0::DOUBLE AS amount").unwrap();
         assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(7.0));
+    }
+
+    fn read_xlsx(path: &Path) -> Vec<(String, Vec<Vec<calamine::Data>>)> {
+        use calamine::Reader;
+        let mut book = calamine::open_workbook_auto(path).unwrap();
+        let names = book.sheet_names().to_vec();
+        names.into_iter().map(|n| (n.clone(), book.worksheet_range(&n).unwrap().rows().map(|r| r.to_vec()).collect())).collect()
+    }
+
+    #[test]
+    fn xlsx_with_data_sheets_adds_them_as_tabs() {
+        use calamine::Data;
+        let mut wb = book();
+        wb.data()
+            .create_table_from_sql(
+                "events",
+                "SELECT * FROM (VALUES (DATE '2026-03-10', TIMESTAMP '2026-03-10 12:00:00', 'a&b')) AS t(day, stamp, note)",
+            )
+            .unwrap();
+        // A sheet already called `sales`: the data sheet's tab takes the next name.
+        wb.rename_sheet(0, "sales").unwrap();
+        wb.set_input(0, 1, 1, "=SUM(sales[amount])").unwrap();
+        wb.set_input(0, 2, 1, "제목").unwrap();
+        wb.set_style(0, range(2, 1, 2, 1), "font.b", "true").unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-with-data-{}.xlsx", std::process::id()));
+        wb.save_xlsx_with_data_sheets(&path, None).unwrap();
+
+        let sheets = read_xlsx(&path);
+        let names: Vec<&str> = sheets.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["sales", "events", "sales (2)"]);
+        // The formula over the data sheet keeps its value.
+        assert_eq!(sheets[0].1[0][0], Data::Float(650.0));
+        let events = &sheets[1].1;
+        assert_eq!(events[0], vec![Data::String("day".into()), Data::String("stamp".into()), Data::String("note".into())]);
+        // Dates keep a date format through the styles added to the workbook's own.
+        assert!(matches!(events[1][0], Data::DateTime(d) if d.as_f64() == 46091.0), "{:?}", events[1][0]);
+        assert!(matches!(events[1][1], Data::DateTime(d) if d.as_f64() == 46091.5), "{:?}", events[1][1]);
+        assert_eq!(events[1][2], Data::String("a&b".into()));
+        let sales = &sheets[2].1;
+        assert_eq!(sales.len(), 4);
+        assert_eq!(sales[3], vec![Data::String("서울".into()), Data::Float(300.0)]);
+
+        // The calculation engine reads it back, with the sheet's own style
+        // and the data tabs as plain sheets.
+        let back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.sheet_names(), ["sales", "events", "sales (2)"]);
+        assert_eq!(back.value(0, 1, 1).unwrap(), Scalar::Number(650.0));
+        assert!(back.model().get_style_for_cell(0, 2, 1).unwrap().font.b);
+        assert_eq!(back.value(2, 2, 2).unwrap(), Scalar::Number(100.0));
+        let header = back.model().get_style_for_cell(2, 1, 1).unwrap();
+        assert!(header.font.b);
+        assert!(back.model().get_style_for_cell(1, 2, 2).unwrap().num_fmt.contains("hh"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn xlsx_with_data_sheets_splits_long_ones() {
+        use calamine::Data;
+        let mut wb = book();
+        let bytes = wb.xlsx_bytes().unwrap();
+        let path = std::env::temp_dir().join(format!("cellx-with-data-split-{}.xlsx", std::process::id()));
+        wb.data().write_xlsx_with_data_sheets_split(&bytes, &["sales".to_string()], &path, 2).unwrap();
+        let sheets = read_xlsx(&path);
+        let names: Vec<&str> = sheets.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Sheet1", "sales", "sales (2)"]);
+        assert_eq!(sheets[1].1.len(), 3);
+        assert_eq!(sheets[2].1, vec![vec![Data::String("region".into()), Data::String("amount".into())], vec![Data::String("서울".into()), Data::Float(300.0)]]);
+
+        // No data sheets: the same file as plain 'Save as xlsx'.
+        let mut plain = Workbook::new().unwrap();
+        plain.save_xlsx_with_data_sheets(&path, None).unwrap();
+        assert_eq!(read_xlsx(&path).len(), 1);
+        let _ = std::fs::remove_file(&path);
     }
 }
