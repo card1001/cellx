@@ -183,7 +183,7 @@ pub struct Schedule {
 - 저장·열기 함수가 늘어나는 것(`save_project_with_execution_history` 등)을 멈추고 `ProjectAssets { pipelines, connectors, transform_runs, reports }` 하나로 묶은 `save_project_assets`·`open_project_assets`를 둡니다. 기존 함수는 이것을 부르는 얇은 함수로 남깁니다.
 
 ### 6.3 실행기 (`crates/cellx-run`, 새 크레이트)
-- 통합 문서 출력의 `data_sheets`(기본 꺼짐, 보고서 창의 '데이터 시트도 탭으로 넣기'): IronCalc가 쓴 xlsx의 부분은 그대로 복사하고, 데이터 시트마다 `xl/worksheets/sheetN.xml`을 행을 흘려 써서 덧붙인 뒤 `workbook.xml`·`workbook.xml.rels`·`[Content_Types].xml`에 탭을 더하고, `styles.xml`에 날짜·날짜 시간·굵은 머리글 서식을 더해 그 번호로 씁니다(`data/xlsx_export.rs`). 데이터 시트는 이름순, 필터·정렬 없이 행 순서대로, 값만 들어가며 1,048,575행마다 `이름 (2)`…로 나뉩니다. 일반 시트와 이름이 겹치면 다음 번호를 씁니다. 메모리는 행 수와 무관합니다(#PR).
+- 통합 문서 출력의 `data_sheets`(기본 꺼짐, 보고서 창의 '데이터 시트도 탭으로 넣기'): IronCalc가 쓴 xlsx의 부분은 그대로 복사하고, 데이터 시트마다 `xl/worksheets/sheetN.xml`을 행을 흘려 써서 덧붙인 뒤 `workbook.xml`·`workbook.xml.rels`·`[Content_Types].xml`에 탭을 더하고, `styles.xml`에 날짜·날짜 시간·굵은 머리글 서식을 더해 그 번호로 씁니다(`data/xlsx_export.rs`). 데이터 시트는 이름순, 필터·정렬 없이 행 순서대로, 값만 들어가며 1,048,575행마다 `이름 (2)`…로 나뉩니다. 일반 시트와 이름이 겹치면 다음 번호를 씁니다. 스트림 쓰기의 메모리는 행 수와 무관합니다(#212, `docs/benchmarks.md`).
 - 2-1단계 구현 메모: 통합 문서 출력의 `sheets`는 xlsx 바이트로 만든 사본에서 나머지 시트를 지워 씁니다(`cellx-core`의 `sheet_pick`). 빠진 시트를 참조하는 수식은 값으로 바꿉니다(Excel처럼 외부 링크를 만들지 않음). 앱 안 실행(열린 `Workbook`에 단계 함수 부르기)은 5단계에서 `runner`의 단계를 나눠 붙입니다.
 ```text
 cellx-run
