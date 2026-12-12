@@ -167,6 +167,17 @@
 - [x] 일본어·중국어(간체·번체) 화면에서 영어로 대신 보이던 `tr()` 라벨 140개 번역(ja 137, zh-CN 131, zh-TW 134: 리본·테두리·인쇄·보호·차트·데이터 파이프라인 등). `i18n.test.ts`에 ja-JP·zh-CN·zh-TW는 영어 대체가 아니라 자기 사전에 있어야 통과하는 검사를 추가(`hasOwnTranslation`). Excel 용어는 각 언어판 Excel의 이름을 기억에 따라 썼고 원어민 검토는 하지 못함 (#199)
 - [x] 통합 문서 비교 창에서 차이 보고서 xlsx·색칠한 사본 내보내기: 비교 창의 「보고서 내보내기...」·「색칠한 사본 저장...」(Tauri `compare_export`, CLI `--report`·`--marked`와 같은 파일). 새 쪽이 열린 통합 문서면 저장 위치에 xlsx로 쓴 뒤 다시 읽어 칠함(열린 문서는 그대로) (#200)
 
+## 새로 찾은 항목 (2026-12-12, 기능 문서 '알려진 한계'·IronCalc 호환성 측정)
+측정: main 26c9555 릴리스 빌드, IronCalc 저장소 HEAD(2026-12-11) — 수식 82,927개 중 불일치 3,555개. 불일치의 대부분은 2026-12월 IronCalc에 새로 들어온 테스트 파일입니다.
+- [ ] 데이터 시트 함수(`SUMIFS` 등)의 인수에 표를 읽지 않는 일반 식 쓰기: `">="&DATE(2025,1,1)`, `"<"&EOMONTH(B1,0)+1`, `B1-30`, `TEXT(B1,"yyyy-mm")`처럼 날짜 조건으로 집계하는 흔한 수식이 지금은 '지원하지 않는 인수'로 #VALUE!(받는 것은 문자열·숫자·셀·`&`와 UPPER·LEFT 등 텍스트 함수 몇 개). 표 열을 읽지 않는 인수는 계산 엔진에 맡겨 값으로 바꿔 SQL 파라미터로 넘기기 (`docs/features.md` '알려진 한계')
+- [ ] AGGREGATE 함수 구현: 지금은 없는 함수라 #NAME?. 함수 1~19(AVERAGE~QUARTILE.EXC), 옵션 0~7(숨긴 행·오류 값·중첩 SUBTOTAL/AGGREGATE 무시), 참조 형식(1~13)과 배열 형식(14~19, k 인수) (IronCalc `AGGREGATE.xlsx` 불일치 2,921개 — 파일 안 함수마다 Excel이 저장한 값 표가 있음)
+- [ ] 넘침 결과를 #NUM! 오류로: `EXP(1000)`, `FACT(171)`, `SINH(1000)`, `SUMSQ(1e200)`, `PRODUCT(1e200,1e200)`, 넘치는 `SUM`·`AVERAGE`·`SUMPRODUCT`가 화면에는 #NUM!이지만 `ISERROR`가 FALSE·`IFERROR`가 그대로(무한대 값이 오류로 처리되지 않음) (IronCalc `OVERFLOW_issue_1850.xlsx` 27개). 같은 PR로 묶을 작은 것: `ISODD`·`ISEVEN`의 큰 수(`ISEVEN(1e20)`·`ISEVEN(2^63)`이 Excel TRUE, CellX FALSE — `ISODD_ISEVEN_issue_1876.xlsx` 14개), `VLOOKUP(,D1:E6,2,FALSE)`(빈 찾을 값이 0과 맞음, Excel 2 — `HLOOKUP_VLOOKUP_issue_1912.xlsx` 1개)
+- [ ] (opus) LINEST·LOGEST·TREND·GROWTH를 Excel 저장값에 맞추기: 가로 배열 입력(`LINEST({2,4,7},{1,2,3})`, `TREND({2,4,7},{1,2,3},4)`)이 #REF!, 서로 겹치는(공선) X 열은 Excel이 계수 0으로 빼는데 CellX #NUM!, 상수 X 열, 논리값 인수에 텍스트 `"FALSE"`·셀·범위, `TREND({2;4;7},{1;2;3},4,)`의 빈 const, 3차 다항(`A1:A30^{1,2,3}`)의 정밀도 (IronCalc `LINEST_cubic.xlsx` 138개, `LINEST_LOGEST_issue_1599.xlsx` 36개, `TREND_GROWTH_issue_1803.xlsx` 59개)
+- [ ] 합집합 참조 보완: `AREAS((A4:A13,C4:C13))`=2(지금 1), `INDEX((A4:A13,C4:C13),3,1,2)`의 영역 번호(지금 #REF!), 합집합과 교집합(`SUM((A4:A13,C4:C13) A7:F7)`, 지금 #ERROR!), 다른 시트끼리의 합집합은 #VALUE!, 합집합으로 정의한 이름을 셀에 단독으로 쓰면 #VALUE! (IronCalc `UNION_INTERSECTION.xlsx` 13개)
+- [ ] SQL Server 명명된 인스턴스(`sqlserver://user@host\SQLEXPRESS/db`): SQL Browser(UDP 1434)에 물어 포트를 찾아 연결 (`docs/features.md` '명명된 인스턴스는 아직 없습니다'). 테스트는 가짜 SQL Browser 응답(UDP)으로 CI의 SQL Server 포트를 알려 주는 방식. Windows 인증(SSPI)은 대상 아님
+- [ ] SQL 편집기 「실행 계획」: DuckDB `EXPLAIN`(선택하면 `EXPLAIN ANALYZE`) 결과를 패널에 글자로 보여 주기 — 1억 행에서 느린 쿼리의 원인(전체 스캔, 조인 순서)을 찾는 용도 (`docs/features.md` '실행 계획 보기는 아직 없습니다')
+- 확인만 함(항목 아님): IronCalc 템플릿 3개(`gantt_project_tracker`·`weekly_timesheet`·`invoice`, 약 250개)와 `DynamicArrays`의 1개는 TODAY·RANDARRAY에 따른 값
+
 ## 사용자 확인 필요
 - Power Query가 든 Excel 샘플 파일: `docs/design/power-query.md` 4절의 DataMashup 이진 구조·UTF-16 인코딩·메타데이터 모양은 명세를 기억에 따라 구현했고 Excel이 만든 파일로 확인하지 못했습니다(호환성 코퍼스에 없음). 쿼리 몇 개(필터·형식 변경·그룹·병합·피벗 해제)가 든 xlsx를 주시면 테스트 자료로 넣어 확인하겠습니다.
 - 데이터 모델의 xlsx 저장(`docs/design/data-model.md` 4절): 관계·측정값·모델 피벗은 `.cellx`에만 저장하고 xlsx에는 결과 값만 씁니다. Excel이 여는 `xl/model/item.data`(MS-XLDM 이진 형식)를 쓰려면 큰 작업이 필요하고 1억 행을 xlsx에 넣는 것은 제품 방향과도 맞지 않아 하지 않기로 설계했습니다. 그래서 Excel에서는 모델 피벗을 새로 고칠 수 없습니다 — 이대로 괜찮은지 확인이 필요합니다.
