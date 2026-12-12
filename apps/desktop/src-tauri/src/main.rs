@@ -82,6 +82,7 @@ fn main() {
             commands::new_book,
             commands::open_file,
             commands::save_file,
+            commands::save_xlsx_with_data_sheets,
             commands::function_names,
             commands::add_sheet,
             commands::rename_sheet,

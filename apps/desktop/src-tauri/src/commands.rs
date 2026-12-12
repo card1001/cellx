@@ -266,6 +266,27 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     info(&mut book)
 }
 
+/// xlsx로 저장하면서 데이터 시트도 탭으로 넣습니다(값만, 1,048,575행마다 나눔).
+/// 행을 흘려 쓰는 데이터 작업이라 진행률을 보고 취소할 수 있습니다.
+#[tauri::command]
+pub async fn save_xlsx_with_data_sheets(
+    state: State<'_, AppState>,
+    jobs: State<'_, DataJobState>,
+    recovery: State<'_, RecoveryState>,
+    path: String,
+) -> CmdResult<BookInfo> {
+    let p = PathBuf::from(&path);
+    data_jobs::run(&state, &jobs, "export", file_label(&path), false, |wb| wb.save_xlsx_with_data_sheets(&p, None))?;
+    let mut book = lock(&state)?;
+    book.path = Some(p);
+    book.hold_project();
+    book.dirty = false;
+    if let Ok(mut r) = recovery.0.lock() {
+        r.clear();
+    }
+    info(&mut book)
+}
+
 /// 다른 이름으로 저장 → CSV UTF-8: 활성 시트 하나를 표시 값으로 씁니다(프로젝트 저장 경로는 바뀌지 않음).
 #[tauri::command]
 pub async fn export_sheet_csv(state: State<'_, AppState>, sheet: u32, path: String, encoding: Option<String>) -> CmdResult<()> {

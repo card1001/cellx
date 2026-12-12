@@ -276,6 +276,10 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
                           {s}
                         </label>
                       ))}
+                      <label title={tr("모든 데이터 시트를 값만 탭으로 넣습니다. 1,048,575행을 넘으면 여러 탭으로 나눕니다.")}>
+                        <input type="checkbox" checked={o.data_sheets ?? false} onChange={(e) => setOutput(i, { ...o, data_sheets: e.target.checked })} />
+                        {tr("데이터 시트도 탭으로 넣기")}
+                      </label>
                     </>
                   )}
                   {o.kind === "sheet_csv" && (

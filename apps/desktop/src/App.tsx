@@ -56,7 +56,7 @@ import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog }
 import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
-import { RecoveryDialog, SaveChangesDialog, type SaveChoice } from "./components/FileDialogs";
+import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog, type SaveChoice } from "./components/FileDialogs";
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
 import { ColorPicker } from "./components/ColorPicker";
@@ -182,6 +182,9 @@ export default function App() {
   const [formulaSheets, setFormulaSheets] = useState<Set<number>>(() => new Set());
   const [msgBox, setMsgBox] = useState<string | null>(null);
   const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
+  const [xlsxPrompt, setXlsxPrompt] = useState<{ tables: string[]; initial: boolean; resolve(c: boolean | null): void } | null>(null);
+  /** Whether 저장 (Ctrl+S) to this xlsx puts the data sheets in as tabs: the last 「xlsx로 저장」 choice. */
+  const xlsxDataSheets = useRef(false);
   const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
   const [sheetDialog, setSheetDialog] = useState<{ kind: "move"; sheet: number } | { kind: "unhide" } | { kind: "headerFooter" } | null>(null);
   const [tabColorAt, setTabColorAt] = useState<{ sheet: number; x: number; y: number } | null>(null);
@@ -1128,6 +1131,7 @@ export default function App() {
 
   // ---------------------------------------------------------------- files
   const resetBook = (i: BookInfo) => {
+    xlsxDataSheets.current = false;
     sources.current.clear();
     selections.current.clear();
     setCopyMark(null);
@@ -1218,23 +1222,43 @@ export default function App() {
       if (ok !== undefined) say(`${tr("CSV로 내보냈습니다")}: ${path}`);
       return false;
     }
-    const i = await run("저장 중", () => api.saveFile(path));
+    const xlsx = path.toLowerCase().endsWith(".xlsx");
+    const tables = (infoRef.current?.tables ?? []).map((t) => t.name);
+    let withData = false;
+    if (xlsx && tables.length > 0) {
+      const choice = await new Promise<boolean | null>((resolve) => setXlsxPrompt({ tables, initial: xlsxDataSheets.current, resolve }));
+      setXlsxPrompt(null);
+      if (choice === null) return false;
+      withData = choice;
+    }
+    const i = await saveTo(path, withData);
     if (!i) return false;
-    setInfo(i);
+    xlsxDataSheets.current = withData;
     say(
-      path.toLowerCase().endsWith(".xlsx") && i.tables.length > 0
-        ? "xlsx로 저장했습니다. 데이터 시트는 .cellx 프로젝트에만 저장됩니다"
+      xlsx && tables.length > 0
+        ? withData
+          ? "xlsx로 저장했습니다. 데이터 시트는 값만 탭으로 들어갔습니다"
+          : "xlsx로 저장했습니다. 데이터 시트는 .cellx 프로젝트에만 저장됩니다"
         : `저장했습니다: ${path}`,
     );
     return true;
   };
 
+  /** Saves to `path`; an xlsx with data sheets as tabs runs as a data job (progress, cancel). */
+  const saveTo = async (path: string, withData: boolean) => {
+    const i = withData
+      ? await runDataJob("저장 중", () => api.saveXlsxWithDataSheets(path))
+      : await run("저장 중", () => api.saveFile(path));
+    if (i) setInfo(i);
+    return i;
+  };
+
   const save = async (): Promise<boolean> => {
     const path = infoRef.current?.path;
     if (!path) return saveAs();
-    const i = await run("저장 중", () => api.saveFile(path));
+    const withData = xlsxDataSheets.current && path.toLowerCase().endsWith(".xlsx") && (infoRef.current?.tables.length ?? 0) > 0;
+    const i = await saveTo(path, withData);
     if (!i) return false;
-    setInfo(i);
     say(`저장했습니다: ${path}`);
     return true;
   };
@@ -4034,6 +4058,7 @@ export default function App() {
       )}
       {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
+      {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} initial={xlsxPrompt.initial} onChoose={xlsxPrompt.resolve} />}
       {sheetDialog?.kind === "move" && info && (
         <MoveCopyDialog
           tabs={info.tabs}

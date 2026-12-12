@@ -80,3 +80,14 @@ describe("schedules", () => {
     expect(scheduleState(spec, status({ paused: { kind: "changed" } }))).toBe("changed");
   });
 });
+
+describe("workbook output with data sheets", () => {
+  it("leaves data sheets out until the option is turned on", () => {
+    const o = newOutput("workbook", "");
+    expect(o.kind).toBe("workbook");
+    expect(o.kind === "workbook" && o.data_sheets).toBeFalsy();
+    // Saved as the core reads it: `data_sheets` next to the picked sheets.
+    const on = { ...o, data_sheets: true };
+    expect(JSON.parse(JSON.stringify(on))).toMatchObject({ kind: "workbook", data_sheets: true });
+  });
+});

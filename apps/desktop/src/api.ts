@@ -741,7 +741,7 @@ export interface PqAppliedView {
 export type ReportRefresh = { mode: "all" } | { mode: "none" } | { mode: "only"; connectors: string[] };
 export type ReportOverwrite = "replace" | "keep" | "number";
 export type ReportOutput =
-  | { kind: "workbook"; path: string; sheets?: string[] | null; overwrite?: ReportOverwrite }
+  | { kind: "workbook"; path: string; sheets?: string[] | null; overwrite?: ReportOverwrite; data_sheets?: boolean }
   | { kind: "data_sheet"; table: string; path: string; format: "csv" | "xlsx" | "parquet"; encoding?: string | null; overwrite?: ReportOverwrite }
   | { kind: "sheet_csv"; sheet: string; path: string; encoding?: string | null; overwrite?: ReportOverwrite };
 export interface ReportPipelineRun { pipeline_id: string; output_table: string; incremental?: boolean }
@@ -945,6 +945,8 @@ export const api = {
   exportSheetCsv: (sheet: number, path: string, encoding: string | null = null) =>
     invoke<void>("export_sheet_csv", { sheet, path, encoding }),
   saveFile: (path: string) => invoke<BookInfo>("save_file", { path }),
+  /** xlsx with every data sheet added as tabs (values only, split at 1,048,575 rows). */
+  saveXlsxWithDataSheets: (path: string) => invoke<BookInfo>("save_xlsx_with_data_sheets", { path }),
   functionNames: () => invoke<string[]>("function_names"),
 
   addSheet: () => invoke<BookInfo>("add_sheet"),

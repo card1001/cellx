@@ -24,7 +24,6 @@
 - **앱이 OS 스케줄러에 직접 등록**: 권한(관리자·"로그온 여부와 관계없이 실행"의 Windows 암호 입력)과 서명·경로 문제가 커서 이번에는 문구 생성·복사까지만 합니다('사용자 확인 필요').
 - **메일 알림**: SMTP 계정이나 외부 발송 서비스가 필요합니다('사용자 확인 필요'). 웹후크로 Slack·Teams·사내 메일 게이트웨이에 보낼 수 있습니다.
 - **서버·클라우드 실행 서비스**: 이 설계는 사용자 PC(또는 사용자가 관리하는 서버)에서 실행 파일을 부르는 것까지입니다.
-- **통합 문서 xlsx 안에 데이터 시트를 탭으로 넣기**: 일반 시트 xlsx(IronCalc 저장)와 데이터 시트 xlsx(스트림 쓰기)는 쓰는 길이 달라 합치려면 새 쓰기 코드가 필요합니다. 지금은 데이터 시트를 별도 xlsx로 냅니다('나중').
 - **오래된 출력 파일 자동 삭제**(`최근 N개만`): 사용자 파일을 지우는 기능은 위험이 커서 넣지 않습니다.
 - **PDF·인쇄, 지표 카드(대시보드) 이미지**: 화면 렌더러가 필요해 창 없는 실행과 맞지 않습니다.
 - **명령줄로 비밀번호 넘기기**(`--password`): 프로세스 목록·셸 기록에 남으므로 받지 않습니다.
@@ -155,7 +154,8 @@ pub struct PipelineRun {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReportOutput {
     /// 일반 시트를 xlsx로 (지금의 'xlsx로 저장'과 같음). sheets가 있으면 그 시트만.
-    Workbook { path: String, #[serde(default)] sheets: Option<Vec<String>>, #[serde(default)] overwrite: Overwrite },
+    /// data_sheets가 true면 모든 데이터 시트를 값만 탭으로 덧붙임(기본 false).
+    Workbook { path: String, #[serde(default)] sheets: Option<Vec<String>>, #[serde(default)] overwrite: Overwrite, #[serde(default)] data_sheets: bool },
     /// 데이터 시트 전체(필터 없음, _rid 순서).
     DataSheet { table: String, path: String, format: DataFormat /* Csv | Xlsx | Parquet */,
                 #[serde(default)] encoding: Option<String>, #[serde(default)] overwrite: Overwrite },
@@ -183,6 +183,7 @@ pub struct Schedule {
 - 저장·열기 함수가 늘어나는 것(`save_project_with_execution_history` 등)을 멈추고 `ProjectAssets { pipelines, connectors, transform_runs, reports }` 하나로 묶은 `save_project_assets`·`open_project_assets`를 둡니다. 기존 함수는 이것을 부르는 얇은 함수로 남깁니다.
 
 ### 6.3 실행기 (`crates/cellx-run`, 새 크레이트)
+- 통합 문서 출력의 `data_sheets`(기본 꺼짐, 보고서 창의 '데이터 시트도 탭으로 넣기'): IronCalc가 쓴 xlsx의 부분은 그대로 복사하고, 데이터 시트마다 `xl/worksheets/sheetN.xml`을 행을 흘려 써서 덧붙인 뒤 `workbook.xml`·`workbook.xml.rels`·`[Content_Types].xml`에 탭을 더하고, `styles.xml`에 날짜·날짜 시간·굵은 머리글 서식을 더해 그 번호로 씁니다(`data/xlsx_export.rs`). 데이터 시트는 이름순, 필터·정렬 없이 행 순서대로, 값만 들어가며 1,048,575행마다 `이름 (2)`…로 나뉩니다. 일반 시트와 이름이 겹치면 다음 번호를 씁니다. 메모리는 행 수와 무관합니다(#PR).
 - 2-1단계 구현 메모: 통합 문서 출력의 `sheets`는 xlsx 바이트로 만든 사본에서 나머지 시트를 지워 씁니다(`cellx-core`의 `sheet_pick`). 빠진 시트를 참조하는 수식은 값으로 바꿉니다(Excel처럼 외부 링크를 만들지 않음). 앱 안 실행(열린 `Workbook`에 단계 함수 부르기)은 5단계에서 `runner`의 단계를 나눠 붙입니다.
 ```text
 cellx-run
