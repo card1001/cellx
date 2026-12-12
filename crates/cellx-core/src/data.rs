@@ -75,6 +75,13 @@ pub struct ColumnInfo {
     pub kind: ColumnKind,
 }
 
+/// A query plan (`DataStore::explain_user_select`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SqlPlan {
+    pub text: String,
+    pub elapsed_ms: u64,
+}
+
 /// The first rows of a user SELECT (`DataStore::preview_user_select`).
 #[derive(Debug, Clone, Serialize)]
 pub struct SqlPreview {
@@ -1364,6 +1371,27 @@ impl DataStore {
             let _ = store.conn.execute_batch("ROLLBACK");
             let (_, rows, truncated) = result?;
             Ok(SqlPreview { columns, rows, truncated, elapsed_ms: started.elapsed().as_millis() as u64 })
+        })
+    }
+
+    /// DuckDB's query plan of a user SELECT as text. With `analyze` the query
+    /// runs, so the plan carries each operator's rows and time.
+    pub fn explain_user_select(&mut self, sql: &str, analyze: bool) -> Result<SqlPlan> {
+        let started = std::time::Instant::now();
+        let (_, query, _) = self.prepare_user_select(sql)?;
+        let explain = if analyze { "EXPLAIN ANALYZE" } else { "EXPLAIN" };
+        self.monitored(|store| {
+            store.monitor.set_phase(JobPhase::Querying);
+            store.conn.execute_batch("BEGIN TRANSACTION READ ONLY")?;
+            let result = (|| -> Result<String> {
+                let mut stmt = store.conn.prepare(&format!("{explain} {query}"))?;
+                let plans = stmt
+                    .query_map([], |r| r.get::<_, String>(1))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                Ok(plans.join("\n"))
+            })();
+            let _ = store.conn.execute_batch("ROLLBACK");
+            Ok(SqlPlan { text: result?, elapsed_ms: started.elapsed().as_millis() as u64 })
         })
     }
 
@@ -4094,6 +4122,11 @@ mod tests {
         assert_eq!(p.rows.len(), 2);
         assert!(p.truncated);
         assert_eq!(p.rows[0][1], Scalar::Number(300.0));
+        let plan = s.explain_user_select("SELECT region FROM sales WHERE amount > 1", false).unwrap();
+        assert!(plan.text.contains("Scan") && plan.text.contains("sales"), "{}", plan.text);
+        let measured = s.explain_user_select("SELECT * FROM sales", true).unwrap();
+        assert!(measured.text.contains("Total Time"), "{}", measured.text);
+        assert!(s.explain_user_select("DELETE FROM sales", true).is_err());
         let all = s.preview_user_select("SELECT * FROM sales", 10).unwrap();
         assert_eq!(all.rows.len(), 4);
         assert!(!all.truncated);
