@@ -530,7 +530,7 @@ mod tests {
         std::fs::write(folder.join("skip.txt"), "other\n1\n").unwrap();
         let mut c = connector("dir", "local_folder", folder.to_str().unwrap());
         c.pattern = Some("*.csv".into());
-        let mut wb = Workbook::new("Book1").unwrap();
+        let mut wb = Workbook::new().unwrap();
         let cancel = cellx_connect::Cancel::new();
         let credentials = Credentials::os_store();
 
