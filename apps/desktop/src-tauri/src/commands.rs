@@ -620,6 +620,17 @@ pub async fn sql_explain(
     data_jobs::run(&state, &jobs, "query", String::new(), false, |wb| wb.explain_sql(&sql, analyze))
 }
 
+/// The query plan of a data cleaning pipeline (the SQL step editor).
+#[tauri::command]
+pub async fn sql_explain_step(
+    state: State<'_, AppState>,
+    jobs: State<'_, DataJobState>,
+    pipeline: cellx_core::transform::TransformPipeline,
+    analyze: bool,
+) -> CmdResult<cellx_core::data::SqlPlan> {
+    data_jobs::run(&state, &jobs, "query", String::new(), false, |wb| wb.explain_transform(&pipeline, analyze))
+}
+
 /// Rows the SQL editor previews (`docs/design/sql-editor.md` 2).
 const SQL_PREVIEW_ROWS: usize = 200;
 

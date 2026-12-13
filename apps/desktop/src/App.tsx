@@ -4841,6 +4841,8 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
     const result = await api.previewTransform({ source_table: source, steps: [...stepsBeforeSql, { type: "sql", sql, tables: [] }] });
     return transformPreviewAsSql(result, performance.now() - started);
   };
+  const explainSqlStep = (sql: string, analyze: boolean) =>
+    api.sqlExplainStep({ source_table: source, steps: [...stepsBeforeSql, { type: "sql", sql, tables: [] }] }, analyze);
   const submitSqlStep = (sql: string) => {
     const step: TransformPipeline["steps"][number] = { type: "sql", sql: sql.trim(), tables: [] };
     setStepList((list) => {
@@ -5685,6 +5687,7 @@ function TransformPanel(props: { tables: TableInfo[]; onExecuted(table: TableInf
               step={{
                 input: sqlInput,
                 preview: previewSqlStep,
+                explain: explainSqlStep,
                 submitLabel: sqlEditing === null ? tr("SQL 단계 추가") : tr("SQL 단계 바꾸기"),
                 onSubmit: submitSqlStep,
                 initialSql: sqlEditing === null ? undefined : (stepList[sqlEditing] as { sql?: string } | undefined)?.sql,

@@ -1418,6 +1418,25 @@ impl DataStore {
     pub fn explain_user_select(&mut self, sql: &str, analyze: bool) -> Result<SqlPlan> {
         let started = std::time::Instant::now();
         let (_, query, _) = self.prepare_user_select(sql)?;
+        self.explain_query(&query, &[], analyze, started)
+    }
+
+    /// The query plan of a whole cleaning pipeline (the SQL step editor): the
+    /// SQL its preview runs, without the preview's row limit, so `analyze`
+    /// measures every step on all rows.
+    pub fn explain_transform(&mut self, pipeline: &TransformPipeline, analyze: bool) -> Result<SqlPlan> {
+        let started = std::time::Instant::now();
+        let plan = self.plan_transform(pipeline)?;
+        self.explain_query(&plan.sql, &duckdb_parameters(&plan.parameters), analyze, started)
+    }
+
+    fn explain_query(
+        &mut self,
+        query: &str,
+        parameters: &[duckdb::types::Value],
+        analyze: bool,
+        started: std::time::Instant,
+    ) -> Result<SqlPlan> {
         let explain = if analyze { "EXPLAIN ANALYZE" } else { "EXPLAIN" };
         self.monitored(|store| {
             store.monitor.set_phase(JobPhase::Querying);
@@ -1425,7 +1444,7 @@ impl DataStore {
             let result = (|| -> Result<String> {
                 let mut stmt = store.conn.prepare(&format!("{explain} {query}"))?;
                 let plans = stmt
-                    .query_map([], |r| r.get::<_, String>(1))?
+                    .query_map(duckdb::params_from_iter(parameters), |r| r.get::<_, String>(1))?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 Ok(plans.join("\n"))
             })();
@@ -4496,6 +4515,28 @@ mod tests {
 
         let error = store.execute_transform_incremental("by_region_inc", &pipeline, None, None).unwrap_err();
         assert!(error.to_string().contains("SQL 단계"), "{error}");
+    }
+
+    #[test]
+    fn explain_transform_plans_the_whole_pipeline() {
+        use crate::transform::{CompareOperator, FilterExpr};
+        let mut store = DataStore::open_in_memory().unwrap();
+        store.create_table_from_sql("sales", "SELECT range AS amount FROM range(2000)").unwrap();
+        let pipeline = TransformPipeline {
+            source_table: "sales".into(),
+            steps: vec![
+                TransformStep::Filter { predicate: FilterExpr::Compare { column: "amount".into(), operator: CompareOperator::GreaterThan, value: TransformValue::Number(5.0) } },
+                sql_step("SELECT amount % 3 AS k, count(*) AS n FROM input GROUP BY 1"),
+            ],
+        };
+        let plan = store.explain_transform(&pipeline, false).unwrap();
+        assert!(plan.text.contains("sales"), "{}", plan.text);
+        let measured = store.explain_transform(&pipeline, true).unwrap();
+        // All rows after the filter are read, not a preview's worth.
+        assert!(measured.text.contains("1,994"), "{}", measured.text);
+        let bad = TransformPipeline { source_table: "sales".into(), steps: vec![sql_step("DELETE FROM sales")] };
+        assert!(store.explain_transform(&bad, true).is_err());
+        assert_eq!(store.table_info("sales").unwrap().rows, 2000);
     }
 
     #[test]

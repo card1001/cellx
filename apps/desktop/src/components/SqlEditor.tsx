@@ -6,7 +6,7 @@
 // statement goes into the step list instead of making a data sheet.
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { api, errorText, type SqlPreview, type TableInfo } from "../api";
+import { api, errorText, type SqlPlan, type SqlPreview, type TableInfo } from "../api";
 import { formatCount } from "../appUtils";
 import { formatScalar } from "../grid/sources";
 import { tr } from "../i18n";
@@ -61,7 +61,7 @@ const HighlightLine = memo(function HighlightLine({ html }: { html: string }) {
 
 type Status =
   | { kind: "idle" }
-  | { kind: "running"; started: number; label: string }
+  | { kind: "running"; started: number; label: string; cancellable: boolean }
   | { kind: "previewed"; rows: number; truncated: boolean; ms: number }
   | { kind: "saved"; table: string; rows: number; ms: number }
   | { kind: "recipe" }
@@ -74,6 +74,8 @@ export interface SqlStepMode {
   input: CompletionTable | null;
   /** The pipeline's preview with this statement as the step. */
   preview(sql: string): Promise<SqlPreview>;
+  /** The same pipeline's query plan. */
+  explain(sql: string, analyze: boolean): Promise<SqlPlan>;
   submitLabel: string;
   onSubmit(sql: string): void;
   initialSql?: string;
@@ -139,10 +141,11 @@ export function SqlEditor(props: {
     saveHistory(next);
   };
 
-  const execute = async <T,>(label: string, job: () => Promise<T>): Promise<T | null> => {
+  // A step's preview is not a monitored job, so it has nothing to cancel.
+  const execute = async <T,>(label: string, job: () => Promise<T>, cancellable = !step): Promise<T | null> => {
     setCompletion(null);
     setError(null);
-    setStatus({ kind: "running", started: Date.now(), label });
+    setStatus({ kind: "running", started: Date.now(), label, cancellable });
     setNow(Date.now());
     remember(sql);
     try {
@@ -169,7 +172,7 @@ export function SqlEditor(props: {
 
   const runExplain = async () => {
     if (running || !sql.trim()) return;
-    const result = await execute(tr("실행 계획"), () => api.sqlExplain(sql, analyze));
+    const result = await execute(tr("실행 계획"), () => (step ? step.explain(sql, analyze) : api.sqlExplain(sql, analyze)), true);
     if (!result) return;
     setPreview(null);
     setPlan(result.text);
@@ -303,17 +306,13 @@ export function SqlEditor(props: {
         <button className="primary" disabled={running} onClick={() => void runPreview()} title="Ctrl+Enter">
           {tr("미리 보기")}
         </button>
-        {!step && (
-          <>
-            <button disabled={running || !sql.trim()} onClick={() => void runExplain()} title={tr("DuckDB가 이 쿼리를 어떻게 실행하는지 보여 줍니다")}>
-              {tr("실행 계획")}
-            </button>
-            <label title={tr("쿼리를 끝까지 실행해 단계별 행 수와 시간을 잽니다")}>
-              <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} />
-              {tr("실행하며 시간 재기")}
-            </label>
-          </>
-        )}
+        <button disabled={running || !sql.trim()} onClick={() => void runExplain()} title={tr("DuckDB가 이 쿼리를 어떻게 실행하는지 보여 줍니다")}>
+          {tr("실행 계획")}
+        </button>
+        <label title={tr("쿼리를 끝까지 실행해 단계별 행 수와 시간을 잽니다")}>
+          <input type="checkbox" checked={analyze} onChange={(e) => setAnalyze(e.target.checked)} />
+          {tr("실행하며 시간 재기")}
+        </label>
         {history.length > 0 && (
           <select
             aria-label={tr("최근 실행")}
@@ -364,7 +363,7 @@ export function SqlEditor(props: {
             <span>
               {status.label} {formatElapsed(now - status.started)}
             </span>
-            {!step && <button onClick={() => void api.cancelDataJob()}>{tr("취소")}</button>}
+            {status.cancellable && <button onClick={() => void api.cancelDataJob()}>{tr("취소")}</button>}
           </>
         )}
         {status.kind === "previewed" && (

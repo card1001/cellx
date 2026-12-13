@@ -1185,6 +1185,8 @@ export const api = {
     invoke<FilePreview>("preview_data_file", { path, locale, encoding }),
   sqlPreview: (sql: string) => invoke<SqlPreview>("sql_preview", { sql }),
   sqlExplain: (sql: string, analyze: boolean) => invoke<SqlPlan>("sql_explain", { sql, analyze }),
+  /** The query plan of a data cleaning pipeline (the SQL step editor). */
+  sqlExplainStep: (pipeline: TransformPipeline, analyze: boolean) => invoke<SqlPlan>("sql_explain_step", { pipeline, analyze }),
   /** A one-step SQL pipeline for the editor's "save as recipe" (not saved yet). */
   sqlRecipe: (sql: string) => invoke<TransformPipeline>("sql_recipe", { sql }),
   sqlToTable: (sql: string, name: string, replace: boolean) => invoke<SqlRun>("sql_to_table", { sql, name, replace }),
