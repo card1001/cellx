@@ -10,6 +10,10 @@ on:
       rows:
         description: 행 수 (쉼표로 구분)
         default: "1000000,5000000,10000000"
+      model_only:
+        description: 데이터 모델 측정만 (CSV 없이, 1억 행용)
+        type: boolean
+        default: false
   schedule:
     - cron: "17 18 * * 0" # Monday 03:17 KST
 
@@ -25,7 +29,15 @@ jobs:
       - name: libdbus (cellx-cli가 cellx-run의 keyring을 씀)
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - run: cargo build --release -p cellx-cli
+      - name: 데이터 모델 측정 (model_only)
+        if: ${{ inputs.model_only }}
+        env:
+          ROWS: ${{ inputs.rows }}
+        run: |
+          target/release/cellx bench-scale --model-only --rows "$ROWS" --dir "$RUNNER_TEMP" --markdown bench.md
+          cat bench.md >> "$GITHUB_STEP_SUMMARY"
       - name: 측정
+        if: ${{ !inputs.model_only }}
         run: |
           target/release/cellx bench-scale \
             --rows "${{ github.event.inputs.rows || '1000000,5000000,10000000' }}" \
@@ -34,6 +46,7 @@ jobs:
             --json bench.json --markdown bench.md
           cat bench.md >> "$GITHUB_STEP_SUMMARY"
       - name: 통합 문서 비교 (10만 행)
+        if: ${{ !inputs.model_only }}
         run: |
           target/release/cellx bench-compare --rows 100000 --dir "$RUNNER_TEMP" | tee compare.txt
           { echo; echo '### 통합 문서 비교 (10만 행)'; echo '```'; cat compare.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

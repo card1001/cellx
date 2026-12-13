@@ -6,6 +6,7 @@
 //! cellx bench-data x.csv                  데이터 시트 + 수식→SQL 성능 측정
 //! cellx bench-data-gen --rows 100000000 --db x.duckdb   같은 측정을 DuckDB 안에서 만든 데이터로
 //! cellx bench-scale --rows 1000000,5000000   100만·500만 행 가져오기·정렬·필터·집계·내보내기·SQL 편집기
+//! cellx bench-scale --model-only --rows 100000000   데이터 모델만 (CSV 없이)
 //! cellx bench-calc --rows 25000           계산 엔진 성능 측정
 //! cellx bench-sheet --rows 100000         큰 시트 작업(저장·열기·정렬·필터…) 측정
 //! cellx run <프로젝트.cellx> [옵션]      창 없이 자동 보고서 실행(종료 코드 0~5)
@@ -83,6 +84,9 @@ enum Command {
         /// 쉼표로 구분한 행 수
         #[arg(long, default_value = "1000000,5000000,10000000", value_delimiter = ',')]
         rows: Vec<u64>,
+        /// 데이터 모델 측정만 (CSV 없이 DuckDB 안에서 표를 만듦, 1억 행용)
+        #[arg(long, conflicts_with_all = ["json", "baseline"])]
+        model_only: bool,
         /// 측정용 CSV를 잠시 만들 폴더
         #[arg(long, default_value = ".")]
         dir: PathBuf,
@@ -208,7 +212,14 @@ fn main() -> Result<()> {
         }
         Command::BenchData { csv, runs } => bench::bench_data(&csv, runs)?,
         Command::BenchDataGen { rows, db, runs } => bench::bench_data_generated(rows, &db, runs)?,
-        Command::BenchScale { rows, dir, json, markdown, baseline, tolerance } => {
+        Command::BenchScale { rows, model_only: true, dir, markdown, .. } => {
+            let md = bench::bench_model_only(&rows, &dir)?;
+            println!("\n{md}");
+            if let Some(path) = markdown {
+                std::fs::write(&path, md)?;
+            }
+        }
+        Command::BenchScale { rows, dir, json, markdown, baseline, tolerance, model_only: false } => {
             let report = bench::bench_scale(&rows, &dir)?;
             let base = match baseline {
                 Some(path) if path.exists() => Some(serde_json::from_slice::<bench::ScaleReport>(&std::fs::read(&path)?)?),
