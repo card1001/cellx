@@ -128,20 +128,14 @@ pub fn bench_data(csv: &Path, runs: usize) -> Result<()> {
     bench_formulas(&mut wb, runs)
 }
 
-/// Like `bench_data`, but the orders are generated inside a DuckDB file
-/// (`db`), with the same columns and distributions as `generate`, so row
-/// counts far beyond what fits on disk as CSV can be measured.
-pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
-    let mut wb = Workbook::new()?;
-    println!("DuckDB {}", wb.data().duckdb_version()?);
-    let _ = std::fs::remove_file(db);
-    let _ = std::fs::remove_file(db.with_extension("duckdb.wal"));
-    wb.persist_data_to(db)?;
+/// SQL that makes the `orders` rows inside DuckDB, with the same columns and
+/// distributions as [`generate`].
+fn orders_sql(rows: u64) -> String {
     let list = |items: &[&str]| {
         items.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")
     };
     // hash(i, k) gives each column its own pseudo-random stream.
-    let sql = format!(
+    format!(
         "SELECT id, customer_id, product_id, order_date, category, region, quantity, unit_price, \
                 CASE WHEN hash(id, 9) % 100 = 0 THEN NULL ELSE quantity * unit_price END AS amount, status \
          FROM (SELECT i AS id, \
@@ -160,7 +154,19 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
         regs = list(REGIONS),
         nreg = REGIONS.len(),
         end = rows + 1,
-    );
+    )
+}
+
+/// Like `bench_data`, but the orders are generated inside a DuckDB file
+/// (`db`), with the same columns and distributions as `generate`, so row
+/// counts far beyond what fits on disk as CSV can be measured.
+pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
+    let mut wb = Workbook::new()?;
+    println!("DuckDB {}", wb.data().duckdb_version()?);
+    let _ = std::fs::remove_file(db);
+    let _ = std::fs::remove_file(db.with_extension("duckdb.wal"));
+    wb.persist_data_to(db)?;
+    let sql = orders_sql(rows);
     let t = Instant::now();
     let info = wb.data().create_table_from_sql("orders", &sql)?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -525,7 +531,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
 /// Fixed-size measurements for tracking performance over time: for each row
 /// count, a generated CSV is imported, then the grid's first page is read
 /// plain, sorted and filtered, the table is grouped, and it is exported.
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 pub struct ScaleResult {
     pub rows: u64,
     pub csv_mb: f64,
@@ -889,6 +895,46 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
     Ok(ScaleReport { duckdb, results })
 }
 
+/// Only the data model measurements, for row counts whose CSV would not fit the
+/// disk or time limit of a CI runner: `orders` is generated inside a DuckDB file
+/// in `dir`. Returns a Markdown table.
+pub fn bench_model_only(sizes: &[u64], dir: &Path) -> Result<String> {
+    std::fs::create_dir_all(dir)?;
+    let mut md = String::new();
+    for &rows in sizes {
+        let db = dir.join(format!("model-{rows}.duckdb"));
+        let remove = || {
+            let _ = std::fs::remove_file(&db);
+            let _ = std::fs::remove_file(db.with_extension("duckdb.wal"));
+        };
+        remove();
+        let mut wb = Workbook::new()?;
+        if md.is_empty() {
+            md = format!("### 데이터 모델 벤치마크 (DuckDB {})\n\n| 행 수 | 생성 (ms) |", wb.data().duckdb_version()?);
+            for (name, _) in MODEL_METRICS {
+                md.push_str(&format!(" {name} (ms) |"));
+            }
+            md.push_str("\n|---:|---:|");
+            md.push_str(&"---:|".repeat(MODEL_METRICS.len()));
+            md.push('\n');
+        }
+        wb.persist_data_to(&db)?;
+        let (_, generate_ms) = elapsed_ms(|| wb.data().create_table_from_sql("orders", &orders_sql(rows)))?;
+        wb.data().checkpoint()?;
+        let model = bench_model(&mut wb)?;
+        let r = ScaleResult { rows, model, ..Default::default() };
+        md.push_str(&format!("| {rows} | {generate_ms:.0} |"));
+        for (_, get) in MODEL_METRICS {
+            md.push_str(&format!(" {:.1} |", get(&r)));
+        }
+        md.push('\n');
+        println!("{}", md.lines().last().unwrap_or_default());
+        drop(wb);
+        remove();
+    }
+    Ok(md)
+}
+
 /// A Markdown table of the report, with a ⚠ where a value is more than
 /// `tolerance` times its baseline (runners vary, so this warns rather than fails).
 pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tolerance: f64) -> (String, usize) {
@@ -929,6 +975,15 @@ pub fn scale_markdown(report: &ScaleReport, baseline: Option<&ScaleReport>, tole
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_only_run_generates_orders_and_cleans_up() {
+        let dir = std::env::temp_dir().join(format!("cellx-bench-model-{}", std::process::id()));
+        let md = bench_model_only(&[5000], &dir).unwrap();
+        assert!(md.contains("모델 피벗 (ms)") && md.contains("| 5000 |"), "{md}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The whole scale run on a small table, including the SQL editor
     /// measurements, and a baseline without them for some sizes still compares.
