@@ -1055,6 +1055,7 @@ export const api = {
   dashboards: () => invoke<Dashboard[]>("dashboards"),
   saveDashboard: (dashboard: Dashboard) => invoke<Dashboard>("save_dashboard", { dashboard }),
   deleteDashboard: (id: number) => invoke<void>("delete_dashboard", { id }),
+  moveDashboard: (id: number, to: number) => invoke<void>("move_dashboard", { id, to }),
   dashboardView: (id: number) => invoke<DashboardItemView[]>("dashboard_view", { id }),
   qualityRules: (table: string) => invoke<QualityRule[]>("quality_rules", { table }),
   setQualityRules: (table: string, rules: QualityRule[]) => invoke<void>("set_quality_rules", { table, rules }),

@@ -66,9 +66,19 @@ function DashboardChart(props: { chart: Chart | undefined; refresh: unknown; wid
  * charts and pivot tables, on a four-column grid. Shown values are read again
  * whenever the workbook's data changes (`refresh`).
  */
-export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; refresh: unknown; onBeforePrint(): void; onClose(): void }) {
+export function DashboardView(props: {
+  /** The dashboard on screen (its tab); 0 when there is none yet. */
+  selected: number;
+  onSelect(id: number): void;
+  /** A dashboard was added, changed or deleted. */
+  onChanged(): void;
+  tables: TableInfo[];
+  sheetCount: number;
+  refresh: unknown;
+  onBeforePrint(): void;
+}) {
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
-  const [selected, setSelected] = useState<number>(0);
+  const selected = props.selected;
   const [views, setViews] = useState<DashboardItemView[]>([]);
   const [charts, setCharts] = useState<Chart[]>([]);
   const [pivots, setPivots] = useState<PivotDef[]>([]);
@@ -112,7 +122,6 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
     void run(async () => {
       const list = await api.dashboards();
       setDashboards(list);
-      setSelected((s) => (list.some((d) => d.id === s) ? s : list[0]?.id ?? 0));
       const all: Chart[] = [];
       for (let sheet = 0; sheet < props.sheetCount; sheet += 1) all.push(...(await api.charts(sheet)));
       setCharts(all);
@@ -140,7 +149,8 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
     run(async () => {
       const saved = await api.saveDashboard(next);
       setDashboards((list) => (list.some((d) => d.id === saved.id) ? list.map((d) => (d.id === saved.id ? saved : d)) : [...list, saved]));
-      setSelected(saved.id);
+      props.onSelect(saved.id);
+      props.onChanged();
     });
 
   const addItem = () => {
@@ -231,6 +241,7 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
     });
     return () => cancelAnimationFrame(frame);
   }, [printPages]);
+  useEffect(() => setPrintPages(null), [selected]);
   // Ctrl+P prints the dashboard, not the sheet behind it.
   const printRef = useRef(print);
   printRef.current = print;
@@ -246,13 +257,9 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
   }, []);
 
   return (
-    <div className="dashboard-overlay" role="dialog" aria-label={tr("대시보드")}>
+    <div className="dashboard-view" role="region" aria-label={tr("대시보드")}>
       <header className="dashboard-bar">
-        <strong>{tr("대시보드")}</strong>
-        <select value={selected} onChange={(e) => setSelected(Number(e.target.value))}>
-          {dashboards.length === 0 && <option value={0}>{tr("대시보드 없음")}</option>}
-          {dashboards.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
+        <strong>{current?.name ?? tr("대시보드")}</strong>
         <button onClick={() => void save({ id: 0, name: `${tr("대시보드")} ${dashboards.length + 1}`, items: [] }).then(() => setEditing(true))}>{tr("새 대시보드")}</button>
         {current && <>
           <button onClick={() => setEditing(!editing)}>{editing ? tr("편집 끝") : tr("편집")}</button>
@@ -260,8 +267,6 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
           <button onClick={() => void print()}>{tr("인쇄")}</button>
           <button onClick={() => void savePicture()}>{tr("그림으로 저장")}</button>
         </>}
-        <span style={{ flex: 1 }} />
-        <button onClick={props.onClose}>{tr("닫기")}</button>
       </header>
       {error && <p className="error">{error}</p>}
       {printPages && createPortal(
@@ -281,7 +286,8 @@ export function DashboardView(props: { tables: TableInfo[]; sheetCount: number; 
             await api.deleteDashboard(current.id);
             const list = await api.dashboards();
             setDashboards(list);
-            setSelected(list[0]?.id ?? 0);
+            props.onSelect(list[0]?.id ?? 0);
+            props.onChanged();
           })}>{tr("대시보드 삭제")}</button>
           <div className="dashboard-form">
             <label>{tr("항목")}

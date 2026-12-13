@@ -979,6 +979,11 @@ pub async fn delete_dashboard(state: State<'_, AppState>, id: u32) -> CmdResult<
     })
 }
 
+#[tauri::command]
+pub async fn move_dashboard(state: State<'_, AppState>, id: u32, to: usize) -> CmdResult<()> {
+    edit(&state, |wb| wb.move_dashboard(id, to))
+}
+
 /// What each item of a dashboard shows now.
 #[tauri::command]
 pub async fn dashboard_view(state: State<'_, AppState>, id: u32) -> CmdResult<Vec<ItemView>> {

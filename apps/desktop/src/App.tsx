@@ -2,7 +2,7 @@ import { getActiveLocale, tr } from "./i18n";
 import { DataJobProgress } from "./components/DataJobProgress";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Profiler, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
+import { type Dashboard,
   api,
   SPREADSHEET_EXTENSIONS,
   type AutoFilter,
@@ -389,7 +389,9 @@ export default function App() {
   // project is open: remote sources on every interval, local files only when
   // the file changed. Intervals count from when the project was opened, so
   // opening a project does not start a burst of refreshes.
-  const [dashboardOpen, setDashboardOpen] = useState(false);
+  // The dashboard tab on screen (0: the empty dashboard page), or null for a sheet.
+  const [dashboardTab, setDashboardTab] = useState<number | null>(null);
+  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const lastAutoRefresh = useRef(new Map<string, number>());
   const autoRefreshing = useRef(false);
   useEffect(() => {
@@ -674,10 +676,53 @@ export default function App() {
     selections.current.set(tabKey(tabRef.current), selectionRef.current);
     tabRef.current = t;
     setTabState(t);
+    setDashboardTab(null);
     const s = selections.current.get(tabKey(t)) ?? START;
     selectionRef.current = s;
     setSelectionState(s);
     focusGrid();
+  };
+
+  // ---------------------------------------------------------------- dashboard tabs
+  useEffect(() => {
+    if (!isTauri()) return;
+    let live = true;
+    void api.dashboards().then((list) => live && setDashboards(list)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [info]);
+
+  // The grid stays mounted behind a dashboard, so it must not take keys or clicks.
+  const workspaceBody = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    workspaceBody.current?.toggleAttribute("inert", dashboardTab !== null);
+  }, [dashboardTab]);
+
+  const showDashboard = async (id: number) => {
+    if (sessionRef.current) await commit("none");
+    if (sessionRef.current) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    setDashboardTab(id);
+  };
+
+  const renameDashboard = async (d: Dashboard) => {
+    const name = await ask("이름 바꾸기", "새 이름", d.name);
+    if (!name?.trim()) return;
+    if (await run("이름 바꾸기", () => api.saveDashboard({ ...d, name: name.trim() }))) await refreshInfo();
+  };
+
+  const deleteDashboard = async (d: Dashboard) => {
+    if (!window.confirm(tr("이 대시보드를 삭제할까요? 차트·피벗·데이터는 지워지지 않습니다."))) return;
+    if (!(await run("대시보드 삭제", () => api.deleteDashboard(d.id).then(() => true)))) return;
+    const rest = dashboards.filter((x) => x.id !== d.id);
+    setDashboardTab((now) => (now === d.id ? rest[0]?.id ?? null : now));
+    await refreshInfo();
+  };
+
+  const moveDashboard = async (id: number, to: number) => {
+    if (!(await run("시트 이동", () => api.moveDashboard(id, to).then(() => true)))) return;
+    await refreshInfo();
   };
 
   // ---------------------------------------------------------------- selection helpers
@@ -1138,6 +1183,7 @@ export default function App() {
     setInfo(i);
     switchTab({ kind: "sheet", index: 0 });
     setSelection(START);
+    setDashboards([]);
     // An xlsx with Power Query queries: offer 데이터 → Power Query 가져오기.
     setPqNotice(i.power_queries ?? 0);
   };
@@ -2954,6 +3000,8 @@ export default function App() {
           <button onClick={() => setFailedReports([])} aria-label={tr("닫기")}>×</button>
         </div>
       )}
+      <div className="workspace">
+      <div className="workspace-body" ref={workspaceBody}>
       <Ribbon
         actions={actions}
         style={onSheetTab ? (detail?.style ?? null) : null}
@@ -3385,7 +3433,7 @@ export default function App() {
         </div>
         {showSql && (
           <SqlPanel
-            onOpenDashboard={() => setDashboardOpen(true)}
+            onOpenDashboard={() => void showDashboard(dashboards[0]?.id ?? 0)}
             tables={info?.tables ?? []}
             onExecuted={async (table) => {
               await refreshInfo();
@@ -3407,13 +3455,26 @@ export default function App() {
       </main>
 
       {source instanceof DataSource && <DataBar source={source} onChange={() => force((x) => x + 1)} />}
+      </div>
+      {dashboardTab !== null && (
+        <DashboardView
+          selected={dashboardTab}
+          onSelect={setDashboardTab}
+          onChanged={() => void refreshInfo()}
+          tables={info?.tables ?? []}
+          sheetCount={info?.sheets.length ?? 0}
+          refresh={info}
+          onBeforePrint={() => setPrintJob(null)}
+        />
+      )}
+      </div>
 
       <footer className="sheetbar">
         <div className="tabs">
           {info?.sheets.map((name, i) => {
             const meta = info.tabs?.[i];
             if (meta?.hidden) return null;
-            const on = tab.kind === "sheet" && tab.index === i;
+            const on = dashboardTab === null && tab.kind === "sheet" && tab.index === i;
             const visible = info.tabs?.filter((x) => !x.hidden).length ?? info.sheets.length;
             const anyHidden = info.tabs?.some((x) => x.hidden) ?? false;
             return (
@@ -3483,7 +3544,7 @@ export default function App() {
           {info?.tables.map((t) => (
             <button
               key={`d${t.name}`}
-              className={`tab data ${tab.kind === "data" && tab.name === t.name ? "on" : ""}`}
+              className={`tab data ${dashboardTab === null && tab.kind === "data" && tab.name === t.name ? "on" : ""}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 const s = sessionRef.current;
@@ -3493,6 +3554,32 @@ export default function App() {
             >
               <span className="db">DB</span>
               {t.name}
+            </button>
+          ))}
+          {dashboards.map((d, i) => (
+            <button
+              key={`b${d.id}`}
+              className={`tab dash ${dashboardTab === d.id ? "on" : ""}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void showDashboard(d.id)}
+              onDoubleClick={() => void renameDashboard(d)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMenu({
+                  x: e.clientX,
+                  y: e.clientY - 130,
+                  items: [
+                    { label: "이름 바꾸기", onClick: () => void renameDashboard(d) },
+                    { label: "삭제", onClick: () => void deleteDashboard(d) },
+                    { separator: true },
+                    { label: "왼쪽으로 이동", disabled: i === 0, onClick: () => void moveDashboard(d.id, i - 1) },
+                    { label: "오른쪽으로 이동", disabled: i === dashboards.length - 1, onClick: () => void moveDashboard(d.id, i + 1) },
+                  ],
+                });
+              }}
+            >
+              <span className="db">▦</span>
+              {d.name}
             </button>
           ))}
         </div>
@@ -3563,7 +3650,6 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <DataJobProgress active={dataJob || gridBusy} />
-      {dashboardOpen && <DashboardView tables={info?.tables ?? []} sheetCount={info?.sheets.length ?? 0} refresh={info} onBeforePrint={() => setPrintJob(null)} onClose={() => setDashboardOpen(false)} />}
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}

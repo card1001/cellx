@@ -146,6 +146,14 @@ impl Workbook {
         Ok(dashboard)
     }
 
+    /// Puts a dashboard at position `to` among the dashboard tabs.
+    pub fn move_dashboard(&mut self, id: u32, to: usize) -> Result<()> {
+        let from = self.dashboards.iter().position(|d| d.id == id).ok_or_else(|| bad("대시보드를 찾을 수 없습니다"))?;
+        let dashboard = self.dashboards.remove(from);
+        self.dashboards.insert(to.min(self.dashboards.len()), dashboard);
+        Ok(())
+    }
+
     /// The quality rules kept for a data sheet.
     pub fn quality_rules(&self, table: &str) -> Vec<crate::quality::QualityRule> {
         self.quality_rules.get(&table.to_lowercase()).cloned().unwrap_or_default()
@@ -296,6 +304,23 @@ impl Workbook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_dashboard_reorders_the_tabs() {
+        let mut wb = Workbook::new().unwrap();
+        for name in ["a", "b", "c"] {
+            wb.save_dashboard(Dashboard { id: 0, name: name.into(), items: vec![] }).unwrap();
+        }
+        let names = |wb: &Workbook| wb.dashboards().into_iter().map(|d| d.name).collect::<Vec<_>>().join("");
+        let first = wb.dashboards()[0].id;
+        wb.move_dashboard(first, 2).unwrap();
+        assert_eq!(names(&wb), "bca");
+        wb.move_dashboard(first, 0).unwrap();
+        assert_eq!(names(&wb), "abc");
+        wb.move_dashboard(first, 99).unwrap();
+        assert_eq!(names(&wb), "bca");
+        assert!(wb.move_dashboard(9999, 0).is_err());
+    }
 
     #[test]
     fn formats_numbers_with_separators() {
