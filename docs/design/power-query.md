@@ -13,7 +13,14 @@
 ### 범위
 - xlsx(xlsm)의 `customXml/itemN.xml` 안 `DataMashup`을 찾아 `Formulas/Section1.m`의 `shared` 쿼리를 모두 읽습니다.
 - 메타데이터에서 쿼리마다 '시트에 로드'(`FillEnabled`)·대상 표 이름(`FillTarget`)·'데이터 모델에 로드'(`FillToDataModelEnabled`)를 읽습니다. 가져오기 대화 상자에서 어떤 쿼리를 옮길지 기본 선택에 씁니다.
-- 원본: 같은 통합 문서의 표·이름 범위(`Excel.CurrentWorkbook`), CSV 파일(`Csv.Document(File.Contents(…))`), 다른 xlsx 파일(`Excel.Workbook(File.Contents(…))` + 시트·표 탐색), 다른 쿼리 참조. 데이터베이스 원본(`Sql.Database` 등)은 함수·서버·DB·탐색 레코드만 기록해 대화 상자에 보여 줍니다(연결은 사용자가 CellX DB 연결로 따로 만듦).
+- 원본: 같은 통합 문서의 표·이름 범위(`Excel.CurrentWorkbook`), CSV 파일(`Csv.Document(File.Contents(…))`), 다른 xlsx 파일(`Excel.Workbook(File.Contents(…))` + 시트·표 탐색), 다른 쿼리 참조. 데이터베이스 원본 중 `Sql.Database(s)`·`PostgreSQL.Database`·`MySQL.Database`는 CellX DB 연결로 가져옵니다(아래 '데이터베이스 원본'). `Odbc.`·`OleDb.`·`Oracle.Database` 등은 함수·인수만 기록해 대화 상자에 보여 줍니다.
+
+### 데이터베이스 원본
+
+- `powerquery::database::database_draft`가 M 코드에서 연결 초안(종류·서버·DB·쿼리)을 만듭니다. 서버·DB는 글자로 적힌 인수(또는 `Sql.Databases` 목록에서 고른 `[Name]`)만 쓰고, 매개변수면 연결을 만들지 않습니다. SQL Server의 `tcp:`·`srv,1433`·`.`·`(local)`은 CellX 주소 모양으로 바꿉니다.
+- 쿼리는 옵션 레코드의 `[Query="…"]`, 없으면 탐색 레코드의 `[Schema, Item]`으로 만든 `SELECT * FROM …`입니다. CellX DB 연결의 읽기 전용 검사를 그대로 거칩니다.
+- 사용자·비밀번호는 가져오기 대화 상자에서 받습니다. 결과는 `<쿼리>_src` 데이터 시트의 저장된 연결이 되고(새로 고침 가능, 비밀번호는 OS 자격 증명 저장소), 뒤 단계는 그 시트 위의 파이프라인입니다. 다시 가져오면 같은 시트의 연결을 바꿉니다.
+- 확인하지 못한 것: Power Query가 만든 M 코드 실물(특히 MySQL의 탐색 레코드)과, DB 형식별 값이 CSV를 거치며 Power Query의 형식과 달라지는 경우. 탐색 레코드 모양은 문서 예시를 기억한 것입니다.
 - 3절 표의 M 함수를 CellX `TransformStep`으로 바꿉니다.
 - 바꾼 레시피를 `.cellx` 프로젝트의 저장된 파이프라인(`SavedPipeline`)으로 저장하고, 원래 M 코드를 함께 보관합니다(5단계).
 
@@ -95,7 +102,7 @@
   - 파일 경로: M 코드의 경로(보통 다른 PC의 `C:\…`)는 `ApplyOptions::file_paths`로 지금 위치를 줄 수 있고, 없으면 적힌 경로를 씁니다. 파일이 없으면 그 쿼리만 오류.
   - 원본 열 목록으로 다시 변환한 레시피를 실행해 쿼리 이름의 데이터 시트(`data_sheet_name`, 있으면 바꿈)를 만들고 `SavedPipeline`(id `pq-<시트>`, 이름은 쿼리 이름)을 돌려줍니다. 프로젝트에 넣는 일은 화면(5단계)이 합니다.
   - 일부만 바뀐 쿼리도 바뀐 앞부분으로 데이터 시트를 만들지만, 그 쿼리(또는 실패한 쿼리)를 쓰는 쿼리는 적용하지 않고 이유를 남깁니다. 다른 결과 위에서 뒤 단계를 돌리면 조용히 틀린 결과가 되기 때문입니다.
-  - 4-1에서 머리글을 올리지 않은 CSV, 다른 xlsx의 표·이름 범위, `Csv.Document`의 구분자 지정을 더했습니다. 데이터베이스 원본은 설계대로 오류로 알려 줍니다.
+  - 4-1에서 머리글을 올리지 않은 CSV, 다른 xlsx의 표·이름 범위, `Csv.Document`의 구분자 지정을 더했습니다. 데이터베이스 원본은 연결 정보가 없으면 오류로 알려 줍니다.
   - 근거와 확인하지 못한 것: `Column1…` 이름과 표 [Data]가 표 머리글을 쓴다는 것은 Excel이 만든 M 코드(바로 뒤 `Table.PromoteHeaders`·`Table.RenameColumns`의 열 이름)에서 읽은 규칙입니다. `Delimiter`가 없을 때 Power Query 기본값(문서상 쉼표로 기억)은 확인하지 못해 기존 자동 감지를 그대로 둡니다. 시트 범위 이름(sheet-scoped)이 `Excel.Workbook` 목록에 어떤 `Item`으로 나오는지, `Columns` 개수보다 열이 많거나 적은 줄의 처리, `QuoteStyle.None`(따옴표 안 줄바꿈을 행 끝으로 봄)은 Excel에서 확인하지 못했습니다.
 
 - 화면(5단계) — `apps/desktop`의 `powerquery_commands.rs`(`power_queries`·`apply_power_queries`)와 `PowerQueryDialog.tsx`.

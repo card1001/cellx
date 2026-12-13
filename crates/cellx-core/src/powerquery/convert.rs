@@ -30,9 +30,9 @@ pub enum QuerySource {
     /// `Excel.Workbook(File.Contents("…"))` with `{[Item="Sheet1",Kind="Sheet"]}[Data]`.
     ExcelFile { path: String, item: Option<String>, kind: Option<String>, promote_headers: bool },
     /// `Sql.Database("server", "db")` and similar, with the navigation record's
-    /// fields (`Schema`, `Item`, …). Recorded for the import dialog; CellX
-    /// connections are set up separately.
-    Database { function: String, arguments: Vec<String>, navigation: Vec<(String, String)> },
+    /// fields (`Schema`, `Item`, …) and the options record's `Query`.
+    /// `arguments` are the leading text arguments. See `database_draft`.
+    Database { function: String, arguments: Vec<String>, navigation: Vec<(String, String)>, query: Option<String> },
     /// Another query of the workbook.
     Query { name: String },
     /// A source CellX does not read; the M code is kept for display.
@@ -285,8 +285,18 @@ fn source_expr(expr: &Expr, previous: Option<&str>) -> Option<QuerySource> {
                 f if f.ends_with(".Database") || f.ends_with(".Databases") || f.starts_with("Odbc.") || f.starts_with("OleDb.") => {
                     Some(QuerySource::Database {
                         function: f.to_string(),
-                        arguments: args.iter().filter_map(|a| if let Expr::Text(t) = a { Some(t.clone()) } else { None }).collect(),
+                        arguments: args
+                            .iter()
+                            .map_while(|a| if let Expr::Text(t) = a { Some(t.clone()) } else { None })
+                            .collect(),
                         navigation: Vec::new(),
+                        query: args.iter().find_map(|a| {
+                            let Expr::Record(fields) = a else { return None };
+                            fields.iter().find_map(|(name, value)| match value {
+                                Expr::Text(text) if name == "Query" => Some(text.clone()),
+                                _ => None,
+                            })
+                        }),
                     })
                 }
                 _ => None,
@@ -373,10 +383,11 @@ fn navigate_source(expr: &Expr, source: &QuerySource) -> Option<QuerySource> {
                 promote_headers: *promote_headers,
             })
         }
-        QuerySource::Database { function, arguments, navigation } => {
+        QuerySource::Database { function, arguments, navigation, query } => {
             let mut navigation = navigation.clone();
             navigation.extend(fields);
-            Some(QuerySource::Database { function: function.clone(), arguments: arguments.clone(), navigation })
+            let (function, arguments, query) = (function.clone(), arguments.clone(), query.clone());
+            Some(QuerySource::Database { function, arguments, navigation, query })
         }
         _ => None,
     }
@@ -1586,6 +1597,7 @@ in
             QuerySource::Database {
                 function: "Sql.Database".into(),
                 arguments: vec!["srv".into(), "db".into()],
+                query: None,
                 navigation: vec![("Schema".into(), "dbo".into()), ("Item".into(), "Sales".into())]
             }
         );

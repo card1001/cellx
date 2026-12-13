@@ -36,6 +36,10 @@ pub struct ApplyOptions {
     /// (a path such as `C:\Users\…\sales.csv` usually does not exist here).
     /// Paths not listed are used as written.
     pub file_paths: HashMap<String, PathBuf>,
+    /// For queries that read a database: the data sheet already filled from
+    /// a CellX connection for it (`source_sheet_name`), or why that failed.
+    /// By query name.
+    pub database_sources: HashMap<String, std::result::Result<String, String>>,
     /// Locale for guessing a CSV file's encoding (`ko-KR` when empty).
     pub locale: String,
 }
@@ -453,7 +457,11 @@ impl Workbook {
                 return Ok((target, columns, renames, true));
             }
             QuerySource::Database { function, .. } => {
-                return Err(format!("데이터베이스 원본({function})은 CellX DB 연결로 따로 가져와야 합니다"))
+                let table = options.database_sources.get(&query.name).cloned().unwrap_or_else(|| {
+                    Err(format!("데이터베이스 원본({function})의 연결 정보(사용자·비밀번호)가 없습니다"))
+                })?;
+                let info = self.data.table_info(&table).map_err(|e| e.to_string())?;
+                return Ok((table, info.columns.into_iter().map(|c| c.name).collect(), Vec::new(), true));
             }
             QuerySource::Unsupported { .. } => Err("CellX가 읽을 수 없는 원본입니다".into()),
         }
@@ -595,6 +603,39 @@ mod tests {
 
     fn scalar(wb: &Workbook, sql: &str) -> Scalar {
         wb.data_store().scalar(sql, &[]).unwrap()
+    }
+
+    #[test]
+    fn a_database_query_runs_its_steps_on_the_connection_sheet() {
+        let m = mashup(
+            r#"section Section1;
+shared Big = let Source = Sql.Database("srv", "db"), t = Source{[Schema="dbo",Item="Sales"]}[Data], Kept = Table.SelectRows(t, each [qty] > 1), Cut = Table.SelectColumns(Kept, {"name"}) in Cut;"#,
+        );
+        let mut wb = Workbook::new().unwrap();
+        let without = wb.apply_power_queries(&m, &["Big".into()], &ApplyOptions::default()).unwrap();
+        assert!(without[0].error.as_ref().unwrap().contains("Sql.Database"), "{without:?}");
+
+        let csv = std::env::temp_dir().join(format!("cellx-pq-db-{}.csv", std::process::id()));
+        std::fs::write(&csv, "name,qty\npen,3\nink,1\n").unwrap();
+        wb.import_data_with_locale(&csv, "Big_src", "en-US").unwrap();
+        let _ = std::fs::remove_file(&csv);
+        let options = ApplyOptions {
+            database_sources: HashMap::from([("Big".to_string(), Ok("Big_src".to_string()))]),
+            ..Default::default()
+        };
+        let results = wb.apply_power_queries(&m, &["Big".into()], &options).unwrap();
+        assert!(results[0].is_complete(), "{results:?}");
+        assert_eq!(results[0].rows, Some(1));
+        assert_eq!(results[0].source_sheet.as_deref(), Some("Big_src"));
+        assert_eq!(results[0].pipeline.as_ref().unwrap().pipeline.source_table, "Big_src");
+
+        // A failed fetch is that query's error.
+        let failed = ApplyOptions {
+            database_sources: HashMap::from([("Big".to_string(), Err("password rejected".to_string()))]),
+            ..Default::default()
+        };
+        let results = wb.apply_power_queries(&m, &["Big".into()], &failed).unwrap();
+        assert_eq!(results[0].error.as_deref(), Some("password rejected"));
     }
 
     /// Region / Amount / Day as an Excel table `Sales` on A1:C5 with a totals row.
@@ -811,7 +852,7 @@ shared AfterPartial = let Source = Partial in Source;"#,
         );
         let options = ApplyOptions {
             file_paths: HashMap::from([("C:\\Data\\orders.csv".to_string(), csv.clone())]),
-            locale: String::new(),
+            ..Default::default()
         };
         let mut wb = Workbook::new().unwrap();
         let selected: Vec<String> = ["Orders", "UsesGone", "AfterPartial"].iter().map(|s| s.to_string()).collect();
@@ -898,7 +939,7 @@ in
                 ("C:\\Data\\semi.csv".to_string(), csv.clone()),
                 ("C:\\Data\\tab.txt".to_string(), tab.clone()),
             ]),
-            locale: String::new(),
+            ..Default::default()
         };
         let mut wb = Workbook::new().unwrap();
         let results = wb.apply_power_queries(&m, &["Raw".into(), "Tab".into()], &options).unwrap();

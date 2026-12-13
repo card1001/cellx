@@ -709,6 +709,24 @@ export interface PqSourceView {
   kind: "workbook_table" | "csv" | "excel" | "database" | "query" | "unsupported";
   detail: string;
   file: string | null;
+  /** The CellX connection a database source can become, and why it cannot. */
+  database?: PqDatabaseDraft | null;
+  database_error?: string | null;
+}
+export interface PqDatabaseDraft {
+  engine: "sqlserver" | "postgres" | "mysql";
+  server: string;
+  database: string;
+  query: string;
+}
+/** The account for a database query's connection. */
+export interface PqDbLogin {
+  id: string;
+  server: string;
+  database: string;
+  user: string;
+  password: string;
+  tls_off: boolean;
 }
 export interface PqQueryView {
   name: string;
@@ -1172,8 +1190,8 @@ export const api = {
   saveQualityFailures: (table: string, rules: QualityRule[], output: string) =>
     invoke<TableInfo>("save_quality_failures", { table, rules, output }),
   powerQueries: () => invoke<PqQueryView[]>("power_queries"),
-  applyPowerQueries: (selected: string[], filePaths: Record<string, string>) =>
-    invoke<PqAppliedView[]>("apply_power_queries", { selected, filePaths }),
+  applyPowerQueries: (selected: string[], filePaths: Record<string, string>, databases: Record<string, PqDbLogin>) =>
+    invoke<PqAppliedView[]>("apply_power_queries", { selected, filePaths, databases }),
   transformPipelines: () => invoke<SavedPipeline[]>("transform_pipelines"),
   saveTransformPipeline: (saved: SavedPipeline) => invoke<SavedPipeline[]>("save_transform_pipeline", { saved }),
   deleteTransformPipeline: (id: string) => invoke<SavedPipeline[]>("delete_transform_pipeline", { id }),

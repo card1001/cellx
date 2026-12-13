@@ -4,9 +4,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
-import type { PqAppliedView, PqQueryView, PqSourceView, PqStepView, PqStoppedView } from "../api";
+import type { PqAppliedView, PqDbLogin, PqQueryView, PqSourceView, PqStepView, PqStoppedView } from "../api";
 import { tr } from "../i18n";
-import { appliedStatus, defaultSelection, neededFiles, queryStatus, withDependencies } from "../powerQuery";
+import { appliedStatus, databaseLogins, defaultSelection, neededDatabases, neededFiles, queryStatus, withDependencies } from "../powerQuery";
 import type { PqStatus } from "../powerQuery";
 import { Modal } from "./Dialogs";
 
@@ -78,6 +78,7 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [current, setCurrent] = useState<string | null>(null);
   const [files, setFiles] = useState<Record<string, string>>({});
+  const [logins, setLogins] = useState<Record<string, PqDbLogin>>({});
   const [results, setResults] = useState<PqAppliedView[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -88,6 +89,8 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
         setQueries(list);
         setSelected(defaultSelection(list));
         setCurrent(list[0]?.name ?? null);
+        const drafts = list.flatMap((q) => (q.source.database ? [[q.name, q.source.database] as const] : []));
+        setLogins(Object.fromEntries(drafts.map(([name, d]) => [name, { id: crypto.randomUUID(), server: d.server, database: d.database, user: "", password: "", tls_off: false }])));
       },
       (e) => setError(String(e)),
     );
@@ -96,7 +99,9 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
   const list = queries ?? [];
   const applied = useMemo(() => new Set(withDependencies(list, selected)), [list, selected]);
   const needed = useMemo(() => neededFiles(list, selected), [list, selected]);
+  const databases = useMemo(() => neededDatabases(list, selected), [list, selected]);
   const cur = list.find((q) => q.name === current) ?? null;
+  const editLogin = (name: string, patch: Partial<PqDbLogin>) => setLogins((l) => ({ ...l, [name]: { ...l[name], ...patch } }));
 
   const toggle = (name: string) =>
     setSelected((s) => {
@@ -113,7 +118,7 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
     setBusy(true);
     setError("");
     try {
-      const out = await api.applyPowerQueries([...selected], files);
+      const out = await api.applyPowerQueries([...selected], files, databaseLogins(databases, logins));
       setResults(out);
       props.onApplied(out.find((r) => r.sheet && !r.dependency)?.sheet ?? out.find((r) => r.sheet)?.sheet ?? null);
     } catch (e) {
@@ -214,6 +219,7 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
                 <div>
                   {tr("원본")}: {sourceText(cur.source)}
                 </div>
+                {cur.source.database_error && <div className="err-text">{cur.source.database_error}</div>}
                 <div>
                   {tr("데이터 시트")}: {cur.sheet}
                 </div>
@@ -244,6 +250,28 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
             ))}
           </div>
         )}
+        {databases.length > 0 && (
+          <div className="pq-files">
+            <div>{tr("데이터베이스 원본: 계정을 넣으면 CellX DB 연결을 만들어 가져옵니다. 사용자를 비우면 같은 서버의 위 계정을 씁니다.")}</div>
+            {databases.map((q) => {
+              const login = logins[q.name];
+              if (!login) return null;
+              return (
+                <div key={q.name} className="pq-detail">
+                  <b>{q.name}</b>
+                  <div className="cf-row">
+                    <label>{tr("서버")} <input type="text" value={login.server} onChange={(e) => editLogin(q.name, { server: e.target.value })} /></label>
+                    <label>{tr("데이터베이스")} <input type="text" value={login.database} onChange={(e) => editLogin(q.name, { database: e.target.value })} /></label>
+                    <label>{tr("사용자")} <input type="text" value={login.user} autoComplete="off" onChange={(e) => editLogin(q.name, { user: e.target.value })} /></label>
+                    <label>{tr("비밀번호 (선택)")} <input type="password" value={login.password} autoComplete="off" onChange={(e) => editLogin(q.name, { password: e.target.value })} /></label>
+                    <label><input type="checkbox" checked={login.tls_off} onChange={(e) => editLogin(q.name, { tls_off: e.target.checked })} /> {tr("TLS 없이 연결")}</label>
+                  </div>
+                  <pre className="pq-code">{q.source.database?.query}</pre>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <p className="muted">
           {tr("고른 쿼리와 그 쿼리가 참조하는 쿼리를 데이터 시트로 가져옵니다. 같은 이름의 데이터 시트는 바뀝니다. 바꿀 수 없는 단계에서 멈추고, 그 앞까지만 가져옵니다.")}
         </p>
@@ -253,6 +281,9 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
         <button className="primary" disabled={busy || selected.size === 0} onClick={() => void apply()}>
           {busy ? tr("가져오는 중…") : tr("가져오기")}
         </button>
+        {busy && databases.length > 0 && (
+          <button onClick={() => databases.forEach((q) => void api.cancelConnectorFetch(logins[q.name]?.id ?? ""))}>{tr("중지")}</button>
+        )}
         <button onClick={props.onClose}>{tr("취소")}</button>
       </div>
     </Modal>
