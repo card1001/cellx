@@ -1,13 +1,18 @@
-//! 슬라이서: buttons that filter a table by one of its columns (삽입 → 슬라이서).
-//! The filter itself is the table's AutoFilter; a slicer only shows and sets it.
-//! Kept in xlsx as Excel 2013 table slicers.
+//! 슬라이서: buttons that filter a table by one of its columns, or a pivot
+//! table by one of its fields (삽입 → 슬라이서). The filter itself is the
+//! table's AutoFilter or the pivot's field filter; a slicer only shows and
+//! sets it. Kept in xlsx as Excel 2013 table slicers and Excel 2010 pivot
+//! table slicers (pivots of sheet ranges); the project file keeps every pivot
+//! slicer (`slicers.json`), also those of data sheet and data model pivots.
 
 use serde::{Deserialize, Serialize};
 
 use crate::datatools::ColumnFilter;
 use crate::error::{CellxError, Result};
 use crate::extras::Anchor;
-use crate::ooxml::{SlicerXml, EMU_PER_PX};
+use crate::extras::{parse_model_field, PivotSource};
+use crate::ooxml::{PivotSlicerXml, SlicerXml, EMU_PER_PX};
+use crate::pivotxml::PivotXml;
 use crate::value::Scalar;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
 
@@ -19,11 +24,16 @@ pub struct Slicer {
     /// Also the name of its cache in xlsx (`슬라이서_지역`).
     pub name: String,
     pub caption: String,
+    /// The table; empty for a pivot slicer.
     pub table: String,
+    /// The table's column, or the pivot's field (`표[열]` in a data model pivot).
     pub column: String,
     pub anchor: Anchor,
     /// Buttons side by side.
     pub columns: u32,
+    /// The pivot table it filters, instead of a table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<u32>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -54,8 +64,95 @@ impl Workbook {
         (0..self.sheet_names().len() as u32).flat_map(|s| self.tables_on(s)).collect()
     }
 
-    pub fn slicers(&self, sheet: u32) -> Vec<SlicerView> {
-        self.slicers.iter().filter(|s| s.sheet == sheet).map(|s| self.slicer_view(s)).collect()
+    pub fn slicers(&mut self, sheet: u32) -> Vec<SlicerView> {
+        let mine: Vec<Slicer> = self.slicers.iter().filter(|s| s.sheet == sheet).cloned().collect();
+        mine.iter()
+            .map(|s| match s.pivot {
+                Some(p) => self.pivot_slicer_view(s, p),
+                None => self.slicer_view(s),
+            })
+            .collect()
+    }
+
+    /// A pivot slicer's buttons: the field's values as of the pivot's last
+    /// refresh; the selected ones are its filter on the field.
+    fn pivot_slicer_view(&mut self, s: &Slicer, pivot: u32) -> SlicerView {
+        let empty = SlicerView { slicer: s.clone(), items: Vec::new(), filtered: false };
+        let Some(def) = self.pivots.iter().find(|p| p.id == pivot).cloned() else { return empty };
+        let key = format!("{pivot}\u{1}{}\u{1}{}", s.column.to_lowercase(), serde_json::to_string(&(&def.source, &def.filters)).unwrap_or_default());
+        let values = match self.pivot_slicer_items.get(&key) {
+            Some(v) => v.clone(),
+            None => match self.pivot_slicer_values(&def, &s.column) {
+                Ok(v) => {
+                    self.pivot_slicer_items.insert(key, v.clone());
+                    v
+                }
+                Err(_) => return empty,
+            },
+        };
+        let own = def.filters.iter().find(|f| f.field.eq_ignore_ascii_case(&s.column) && !f.values.is_empty());
+        let items: Vec<SlicerItem> = values
+            .into_iter()
+            .map(|(text, available)| SlicerItem { selected: own.is_none_or(|f| f.values.iter().any(|v| *v == text)), text, available })
+            .collect();
+        let filtered = items.iter().any(|i| !i.selected);
+        SlicerView { slicer: s.clone(), items, filtered }
+    }
+
+    /// 삽입 → 슬라이서 on a pivot table: a slicer for one of its source's
+    /// fields, next to the pivot.
+    pub fn add_pivot_slicer(&mut self, pivot: u32, field: &str, sheet: u32) -> Result<Slicer> {
+        let def = self.pivots.iter().find(|p| p.id == pivot).cloned().ok_or_else(|| CellxError::Calc("피벗 테이블이 없습니다".into()))?;
+        let fields = self.pivot_fields(&def.source, def.sheet)?;
+        let field = match &def.source {
+            PivotSource::Model => {
+                let (t, c) = parse_model_field(field).ok_or_else(|| CellxError::Calc(format!("필드가 없습니다: {field}")))?;
+                fields.into_iter().find(|f| parse_model_field(f).is_some_and(|(ft, fc)| ft.eq_ignore_ascii_case(&t) && fc.eq_ignore_ascii_case(&c)))
+            }
+            _ => fields.into_iter().find(|f| f.eq_ignore_ascii_case(field)),
+        }
+        .ok_or_else(|| CellxError::Calc(format!("필드가 없습니다: {field}")))?;
+        let caption = match &def.source {
+            PivotSource::Model => parse_model_field(&field).map(|(_, c)| c).unwrap_or_else(|| field.clone()),
+            _ => field.clone(),
+        };
+        let name = self.new_slicer_name(&caption);
+        let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
+        let (row, col) = if sheet == def.sheet { (def.row, def.col + def.extent.1.max(1) + 1) } else { (1, 1) };
+        let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
+        let slicer = Slicer { id: self.next_object_id, sheet, name, caption, table: String::new(), column: field, anchor, columns: 1, pivot: Some(pivot) };
+        self.next_object_id += 1;
+        let start = self.begin();
+        self.slicers.push(slicer.clone());
+        self.commit(start)?;
+        Ok(slicer)
+    }
+
+    /// `슬라이서_열`, numbered when taken; also the slicer cache's defined name in xlsx.
+    fn new_slicer_name(&self, column: &str) -> String {
+        let taken = |n: &str| self.slicers.iter().any(|s| s.name.eq_ignore_ascii_case(n));
+        let base = format!("슬라이서_{}", column.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>());
+        std::iter::once(base.clone()).chain((1..).map(|n| format!("{base}{n}"))).find(|n| !taken(n)).unwrap_or(base)
+    }
+
+    /// The pivot slicers, which the project file keeps (`slicers.json`).
+    pub fn pivot_slicers(&self) -> Vec<Slicer> {
+        self.slicers.iter().filter(|s| s.pivot.is_some()).cloned().collect()
+    }
+
+    /// The pivot slicers of a project, in place of those read from its xlsx
+    /// (whose pivots `pivots.json` replaced).
+    pub(crate) fn set_pivot_slicers(&mut self, slicers: Vec<Slicer>) {
+        self.slicers.retain(|s| s.pivot.is_none());
+        self.next_object_id = self.next_object_id.max(slicers.iter().map(|s| s.id + 1).max().unwrap_or(1));
+        // A table slicer read from the xlsx may have the id a saved one had.
+        for s in &mut self.slicers {
+            if slicers.iter().any(|x| x.id == s.id) {
+                s.id = self.next_object_id;
+                self.next_object_id += 1;
+            }
+        }
+        self.slicers.extend(slicers);
     }
 
     fn slicer_view(&self, s: &Slicer) -> SlicerView {
@@ -91,12 +188,10 @@ impl Workbook {
     pub fn add_slicer(&mut self, table: &str, column: &str, sheet: u32) -> Result<Slicer> {
         let t = self.tables_on_all().into_iter().find(|t| t.name.eq_ignore_ascii_case(table)).ok_or_else(|| CellxError::Calc(format!("표가 없습니다: {table}")))?;
         let column = t.columns.iter().find(|c| c.eq_ignore_ascii_case(column)).cloned().ok_or_else(|| CellxError::Calc(format!("열이 없습니다: {column}")))?;
-        let taken = |n: &str| self.slicers.iter().any(|s| s.name.eq_ignore_ascii_case(n));
-        let base = format!("슬라이서_{}", column.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>());
-        let name = std::iter::once(base.clone()).chain((1..).map(|n| format!("{base}{n}"))).find(|n| !taken(n)).unwrap_or(base);
+        let name = self.new_slicer_name(&column);
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
         let anchor = Anchor { row: t.range.r0, col: t.range.c1 + 2, dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
-        let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1 };
+        let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1, pivot: None };
         self.next_object_id += 1;
         let start = self.begin();
         // The table's filter is what the slicer sets.
@@ -118,6 +213,7 @@ impl Workbook {
                 table: s.table.clone(),
                 column: s.column.clone(),
                 name: s.name.clone(),
+                pivot: s.pivot,
                 columns: slicer.columns.clamp(1, 20),
                 anchor: Anchor { width: slicer.anchor.width.max(40.0), height: slicer.anchor.height.max(40.0), row: slicer.anchor.row.max(1), col: slicer.anchor.col.max(1), ..slicer.anchor },
                 ..slicer
@@ -137,14 +233,47 @@ impl Workbook {
     /// Clicking buttons: the values to show, or `None` for 필터 지우기.
     pub fn slicer_select(&mut self, id: u32, values: Option<Vec<String>>) -> Result<RecalcStats> {
         let s = self.slicers.iter().find(|s| s.id == id).cloned().ok_or_else(|| CellxError::Calc("슬라이서가 없습니다".into()))?;
+        if let Some(p) = s.pivot {
+            return self.set_pivot_filter(p, &s.column, values);
+        }
         let (ts, _, col, _) = self.slicer_target(&s).ok_or_else(|| CellxError::Calc(format!("슬라이서의 표나 열이 없습니다: {}[{}]", s.table, s.column)))?;
         self.set_filter_column(ts, ColumnFilter { col, values, conditions: Vec::new(), and: true })
     }
 
-    pub(crate) fn slicer_parts(&self) -> Vec<(u32, SlicerXml)> {
+    /// The slicers as xlsx parts: table slicers, and the slicers of the pivots
+    /// written as Excel pivot tables (`pivots`); the others live only in the
+    /// project file.
+    pub(crate) fn slicer_parts(&self, pivots: &[PivotXml]) -> Vec<(u32, SlicerXml)> {
         self.slicers
             .iter()
             .filter_map(|s| {
+                if let Some(id) = s.pivot {
+                    let px = pivots.iter().find(|p| p.id == id)?;
+                    let def = self.pivots.iter().find(|p| p.id == id)?;
+                    let i = px.fields.iter().position(|f| f.eq_ignore_ascii_case(&s.column))?;
+                    let shared = px.items.get(i)?.as_ref()?;
+                    let own = def.filters.iter().find(|f| f.field.eq_ignore_ascii_case(&s.column) && !f.values.is_empty());
+                    let items = shared.iter().map(|t| own.is_none_or(|f| f.values.iter().any(|v| v == t))).collect();
+                    let tab = self.model().workbook.worksheets.get(px.sheet as usize)?.sheet_id;
+                    let (from, to) = self.to_marker(s.sheet, &s.anchor);
+                    return Some((
+                        s.sheet,
+                        SlicerXml {
+                            name: s.caption.clone(),
+                            cache: s.name.clone(),
+                            caption: s.caption.clone(),
+                            column: px.fields[i].clone(),
+                            table: String::new(),
+                            column_id: 0,
+                            columns: s.columns,
+                            from,
+                            to,
+                            cx: (s.anchor.width * EMU_PER_PX) as i64,
+                            cy: (s.anchor.height * EMU_PER_PX) as i64,
+                            pivot: Some(PivotSlicerXml { tables: vec![(tab, px.name.clone())], cache_id: px.cache_id, items }),
+                        },
+                    ));
+                }
                 let t = self.model().workbook.tables.values().find(|t| t.name.eq_ignore_ascii_case(&s.table))?;
                 let column_id = t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&s.column))?.id;
                 let (from, to) = self.to_marker(s.sheet, &s.anchor);
@@ -162,15 +291,28 @@ impl Workbook {
                         to,
                         cx: (s.anchor.width * EMU_PER_PX) as i64,
                         cy: (s.anchor.height * EMU_PER_PX) as i64,
+                        pivot: None,
                     },
                 ))
             })
             .collect()
     }
 
-    pub(crate) fn import_slicers(&mut self, xlsx: &[u8]) {
+    /// The slicers of an xlsx file; `pivots` gives (sheet, name, id) of the
+    /// pivot tables read from it. A slicer connected to several pivot tables
+    /// filters the first of them that CellX read.
+    pub(crate) fn import_slicers(&mut self, xlsx: &[u8], pivots: &[(u32, String, u32)]) {
         for (sheet, x) in crate::ooxml::read_slicers(xlsx) {
             let sheet = sheet as u32;
+            let pivot = if x.pivot_tables.is_empty() {
+                None
+            } else {
+                let found = x.pivot_tables.iter().find_map(|(ps, pn)| pivots.iter().find(|(s, n, _)| s == ps && n == pn).map(|p| p.2));
+                match found {
+                    Some(id) => Some(id),
+                    None => continue,
+                }
+            };
             let dx = x.from.col_off as f64 / EMU_PER_PX;
             let dy = x.from.row_off as f64 / EMU_PER_PX;
             let (width, height) = if x.cx > 0 && x.cy > 0 {
@@ -192,6 +334,7 @@ impl Workbook {
                 column: x.column,
                 anchor: Anchor { row: x.from.row + 1, col: x.from.col + 1, dx, dy, width: width.max(40.0), height: height.max(40.0) },
                 columns: x.columns.max(1),
+                pivot,
             });
         }
     }
@@ -231,5 +374,153 @@ mod tests {
         assert!(v.filtered);
         back.slicer_select(v.slicer.id, None).unwrap();
         assert!(!back.slicers(0)[0].filtered);
+    }
+
+    fn texts(v: &SlicerView) -> Vec<(&str, bool, bool)> {
+        v.items.iter().map(|i| (i.text.as_str(), i.selected, i.available)).collect()
+    }
+
+    /// The grand total of a pivot: its last cell.
+    fn total(wb: &Workbook, id: u32) -> Scalar {
+        let p = wb.pivots().into_iter().find(|p| p.id == id).unwrap();
+        wb.value(p.sheet, p.row + p.extent.0 - 1, p.col + p.extent.1 - 1).unwrap()
+    }
+
+    fn part(path: &std::path::Path, prefix: &str) -> Vec<String> {
+        use std::io::Read;
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let names: Vec<String> = zip.file_names().filter_map(|n| n.ok()).filter(|n| n.starts_with(prefix)).map(|n| n.to_string()).collect();
+        names
+            .iter()
+            .map(|n| {
+                let mut s = String::new();
+                zip.by_name(n).unwrap().read_to_string(&mut s).unwrap();
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pivot_slicers_filter_range_pivots_and_round_trip_as_excel_2010_slicers() {
+        use crate::extras::{Aggregate, PivotDef, PivotSource, PivotValue};
+        let mut wb = Workbook::new().unwrap();
+        let rows = [["지역", "상품", "금액"], ["서울", "A", "100"], ["부산", "A", "50"], ["서울", "B", "30"], ["서울", "A", "20"]];
+        let mut cells = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            for (j, v) in r.iter().enumerate() {
+                cells.push((i as i32 + 1, j as i32 + 1, v.to_string()));
+            }
+        }
+        wb.set_inputs(0, &cells).unwrap();
+        let def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "A1:C5".into() },
+            rows: vec!["지역".into()],
+            columns: None,
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            sheet: 0,
+            row: 1,
+            col: 6,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        };
+        let p = wb.save_pivot(def, false).unwrap();
+        assert!(wb.add_pivot_slicer(p.id, "없는 열", 0).is_err());
+        // A field off the pivot's axes, and a row field.
+        let goods = wb.add_pivot_slicer(p.id, "상품", 0).unwrap();
+        let region = wb.add_pivot_slicer(p.id, "지역", 0).unwrap();
+        assert_eq!((goods.pivot, goods.table.as_str(), goods.name.as_str()), (Some(p.id), "", "슬라이서_상품"));
+        assert_eq!(region.anchor.col, 6 + 2 + 1);
+        assert_eq!(texts(&wb.slicers(0)[0]), vec![("A", true, true), ("B", true, true)]);
+        assert_eq!(total(&wb, p.id), Scalar::Number(200.0));
+
+        wb.slicer_select(goods.id, Some(vec!["B".into()])).unwrap();
+        assert_eq!(total(&wb, p.id), Scalar::Number(30.0));
+        let views = wb.slicers(0);
+        assert!(views[0].filtered && texts(&views[0]) == vec![("A", false, true), ("B", true, true)]);
+        // 부산 has no B: greyed in the other slicer, which filters nothing.
+        assert!(!views[1].filtered);
+        assert_eq!(texts(&views[1]), vec![("부산", true, false), ("서울", true, true)]);
+        assert_eq!(wb.pivots()[0].filters.len(), 1);
+        // Undo takes the filter back.
+        wb.undo().unwrap();
+        assert_eq!(total(&wb, p.id), Scalar::Number(200.0));
+        assert!(!wb.slicers(0)[0].filtered);
+        wb.redo().unwrap();
+        assert_eq!(total(&wb, p.id), Scalar::Number(30.0));
+
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("pivot-slicer.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let caches = part(&path, "xl/slicerCaches/");
+        assert_eq!(caches.len(), 2);
+        let goods_cache = caches.iter().find(|c| c.contains(r#"sourceName="상품""#)).unwrap();
+        assert!(goods_cache.contains(r#"<pivotTables><pivotTable tabId="1" name="피벗 테이블1"/></pivotTables>"#), "{goods_cache}");
+        assert!(goods_cache.contains(r#"<tabular pivotCacheId="1"><items count="2"><i x="0"/><i x="1" s="1"/></items></tabular>"#), "{goods_cache}");
+        assert!(part(&path, "xl/pivotCache/")[0].contains(r#"<x14:pivotCacheDefinition pivotCacheId="1"/>"#));
+        // The slicer's field is no page field: its filter is in its items.
+        let table = &part(&path, "xl/pivotTables/")[0];
+        assert!(!table.contains("pageField"), "{table}");
+        assert!(table.contains(r#"<pivotField multipleItemSelectionAllowed="1" showAll="0"><items count="3"><item x="0" h="1"/><item x="1"/>"#), "{table}");
+        let book = &part(&path, "xl/workbook.xml")[0];
+        assert!(book.contains("{BBE1A952-AA13-448e-AADC-164F8A28A991}") && !book.contains("{46BE6895-7355-4a93-B00E-2C351335B9C9}"));
+        assert!(part(&path, "xl/worksheets/sheet1.xml")[0].contains("{A8765BA9-456A-4dab-B4F3-ACF838C121DE}"));
+        assert!(part(&path, "xl/drawings/drawing")[0].contains(r#"Requires="a14""#));
+
+        let mut back = Workbook::open_xlsx(&path).unwrap();
+        let pivot = back.pivots()[0].id;
+        let views = back.slicers(0);
+        assert_eq!(views.len(), 2);
+        let g = views.iter().find(|v| v.slicer.column == "상품").unwrap();
+        assert_eq!((g.slicer.pivot, g.slicer.name.as_str()), (Some(pivot), "슬라이서_상품"));
+        assert_eq!(texts(g), vec![("A", false, true), ("B", true, true)]);
+        let id = g.slicer.id;
+        back.slicer_select(id, None).unwrap();
+        assert_eq!(total(&back, pivot), Scalar::Number(200.0));
+        assert!(back.pivots()[0].filters.is_empty());
+        // Deleting the pivot deletes its slicers.
+        back.delete_pivot(pivot).unwrap();
+        assert!(back.slicers(0).is_empty());
+    }
+
+    #[test]
+    fn slicers_of_data_sheet_and_data_model_pivots_are_kept_in_the_project() {
+        use crate::extras::{Aggregate, PivotSource};
+        let mut wb = crate::objects::tests::model_book();
+        let mut table = crate::objects::tests::model_pivot(&["pid"], None, &[("amount", Aggregate::Sum)], 1);
+        table.source = PivotSource::Table { name: "sales".into() };
+        let table = wb.save_pivot(table, false).unwrap();
+        let model = crate::objects::tests::model_pivot(&["customers[region]"], None, &[("sales[amount]", Aggregate::Sum)], 8);
+        let model = wb.save_pivot(model, false).unwrap();
+        let by_pid = wb.add_pivot_slicer(table.id, "pid", 0).unwrap();
+        let by_category = wb.add_pivot_slicer(model.id, "products[category]", 0).unwrap();
+        assert_eq!((by_category.caption.as_str(), by_category.column.as_str()), ("category", "products[category]"));
+        assert_eq!(total(&wb, table.id), Scalar::Number(19.0));
+        wb.slicer_select(by_pid.id, Some(vec!["p2".into()])).unwrap();
+        assert_eq!(total(&wb, table.id), Scalar::Number(11.0));
+        wb.slicer_select(by_category.id, Some(vec!["A".into()])).unwrap();
+        assert_eq!(total(&wb, model.id), Scalar::Number(8.0));
+        let views = wb.slicers(0);
+        assert_eq!(texts(&views[1]), vec![("A", true, true), ("B", false, true)]);
+
+        // Not in the xlsx (no Excel pivot tables), but in the project.
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("slicers.cellx");
+        crate::project::save_project(&mut wb, &path).unwrap();
+        let mut back = crate::project::open_project(&path).unwrap();
+        let views = back.slicers(0);
+        assert_eq!(views.len(), 2);
+        assert_eq!((views[0].slicer.pivot, views[1].slicer.pivot), (Some(table.id), Some(model.id)));
+        assert_eq!(texts(&views[0]), vec![("p1", false, true), ("p2", true, true)]);
+        back.slicer_select(views[0].slicer.id, None).unwrap();
+        assert_eq!(total(&back, table.id), Scalar::Number(19.0));
+        // Ids stay unique after opening.
+        let s = back.add_pivot_slicer(model.id, "customers[region]", 0).unwrap();
+        assert!(back.pivots().iter().all(|p| p.id != s.id) && views.iter().all(|v| v.slicer.id != s.id));
     }
 }

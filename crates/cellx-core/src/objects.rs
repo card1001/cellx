@@ -11,7 +11,7 @@ use crate::data::quote_ident;
 use crate::error::{CellxError, Result};
 use crate::extras::{
     chart_data, default_series_in_rows, model_field, parse_model_field, parse_range, Aggregate, Anchor, Chart,
-    ChartData, ChartKind, DateGroup, PivotDef, PivotSource, PivotValue,
+    ChartData, ChartKind, DateGroup, PivotDef, PivotFilter, PivotSource, PivotValue,
 };
 use crate::ooxml::{self, ChartXml, Marker, MemoXml, SheetParts, EMU_PER_PX};
 use crate::refs::{self, column_name, Axis};
@@ -639,12 +639,13 @@ impl Workbook {
             p.data_tables = self.data_table_formulas(i as u32);
             p.views = self.custom_sheet_views_xml(i as u32);
         }
-        for (k, x) in self.pivot_parts().into_iter().enumerate() {
+        let pivot_xml = self.pivot_parts();
+        for (k, x) in pivot_xml.iter().enumerate() {
             if let Some(p) = parts.get_mut(x.sheet as usize) {
-                p.pivots.push((k, x.table));
+                p.pivots.push((k, x.table.clone()));
             }
         }
-        for (sheet, x) in self.slicer_parts() {
+        for (sheet, x) in self.slicer_parts(&pivot_xml) {
             if let Some(p) = parts.get_mut(sheet as usize) {
                 p.slicers.push(x);
             }
@@ -683,13 +684,13 @@ impl Workbook {
         self.import_charts(xlsx);
         self.import_pictures(xlsx);
         self.import_shapes(xlsx);
-        self.import_slicers(xlsx);
         self.import_whatif(xlsx);
         self.import_book(xlsx);
         self.external_links = ooxml::read_external_links(xlsx);
         self.power_query_parts = crate::powerquery::read_power_query_parts(xlsx);
         self.model_mut().external_books = std::sync::Arc::new(ooxml::external_books(&self.external_links));
-        self.import_pivot_tables(xlsx);
+        let pivot_names = self.import_pivot_tables(xlsx);
+        self.import_slicers(xlsx, &pivot_names);
         self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
         // CellX writes these names itself on save.
         self.model_mut()
@@ -1160,6 +1161,31 @@ impl Workbook {
         }
     }
 
+    /// A slicer's click: the values of `field` the pivot keeps (`None` for
+    /// all), as the pivot's filter on that field, and the pivot refreshed.
+    pub(crate) fn set_pivot_filter(&mut self, id: u32, field: &str, values: Option<Vec<String>>) -> Result<RecalcStats> {
+        let mut def = self.pivots.iter().find(|p| p.id == id).cloned().ok_or_else(|| CellxError::Calc("피벗 테이블이 없습니다".into()))?;
+        let values = values.filter(|v| !v.is_empty());
+        match (def.filters.iter().position(|f| f.field.eq_ignore_ascii_case(field)), values) {
+            (Some(k), Some(values)) => def.filters[k].values = values,
+            (None, Some(values)) => def.filters.push(PivotFilter { field: field.to_string(), values }),
+            (Some(k), None) => {
+                def.filters.remove(k);
+            }
+            (None, None) => {}
+        }
+        let start = self.begin();
+        let out = self.write_pivot(&mut def);
+        if out.is_ok() {
+            if let Some(p) = self.pivots.iter_mut().find(|p| p.id == id) {
+                *p = def;
+            }
+        }
+        let stats = self.commit(start);
+        out?;
+        stats
+    }
+
     pub fn delete_pivot(&mut self, id: u32) -> Result<RecalcStats> {
         let start = self.begin();
         if let Some(p) = self.pivots.iter().find(|p| p.id == id).cloned() {
@@ -1168,6 +1194,7 @@ impl Workbook {
                 self.um.range_clear_all(&area.area(p.sheet))?;
             }
             self.pivots.retain(|x| x.id != id);
+            self.slicers.retain(|s| s.pivot != Some(id));
         }
         self.commit(start)
     }
@@ -1215,6 +1242,8 @@ impl Workbook {
         }
         def.extent = (rows, cols);
         def.excel_items = None;
+        // Slicer buttons follow the data as of this refresh.
+        self.pivot_slicer_items.clear();
         let text = |r: i32, c: i32| key_text(grid.cells.get(r as usize).and_then(|row| row.get(c as usize)).unwrap_or(&Scalar::Empty));
         def.lookup = crate::pivotxml::cellx_layout(def, text).map(std::sync::Arc::new);
         Ok(())
@@ -1378,6 +1407,54 @@ impl Workbook {
             .data()
             .rows(&format!("SELECT DISTINCT COALESCE(CAST({f} AS VARCHAR), '') AS v FROM {table} ORDER BY v LIMIT 1000"), &[], 1000)
             .map(|(_, rows, _)| rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect());
+        if temp {
+            let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
+        }
+        result
+    }
+
+    /// A pivot slicer's buttons: the field's values as the pivot's filters
+    /// compare them (numbers in order, then text), each with whether some row
+    /// is left by the pivot's filters on other fields. Data model pivots
+    /// leave every value available.
+    pub(crate) fn pivot_slicer_values(&mut self, def: &PivotDef, field: &str) -> Result<Vec<(String, bool)>> {
+        if matches!(def.source, PivotSource::Model) {
+            return Ok(self.pivot_field_values(def, field)?.into_iter().map(|v| (v, true)).collect());
+        }
+        let (table, temp) = match &def.source {
+            PivotSource::Table { name } => (quote_ident(name), false),
+            PivotSource::Model => unreachable!(),
+            PivotSource::Range { range } => {
+                self.load_range_table(range, def.sheet)?;
+                (quote_ident(PIVOT_TABLE), true)
+            }
+        };
+        let f = quote_ident(field);
+        let distinct = |from: &str| {
+            format!(
+                "SELECT v FROM (SELECT DISTINCT COALESCE(CAST({f} AS VARCHAR), '') AS v FROM {from}) ORDER BY TRY_CAST(v AS DOUBLE) NULLS LAST, v LIMIT 1000"
+            )
+        };
+        let texts = |rows: Vec<Vec<Scalar>>| -> Vec<String> {
+            rows.into_iter().map(|r| match &r[0] { Scalar::Text(t) => t.clone(), other => other.display() }).collect()
+        };
+        let mut others = def.clone();
+        others.date_groups.clear();
+        others.filters.retain(|x| !x.field.eq_ignore_ascii_case(field) && !x.values.is_empty());
+        let result = (|| -> Result<Vec<(String, bool)>> {
+            let (_, rows, _) = self.data().rows(&distinct(&table), &[], 1000)?;
+            let all = texts(rows);
+            if others.filters.is_empty() {
+                return Ok(all.into_iter().map(|v| (v, true)).collect());
+            }
+            let source = self.pivot_source(&others, &table)?;
+            let (_, rows, _) = self.data().rows(&distinct(&source), &[], 1000)?;
+            let left: HashSet<String> = texts(rows).into_iter().collect();
+            Ok(all.into_iter().map(|v| {
+                let a = left.contains(&v);
+                (v, a)
+            }).collect())
+        })();
         if temp {
             let _ = self.data().execute_internal(&format!("DROP TABLE IF EXISTS {table}"));
         }

@@ -387,6 +387,9 @@ pub struct Workbook {
     pub(crate) shapes: Vec<crate::shapes::Shape>,
     pub(crate) sparklines: Vec<crate::sparklines::SparklineGroup>,
     pub(crate) slicers: Vec<crate::slicers::Slicer>,
+    /// Buttons of pivot slicers (value, available) by pivot, field and
+    /// filters, as of the pivot's last refresh (like Excel's pivot cache).
+    pub(crate) pivot_slicer_items: HashMap<String, Vec<(String, bool)>>,
     pub(crate) data_tables: Vec<crate::whatif::DataTable>,
     pub(crate) scenarios: Vec<crate::whatif::Scenario>,
     pub(crate) book_protection: Option<crate::book::BookProtection>,
@@ -469,6 +472,7 @@ impl Workbook {
             shapes: Vec::new(),
             sparklines: Vec::new(),
             slicers: Vec::new(),
+            pivot_slicer_items: HashMap::new(),
             data_tables: Vec::new(),
             scenarios: Vec::new(),
             book_protection: None,

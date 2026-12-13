@@ -89,6 +89,18 @@ pub struct SlicerXml {
     pub to: Marker,
     pub cx: i64,
     pub cy: i64,
+    /// A pivot table slicer (Excel 2010) instead of a table slicer.
+    pub pivot: Option<PivotSlicerXml>,
+}
+
+/// What a pivot table slicer's cache holds.
+pub struct PivotSlicerXml {
+    /// (`sheetId`, name) of the pivot tables it filters.
+    pub tables: Vec<(u32, String)>,
+    /// The `pivotCacheId` of their cache.
+    pub cache_id: u32,
+    /// Whether each shared item of the field is selected.
+    pub items: Vec<bool>,
 }
 
 #[derive(Default)]
@@ -888,10 +900,16 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             ));
         }
         let mut ext = p.ext.clone();
-        if !p.slicers.is_empty() {
+        // Table slicers (Excel 2013) and pivot table slicers (Excel 2010) are
+        // listed in separate slicer parts, each in its own worksheet extension.
+        for pivot_kind in [false, true] {
+            let group: Vec<&SlicerXml> = p.slicers.iter().filter(|x| x.pivot.is_some() == pivot_kind).collect();
+            if group.is_empty() {
+                continue;
+            }
             slicer_no += 1;
-            let items: String = p
-                .slicers
+            let rid = if pivot_kind { "rIdCxSlicerPivot" } else { "rIdCxSlicer" };
+            let items: String = group
                 .iter()
                 .map(|x| {
                     format!(
@@ -911,10 +929,14 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             );
             overrides.push_str(&format!(r#"<Override PartName="/xl/slicers/slicer{slicer_no}.xml" ContentType="application/vnd.ms-excel.slicer+xml"/>"#));
             rels.push(format!(
-                r#"<Relationship Id="rIdCxSlicer" Type="http://schemas.microsoft.com/office/2007/relationships/slicer" Target="../slicers/slicer{slicer_no}.xml"/>"#
+                r#"<Relationship Id="{rid}" Type="http://schemas.microsoft.com/office/2007/relationships/slicer" Target="../slicers/slicer{slicer_no}.xml"/>"#
             ));
-            ext.push_str(r#"<ext uri="{3A4CF648-6AED-40f4-86FF-DC5316D8AED3}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerList xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x14:slicer r:id="rIdCxSlicer"/></x14:slicerList></ext>"#);
-            caches.extend(p.slicers.iter());
+            if pivot_kind {
+                ext.push_str(r#"<ext uri="{A8765BA9-456A-4dab-B4F3-ACF838C121DE}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerList><x14:slicer r:id="rIdCxSlicerPivot"/></x14:slicerList></ext>"#);
+            } else {
+                ext.push_str(r#"<ext uri="{3A4CF648-6AED-40f4-86FF-DC5316D8AED3}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerList xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x14:slicer r:id="rIdCxSlicer"/></x14:slicerList></ext>"#);
+            }
+            caches.extend(group);
         }
 
         if !p.charts.is_empty() || !p.pictures.is_empty() || !p.shapes.is_empty() || !p.slicers.is_empty() {
@@ -942,8 +964,14 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                         k.col, k.col_off, k.row, k.row_off
                     )
                 };
+                // Pivot table slicers came with Excel 2010, table slicers with 2013.
+                let (choice, note) = if x.pivot.is_some() {
+                    (r#"<mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">"#, "이 도형은 피벗 테이블 슬라이서를 나타냅니다. 피벗 테이블 슬라이서는 Excel 2010 이상에서 지원됩니다.")
+                } else {
+                    (r#"<mc:Choice xmlns:sle15="http://schemas.microsoft.com/office/drawing/2012/slicer" Requires="sle15">"#, "이 도형은 테이블 슬라이서를 나타냅니다. 테이블 슬라이서는 Excel 2013 이상에서 지원됩니다.")
+                };
                 anchors.push_str(&format!(
-                    r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:sle15="http://schemas.microsoft.com/office/drawing/2012/slicer" Requires="sle15"><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{}" name="{}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer"><sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="{}"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="1100"/><a:t>이 도형은 테이블 슬라이서를 나타냅니다. 테이블 슬라이서는 Excel 2013 이상에서 지원됩니다.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent><xdr:clientData/></xdr:twoCellAnchor>"#,
+                    r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">{choice}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{}" name="{}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer"><sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="{}"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="1100"/><a:t>{note}</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent><xdr:clientData/></xdr:twoCellAnchor>"#,
                     m("from", &x.from),
                     m("to", &x.to),
                     3000 + k,
@@ -1260,27 +1288,42 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     // Slicer caches: one part each, named in the workbook, listed in its extLst.
     let mut slicer_names = String::new();
     let mut cache_refs = String::new();
+    // Pivot table slicer caches are Excel 2010's, listed in their own extension.
+    let mut pivot_cache_refs = String::new();
     let mut wb_rels_new = String::new();
     for (k, x) in caches.iter().enumerate() {
-        let Some(table_id) = table_ids.get(&x.table.to_lowercase()) else { continue };
         let n = k + 1;
-        put(
-            &mut map,
-            &mut order,
-            format!("xl/slicerCaches/slicerCache{n}.xml"),
-            format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><slicerCacheDefinition xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="{}" sourceName="{}"><extLst><x:ext uri="{{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:tableSlicerCache tableId="{table_id}" column="{}"/></x:ext></extLst></slicerCacheDefinition>"#,
-                esc(&x.cache),
-                esc(&x.column),
-                x.column_id
-            )
-            .into_bytes(),
+        let head = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><slicerCacheDefinition xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="{}" sourceName="{}">"#,
+            esc(&x.cache),
+            esc(&x.column)
         );
+        let xml = match &x.pivot {
+            Some(pv) => {
+                let tables: String = pv.tables.iter().map(|(tab, name)| format!(r#"<pivotTable tabId="{tab}" name="{}"/>"#, esc(name))).collect();
+                let items: String =
+                    pv.items.iter().enumerate().map(|(i, sel)| if *sel { format!(r#"<i x="{i}" s="1"/>"#) } else { format!(r#"<i x="{i}"/>"#) }).collect();
+                format!(
+                    r#"{head}<pivotTables>{tables}</pivotTables><data><tabular pivotCacheId="{}"><items count="{}">{items}</items></tabular></data></slicerCacheDefinition>"#,
+                    pv.cache_id,
+                    pv.items.len()
+                )
+            }
+            None => {
+                let Some(table_id) = table_ids.get(&x.table.to_lowercase()) else { continue };
+                format!(
+                    r#"{head}<extLst><x:ext uri="{{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:tableSlicerCache tableId="{table_id}" column="{}"/></x:ext></extLst></slicerCacheDefinition>"#,
+                    x.column_id
+                )
+            }
+        };
+        put(&mut map, &mut order, format!("xl/slicerCaches/slicerCache{n}.xml"), xml.into_bytes());
         overrides.push_str(&format!(r#"<Override PartName="/xl/slicerCaches/slicerCache{n}.xml" ContentType="application/vnd.ms-excel.slicerCache+xml"/>"#));
         wb_rels_new.push_str(&format!(
             r#"<Relationship Id="rIdCxSlicerCache{n}" Type="http://schemas.microsoft.com/office/2007/relationships/slicerCache" Target="slicerCaches/slicerCache{n}.xml"/>"#
         ));
-        cache_refs.push_str(&format!(r#"<x14:slicerCache r:id="rIdCxSlicerCache{n}"/>"#));
+        let refs = if x.pivot.is_some() { &mut pivot_cache_refs } else { &mut cache_refs };
+        refs.push_str(&format!(r#"<x14:slicerCache r:id="rIdCxSlicerCache{n}"/>"#));
         slicer_names.push_str(&format!(r#"<definedName name="{}">#N/A</definedName>"#, esc(&x.cache)));
     }
     let mut pivot_caches = String::new();
@@ -1388,12 +1431,20 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             put(&mut map, &mut order, "xl/workbook.xml".into(), wb.into_bytes());
         }
     }
-    if !cache_refs.is_empty() {
+    if !cache_refs.is_empty() || !pivot_cache_refs.is_empty() {
         if let Some(wb) = map.get("xl/workbook.xml") {
             let mut wb = String::from_utf8_lossy(wb).to_string();
-            let ext = format!(
-                r#"<ext uri="{{46BE6895-7355-4a93-B00E-2C351335B9C9}}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:slicerCaches xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">{cache_refs}</x15:slicerCaches></ext>"#
-            );
+            let mut ext = String::new();
+            if !pivot_cache_refs.is_empty() {
+                ext.push_str(&format!(
+                    r#"<ext uri="{{BBE1A952-AA13-448e-AADC-164F8A28A991}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:slicerCaches>{pivot_cache_refs}</x14:slicerCaches></ext>"#
+                ));
+            }
+            if !cache_refs.is_empty() {
+                ext.push_str(&format!(
+                    r#"<ext uri="{{46BE6895-7355-4a93-B00E-2C351335B9C9}}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:slicerCaches xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">{cache_refs}</x15:slicerCaches></ext>"#
+                ));
+            }
             let end = wb.rfind("</workbook>").unwrap_or(wb.len());
             if wb[..end].trim_end().ends_with("</extLst>") {
                 let at = wb[..end].rfind("</extLst>").unwrap_or(end);
@@ -1930,12 +1981,17 @@ pub(crate) fn read_shapes(xlsx: &[u8]) -> Vec<(usize, Marker, Option<Marker>, Op
     out
 }
 
-/// A table slicer of an xlsx file.
+/// A table or pivot table slicer of an xlsx file.
 pub(crate) struct ImportedSlicer {
     pub cache: String,
     pub caption: String,
+    /// The table, or empty for a pivot table slicer.
     pub table: String,
+    /// The table's column, or the pivot cache field.
     pub column: String,
+    /// (sheet index, name) of the pivot tables a pivot table slicer filters
+    /// (more than one when it is connected to several reports).
+    pub pivot_tables: Vec<(u32, String)>,
     pub columns: u32,
     pub from: Marker,
     pub to: Marker,
@@ -1963,8 +2019,15 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
             tables.insert(id.to_string(), (name.to_string(), cols));
         }
     }
-    // Caches by name → (table, column).
-    let mut caches: HashMap<String, (String, String)> = HashMap::new();
+    // Sheet indexes by sheetId, for the pivot tables of pivot table slicers.
+    let sheet_ids: HashMap<String, u32> = wb_doc
+        .descendants()
+        .filter(|n| n.has_tag_name("sheet"))
+        .enumerate()
+        .filter_map(|(i, n)| Some((n.attribute("sheetId")?.to_string(), i as u32)))
+        .collect();
+    // Caches by name → (table, column, pivot tables).
+    let mut caches: HashMap<String, (String, String, Vec<(u32, String)>)> = HashMap::new();
     for (kind, part) in wb_rels.values() {
         if kind != "slicerCache" {
             continue;
@@ -1972,11 +2035,25 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
         let Some(x) = read_part(&mut zip, part) else { continue };
         let Ok(d) = roxmltree::Document::parse(&x) else { continue };
         let r = d.root_element();
-        let Some(tc) = r.descendants().find(|n| n.has_tag_name("tableSlicerCache")) else { continue };
-        let (Some(name), Some(tid), Some(cid)) = (r.attribute("name"), tc.attribute("tableId"), tc.attribute("column")) else { continue };
-        let Some((table, cols)) = tables.get(tid) else { continue };
-        let Some(column) = cols.get(cid) else { continue };
-        caches.insert(name.to_string(), (table.clone(), column.clone()));
+        let Some(name) = r.attribute("name") else { continue };
+        if let Some(tc) = r.descendants().find(|n| n.has_tag_name("tableSlicerCache")) {
+            let (Some(tid), Some(cid)) = (tc.attribute("tableId"), tc.attribute("column")) else { continue };
+            let Some((table, cols)) = tables.get(tid) else { continue };
+            let Some(column) = cols.get(cid) else { continue };
+            caches.insert(name.to_string(), (table.clone(), column.clone(), Vec::new()));
+        } else if r.descendants().any(|n| n.has_tag_name("tabular")) {
+            // An Excel 2010 pivot table slicer over a worksheet cache (not OLAP).
+            let Some(field) = r.attribute("sourceName") else { continue };
+            let pivots: Vec<(u32, String)> = r
+                .children()
+                .filter(|n| n.has_tag_name("pivotTables"))
+                .flat_map(|n| n.children().filter(|t| t.has_tag_name("pivotTable")))
+                .filter_map(|t| Some((*sheet_ids.get(t.attribute("tabId")?)?, t.attribute("name")?.to_string())))
+                .collect();
+            if !pivots.is_empty() {
+                caches.insert(name.to_string(), (String::new(), field.to_string(), pivots));
+            }
+        }
     }
     let sheet_parts: Vec<String> = wb_doc
         .descendants()
@@ -2012,13 +2089,24 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
             for anchor in ddoc.root_element().children().filter(|n| n.has_tag_name("twoCellAnchor")) {
                 let Some(name) = anchor.descendants().find(|n| n.has_tag_name("slicer") && n.attribute("name").is_some()).and_then(|n| n.attribute("name")) else { continue };
                 let Some((cache, caption, columns)) = slicers.get(name) else { continue };
-                let Some((table, column)) = caches.get(cache) else { continue };
+                let Some((table, column, pivot_tables)) = caches.get(cache) else { continue };
                 let (Some(from), Some(to)) = (anchor.children().find(|n| n.has_tag_name("from")).map(marker), anchor.children().find(|n| n.has_tag_name("to")).map(marker)) else { continue };
                 let ext = anchor.descendants().find(|n| n.has_tag_name("ext") && n.attribute("cx").is_some_and(|v| v != "0"));
                 let g = |a: &str| ext.and_then(|e| e.attribute(a)).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
                 out.push((
                     si,
-                    ImportedSlicer { cache: cache.clone(), caption: caption.clone(), table: table.clone(), column: column.clone(), columns: *columns, from, to, cx: g("cx"), cy: g("cy") },
+                    ImportedSlicer {
+                        cache: cache.clone(),
+                        caption: caption.clone(),
+                        table: table.clone(),
+                        column: column.clone(),
+                        pivot_tables: pivot_tables.clone(),
+                        columns: *columns,
+                        from,
+                        to,
+                        cx: g("cx"),
+                        cy: g("cy"),
+                    },
                 ));
             }
         }

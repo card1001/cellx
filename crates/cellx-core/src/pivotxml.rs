@@ -16,6 +16,16 @@ pub struct PivotXml {
     pub sheet: u32,
     pub cache: String,
     pub table: String,
+    /// The CellX pivot it is written from.
+    pub id: u32,
+    /// The table's name (`피벗 테이블1`), which slicer caches refer to.
+    pub name: String,
+    /// The cache's `cacheId` and `x14:pivotCacheDefinition pivotCacheId`.
+    pub cache_id: u32,
+    /// Field names, and the shared items of the fields listed as values (not
+    /// as date groups), which a slicer's items point into.
+    pub fields: Vec<String>,
+    pub items: Vec<Option<Vec<String>>>,
 }
 
 fn subtotal(a: Aggregate) -> &'static str {
@@ -90,7 +100,8 @@ impl Workbook {
     pub(crate) fn pivot_parts(&self) -> Vec<PivotXml> {
         let names = self.sheet_names();
         let mut out = Vec::new();
-        for (k, def) in self.pivots.iter().enumerate() {
+        for def in &self.pivots {
+            let k = out.len();
             let PivotSource::Range { range } = &def.source else { continue };
             let Some((sn, r0, c0, r1, c1)) = parse_range(range) else { continue };
             let Some(src) = (match sn {
@@ -107,8 +118,12 @@ impl Workbook {
             // Fields with a filter: their items are listed too, the values left
             // out of the filter hidden (h="1"); off the axes they are page fields.
             let filter_of = |i: usize| def.filters.iter().find(|f| index(&f.field) == Some(i));
-            let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some()).collect();
-            let page_fields: Vec<usize> = listed.iter().copied().filter(|i| !axis.contains(i)).collect();
+            // Fields with a slicer list their items too; off the axes they are
+            // no page fields (Excel keeps a slicer's filter in the items alone).
+            let slicer_fields: Vec<usize> = self.slicers.iter().filter(|s| s.pivot == Some(def.id)).filter_map(|s| index(&s.column)).collect();
+            let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some() || slicer_fields.contains(i)).collect();
+            let page_fields: Vec<usize> = listed.iter().copied().filter(|i| !axis.contains(i) && !slicer_fields.contains(i)).collect();
+            let mut plain: Vec<bool> = vec![false; fields.len()];
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
             let mut cache_fields = String::new();
@@ -175,6 +190,7 @@ impl Workbook {
                     continue;
                 }
                 if listed.contains(&i) {
+                    plain[i] = true;
                     let mut vals: Vec<(Scalar, String)> = Vec::new();
                     for row in (r0 + 1)..=r1 {
                         let text = self.model().get_formatted_cell_value(src, row, col).unwrap_or_default();
@@ -190,8 +206,17 @@ impl Workbook {
                     cache_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0"><sharedItems/></cacheField>"#, esc(name)));
                 }
             }
+            let cache_id = CACHE_ID_BASE + k as u32;
+            // Slicer caches name the cache by this id (Excel 2010).
+            let slicer_ext = if slicer_fields.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#"<extLst><ext uri="{{725AE2AE-9491-48be-B2B4-4EB974FC3084}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition pivotCacheId="{cache_id}"/></ext></extLst>"#
+                )
+            };
             let cache = format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" refreshOnLoad="1" saveData="0" refreshedBy="CellX" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="{}"><cacheSource type="worksheet"><worksheetSource ref="{}" sheet="{}"/></cacheSource><cacheFields count="{}">{cache_fields}{extra_fields}</cacheFields></pivotCacheDefinition>"#,
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" refreshOnLoad="1" saveData="0" refreshedBy="CellX" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="{}"><cacheSource type="worksheet"><worksheetSource ref="{}" sheet="{}"/></cacheSource><cacheFields count="{}">{cache_fields}{extra_fields}</cacheFields>{slicer_ext}</pivotCacheDefinition>"#,
                 (r1 - r0).max(0),
                 a1(r0, c0, r1, c1),
                 esc(names.get(src as usize).map(String::as_str).unwrap_or("")),
@@ -212,15 +237,16 @@ impl Workbook {
                     } else {
                         None
                     };
-                    match axis_attr {
+                    match axis_attr.or_else(|| slicer_fields.contains(&i).then_some("")) {
                         Some(a) => {
+                            let a = if a.is_empty() { String::new() } else { format!(r#" axis="{a}""#) };
                             let filter = filter_of(i);
                             let its: String = items[i]
                                 .iter()
                                 .enumerate()
                                 .map(|(x, text)| {
                                     // A filter lists dates, not their groups: grouped items stay shown.
-                                    let hidden = group_of(i).is_none() && filter.is_some_and(|f| !f.values.iter().any(|v| v == text));
+                                    let hidden = group_of(i).is_none() && filter.is_some_and(|f| !f.values.is_empty() && !f.values.iter().any(|v| v == text));
                                     if hidden { format!(r#"<item x="{x}" h="1"/>"#) } else { format!(r#"<item x="{x}"/>"#) }
                                 })
                                 .collect();
@@ -239,7 +265,7 @@ impl Workbook {
                                 ),
                                 None => String::new(),
                             };
-                            format!(r#"<pivotField axis="{a}"{data}{multiple} showAll="0"{sort_type}><items count="{}">{its}<item t="default"/></items>{scope}</pivotField>"#, items[i].len() + 1)
+                            format!(r#"<pivotField{a}{data}{multiple} showAll="0"{sort_type}><items count="{}">{its}<item t="default"/></items>{scope}</pivotField>"#, items[i].len() + 1)
                         }
                         None => format!(r#"<pivotField{data} showAll="0"/>"#),
                     }
@@ -297,26 +323,31 @@ impl Workbook {
             let table = format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="피벗 테이블{}" cacheId="{}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="값" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1" multipleFieldFilters="0"><location ref="{location}" firstHeaderRow="1" firstDataRow="{header_rows}" firstDataCol="{}"{page_count}/><pivotFields count="{}">{pivot_fields}</pivotFields>{}{}{page_xml}{}<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>{top_xml}</pivotTableDefinition>"#,
                 k + 1,
-                CACHE_ID_BASE + k as u32,
+                cache_id,
                 row_indices.len().max(1),
                 fields.len() + year_fields.len(),
                 if row_fields.is_empty() { String::new() } else { format!(r#"<rowFields count="{}">{row_fields}</rowFields>"#, row_indices.len()) },
                 if col_fields.is_empty() { String::new() } else { format!(r#"<colFields count="{}">{col_fields}</colFields>"#, cols.len()) },
                 if data_fields.is_empty() { String::new() } else { format!(r#"<dataFields count="{}">{data_fields}</dataFields>"#, def.values.len()) },
             );
-            out.push(PivotXml { sheet: def.sheet, cache, table });
+            let items = items.into_iter().zip(plain).map(|(it, p)| p.then_some(it)).collect();
+            out.push(PivotXml { sheet: def.sheet, cache, table, id: def.id, name: format!("피벗 테이블{}", k + 1), cache_id, fields, items });
         }
         out
     }
 
     /// Pivot tables of an xlsx file over sheet ranges become CellX pivots.
-    pub(crate) fn import_pivot_tables(&mut self, xlsx: &[u8]) {
-        for mut def in pivot_defs_from_xlsx(xlsx, &self.sheet_names()) {
+    /// Gives (sheet, table name, pivot id) of each, for their slicers.
+    pub(crate) fn import_pivot_tables(&mut self, xlsx: &[u8]) -> Vec<(u32, String, u32)> {
+        let mut names = Vec::new();
+        for (mut def, name) in pivot_defs_from_xlsx(xlsx, &self.sheet_names()) {
             def.id = self.next_object_id;
             self.next_object_id += 1;
             def.lookup = self.pivot_layout(&def).map(Arc::new);
+            names.push((def.sheet, name, def.id));
             self.pivots.push(def);
         }
+        names
     }
 
     /// What GETPIVOTDATA reads in a pivot table: the items Excel recorded for
@@ -356,15 +387,16 @@ fn table_lookup(def: &PivotDef) -> Option<PivotTableLookup> {
 pub(crate) fn pivot_lookups_from_xlsx(xlsx: &[u8], sheet_names: &[String]) -> Vec<PivotTableLookup> {
     pivot_defs_from_xlsx(xlsx, sheet_names)
         .into_iter()
-        .filter_map(|mut def| {
+        .filter_map(|(mut def, _)| {
             def.lookup = def.excel_items.clone().map(Arc::new);
             table_lookup(&def)
         })
         .collect()
 }
 
-/// The pivot tables of an xlsx file over sheet ranges, as CellX pivots (ids not yet given).
-fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
+/// The pivot tables of an xlsx file over sheet ranges, as CellX pivots (ids
+/// not yet given), with their names.
+fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)> {
     let mut out = Vec::new();
     {
         for (sheet, table, cache) in crate::ooxml::read_pivot_tables(xlsx) {
@@ -468,7 +500,8 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
             if values.is_empty() && rows.is_empty() {
                 continue;
             }
-            out.push(PivotDef {
+            let name = t.root_element().attribute("name").unwrap_or("").to_string();
+            out.push((PivotDef {
                 id: 0,
                 source: PivotSource::Range { range: format!("{}!{reference}", crate::workbook::quote_sheet(&src_sheet)) },
                 rows,
@@ -484,7 +517,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<PivotDef> {
                 top,
                 excel_items: excel_items(&t, &c),
                 lookup: None,
-            });
+            }, name));
         }
     }
     out
