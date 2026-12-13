@@ -9,8 +9,12 @@
 //!
 //! Supported bridge calls (when their ranges are data-sheet columns):
 //! SUM, COUNT, COUNTA, AVERAGE, MIN, MAX, SUMIF, COUNTIF, AVERAGEIF,
-//! SUMIFS, COUNTIFS, AVERAGEIFS, MINIFS, MAXIFS, XLOOKUP, and `DQUERY(sql)`,
-//! which spills a whole query result as a dynamic array.
+//! SUMIFS, COUNTIFS, AVERAGEIFS, MINIFS, MAXIFS, XLOOKUP, SUMPRODUCT, and
+//! `DQUERY(sql)`, which spills a whole query result as a dynamic array.
+//! `SUMPRODUCT` and `SUM` also take expressions over the columns of one data
+//! sheet (`SUM(orders[qty]*orders[price])`, see [`colexpr`]).
+
+mod colexpr;
 
 use duckdb::types::Value;
 use serde::{Deserialize, Serialize};
@@ -28,7 +32,7 @@ pub const DQUERY_MAX_CELLS: usize = 100_000;
 
 const AGGREGATES: &[&str] = &[
     "SUM", "COUNT", "COUNTA", "AVERAGE", "MIN", "MAX", "SUMIF", "COUNTIF", "AVERAGEIF", "SUMIFS",
-    "COUNTIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "XLOOKUP",
+    "COUNTIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "XLOOKUP", "SUMPRODUCT",
 ];
 
 /// A reference to a single cell of the calculation engine, e.g. `Sheet2!$B$4`.
@@ -55,6 +59,9 @@ pub enum Term {
     /// is the same argument in the bridge's own syntax when it has one, used
     /// when no engine is at hand.
     Expr { text: String, parsed: Option<Box<Arg>> },
+    /// An expression over data-sheet columns (`orders[qty]*orders[price]`),
+    /// accepted by `SUMPRODUCT` and `SUM`.
+    Calc(Box<colexpr::ColExpr>),
 }
 
 /// One argument: terms joined with `&`.
@@ -568,7 +575,13 @@ fn parse_call_args(inner: &str, is_table: &dyn Fn(&str) -> bool) -> Result<Vec<A
                     parsed: strict.ok().map(Box::new),
                 }]));
             }
-            strict => args.push(strict?),
+            strict => match colexpr::parse(text) {
+                // Columns combined with operators: SUMPRODUCT and SUM compile it.
+                Ok(e) if !matches!(e, colexpr::ColExpr::Column { .. }) => {
+                    args.push(Arg(vec![Term::Calc(Box::new(e))]))
+                }
+                _ => args.push(strict?),
+            },
         }
     }
     Ok(args)
@@ -668,6 +681,11 @@ fn resolve_arg(arg: &Arg, store: &mut DataStore, cells: &dyn CellResolver) -> Re
                 )))
             }
             Term::Function { name, args } => evaluate_scalar_function(name, args, store, cells)?,
+            Term::Calc(_) => {
+                return Err(CellxError::Bridge(
+                    "표 열에 연산을 씌운 식은 SUMPRODUCT와 SUM에서만 쓸 수 있습니다".into(),
+                ))
+            }
             Term::Expr { text, parsed } => match cells.evaluate(text) {
                 Some(v) => v,
                 None => match parsed {
@@ -759,6 +777,8 @@ pub struct CompiledCall {
 pub enum CallKind {
     Scalar,
     Table,
+    /// One row of (value, error code): column expressions (`SUMPRODUCT`).
+    Checked,
 }
 
 impl CompiledCall {
@@ -848,6 +868,24 @@ pub fn compile_with_model(
             kind: CallKind::Table,
             if_empty: Scalar::Error("#CALC!".into()),
         });
+    }
+
+    let has_calc = call.args.iter().any(|a| a.0.iter().any(|t| matches!(t, Term::Calc(_))));
+    if f == "SUMPRODUCT" || (f == "SUM" && has_calc) {
+        let mut inputs = Vec::with_capacity(call.args.len());
+        for a in &call.args {
+            inputs.push(match a.0.as_slice() {
+                [Term::Calc(e)] => colexpr::Input::Expr((**e).clone()),
+                [Term::Column { table, column }] => {
+                    colexpr::Input::Expr(colexpr::ColExpr::Column { table: table.clone(), column: column.clone() })
+                }
+                _ => match resolve_arg(a, store, cells)? {
+                    Resolved::Value(_) => colexpr::Input::Scalar,
+                    Resolved::Column(..) => unreachable!("a lone column is handled above"),
+                },
+            });
+        }
+        return colexpr::compile_sum(f, inputs, store, cells);
     }
 
     let mut resolved = Vec::with_capacity(call.args.len());
@@ -1045,6 +1083,11 @@ pub fn execute(compiled: &CompiledCall, store: &DataStore) -> Result<BridgeValue
                 v
             }))
         }
+        CallKind::Checked => {
+            let (_, rows, _) = store.rows_with_limits(&compiled.sql, &compiled.params, 1, 2)?;
+            let row = rows.into_iter().next().unwrap_or_default();
+            Ok(BridgeValue::Scalar(colexpr::checked_result(&row, &compiled.if_empty)))
+        }
         CallKind::Table => {
             let (names, rows, truncated) = store.rows_with_limits(
                 &compiled.sql,
@@ -1203,8 +1246,12 @@ mod tests {
         assert_eq!(expr(&call.args[4]), "B1-30");
         // The bridge's own syntax stays as it was; a quoted sheet name keeps its comma.
         assert!(matches!(&call.args[6].0[..], [Term::Cell(CellRef { sheet: Some(s), .. })] if s == "Q1, Q2"));
-        // An expression over a data-sheet column is still refused.
-        assert!(find_calls("=SUM(sales[amount]*2)", &is_sales)[0].is_err());
+        // An expression over a data-sheet column is a column expression
+        // (SUMPRODUCT and SUM); a function over a column is still refused.
+        let call = find_calls("=SUM(sales[amount]*2)", &is_sales).remove(0).unwrap();
+        assert!(matches!(&call.args[0].0[..], [Term::Calc(_)]));
+        assert_eq!(num(run("=SUM(sales[amount]*2)")), 1400.0);
+        assert!(find_calls("=SUM(sales[amount]^2)", &is_sales)[0].is_err());
     }
 
     #[test]
@@ -1228,6 +1275,108 @@ mod tests {
         // Without an engine an expression the bridge cannot read is an error with the reason.
         let err = compile(&call, &mut s, &NoCells).unwrap_err().to_string();
         assert!(err.contains("DATE"), "{err}");
+    }
+
+    fn orders() -> DataStore {
+        let mut s = store();
+        s.create_table_from_sql(
+            "orders",
+            "SELECT * FROM (VALUES
+                (1, '서울', 2, 10.0::DOUBLE, TRUE, '3'),
+                (2, '부산', 3, 20.0, FALSE, 'x'),
+                (3, '서울', NULL, 30.0, NULL, NULL),
+                (4, 'daegu', 4, 5.0, TRUE, '')
+             ) AS t(id, region, qty, price, flag, note)",
+        )
+        .unwrap();
+        s
+    }
+
+    fn run_orders(formula: &str) -> Result<BridgeValue> {
+        let mut s = orders();
+        let mut calls = find_calls(formula, &|n| ["orders", "sales"].iter().any(|t| n.eq_ignore_ascii_case(t)));
+        assert_eq!(calls.len(), 1, "{formula}");
+        let call = calls.remove(0)?;
+        let compiled = compile(&call, &mut s, &NoCells)?;
+        execute(&compiled, &s)
+    }
+
+    #[test]
+    fn sumproduct_and_column_expressions() {
+        let cases: &[(&str, Scalar)] = &[
+            // The backlog's three formulas.
+            ("=SUMPRODUCT(orders[qty],orders[price])", Scalar::Number(100.0)),
+            ("=SUMPRODUCT((orders[region]=\"서울\")*orders[price])", Scalar::Number(40.0)),
+            ("=SUM(orders[qty]*orders[price])", Scalar::Number(100.0)),
+            ("=SUMPRODUCT(orders[qty])", Scalar::Number(9.0)),
+            // TRUE/FALSE count as 0 until multiplied or negated.
+            ("=SUMPRODUCT(orders[region]=\"서울\")", Scalar::Number(0.0)),
+            ("=SUM(orders[region]=\"서울\")", Scalar::Number(0.0)),
+            ("=SUMPRODUCT(--(orders[region]=\"서울\"))", Scalar::Number(2.0)),
+            ("=SUMPRODUCT((orders[region]=B1)*(orders[qty]>=2))", Scalar::Number(1.0)),
+            // Text, logical values and blanks in a range are 0.
+            ("=SUMPRODUCT(orders[region])", Scalar::Number(0.0)),
+            ("=SUMPRODUCT(orders[note],orders[qty])", Scalar::Number(0.0)),
+            ("=SUMPRODUCT(orders[flag],orders[price])", Scalar::Number(0.0)),
+            // In arithmetic TRUE is 1, a blank 0 and a numeric text a number.
+            ("=SUMPRODUCT(orders[flag]*orders[price])", Scalar::Number(15.0)),
+            ("=SUMPRODUCT((orders[id]=1)*orders[note])", Scalar::Number(f64::NAN)),
+            ("=SUMPRODUCT(-orders[qty], orders[price]+1)", Scalar::Number(-(2.0 * 11.0 + 3.0 * 21.0 + 4.0 * 6.0))),
+            ("=SUMPRODUCT(orders[price]/2-orders[qty])", Scalar::Number(32.5 - 9.0)),
+            // Comparisons: blanks take the other side's type, text is
+            // case-insensitive, and text is greater than any number.
+            ("=SUMPRODUCT(--(orders[qty]=0))", Scalar::Number(1.0)),
+            ("=SUMPRODUCT(--(orders[note]=\"\"))", Scalar::Number(2.0)),
+            ("=SUMPRODUCT(--(orders[region]=\"DAEGU\"))", Scalar::Number(1.0)),
+            ("=SUMPRODUCT(--(orders[region]>100))", Scalar::Number(4.0)),
+            ("=SUMPRODUCT(--(orders[flag]>orders[region]))", Scalar::Number(3.0)),
+            // Errors in any row are the result.
+            ("=SUMPRODUCT(orders[note]*1)", Scalar::Error("#VALUE!".into())),
+            ("=SUMPRODUCT(orders[price]/(orders[qty]-2))", Scalar::Error("#DIV/0!".into())),
+            ("=SUMPRODUCT(orders[price]/(orders[qty]-2), orders[note]*1)", Scalar::Error("#DIV/0!".into())),
+            ("=SUMPRODUCT(orders[note]*1, orders[price]/(orders[qty]-2))", Scalar::Error("#VALUE!".into())),
+            ("=SUMPRODUCT(orders[qty]+#N/A)", Scalar::Error("#N/A".into())),
+            // A single value against the rows: the shapes differ.
+            ("=SUMPRODUCT(orders[qty], 2)", Scalar::Error("#VALUE!".into())),
+        ];
+        for (formula, want) in cases {
+            let got = run_orders(formula).unwrap_or_else(|e| panic!("{formula}: {e}"));
+            let want = match want {
+                // (id=1)*note: only row 1's "3" is read, but "x" in row 2 is
+                // still #VALUE! (0 * #VALUE!).
+                Scalar::Number(n) if n.is_nan() => Scalar::Error("#VALUE!".into()),
+                w => w.clone(),
+            };
+            assert_eq!(got, BridgeValue::Scalar(want), "{formula}");
+        }
+    }
+
+    #[test]
+    fn column_expressions_need_one_data_sheet() {
+        let e = run_orders("=SUMPRODUCT(orders[qty], sales[amount])").unwrap_err().to_string();
+        assert!(e.contains("같은 데이터 시트"), "{e}");
+        let e = run_orders("=SUMPRODUCT(orders[qty]*sales[amount])").unwrap_err().to_string();
+        assert!(e.contains("같은 데이터 시트"), "{e}");
+        // Other functions still take plain columns only.
+        let e = run_orders("=AVERAGE(orders[qty]*2)").unwrap_err().to_string();
+        assert!(e.contains("SUMPRODUCT"), "{e}");
+        // A function applied to a column is not a column expression.
+        assert!(run_orders("=SUMPRODUCT(ABS(orders[qty]))").is_err());
+        // Ranges of a regular sheet cannot be lined up with the rows.
+        assert!(run_orders("=SUMPRODUCT(orders[qty]*A1:A4)").is_err());
+    }
+
+    #[test]
+    fn column_expressions_compile_to_one_query() {
+        let mut s = orders();
+        let call = find_calls("=SUMPRODUCT((orders[region]=\"서울\")*orders[qty])", &|n| n == "orders")
+            .remove(0)
+            .unwrap();
+        let c = compile(&call, &mut s, &NoCells).unwrap();
+        assert_eq!(c.kind, CallKind::Checked);
+        assert_eq!(c.tables, vec!["orders".to_string()]);
+        assert!(c.sql.starts_with("SELECT SUM("), "{}", c.sql);
+        assert_eq!(c.sql.matches("FROM").count(), 1, "{}", c.sql);
     }
 
     #[test]

@@ -2283,6 +2283,36 @@ mod tests {
     }
 
     #[test]
+    fn sumproduct_and_column_expressions_on_data_sheets() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql(
+                "orders",
+                "SELECT * FROM (VALUES ('서울', 2, 10.0::DOUBLE), ('부산', 3, 20.0), ('서울', 0, 30.0)) AS t(region, qty, price)",
+            )
+            .unwrap();
+        wb.set_input(0, 1, 1, "서울").unwrap(); // A1
+        let cases = [
+            ("=SUMPRODUCT(orders[qty],orders[price])", Scalar::Number(80.0)),
+            ("=SUMPRODUCT((orders[region]=A1)*orders[price])", Scalar::Number(40.0)),
+            ("=ROUND(SUM(orders[qty]*orders[price])/2, 0)", Scalar::Number(40.0)),
+            // The inner data-sheet call is replaced by its value first.
+            ("=SUMPRODUCT(--(orders[price]>AVERAGE(orders[price])))", Scalar::Number(1.0)),
+            // An error value from the rows reaches the outer formula.
+            ("=IFERROR(SUMPRODUCT(orders[price]/orders[qty]), -1)", Scalar::Number(-1.0)),
+        ];
+        for (i, (formula, want)) in cases.iter().enumerate() {
+            let row = 3 + i as i32;
+            wb.set_input(0, row, 2, formula).unwrap();
+            let error = wb.detail(0, row, 2).unwrap().bridge_error;
+            assert_eq!(wb.value(0, row, 2).unwrap(), *want, "{formula}: {error:?}");
+        }
+        // The criterion cell is a parameter: changing it recalculates.
+        wb.set_input(0, 1, 1, "부산").unwrap();
+        assert_eq!(wb.value(0, 4, 2).unwrap(), Scalar::Number(20.0));
+    }
+
+    #[test]
     fn nested_data_sheet_bridge_calls_are_evaluated_inside_out() {
         let mut wb = book();
         wb.data()
