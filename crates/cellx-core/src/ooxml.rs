@@ -321,9 +321,11 @@ fn protection_xml(p: &SheetProtection, unlocked: &[CellRange]) -> String {
 /// A page setup's elements, each possibly empty: `printOptions`, `pageMargins`,
 /// `pageSetup`, `headerFooter`, `rowBreaks` and `colBreaks`.
 pub(crate) fn page_xml_parts(p: &PageSetup) -> [String; 6] {
-    let options = if p.gridlines || p.headings {
+    let options = if p.gridlines || p.headings || p.center_h || p.center_v {
         format!(
-            "<printOptions{}{}/>",
+            "<printOptions{}{}{}{}/>",
+            if p.center_h { r#" horizontalCentered="1""# } else { "" },
+            if p.center_v { r#" verticalCentered="1""# } else { "" },
             if p.gridlines { r#" gridLines="1""# } else { "" },
             if p.headings { r#" headings="1""# } else { "" }
         )
@@ -335,33 +337,43 @@ pub(crate) fn page_xml_parts(p: &PageSetup) -> [String; 6] {
         r#"<pageMargins left="{}" right="{}" top="{}" bottom="{}" header="{}" footer="{}"/>"#,
         m.left, m.right, m.top, m.bottom, m.header, m.footer
     );
-    let fit = match p.fit {
-        FitMode::None => String::new(),
-        FitMode::Width => r#" fitToWidth="1" fitToHeight="0""#.into(),
-        FitMode::Page => r#" fitToWidth="1" fitToHeight="1""#.into(),
+    let fit = match (p.fit, p.fit_pages) {
+        (FitMode::None, _) => String::new(),
+        (_, Some((w, h))) => format!(r#" fitToWidth="{w}" fitToHeight="{h}""#),
+        (FitMode::Width, None) => r#" fitToWidth="1" fitToHeight="0""#.into(),
+        (FitMode::Page, None) => r#" fitToWidth="1" fitToHeight="1""#.into(),
     };
     let scale = match p.scale {
         Some(n) if p.fit == FitMode::None && n != 100 => format!(r#" scale="{}""#, n.clamp(10, 400)),
         _ => String::new(),
     };
+    let first = p.first_page_number.map(|n| format!(r#" firstPageNumber="{n}" useFirstPageNumber="1""#)).unwrap_or_default();
+    let order = if p.over_then_down { r#" pageOrder="overThenDown""# } else { "" };
     let setup = format!(
-        r#"<pageSetup paperSize="{}"{scale} orientation="{}"{fit}/>"#,
+        r#"<pageSetup paperSize="{}"{scale} orientation="{}"{fit}{order}{first}/>"#,
         p.paper_size.unwrap_or(9),
         if p.landscape { "landscape" } else { "portrait" }
     );
-    let header = crate::sheetopts::header_footer_code(&p.header);
-    let footer = crate::sheetopts::header_footer_code(&p.effective_footer());
-    let mut hf = String::new();
-    if !header.is_empty() || !footer.is_empty() {
-        hf.push_str("<headerFooter>");
-        if !header.is_empty() {
-            hf.push_str(&format!("<oddHeader>{}</oddHeader>", esc(&header)));
-        }
-        if !footer.is_empty() {
-            hf.push_str(&format!("<oddFooter>{}</oddFooter>", esc(&footer)));
-        }
-        hf.push_str("</headerFooter>");
+    // In the schema's order: odd, even, first.
+    let mut texts = vec![("oddHeader", p.header.clone()), ("oddFooter", p.effective_footer())];
+    if p.different_odd_even {
+        texts.extend([("evenHeader", p.even_header.clone()), ("evenFooter", p.even_footer.clone())]);
     }
+    if p.different_first {
+        texts.extend([("firstHeader", p.first_header.clone()), ("firstFooter", p.first_footer.clone())]);
+    }
+    let body: String = texts
+        .iter()
+        .map(|(tag, parts)| (tag, crate::sheetopts::header_footer_code(parts)))
+        .filter(|(_, code)| !code.is_empty())
+        .map(|(tag, code)| format!("<{tag}>{}</{tag}>", esc(&code)))
+        .collect();
+    let flags = format!(
+        "{}{}",
+        if p.different_odd_even { r#" differentOddEven="1""# } else { "" },
+        if p.different_first { r#" differentFirst="1""# } else { "" }
+    );
+    let hf = if body.is_empty() && flags.is_empty() { String::new() } else { format!("<headerFooter{flags}>{body}</headerFooter>") };
     let mut rows = String::new();
     if !p.row_breaks.is_empty() {
         let b: String = p.row_breaks.iter().map(|r| format!(r#"<brk id="{}" max="16383" man="1"/>"#, r - 1)).collect();
@@ -387,6 +399,8 @@ pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -
     if let Some(po) = root.children().find(|n| n.has_tag_name("printOptions")) {
         page.gridlines = matches!(po.attribute("gridLines"), Some("1") | Some("true"));
         page.headings = matches!(po.attribute("headings"), Some("1") | Some("true"));
+        page.center_h = matches!(po.attribute("horizontalCentered"), Some("1") | Some("true"));
+        page.center_v = matches!(po.attribute("verticalCentered"), Some("1") | Some("true"));
     }
     if let Some(pm) = root.children().find(|n| n.has_tag_name("pageMargins")) {
         let get = |a: &str, d: f64| pm.attribute(a).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(d);
@@ -410,11 +424,31 @@ pub(crate) fn parse_page(root: roxmltree::Node, sheet: u32, fit_to_page: bool) -
             page.scale = ps.attribute("scale").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 100 && (10..=400).contains(n));
         }
         if fit_to_page {
-            page.fit = if ps.attribute("fitToHeight") == Some("0") { FitMode::Width } else { FitMode::Page };
+            // Both default to 1; 0 is 「자동」.
+            let pages = |a: &str| ps.attribute(a).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).min(32767);
+            let (w, h) = (pages("fitToWidth"), pages("fitToHeight"));
+            page.fit = if (w, h) == (1, 0) { FitMode::Width } else { FitMode::Page };
+            page.fit_pages = (!matches!((w, h), (1, 0) | (1, 1))).then_some((w, h));
+        }
+        page.over_then_down = ps.attribute("pageOrder") == Some("overThenDown");
+        if matches!(ps.attribute("useFirstPageNumber"), Some("1") | Some("true")) {
+            // Negative numbers are stored as unsigned 32-bit values.
+            page.first_page_number = ps.attribute("firstPageNumber").and_then(|v| v.parse::<i64>().ok()).map(|n| n as i32).or(Some(1));
         }
     }
     if let Some(hf) = root.children().find(|n| n.has_tag_name("headerFooter")) {
         let part = |tag: &str| hf.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(crate::sheetopts::parse_header_footer);
+        let flag = |a: &str| matches!(hf.attribute(a), Some("1") | Some("true"));
+        page.different_first = flag("differentFirst");
+        page.different_odd_even = flag("differentOddEven");
+        if page.different_first {
+            page.first_header = part("firstHeader").unwrap_or_default();
+            page.first_footer = part("firstFooter").unwrap_or_default();
+        }
+        if page.different_odd_even {
+            page.even_header = part("evenHeader").unwrap_or_default();
+            page.even_footer = part("evenFooter").unwrap_or_default();
+        }
         if let Some(h) = part("oddHeader") {
             page.header = h;
         }

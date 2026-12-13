@@ -51,6 +51,15 @@ export const MARGIN_PRESETS: [string, PageMargins][] = [
   ["좁게", { left: 0.25, right: 0.25, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 }],
 ];
 
+const MARGIN_FIELDS: [keyof PageMargins, string][] = [
+  ["top", "위쪽"],
+  ["bottom", "아래쪽"],
+  ["left", "왼쪽"],
+  ["right", "오른쪽"],
+  ["header", "머리글"],
+  ["footer", "바닥글"],
+];
+
 /** The paper in inches (oriented), A4 for an unknown code. */
 export function paperInches(setup: Pick<PageSetup, "landscape" | "paper_size">): { w: number; h: number } {
   const p = PAPERS.find((x) => x[0] === (setup.paper_size ?? 9)) ?? PAPERS[0];
@@ -88,8 +97,9 @@ export function headerFooterLayout(setup: PageSetup): { header: number; footer: 
   const m = pageMargins(setup);
   const header = Math.round(m.header * 96);
   const footer = Math.round(m.footer * 96);
-  const hasHeader = (setup.header ?? []).some((x) => x);
-  const hasFooter = effectiveFooter(setup).some((x) => x);
+  const any = (...parts: (string[] | false | undefined)[]) => parts.some((p) => !!p && p.some((x) => x));
+  const hasHeader = any(setup.header, setup.different_first && setup.first_header, setup.different_odd_even && setup.even_header);
+  const hasFooter = any(effectiveFooter(setup), setup.different_first && setup.first_footer, setup.different_odd_even && setup.even_footer);
   return {
     header,
     footer,
@@ -130,6 +140,31 @@ export function effectiveFooter(setup: PageSetup): [string, string, string] {
   return setup.page_numbers && f.every((x) => !x) ? ["", "&P / &N", ""] : f;
 }
 
+/** The number printed on the page at `index` (0-based) of the sheet. */
+export function pageNumber(setup: PageSetup, index: number): number {
+  return (setup.first_page_number ?? 1) + index;
+}
+
+/** The header and footer of the page at `index`: the first page's and even pages' own when set. */
+export function pageTexts(setup: PageSetup, index: number): { header: [string, string, string]; footer: [string, string, string] } {
+  const none: [string, string, string] = ["", "", ""];
+  if (setup.different_first && index === 0) return { header: setup.first_header ?? none, footer: setup.first_footer ?? none };
+  if (setup.different_odd_even && pageNumber(setup, index) % 2 === 0) return { header: setup.even_header ?? none, footer: setup.even_footer ?? none };
+  return { header: setup.header ?? none, footer: effectiveFooter(setup) };
+}
+
+/** 자동 맞춤 as [pages wide, pages tall], 0 meaning automatic; null when not fitting. */
+export function fitPages(setup: Pick<PageSetup, "fit" | "fit_pages">): [number, number] | null {
+  if (setup.fit === "None") return null;
+  return setup.fit_pages ?? (setup.fit === "Width" ? [1, 0] : [1, 1]);
+}
+
+/** The fit settings for a number of pages wide and tall (0 is automatic). */
+export function withFitPages(setup: PageSetup, wide: number, tall: number): PageSetup {
+  const fit = wide === 1 && tall === 0 ? "Width" : "Page";
+  return { ...setup, fit, fit_pages: wide === 1 && (tall === 0 || tall === 1) ? null : [wide, tall] };
+}
+
 /** A header or footer part with its codes filled in (&P, &N, &D, &T, &F, &A, &&). */
 export function renderHeaderFooter(part: string, page: number, pages: number, file: string, sheet: string): string {
   const now = new Date();
@@ -152,22 +187,30 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   // The header and footer print in the margins; only text that does not fit there takes body room.
   const hf = headerFooterLayout(setup);
   const footer = hf.topReserve + hf.bottomReserve;
-  const scale = setup.fit === "None" ? Math.min(4, Math.max(0.1, (setup.scale ?? 100) / 100)) : Math.min(1, page.w / totalW, setup.fit === "Page" ? (page.h - footer) / totalH : 1);
+  const fit = fitPages(setup);
+  let scale = fit
+    ? Math.min(1, fit[0] ? (fit[0] * page.w) / totalW : 1, fit[1] ? (fit[1] * (page.h - footer)) / totalH : 1)
+    : Math.min(4, Math.max(0.1, (setup.scale ?? 100) / 100));
   const titles = setup.title_rows;
   let titleH = 0;
   if (titles) for (let r = titles[0]; r <= titles[1]; r++) titleH += job.rowHeight(r);
   const inRange = (r: number) => r >= job.r0 && r <= job.r1;
-  const rowPages = split(
-    job.r0,
-    job.r1,
-    job.rowHeight,
-    // Title rows repeat on every page that does not already start with them.
-    (n) => (page.h - footer) / scale - headH - (titles && (n > 0 || !inRange(titles[0])) ? titleH : 0),
-    setup.row_breaks,
-  );
-  const colPages = split(job.c0, job.c1, job.colWidth, () => page.w / scale - headW, setup.col_breaks);
+  // Title rows repeat on every page that does not already start with them.
+  const splitRows = (breaks: number[]) =>
+    split(job.r0, job.r1, job.rowHeight, (n) => (page.h - footer) / scale - headH - (titles && (n > 0 || !inRange(titles[0])) ? titleH : 0), breaks);
+  const splitCols = (breaks: number[]) => split(job.c0, job.c1, job.colWidth, () => page.w / scale - headW, breaks);
+  // Several pages break between whole rows and columns, so shrink until they fit.
+  if (fit && (fit[0] > 1 || fit[1] > 1)) {
+    while (scale > 0.1 && ((fit[0] && splitCols([]).length > fit[0]) || (fit[1] && splitRows([]).length > fit[1]))) scale = Math.max(0.1, scale - 0.005);
+  }
+  const rowPages = splitRows(setup.row_breaks);
+  const colPages = splitCols(setup.col_breaks);
   const order: [number, number][] = [];
-  for (let cp = 0; cp < colPages.length; cp++) for (let rp = 0; rp < rowPages.length; rp++) order.push([rp, cp]);
+  if (setup.over_then_down) {
+    for (let rp = 0; rp < rowPages.length; rp++) for (let cp = 0; cp < colPages.length; cp++) order.push([rp, cp]);
+  } else {
+    for (let cp = 0; cp < colPages.length; cp++) for (let rp = 0; rp < rowPages.length; rp++) order.push([rp, cp]);
+  }
   return { scale, rowPages, colPages, order };
 }
 
@@ -214,8 +257,8 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const m = pageMargins(setup);
   const px = (inches: number) => Math.round(inches * 96);
   const hf = headerFooterLayout(setup);
-  const header = setup.header ?? ["", "", ""];
-  const footer = effectiveFooter(setup);
+  const { header, footer } = pageTexts(setup, props.index);
+  const number = pageNumber(setup, props.index);
   const t = setup.title_rows;
   const titleRows: number[] = [];
   if (t && (rp > 0 || t[0] < job.r0)) for (let r = t[0]; r <= t[1]; r++) if (r < ra) titleRows.push(r);
@@ -232,6 +275,12 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const width = colsToDraw.reduce((a, c) => a + job.colWidth(c), headW);
   let titleH = 0;
   for (const r of titleRows) titleH += job.rowHeight(r);
+  // 페이지 가운데 맞춤: the printed cells sit in the middle of the body.
+  const bodyH = Math.max(0, page.h - hf.topReserve - hf.bottomReserve);
+  let contentH = headH + titleH;
+  for (let r = ra; r <= rb; r++) contentH += job.rowHeight(r);
+  const offX = setup.center_h ? Math.max(0, (page.w - width * pag.scale) / 2) : 0;
+  const offY = setup.center_v ? Math.max(0, (bodyH - contentH * pag.scale) / 2) : 0;
   // Charts whose top-left cell is on this page.
   const charts = job.charts.filter((x) => x.chart.anchor.row >= ra && x.chart.anchor.row <= rb && x.chart.anchor.col >= ca && x.chart.anchor.col <= cb);
   const chartPos = (ch: { anchor: Chart["anchor"] }) => {
@@ -250,13 +299,13 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
       {header.some((x) => x) && (
         <div className="print-hf print-header" style={{ top: hf.header, left: px(m.left), right: px(m.right) }}>
           {header.map((x, i) => (
-            <span key={i}>{renderHeaderFooter(x, props.index + 1, pag.order.length, job.file, job.title)}</span>
+            <span key={i}>{renderHeaderFooter(x, number, pag.order.length, job.file, job.title)}</span>
           ))}
         </div>
       )}
       <div
         className="print-body"
-        style={{ left: px(m.left), top: px(m.top) + hf.topReserve, width: page.w, height: Math.max(0, page.h - hf.topReserve - hf.bottomReserve) }}
+        style={{ left: px(m.left) + offX, top: px(m.top) + hf.topReserve + offY, width: page.w - offX, height: bodyH - offY }}
       >
       <div style={{ zoom: pag.scale, position: "relative", width }}>
         <table className="print-table" style={{ width }}>
@@ -340,7 +389,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
       {footer.some((x) => x) && (
         <div className="print-hf print-footer" style={{ bottom: hf.footer, left: px(m.left), right: px(m.right) }}>
           {footer.map((x, i) => (
-            <span key={i}>{renderHeaderFooter(x, props.index + 1, pag.order.length, job.file, job.title)}</span>
+            <span key={i}>{renderHeaderFooter(x, number, pag.order.length, job.file, job.title)}</span>
           ))}
         </div>
       )}
@@ -397,6 +446,9 @@ export function PrintPreviewDialog(props: {
   const page = paperSize(s);
   const viewScale = Math.min(0.62, 440 / page.h, 520 / page.w);
   const [titles, setTitles] = useState(s.title_rows ? `${s.title_rows[0]}:${s.title_rows[1]}` : "");
+  const [customMargins, setCustomMargins] = useState(false);
+  const custom = customMargins || marginPreset(s) === "";
+  const fit = fitPages(s);
   return (
     <Modal title={tr("인쇄")} wide onClose={props.onClose}>
       <div className="modal-body print-preview">
@@ -434,9 +486,10 @@ export function PrintPreviewDialog(props: {
           <label>
             {tr("여백")}
             <select
-              value={marginPreset(s)}
+              value={custom ? "" : marginPreset(s)}
               onChange={(e) => {
                 const m = MARGIN_PRESETS.find((x) => x[0] === e.target.value);
+                setCustomMargins(!m);
                 if (m) props.onChange({ ...s, margins: m[0] === "보통" ? null : m[1] });
               }}
             >
@@ -445,17 +498,68 @@ export function PrintPreviewDialog(props: {
                   {tr(name)}
                 </option>
               ))}
-              {marginPreset(s) === "" && <option value="">{tr("사용자 지정 여백")}</option>}
+              <option value="">{tr("사용자 지정…")}</option>
             </select>
+          </label>
+          {custom && (
+            <fieldset className="print-margins">
+              <legend>{tr("사용자 지정 여백")} (cm)</legend>
+              {MARGIN_FIELDS.map(([key, name]) => {
+                const cm = +(pageMargins(s)[key] * 2.54).toFixed(2);
+                return (
+                  <label key={key}>
+                    {tr(name)}
+                    <input
+                      key={cm}
+                      type="number"
+                      min={0}
+                      step={0.1}
+                      defaultValue={cm}
+                      onBlur={(e) => {
+                        const v = Number(e.target.value);
+                        if (e.target.value !== "" && v >= 0 && v <= 50 && v !== cm) props.onChange({ ...s, margins: { ...pageMargins(s), [key]: v / 2.54 } });
+                      }}
+                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                    />
+                  </label>
+                );
+              })}
+            </fieldset>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={!!s.center_h} onChange={(e) => props.onChange({ ...s, center_h: e.target.checked })} /> {tr("가로 가운데 맞춤")}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={!!s.center_v} onChange={(e) => props.onChange({ ...s, center_v: e.target.checked })} /> {tr("세로 가운데 맞춤")}
           </label>
           <label>
             {tr("배율")}
-            <select value={s.fit} onChange={(e) => props.onChange({ ...s, fit: e.target.value as PageSetup["fit"] })}>
+            <select value={s.fit} onChange={(e) => props.onChange({ ...s, fit: e.target.value as PageSetup["fit"], fit_pages: null })}>
               <option value="None">{tr("현재 크기")}</option>
               <option value="Width">{tr("모든 열을 한 페이지에 맞추기")}</option>
               <option value="Page">{tr("한 페이지에 시트 맞추기")}</option>
             </select>
           </label>
+          {fit && (
+            <fieldset className="print-margins">
+              <legend>{tr("자동 맞춤 쪽수 (0 = 자동)")}</legend>
+              {([tr("너비"), tr("높이")] as const).map((name, k) => (
+                <label key={name}>
+                  {name}
+                  <input
+                    type="number"
+                    min={0}
+                    max={32767}
+                    value={fit[k]}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (e.target.value !== "" && Number.isInteger(v) && v >= 0 && v <= 32767) props.onChange(withFitPages(s, k === 0 ? v : fit[0], k === 1 ? v : fit[1]));
+                    }}
+                  />
+                </label>
+              ))}
+            </fieldset>
+          )}
           {s.fit === "None" && (
             <label>
               {tr("확대/축소 (%)")}
@@ -482,6 +586,26 @@ export function PrintPreviewDialog(props: {
                 props.onChange({ ...s, title_rows: m ? [Number(m[1]), Number(m[2] ?? m[1])] : null });
               }}
             />
+          </label>
+          <label>
+            {tr("시작 페이지 번호")}
+            <input
+              type="number"
+              placeholder={tr("자동")}
+              value={s.first_page_number ?? ""}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (e.target.value === "") props.onChange({ ...s, first_page_number: null });
+                else if (Number.isInteger(v) && Math.abs(v) <= 32767) props.onChange({ ...s, first_page_number: v });
+              }}
+            />
+          </label>
+          <label>
+            {tr("페이지 순서")}
+            <select value={s.over_then_down ? "o" : "d"} onChange={(e) => props.onChange({ ...s, over_then_down: e.target.value === "o" })}>
+              <option value="d">{tr("위에서 아래로, 그다음 오른쪽")}</option>
+              <option value="o">{tr("왼쪽에서 오른쪽으로, 그다음 아래")}</option>
+            </select>
           </label>
           <label className="check">
             <input type="checkbox" checked={s.gridlines} onChange={(e) => props.onChange({ ...s, gridlines: e.target.checked })} /> {tr("눈금선 인쇄")}

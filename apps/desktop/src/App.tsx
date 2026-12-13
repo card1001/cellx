@@ -2878,7 +2878,7 @@ export default function App() {
       } else setDialog({ kind: "protect" });
     },
     orientation: (landscape) => pageSetupState && void changePageSetup({ ...pageSetupState, landscape }),
-    fitWidth: (fit) => pageSetupState && void changePageSetup({ ...pageSetupState, fit }),
+    fitWidth: (fit) => pageSetupState && void changePageSetup({ ...pageSetupState, fit, fit_pages: null }),
     printGrid: (v) => pageSetupState && void changePageSetup({ ...pageSetupState, gridlines: v }),
     printHeadings: (v) => pageSetupState && void changePageSetup({ ...pageSetupState, headings: v }),
     printArea: (set) => {

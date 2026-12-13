@@ -186,6 +186,35 @@ pub struct PageSetup {
     /// 확대/축소 비율 in percent (10–400) when not fitting to pages; `None` is 100.
     #[serde(default)]
     pub scale: Option<u32>,
+    /// 페이지 가운데 맞춤 (가로, 세로).
+    #[serde(default)]
+    pub center_h: bool,
+    #[serde(default)]
+    pub center_v: bool,
+    /// 자동 맞춤 pages wide × tall (0 is automatic) when `fit` is not `None`
+    /// and it is not the plain 1 × 1 (`Page`) or 1 × automatic (`Width`).
+    #[serde(default)]
+    pub fit_pages: Option<(u32, u32)>,
+    /// 시작 페이지 번호; `None` is 「자동」.
+    #[serde(default)]
+    pub first_page_number: Option<i32>,
+    /// 페이지 순서: over, then down (Excel's default is down, then over).
+    #[serde(default)]
+    pub over_then_down: bool,
+    /// 첫 페이지를 다르게 / 짝수·홀수 페이지를 다르게 지정, and their texts
+    /// (`header`/`footer` are then the odd pages').
+    #[serde(default)]
+    pub different_first: bool,
+    #[serde(default)]
+    pub different_odd_even: bool,
+    #[serde(default)]
+    pub first_header: [String; 3],
+    #[serde(default)]
+    pub first_footer: [String; 3],
+    #[serde(default)]
+    pub even_header: [String; 3],
+    #[serde(default)]
+    pub even_footer: [String; 3],
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -221,6 +250,17 @@ impl PageSetup {
             margins: None,
             paper_size: None,
             scale: None,
+            center_h: false,
+            center_v: false,
+            fit_pages: None,
+            first_page_number: None,
+            over_then_down: false,
+            different_first: false,
+            different_odd_even: false,
+            first_header: Default::default(),
+            first_footer: Default::default(),
+            even_header: Default::default(),
+            even_footer: Default::default(),
         }
     }
 

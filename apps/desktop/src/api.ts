@@ -438,6 +438,22 @@ export interface PageSetup {
   paper_size?: number | null;
   /** 확대/축소 percent (10–400) when not fitting; null/absent is 100. */
   scale?: number | null;
+  /** 페이지 가운데 맞춤 */
+  center_h?: boolean;
+  center_v?: boolean;
+  /** 자동 맞춤 pages [wide, tall] (0 is automatic) when it is not what `fit` alone means. */
+  fit_pages?: [number, number] | null;
+  /** null/absent is 「자동」. */
+  first_page_number?: number | null;
+  /** 페이지 순서: over, then down. */
+  over_then_down?: boolean;
+  /** 첫 페이지 / 짝수·홀수 페이지를 다르게 (`header`/`footer` are then the odd pages'). */
+  different_first?: boolean;
+  different_odd_even?: boolean;
+  first_header?: [string, string, string];
+  first_footer?: [string, string, string];
+  even_header?: [string, string, string];
+  even_footer?: [string, string, string];
 }
 
 export interface PageMargins {

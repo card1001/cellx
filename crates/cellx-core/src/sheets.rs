@@ -355,9 +355,50 @@ mod tests {
         // Excel's defaults stay unset, so the sheet keeps no page setup.
         let p = read(r#"<worksheet><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="9" scale="100"/></worksheet>"#);
         assert!(p.is_default());
+        // Excel's page setup attributes; a first page number only counts when switched on.
+        let p = read(r#"<worksheet><printOptions horizontalCentered="1"/><pageSetup firstPageNumber="4294967295" useFirstPageNumber="1" pageOrder="overThenDown"/></worksheet>"#);
+        assert_eq!((p.center_h, p.center_v, p.first_page_number, p.over_then_down), (true, false, Some(-1), true));
+        assert!(read(r#"<worksheet><pageSetup firstPageNumber="3"/></worksheet>"#).is_default());
         // Scale is ignored when the sheet fits to pages.
         let doc = roxmltree::Document::parse(r#"<worksheet><pageSetup scale="50" fitToHeight="0"/></worksheet>"#).unwrap();
         assert_eq!(crate::ooxml::parse_page(doc.root_element(), 0, true).scale, None);
+    }
+
+    #[test]
+    fn centering_fit_pages_and_page_headers_round_trip() {
+        use crate::sheetopts::{FitMode, PageSetup};
+        let text = |a: &str| [String::new(), a.to_string(), String::new()];
+        let setup = PageSetup {
+            center_h: true,
+            center_v: true,
+            fit: FitMode::Page,
+            fit_pages: Some((2, 3)),
+            first_page_number: Some(5),
+            over_then_down: true,
+            different_first: true,
+            different_odd_even: true,
+            header: text("홀수"),
+            even_header: text("짝수"),
+            even_footer: text("&P"),
+            first_header: text("표지 & 첫 쪽"),
+            ..PageSetup::new(0)
+        };
+        // `&&` is a literal ampersand in Excel's codes.
+        let setup = PageSetup { first_header: text("표지 && 첫 쪽"), ..setup };
+        let mut wb = three();
+        wb.set_page_setup(setup.clone()).unwrap();
+        // 1 × 자동 높이 and 자동 너비 × 1.
+        wb.set_page_setup(PageSetup { fit: FitMode::Page, fit_pages: Some((0, 1)), ..PageSetup::new(1) }).unwrap();
+        wb.set_page_setup(PageSetup { fit: FitMode::Width, different_first: true, ..PageSetup::new(2) }).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("print.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.page_setup(0), setup);
+        assert_eq!(back.page_setup(1).fit_pages, Some((0, 1)));
+        let p = back.page_setup(2);
+        assert_eq!((p.fit, p.fit_pages, p.different_first), (FitMode::Width, None, true));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
