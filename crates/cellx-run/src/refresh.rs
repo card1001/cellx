@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cellx_core::data::{CombineSource, TableInfo};
+use cellx_core::folder::FolderFile;
 use cellx_core::project::SavedConnector;
 use cellx_core::Workbook;
 use sha2::{Digest, Sha256};
@@ -43,10 +44,9 @@ pub fn source_fingerprint(connector: &SavedConnector) -> Result<String> {
     let files = folder_files(connector)?;
     let mut hasher = Sha256::new();
     for file in &files {
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        hasher.update(name.as_bytes());
+        hasher.update(file.name.as_bytes());
         hasher.update([0]);
-        hasher.update(file_fingerprint(file)?.as_bytes());
+        hasher.update(file_fingerprint(&file.path)?.as_bytes());
         hasher.update([0]);
     }
     let digest = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
@@ -54,9 +54,9 @@ pub fn source_fingerprint(connector: &SavedConnector) -> Result<String> {
 }
 
 /// The files a folder connection reads now, ordered by name.
-pub fn folder_files(connector: &SavedConnector) -> Result<Vec<PathBuf>> {
+pub fn folder_files(connector: &SavedConnector) -> Result<Vec<FolderFile>> {
     let pattern = connector.pattern.as_deref().unwrap_or("*");
-    Ok(cellx_core::folder::folder_files(Path::new(&connector.path), pattern)?)
+    Ok(cellx_core::folder::folder_files(Path::new(&connector.path), pattern, connector.recursive)?)
 }
 
 /// Imports every matching file of a folder connection into its data sheet,
@@ -65,8 +65,9 @@ pub fn folder_files(connector: &SavedConnector) -> Result<Vec<PathBuf>> {
 fn refresh_folder(wb: &mut Workbook, connector: &mut SavedConnector, fingerprint: String, accept_schema_change: bool) -> Result<TableInfo> {
     let sources: Vec<CombineSource> = folder_files(connector)?
         .into_iter()
-        .map(|path| CombineSource {
-            path: path.to_string_lossy().into_owned(),
+        .map(|file| CombineSource {
+            path: file.path.to_string_lossy().into_owned(),
+            label: Some(file.name),
             encoding: connector.encoding.clone(),
             sheet: connector.sheet.clone(),
             header: connector.header,
@@ -558,6 +559,21 @@ mod tests {
         }
         assert!(refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.is_err());
         assert_eq!(wb.data().table_info("t_dir").unwrap().rows, 4);
+
+        // With subfolders: a file added below is picked up, named by its path.
+        c.recursive = true;
+        std::fs::create_dir_all(folder.join("2026/11")).unwrap();
+        std::fs::write(folder.join("2026/11/s.csv"), "item,qty,note\nkiwi,1,y\n").unwrap();
+        let nested = refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.unwrap();
+        assert_eq!(nested.rows, 1);
+        let fingerprint = c.fingerprint.clone();
+        std::fs::write(folder.join("2026/t.csv"), "item,qty,note\npear,2,z\n").unwrap();
+        assert_ne!(source_fingerprint(&c).unwrap(), fingerprint);
+        let more = refresh_connector(&mut wb, &mut c, false, &credentials, &cancel).await.unwrap();
+        assert_eq!(more.rows, 2);
+        let (_, rows, _) = wb.data().rows("SELECT source_file FROM t_dir ORDER BY _rid", &[], 10).unwrap();
+        let names = format!("{rows:?}");
+        assert!(names.find("2026/11/s.csv").unwrap() < names.find("2026/t.csv").unwrap(), "{names}");
         let _ = std::fs::remove_dir_all(folder);
     }
 

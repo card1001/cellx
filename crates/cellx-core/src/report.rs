@@ -354,6 +354,19 @@ fn path_key(path: &Path) -> String {
     parts.join("/")
 }
 
+/// Whether the folder source `c` reads files of `folder` (a [`path_key`]).
+fn folder_reads(c: &SavedConnector, folder: &str) -> bool {
+    let source = path_key(Path::new(&c.path));
+    if folder == source {
+        return true;
+    }
+    c.recursive
+        && folder
+            .strip_prefix(source.trim_end_matches('/'))
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|rest| !rest.split('/').any(|part| part.starts_with('.')))
+}
+
 fn valid_time(text: &str) -> bool {
     let b = text.as_bytes();
     if b.len() != 5 || b[2] != b':' || !b.iter().enumerate().all(|(i, c)| i == 2 || c.is_ascii_digit()) {
@@ -579,7 +592,7 @@ impl ReportSpec {
             let folder = path.parent().map(path_key).unwrap_or_default();
             if let Some(c) = connectors.iter().find(|c| {
                 c.source_type == "local_folder"
-                    && path_key(Path::new(&c.path)) == folder
+                    && folder_reads(c, &folder)
                     && crate::folder::is_folder_file(c.pattern.as_deref().unwrap_or("*"), &name)
             }) {
                 out.push(problem(format!("{field}.path"), format!("연결 '{}'이(가) 읽는 폴더에는 쓸 수 없습니다", c.name)));
@@ -781,6 +794,7 @@ mod tests {
             incremental_key: None,
             pattern: None,
             encoding: None,
+            recursive: false,
         }];
         let project = Path::new("/data/매출.cellx");
         let sheet = wb.sheet_names()[0].clone();
@@ -842,6 +856,19 @@ mod tests {
         let report = spec(
             r#"{"id":"r","name":"r","outputs":[{"kind":"sheet_csv","sheet":"없음","path":"monthly/out.csv"},
                 {"kind":"workbook","path":"monthly/out.xlsx"}]}"#,
+        );
+        let problems = report.validate(&mut wb, &[], std::slice::from_ref(&folder), Some(Path::new("/data/p.cellx")));
+        let blocked: Vec<&str> = problems.iter().filter(|p| p.message.contains("폴더에는")).map(|p| p.field.as_str()).collect();
+        assert_eq!(blocked, ["outputs[0].path"]);
+
+        // With subfolders, an output below the folder is read back in too,
+        // unless a hidden folder holds it.
+        let mut folder = folder;
+        folder.recursive = true;
+        let report = spec(
+            r#"{"id":"r","name":"r","outputs":[{"kind":"sheet_csv","sheet":"없음","path":"monthly/2026/out.csv"},
+                {"kind":"sheet_csv","sheet":"없음","path":"monthly/.out/a.csv"},
+                {"kind":"sheet_csv","sheet":"없음","path":"monthly2/a.csv"}]}"#,
         );
         let problems = report.validate(&mut wb, &[], &[folder], Some(Path::new("/data/p.cellx")));
         let blocked: Vec<&str> = problems.iter().filter(|p| p.message.contains("폴더에는")).map(|p| p.field.as_str()).collect();

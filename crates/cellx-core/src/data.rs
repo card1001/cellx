@@ -616,6 +616,9 @@ impl DataStore {
                     quote_ident(table)
                 );
                 let labels: Vec<String> = sources.iter().map(|s| {
+                    if let Some(label) = &s.label {
+                        return label.clone();
+                    }
                     Path::new(&s.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s.path.clone())
                 }).collect();
                 store.monitor.check()?;
@@ -2166,6 +2169,9 @@ pub struct CombineSource {
     pub sheet: Option<String>,
     #[serde(default = "combine_header_default")]
     pub header: bool,
+    /// What `source_file` says for this file's rows; `None`: the file name.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 fn combine_header_default() -> bool {
@@ -3827,7 +3833,7 @@ mod tests {
         fs::write(&a, "region,amount\nSeoul,10\nBusan,20\n").unwrap();
         // Columns in another order, one extra, and a text value where jan had numbers.
         fs::write(&b, "amount,region,note\nn/a,Daegu,late\n").unwrap();
-        let source = |p: &Path| CombineSource { path: p.display().to_string(), encoding: None, sheet: None, header: true };
+        let source = |p: &Path| CombineSource { path: p.display().to_string(), encoding: None, sheet: None, header: true, label: None };
         let mut store = DataStore::open_in_memory().unwrap();
         store.create_table_from_sql("sales", "SELECT 1 AS keep").unwrap();
         let info = store.import_combined(&[source(&a), source(&b)], "sales", "ko-KR").unwrap();
