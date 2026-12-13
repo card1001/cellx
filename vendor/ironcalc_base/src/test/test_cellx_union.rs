@@ -77,6 +77,35 @@ fn defined_name_that_is_a_union() {
     assert_eq!(model._get_text("G6"), *"4");
 }
 
+// IronCalc UNION_INTERSECTION.xlsx, sheet Names: a union saved in a cell
+// without parentheses is #VALUE! (E23, C25, H22), not its first reference;
+// intersection binds tighter than union (H34 = 16, H35 = 12).
+#[test]
+fn union_without_parentheses() {
+    let mut model = new_empty_model();
+    for row in 1..=10 {
+        model._set(&format!("A{row}"), &row.to_string());
+    }
+    model._set("B1", "5");
+    model._set("C1", "=A1,B1");
+    model._set("C2", "=A1:B2,D6:E7");
+    model._set("C3", "=A1:A5,A6:A10 A4:A8");
+    model._set("C4", "=SUM((A1:A5,A6:A10 A4:A8))");
+    model._set("C5", "=SUM((A1:A5,A6:A10) A4:A8)");
+    model._set("C6", "=SUM(A1,B1)");
+    model._set("C7", "=A1");
+    model.evaluate();
+
+    assert_eq!(model._get_text("C1"), *"#VALUE!");
+    assert_eq!(model._get_text("C2"), *"#VALUE!");
+    assert_eq!(model._get_text("C3"), *"#VALUE!");
+    assert_eq!(model._get_text("C4"), *"36");
+    assert_eq!(model._get_text("C5"), *"30");
+    assert_eq!(model._get_text("C6"), *"6");
+    assert_eq!(model._get_text("C7"), *"1");
+    assert_eq!(model._get_formula("C1"), *"=(A1,B1)");
+}
+
 #[test]
 fn statistics_keep_the_error_of_an_array() {
     let mut model = new_empty_model();
