@@ -573,8 +573,15 @@ fn static_analysis_indirect(_args: &[Node]) -> StaticResult {
     StaticResult::Unknown
 }
 
-fn static_analysis_index(_args: &[Node]) -> StaticResult {
+fn static_analysis_index(args: &[Node]) -> StaticResult {
     // INDEX has two forms, but they are indistinguishable at parse time.
+    // CellX: with a row and a column number (not 0) it is one cell, which
+    // Excel does not mark with `@` (IronCalc UNION_INTERSECTION.xlsx J24:
+    // FORMULATEXT of `INDEX((A4:A13,C4:C13),3,1,2)`).
+    let positive = |node: &Node| matches!(node, Node::NumberKind(f) if *f >= 1.0);
+    if (3..=4).contains(&args.len()) && positive(&args[1]) && positive(&args[2]) {
+        return StaticResult::Scalar;
+    }
     StaticResult::Unknown
 }
 

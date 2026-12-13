@@ -478,7 +478,22 @@ impl<'a> Parser<'a> {
         // At the top level a formula may start with an expression or a range.
         self.expecting_here = vec![ExpectedTokens::Range, ExpectedTokens::Other];
         self.trailing_name = None;
-        self.parse_expr()
+        let mut t = self.parse_expr();
+        // CellX: a union written without parentheses, `A1,B1` (Excel saves a
+        // cell's `=A1:B2,D6:E7` so). Read as `(A1,B1)`, not as its first part.
+        let separator = self.get_argument_separator_token();
+        while !matches!(t, Node::ParseErrorKind { .. }) && self.lexer.peek_token() == separator {
+            self.lexer.advance_token();
+            let right = self.parse_expr();
+            if let Node::ParseErrorKind { .. } = right {
+                return right;
+            }
+            t = Node::OpUnionKind {
+                left: Box::new(t),
+                right: Box::new(right),
+            };
+        }
+        t
     }
 
     /// CellX: like [`Parser::parse`], but text left over after a complete
