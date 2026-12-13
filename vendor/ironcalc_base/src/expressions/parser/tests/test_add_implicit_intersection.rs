@@ -79,6 +79,12 @@ fn simple_test() {
         ("INDIRECT(A1:A10)", "@INDIRECT(@A1:A10)"),
         ("INDIRECT(A1:A10,FALSE)", "@INDIRECT(@A1:A10,FALSE)"),
         ("SUM(INDIRECT(A1,FALSE))", "SUM(INDIRECT(A1,FALSE))"),
+        // CellX: INDEX with a row and a column number is one cell (IronCalc
+        // UNION_INTERSECTION.xlsx J24); otherwise it may be a row or a column.
+        ("INDEX((A4:A13,C4:C13),3,1,2)", "INDEX((A4:A13,C4:C13),3,1,2)"),
+        ("INDEX(A1:B10,3,2)", "INDEX(A1:B10,3,2)"),
+        ("INDEX(A1:B10,3)", "@INDEX(A1:B10,3)"),
+        ("INDEX(A1:B10,0,2)", "@INDEX(A1:B10,0,2)"),
         // Information
         // ("ISBLANK(A1:A10)", "ISBLANK(A1:A10)"),
         // ("ISERR(A1:A10)", "ISERR(A1:A10)"),
