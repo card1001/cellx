@@ -254,6 +254,7 @@ fn main() {
             ai_commands::ai_ask,
             commands::list_pivots,
             commands::dashboards,
+            commands::move_dashboard,
             commands::save_dashboard,
             commands::delete_dashboard,
             commands::dashboard_view,
