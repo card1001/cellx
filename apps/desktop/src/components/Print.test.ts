@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PageSetup } from "../api";
-import { headerFooterLayout, marginPreset, pageCss, pageSize, paginate, paperSize, type PrintJob } from "./Print";
+import { headerFooterLayout, marginPreset, pageCss, pageSize, paginate, paperSize, type PrintJob, fitPages, pageNumber, pageTexts, withFitPages } from "./Print";
 
 const base: PageSetup = {
   sheet: 0,
@@ -60,5 +60,39 @@ describe("header and footer margins", () => {
     expect(headerFooterLayout({ ...tight, header: ["", "", ""], footer: ["", "", ""] }).topReserve).toBe(0);
     const rows = (s: PageSetup) => paginate(job, s).rowPages[0][1] - paginate(job, s).rowPages[0][0] + 1;
     expect(rows(tight)).toBeLessThan(rows({ ...tight, header: ["", "", ""], footer: ["", "", ""] }));
+  });
+});
+
+describe("page setup of xlsx files", () => {
+  const job: PrintJob = { title: "S", file: "f.xlsx", r0: 1, c0: 1, r1: 200, c1: 20, cells: new Map(), rowHeight: () => 20, colWidth: () => 100, merges: [], charts: [], pictures: [], font: ["Arial", 11] };
+
+  it("shrinks to the pages wide and tall", () => {
+    const pag = paginate(job, { ...base, fit: "Page", fit_pages: [2, 3] });
+    expect(pag.colPages.length).toBeLessThanOrEqual(2);
+    expect(pag.rowPages.length).toBeLessThanOrEqual(3);
+    expect(pag.scale).toBeGreaterThan(paginate(job, { ...base, fit: "Page" }).scale);
+    const wide = paginate({ ...job, c1: 100 }, { ...base, fit: "Page", fit_pages: [0, 1] });
+    expect(wide.rowPages.length).toBe(1);
+    expect(wide.colPages.length).toBeGreaterThan(1);
+  });
+
+  it("keeps the plain fits as they were", () => {
+    expect(fitPages({ fit: "Width" })).toEqual([1, 0]);
+    expect(withFitPages(base, 1, 1)).toMatchObject({ fit: "Page", fit_pages: null });
+    expect(withFitPages(base, 1, 0)).toMatchObject({ fit: "Width", fit_pages: null });
+    expect(withFitPages(base, 2, 0)).toMatchObject({ fit: "Page", fit_pages: [2, 0] });
+  });
+
+  it("orders pages over then down", () => {
+    const down = paginate(job, base).order;
+    const over = paginate(job, { ...base, over_then_down: true }).order;
+    expect(down[1]).toEqual([1, 0]);
+    expect(over[1]).toEqual([0, 1]);
+  });
+
+  it("numbers pages and picks first and even headers", () => {
+    const s: PageSetup = { ...base, first_page_number: 4, different_first: true, different_odd_even: true, header: ["", "odd", ""], first_header: ["", "first", ""], even_header: ["", "even", ""] };
+    expect(pageNumber(s, 2)).toBe(6);
+    expect([0, 1, 2].map((i) => pageTexts(s, i).header[1])).toEqual(["first", "odd", "even"]);
   });
 });
