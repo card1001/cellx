@@ -1827,6 +1827,15 @@ impl Workbook {
         self.data.explain_user_select(sql, analyze)
     }
 
+    /// The query plan of a cleaning pipeline (SQL step editor).
+    pub fn explain_transform(
+        &mut self,
+        pipeline: &crate::transform::TransformPipeline,
+        analyze: bool,
+    ) -> Result<crate::data::SqlPlan> {
+        self.data.explain_transform(pipeline, analyze)
+    }
+
     /// Function names for SQL editor completion.
     pub fn sql_function_names(&self) -> Result<Vec<String>> {
         self.data.sql_function_names()
