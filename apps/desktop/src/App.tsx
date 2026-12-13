@@ -1822,8 +1822,15 @@ export default function App() {
 
   const insertSlicer = async () => {
     const t = tabRef.current;
-    if (t.kind !== "sheet" || !activeTable) return say("슬라이서를 만들 표 안의 셀을 선택하세요", true);
-    setDialog({ kind: "slicerInsert", table: activeTable.name, columns: activeTable.columns });
+    if (t.kind !== "sheet") return say("슬라이서를 만들 표나 피벗 테이블 안의 셀을 선택하세요", true);
+    if (activeTable) return setDialog({ kind: "slicerInsert", table: activeTable.name, columns: activeTable.columns });
+    // A pivot table: its source's fields.
+    const at = selectionRef.current.focus;
+    const pivot = await api.pivotAt(t.index, at.r, at.c).catch(() => null);
+    if (!pivot) return say("슬라이서를 만들 표나 피벗 테이블 안의 셀을 선택하세요", true);
+    const fields = await run("슬라이서 삽입", () => api.pivotFields(pivot.source, pivot.sheet));
+    if (!fields) return;
+    setDialog({ kind: "slicerInsert", table: tr("피벗 테이블"), columns: fields, pivot: pivot.id });
   };
 
   const pickSlicer = async (id: number, values: string[] | null) => {
@@ -4038,12 +4045,13 @@ export default function App() {
           table={dialog.table}
           columns={dialog.columns}
           onDone={async (cols) => {
-            const table = dialog.table;
+            const { table, pivot } = dialog;
             setDialog(null);
             focusGrid();
             const t = tabRef.current;
             if (!cols || t.kind !== "sheet") return;
-            for (const c of cols) await run("슬라이서 삽입", () => api.addSlicer(table, c, t.index));
+            for (const c of cols)
+              await run("슬라이서 삽입", () => (pivot !== undefined ? api.addPivotSlicer(pivot, c, t.index) : api.addSlicer(table, c, t.index)));
             await afterChange();
           }}
         />

@@ -34,7 +34,7 @@ export type Dialog =
   | { kind: "shapeFormat"; shape: Shape }
   | { kind: "sparkCreate"; spark: SparkKind; data: string; location: string }
   | { kind: "sparkStyle"; group: SparklineGroup }
-  | { kind: "slicerInsert"; table: string; columns: string[] }
+  | { kind: "slicerInsert"; table: string; columns: string[]; pivot?: number }
   | { kind: "dataTable"; range: Range }
   | { kind: "bookProtect" }
   | { kind: "bookUnprotect" }

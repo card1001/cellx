@@ -205,6 +205,7 @@ fn main() {
             commands::delete_sparklines,
             commands::slicers,
             commands::add_slicer,
+            commands::add_pivot_slicer,
             commands::update_slicer,
             commands::delete_slicer,
             commands::slicer_select,

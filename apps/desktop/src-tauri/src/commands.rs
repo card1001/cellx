@@ -1400,6 +1400,11 @@ pub async fn add_slicer(state: State<'_, AppState>, table: String, column: Strin
 }
 
 #[tauri::command]
+pub async fn add_pivot_slicer(state: State<'_, AppState>, pivot: u32, field: String, sheet: u32) -> CmdResult<Slicer> {
+    edit(&state, |wb| wb.add_pivot_slicer(pivot, &field, sheet))
+}
+
+#[tauri::command]
 pub async fn update_slicer(state: State<'_, AppState>, slicer: Slicer) -> CmdResult<()> {
     edit(&state, |wb| wb.update_slicer(slicer))
 }
