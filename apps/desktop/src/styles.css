@@ -593,6 +593,21 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .sql-editor { display: flex; flex-direction: column; gap: 6px; }
 .sql-input { position: relative; display: flex; flex-direction: column; }
 .sql-input textarea { height: 160px; }
+/* Coloured text behind a textarea whose own text is transparent: both layers
+   need the same box, font and wrapping. */
+.sql-code { position: relative; display: flex; flex-direction: column; background: var(--panel); }
+.sql-input .sql-code pre,
+.sql-input .sql-code textarea { margin: 0; padding: 4px; border: 1px solid var(--border); font-family: Consolas, "D2Coding", monospace; font-size: 12px; line-height: 16px; letter-spacing: 0; tab-size: 4; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; overflow-x: hidden; overflow-y: scroll; }
+.sql-code pre { position: absolute; inset: 0; pointer-events: none; }
+/* One block per line: a keystroke lays out only its own line again. */
+.sql-code pre > div { contain: content; }
+.sql-input .sql-code textarea { position: relative; background: transparent; color: transparent; caret-color: var(--text); resize: vertical; }
+.sql-code textarea::selection { background: rgba(79, 70, 229, 0.25); color: transparent; }
+.sql-hl-keyword { color: #1d4ed8; }
+.sql-hl-string { color: #a31515; }
+.sql-hl-number { color: #0f766e; }
+.sql-hl-comment { color: #4b7a34; }
+.sql-hl-name { color: #6d28a8; }
 .sql-complete { position: absolute; top: 100%; left: 0; right: 0; z-index: 20; max-height: 180px; overflow-y: auto; margin: 0; padding: 2px 0; list-style: none; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); font-family: Consolas, "D2Coding", monospace; font-size: 12px; }
 .side .sql-complete { padding-left: 0; }
 .sql-complete li { padding: 1px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

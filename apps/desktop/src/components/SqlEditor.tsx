@@ -5,12 +5,13 @@
 // previous steps' result is `input`, the preview runs the pipeline, and the
 // statement goes into the step list instead of making a data sheet.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api, errorText, type SqlPreview, type TableInfo } from "../api";
 import { formatCount } from "../appUtils";
 import { formatScalar } from "../grid/sources";
 import { tr } from "../i18n";
 import { complete, errorLine, lineRange, pushHistory, type Completion, type CompletionTable } from "../sqlComplete";
+import { highlightLines } from "../sqlHighlight";
 
 const HISTORY_KEY = "cellx.sqlHistory";
 const TICK_MS = 100;
@@ -54,6 +55,10 @@ function defaultSql(tables: TableInfo[]): string {
   return `SELECT ${group ? name(group.name) : "*"}, COUNT(*) AS cnt\nFROM ${name(first.name)}\nGROUP BY 1\nORDER BY 2 DESC`;
 }
 
+const HighlightLine = memo(function HighlightLine({ html }: { html: string }) {
+  return <div dangerouslySetInnerHTML={{ __html: html || "<br>" }} />;
+});
+
 type Status =
   | { kind: "idle" }
   | { kind: "running"; started: number; label: string }
@@ -95,7 +100,15 @@ export function SqlEditor(props: {
   const [completion, setCompletion] = useState<Completion | null>(null);
   const [selected, setSelected] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
+  const paint = useRef<HTMLPreElement>(null);
   const running = status.kind === "running";
+  const highlighted = useMemo(() => highlightLines(sql), [sql]);
+
+  // The coloured text follows the textarea, which has the real scroll position.
+  const syncScroll = () => {
+    if (input.current && paint.current) paint.current.scrollTop = input.current.scrollTop;
+  };
+  useLayoutEffect(syncScroll, [sql]);
 
   useEffect(() => {
     let live = true;
@@ -245,18 +258,26 @@ export function SqlEditor(props: {
   return (
     <div className="sql-editor">
       <div className="sql-input">
-        <textarea
-          ref={input}
-          value={sql}
-          spellCheck={false}
-          aria-label={tr("SQL 문")}
-          onChange={(e) => {
-            setSql(e.target.value);
-            refreshCompletion(e.target.value, e.target.selectionStart, false);
-          }}
-          onKeyDown={onKeyDown}
-          onBlur={() => setCompletion(null)}
-        />
+        <div className="sql-code">
+          <pre ref={paint} aria-hidden="true">
+            {highlighted.map((html, i) => (
+              <HighlightLine key={i} html={html} />
+            ))}
+          </pre>
+          <textarea
+            ref={input}
+            value={sql}
+            spellCheck={false}
+            aria-label={tr("SQL 문")}
+            onChange={(e) => {
+              setSql(e.target.value);
+              refreshCompletion(e.target.value, e.target.selectionStart, false);
+            }}
+            onKeyDown={onKeyDown}
+            onBlur={() => setCompletion(null)}
+            onScroll={syncScroll}
+          />
+        </div>
         {completion && (
           <ul className="sql-complete" role="listbox">
             {completion.items.map((item, i) => (
