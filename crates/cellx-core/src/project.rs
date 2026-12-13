@@ -5,6 +5,7 @@
 //! workbook.xlsx   the sheets, readable by Excel if extracted
 //! bridges.json    the original bridge formulas (the xlsx holds their results)
 //! pivots.json     pivot table definitions (the xlsx holds their output; memos and charts are in the xlsx)
+//! slicers.json    pivot table slicers (table slicers are in the xlsx)
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
 //! model.json      the data model: relationships between data sheets, measures
@@ -272,6 +273,9 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("pivots.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivots()).map_err(json_err)?)?;
 
+        zip_err(zip.start_file("slicers.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(&wb.pivot_slicers()).map_err(json_err)?)?;
+
         zip_err(zip.start_file("dashboards.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.dashboards()).map_err(json_err)?)?;
 
@@ -393,6 +397,13 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     if let Ok(bytes) = read_entry(&mut zip, "pivots.json") {
         let pivots: Vec<PivotDef> = serde_json::from_slice(&bytes).map_err(json_err)?;
         wb.set_pivots(pivots);
+        // Pivot slicers refer to the pivots by id: those of pivots.json, not the
+        // ones read from the xlsx. Projects before pivot slicers have none.
+        let slicers = match read_entry(&mut zip, "slicers.json") {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(json_err)?,
+            Err(_) => Vec::new(),
+        };
+        wb.set_pivot_slicers(slicers);
     }
     wb.recalc()?;
     // Older projects may not contain pipelines, connectors, or run history.

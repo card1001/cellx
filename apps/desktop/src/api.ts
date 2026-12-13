@@ -159,10 +159,14 @@ export interface Slicer {
   sheet: number;
   name: string;
   caption: string;
+  /** Empty for a pivot slicer. */
   table: string;
+  /** The table's column, or the pivot's field. */
   column: string;
   anchor: ChartAnchor;
   columns: number;
+  /** The pivot table it filters, instead of a table. */
+  pivot?: number | null;
 }
 
 export interface SlicerView {
@@ -990,6 +994,7 @@ export const api = {
   deleteSparklines: (sheet: number, range: Range) => invoke<void>("delete_sparklines", { sheet, range }),
   slicers: (sheet: number) => invoke<SlicerView[]>("slicers", { sheet }),
   addSlicer: (table: string, column: string, sheet: number) => invoke<Slicer>("add_slicer", { table, column, sheet }),
+  addPivotSlicer: (pivot: number, field: string, sheet: number) => invoke<Slicer>("add_pivot_slicer", { pivot, field, sheet }),
   updateSlicer: (slicer: Slicer) => invoke<void>("update_slicer", { slicer }),
   deleteSlicer: (id: number) => invoke<void>("delete_slicer", { id }),
   slicerSelect: (id: number, values: string[] | null) => invoke<RecalcStats>("slicer_select", { id, values }),
