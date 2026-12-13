@@ -34,9 +34,8 @@ pub fn matches_pattern(pattern: &str, name: &str) -> bool {
     p[i..].iter().all(|c| *c == '*')
 }
 
-/// Files a folder source reads: data files directly in the folder (not in its
-/// subfolders). Hidden files and the lock files Office keeps beside an open
-/// document (`~$…`) are not data.
+/// Files a folder source reads: data files. Hidden files and the lock files
+/// Office keeps beside an open document (`~$…`) are not data.
 pub fn is_folder_file(pattern: &str, name: &str) -> bool {
     if name.starts_with('.') || name.starts_with("~$") || !matches_pattern(pattern, name) {
         return false;
@@ -48,25 +47,43 @@ pub fn is_folder_file(pattern: &str, name: &str) -> bool {
         })
 }
 
-/// The matching files of `folder`, ordered by name (without case).
-pub fn folder_files(folder: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
+/// One file of a folder source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderFile {
+    /// Path from the source folder, with `/` between the parts: the file name
+    /// for a file directly in the folder, `2026/11/sales.csv` below it.
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// The matching files of `folder`, and of its subfolders when `recursive`,
+/// ordered by relative path (without case). The pattern matches file names.
+/// Hidden subfolders and links to folders (which can loop) are not entered.
+pub fn folder_files(folder: &Path, pattern: &str, recursive: bool) -> Result<Vec<FolderFile>> {
     let fail = |e: std::io::Error| CellxError::Bridge(format!("폴더를 읽을 수 없습니다: {e}"));
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    for entry in std::fs::read_dir(folder).map_err(fail)? {
-        let entry = entry.map_err(fail)?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if is_folder_file(pattern, &name) && entry.path().is_file() {
-            files.push((name, entry.path()));
+    let mut files: Vec<FolderFile> = Vec::new();
+    let mut pending = vec![(folder.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = pending.pop() {
+        for entry in std::fs::read_dir(dir).map_err(fail)? {
+            let entry = entry.map_err(fail)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if recursive && entry.file_type().map_err(fail)?.is_dir() {
+                if !name.starts_with('.') {
+                    pending.push((entry.path(), format!("{prefix}{name}/")));
+                }
+            } else if is_folder_file(pattern, &name) && entry.path().is_file() {
+                files.push(FolderFile { name: format!("{prefix}{name}"), path: entry.path() });
+                if files.len() > MAX_FOLDER_FILES {
+                    return Err(CellxError::Bridge(format!("맞는 파일이 {MAX_FOLDER_FILES}개를 넘습니다. 패턴을 좁혀 주세요")));
+                }
+            }
         }
     }
     if files.is_empty() {
         return Err(CellxError::Bridge(format!("폴더에 패턴 '{pattern}'에 맞는 데이터 파일이 없습니다")));
     }
-    if files.len() > MAX_FOLDER_FILES {
-        return Err(CellxError::Bridge(format!("맞는 파일이 {MAX_FOLDER_FILES}개를 넘습니다. 패턴을 좁혀 주세요")));
-    }
-    files.sort_by_key(|(name, _)| (name.to_lowercase(), name.clone()));
-    Ok(files.into_iter().map(|(_, path)| path).collect())
+    files.sort_by_cached_key(|f| (f.name.to_lowercase(), f.name.clone()));
+    Ok(files)
 }
 
 /// Whether two column layouts of a folder source are the same: the same
@@ -114,5 +131,20 @@ mod tests {
         assert!(!same_layout(&saved, &cols(&[("a", "VARCHAR"), ("b", "VARCHAR")])));
         assert!(!same_layout(&saved, &cols(&[("a", "BIGINT")])));
         assert!(!same_layout(&saved, &cols(&[("a", "BIGINT"), ("c", "VARCHAR")])));
+    }
+
+    #[test]
+    fn subfolders_are_read_only_when_asked() {
+        let dir = std::env::temp_dir().join(format!("cellx-folder-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["b.csv", "2026/11/a.csv", "2026/11/note.docx", "2026/c.CSV", ".git/x.csv"] {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "a\n1\n").unwrap();
+        }
+        let names = |recursive| folder_files(&dir, "*.csv", recursive).unwrap().into_iter().map(|f| f.name).collect::<Vec<_>>();
+        assert_eq!(names(false), ["b.csv"]);
+        assert_eq!(names(true), ["2026/11/a.csv", "2026/c.CSV", "b.csv"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

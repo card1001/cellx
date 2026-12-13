@@ -831,6 +831,8 @@ export interface SavedConnector {
   /** Folder connections (path is the folder): file name pattern and CSV encoding (null: detected). */
   pattern?: string | null;
   encoding?: string | null;
+  /** Folder connections: also read the files of subfolders. */
+  recursive?: boolean;
 }
 export interface ConnectorStatus { id: string; available: boolean; changed: boolean }
 export interface TransformPreview { columns: string[]; rows: Scalar[][]; truncated: boolean }

@@ -117,6 +117,9 @@ pub struct SavedConnector {
     /// detected file by file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<String>,
+    /// For a folder connection: also read the files of its subfolders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recursive: bool,
 }
 
 fn default_connector_source() -> String { "local_file".into() }
@@ -552,6 +555,7 @@ mod tests {
             incremental_key: Some("id".into()),
             pattern: None,
             encoding: None,
+            recursive: false,
         };
         let saved_run = SavedTransformRun {
             id: "transform-1".into(),
