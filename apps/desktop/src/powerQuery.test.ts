@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PqAppliedView, PqQueryView } from "./api";
-import { appliedStatus, defaultSelection, neededFiles, queryStatus, withDependencies } from "./powerQuery";
+import { appliedStatus, defaultSelection, neededFiles, queryStatus, withDependencies, databaseLogins, neededDatabases } from "./powerQuery";
 
 const q = (name: string, patch: Partial<PqQueryView> = {}): PqQueryView => ({
   name,
@@ -44,5 +44,22 @@ describe("Power Query import helpers", () => {
     expect(appliedStatus(applied)).toEqual({ kind: "failed" });
     expect(appliedStatus({ ...applied, sheet: "A", steps: [step] })).toEqual({ kind: "partial", steps: 2 });
     expect(appliedStatus({ ...applied, sheet: "A", complete: true })).toEqual({ kind: "all" });
+  });
+});
+
+describe("database queries", () => {
+  const draft = { engine: "sqlserver" as const, server: "srv", database: "db", query: "SELECT 1" };
+  const db = (name: string) => q(name, { source: { kind: "database", detail: "Sql.Database(srv, db)", file: null, database: draft } });
+  const login = (user: string, password = "") => ({ id: user, server: "srv", database: "db", user, password, tls_off: false });
+
+  it("can be imported once it has a draft", () => {
+    expect(queryStatus(db("A"))).toEqual({ kind: "all" });
+    expect(neededDatabases([db("A"), db("B")], new Set(["B"])).map((x) => x.name)).toEqual(["B"]);
+  });
+
+  it("shares the account of an earlier query on the same server", () => {
+    const out = databaseLogins([db("A"), db("B"), db("C")], { A: login("kim", "pw"), B: login(""), C: { ...login(""), server: "other" } });
+    expect(Object.keys(out)).toEqual(["A", "B"]);
+    expect(out.B).toMatchObject({ user: "kim", password: "pw" });
   });
 });

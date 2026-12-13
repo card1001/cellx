@@ -4042,6 +4042,11 @@ Object.assign(traditionalChinese, {
   "확대/축소":"縮放",
   "확대/축소 100%":"縮放 100%",
 });
+// Power Query database sources.
+Object.assign(english, {"서버": "Server", "사용자": "User", "TLS 없이 연결": "Connect without TLS", "데이터베이스 원본: 계정을 넣으면 CellX DB 연결을 만들어 가져옵니다. 사용자를 비우면 같은 서버의 위 계정을 씁니다.": "Database sources: enter an account and CellX makes a database connection and imports. A query without a user takes the account above for the same server."});
+Object.assign(japanese, {"서버": "サーバー", "사용자": "ユーザー", "TLS 없이 연결": "TLS なしで接続", "데이터베이스 원본: 계정을 넣으면 CellX DB 연결을 만들어 가져옵니다. 사용자를 비우면 같은 서버의 위 계정을 씁니다.": "データベースのソース: アカウントを入力すると CellX の DB 接続を作成して取り込みます。ユーザーを空欄にすると、同じサーバーの上のアカウントを使います。"});
+Object.assign(simplifiedChinese, {"서버": "服务器", "사용자": "用户", "TLS 없이 연결": "不使用 TLS 连接", "데이터베이스 원본: 계정을 넣으면 CellX DB 연결을 만들어 가져옵니다. 사용자를 비우면 같은 서버의 위 계정을 씁니다.": "数据库源：输入账户后，CellX 会创建数据库连接并导入。用户留空时使用上方同一服务器的账户。"});
+Object.assign(traditionalChinese, {"서버": "伺服器", "사용자": "使用者", "TLS 없이 연결": "不使用 TLS 連線", "데이터베이스 원본: 계정을 넣으면 CellX DB 연결을 만들어 가져옵니다. 사용자를 비우면 같은 서버의 위 계정을 씁니다.": "資料庫來源：輸入帳戶後，CellX 會建立資料庫連線並匯入。使用者留空時使用上方同一伺服器的帳戶。"});
 const dictionary: Record<Locale, Record<string, string>> = {
   "ko-KR": {},
   "en-US": english,

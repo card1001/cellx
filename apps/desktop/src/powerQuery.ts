@@ -1,10 +1,10 @@
 // Helpers for 데이터 → Power Query 가져오기 (docs/design/power-query.md 5단계).
-import type { PqAppliedView, PqQueryView, PqSourceView, PqStepView, PqStoppedView } from "./api";
+import type { PqAppliedView, PqDbLogin, PqQueryView, PqSourceView, PqStepView, PqStoppedView } from "./api";
 
 /**
  * How far a query converts: every step, the first `steps` M steps, its source
- * cannot be read (a database or an unknown source), or it needs the source's
- * columns, which applying reads.
+ * cannot be read (an unknown source, or a database CellX cannot connect to),
+ * or it needs the source's columns, which applying reads.
  */
 export type PqStatus =
   | { kind: "all" }
@@ -13,7 +13,7 @@ export type PqStatus =
   | { kind: "check" };
 
 export function queryStatus(q: { source: PqSourceView; steps: PqStepView[]; stopped: PqStoppedView | null }): PqStatus {
-  if (q.source.kind === "database" || q.source.kind === "unsupported") return { kind: "source" };
+  if ((q.source.kind === "database" && !q.source.database) || q.source.kind === "unsupported") return { kind: "source" };
   if (!q.stopped) return { kind: "all" };
   if (q.stopped.needs_columns) return { kind: "check" };
   return { kind: "partial", steps: q.steps.reduce((n, s) => n + s.names.length, 0) };
@@ -55,4 +55,30 @@ export function neededFiles(queries: PqQueryView[], selected: ReadonlySet<string
 /** The queries selected when the dialog opens. */
 export function defaultSelection(queries: PqQueryView[]): Set<string> {
   return new Set(queries.filter((q) => q.selected).map((q) => q.name));
+}
+
+/** The database queries that will be applied and can become connections. */
+export function neededDatabases(queries: PqQueryView[], selected: ReadonlySet<string>): PqQueryView[] {
+  const names = new Set(withDependencies(queries, selected));
+  return queries.filter((q) => names.has(q.name) && q.source.database);
+}
+
+/**
+ * The logins to send, by query name: each needed database query with a user.
+ * One left without a user takes the account of an earlier query on the same
+ * server (engine and server as typed).
+ */
+export function databaseLogins(needed: PqQueryView[], logins: Record<string, PqDbLogin>): Record<string, PqDbLogin> {
+  const out: Record<string, PqDbLogin> = {};
+  const accounts = new Map<string, PqDbLogin>();
+  for (const q of needed) {
+    const login = logins[q.name];
+    if (!login || !q.source.database) continue;
+    const key = `${q.source.database.engine} ${login.server.trim().toLowerCase()}`;
+    const account = login.user.trim() ? login : accounts.get(key);
+    if (!account) continue;
+    accounts.set(key, account);
+    out[q.name] = { ...login, user: account.user, password: account.password, tls_off: account.tls_off };
+  }
+  return out;
 }

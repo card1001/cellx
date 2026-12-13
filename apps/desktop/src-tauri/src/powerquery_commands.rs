@@ -4,13 +4,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use cellx_core::powerquery::{
-    convert_query, data_sheet_name, query_dependencies, AppliedQuery, ApplyOptions, ConvertContext, ConvertedQuery,
-    Mashup, QuerySource, NEEDS_COLUMNS, NEEDS_DATA,
+    convert_query, data_sheet_name, database_draft, query_dependencies, query_order, source_sheet_name, AppliedQuery,
+    ApplyOptions, ConvertContext, ConvertedQuery, DatabaseDraft, Mashup, QuerySource, NEEDS_COLUMNS, NEEDS_DATA,
 };
-use serde::Serialize;
+use cellx_core::project::SavedConnector;
+use cellx_run::{credentials, refresh};
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::{active_locale, err, lock, AppState, CmdResult};
+use crate::connector_commands::fetch_remote_to_temp;
 
 /// One or more M steps converted together.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -40,6 +43,10 @@ pub struct PqSourceView {
     pub detail: String,
     /// The file path written in the M code, for a file source.
     pub file: Option<String>,
+    /// The CellX connection a database source can become.
+    pub database: Option<DatabaseDraft>,
+    /// Why a database source cannot become a connection.
+    pub database_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -95,7 +102,12 @@ fn source_view(source: &QuerySource) -> PqSourceView {
         QuerySource::Query { name } => ("query", name.clone(), None),
         QuerySource::Unsupported { code } => ("unsupported", code.clone(), None),
     };
-    PqSourceView { kind, detail, file }
+    let (database, database_error) = match database_draft(source) {
+        Some(Ok(draft)) => (Some(draft), None),
+        Some(Err(reason)) => (None, Some(reason)),
+        None => (None, None),
+    };
+    PqSourceView { kind, detail, file, database, database_error }
 }
 
 fn steps_view(converted: &ConvertedQuery) -> (Vec<PqStepView>, Option<PqStoppedView>, Vec<String>) {
@@ -168,6 +180,82 @@ pub async fn power_queries(state: State<'_, AppState>) -> CmdResult<Vec<PqQueryV
     Ok(book.mashup.as_ref().map(query_views).unwrap_or_default())
 }
 
+/// The account for a database query's connection, from the import dialog.
+/// The server and database start as the M code wrote them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PqDbLogin {
+    /// Id of the new connection; the dialog cancels the fetch with it.
+    pub id: String,
+    pub server: String,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+    /// Connect without TLS (a password then goes only to this PC).
+    #[serde(default)]
+    pub tls_off: bool,
+}
+
+/// Percent-encodes a user or database name for a connection address.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The connection for a database query: the M code's engine and SQL, the
+/// dialog's server, database and user. Its rows go to the query's source sheet.
+fn db_connector(query: &str, draft: &DatabaseDraft, login: &PqDbLogin, locale: &str) -> CmdResult<SavedConnector> {
+    let server = login.server.trim();
+    if login.id.trim().is_empty() || login.id.len() > 80 {
+        return Err("연결 ID가 올바르지 않습니다".into());
+    }
+    if server.is_empty() || server.contains(['/', '@', '?', '#']) {
+        return Err("서버 이름이 올바르지 않습니다".into());
+    }
+    let tls = if login.tls_off { "?sslmode=disable" } else { "" };
+    let path = format!(
+        "{}://{}@{server}/{}{tls}",
+        draft.engine,
+        encode(login.user.trim()),
+        encode(login.database.trim())
+    );
+    let connector: SavedConnector = serde_json::from_value(serde_json::json!({
+        "id": login.id,
+        "name": query.chars().take(40).collect::<String>(),
+        "path": path,
+        "table_name": source_sheet_name(query),
+        "locale": locale,
+        "source_type": draft.engine,
+        "query": draft.query,
+        "credential_ref": format!("db-{}", login.id),
+    }))
+    .map_err(|e| e.to_string())?;
+    refresh::db_source(&connector).map_err(|e| e.to_string())?;
+    cellx_connect::check_read_query(&draft.query).map_err(|e| e.to_string())?;
+    Ok(connector)
+}
+
+/// Checks a database query's login, keeps its password and fetches its rows.
+async fn fetch_database(
+    query: &str,
+    draft: &DatabaseDraft,
+    login: &PqDbLogin,
+    locale: &str,
+) -> CmdResult<(SavedConnector, PathBuf)> {
+    let connector = db_connector(query, draft, login, locale)?;
+    if !login.password.is_empty() {
+        let (_, origin) = refresh::db_source(&connector).map_err(|e| e.to_string())?;
+        let key = connector.credential_ref.as_deref().unwrap_or_default();
+        credentials::store_secret(key, &origin, &login.password).map_err(|e| e.to_string())?;
+    }
+    let temp = fetch_remote_to_temp(&connector).await?;
+    Ok((connector, temp))
+}
+
 /// Applies the `selected` queries (and the queries they use): each becomes a
 /// data sheet, and its recipe is saved with the project's pipelines (same id
 /// replaces). `file_paths` maps a path written in the M code to where that
@@ -177,22 +265,72 @@ pub async fn apply_power_queries(
     state: State<'_, AppState>,
     selected: Vec<String>,
     file_paths: HashMap<String, String>,
+    databases: HashMap<String, PqDbLogin>,
 ) -> CmdResult<Vec<PqAppliedView>> {
-    let mut book = lock(&state)?;
-    let mashup = book.mashup.clone().ok_or_else(|| "이 통합 문서에는 Power Query 쿼리가 없습니다".to_string())?;
+    let mashup = lock(&state)?.mashup.clone().ok_or_else(|| "이 통합 문서에는 Power Query 쿼리가 없습니다".to_string())?;
     if selected.is_empty() {
         return Err("가져올 쿼리를 고르세요".into());
     }
+    let locale = active_locale();
+    // Database rows are fetched without the workbook lock, after the order
+    // check, so a reference cycle changes nothing.
+    let mut fetched = Vec::new();
+    let mut database_sources = HashMap::new();
+    for (index, _) in query_order(&mashup.queries, &selected).map_err(err)? {
+        let query = &mashup.queries[index];
+        let Some(login) = databases.get(&query.name) else { continue };
+        let source = convert_query(query, &ConvertContext::default()).source;
+        let Some(Ok(draft)) = database_draft(&source) else { continue };
+        match fetch_database(&query.name, &draft, login, &locale).await {
+            Ok(done) => fetched.push((query.name.clone(), done)),
+            Err(error) => {
+                database_sources.insert(query.name.clone(), Err(error));
+            }
+        }
+    }
+    let mut book = lock(&state)?;
+    if book.mashup.as_ref() != Some(&mashup) {
+        for (_, (_, temp)) in fetched {
+            let _ = std::fs::remove_file(temp);
+        }
+        return Err("가져오는 동안 다른 통합 문서가 열렸습니다".into());
+    }
+    let mut connected = false;
+    for (name, (mut connector, temp)) in fetched {
+        match refresh::import_new_remote(&mut book.wb, &mut connector, &temp) {
+            Ok(table) => {
+                database_sources.insert(name, Ok(table.name));
+                // Importing again replaces the connection of the same sheet,
+                // keeping its id for the reports that name it.
+                if let Some(old) = book.connectors.iter_mut().find(|c| c.table_name == connector.table_name) {
+                    if let Some(key) = old.credential_ref.as_deref().filter(|k| Some(*k) != connector.credential_ref.as_deref()) {
+                        let _ = credentials::delete_secret(key);
+                    }
+                    connector.id = old.id.clone();
+                    connector.refresh_minutes = old.refresh_minutes;
+                    *old = connector;
+                } else {
+                    book.connectors.push(connector);
+                }
+                connected = true;
+            }
+            Err(error) => {
+                database_sources.insert(name, Err(error.to_string()));
+            }
+        }
+    }
+    book.connectors.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     let options = ApplyOptions {
         file_paths: file_paths
             .into_iter()
             .filter(|(_, to)| !to.trim().is_empty())
             .map(|(from, to)| (from, PathBuf::from(to)))
             .collect(),
-        locale: active_locale(),
+        database_sources,
+        locale,
     };
     let results = book.wb.apply_power_queries(&mashup, &selected, &options).map_err(err)?;
-    let mut changed = false;
+    let mut changed = connected;
     for applied in &results {
         changed |= applied.source_sheet.is_some() || applied.sheet.is_some();
         if let Some(saved) = &applied.pipeline {
@@ -257,6 +395,37 @@ shared Top = let Source = Raw, Kept = Table.FirstN(Source, 3), Odd = Table.Profi
     }
 
     #[test]
+    fn database_queries_offer_a_connection() {
+        let m = mashup(
+            r#"section Section1; shared Sales = let Source = PostgreSQL.Database("db.local:5433", "shop"), t = Source{[Schema="public",Item="sales"]}[Data] in t;"#,
+            &[],
+        );
+        let source = query_views(&m)[0].source.clone();
+        let draft = source.database.unwrap();
+        assert_eq!(draft.query, r#"SELECT * FROM "public"."sales""#);
+        let login = PqDbLogin {
+            id: "c1".into(),
+            server: draft.server.clone(),
+            database: "내 가게".into(),
+            user: "a+b@corp".into(),
+            password: String::new(),
+            tls_off: true,
+        };
+        let connector = db_connector("Sales", &draft, &login, "ko-KR").unwrap();
+        assert_eq!(connector.table_name, "Sales_src");
+        assert_eq!(connector.source_type, "postgres");
+        let (address, _) = refresh::db_source(&connector).unwrap();
+        assert_eq!((address.host.as_str(), address.port), ("db.local", 5433));
+        assert_eq!((address.user.as_str(), address.database.as_str()), ("a+b@corp", "내 가게"));
+        // The server text cannot smuggle in an account or parameters.
+        let bad = PqDbLogin { server: "x@evil".into(), ..login.clone() };
+        assert!(db_connector("Sales", &draft, &bad, "ko-KR").is_err());
+        // Only a read query is run.
+        let write = DatabaseDraft { query: "DELETE FROM t".into(), ..draft };
+        assert!(db_connector("Sales", &write, &login, "ko-KR").is_err());
+    }
+
+    #[test]
     fn applied_view_reports_the_outcome() {
         let dir = std::env::temp_dir().join(format!("cellx-pq-view-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -266,7 +435,7 @@ shared Top = let Source = Raw, Kept = Table.FirstN(Source, 3), Odd = Table.Profi
             r#"section Section1; shared Items = let Source = Csv.Document(File.Contents("C:\d\items.csv"), [Delimiter=",", Encoding=65001]), #"Promoted Headers" = Table.PromoteHeaders(Source), Kept = Table.SelectColumns(#"Promoted Headers", {"Qty"}) in Kept;"#,
             &[],
         );
-        let options = ApplyOptions { file_paths: HashMap::from([("C:\\d\\items.csv".to_string(), csv)]), locale: String::new() };
+        let options = ApplyOptions { file_paths: HashMap::from([("C:\\d\\items.csv".to_string(), csv)]), locale: String::new(), ..Default::default() };
         let mut wb = Workbook::new().unwrap();
         let results = wb.apply_power_queries(&m, &["Items".into()], &options).unwrap();
         let view = applied_view(&results[0]);

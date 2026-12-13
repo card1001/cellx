@@ -48,6 +48,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: cellxtest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -56,6 +64,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: 엔진 단위 테스트
         run: cargo test -p cellx-core -p cellx-cli
+      - name: Power Query DB 원본을 실제 PostgreSQL로 적용
+        env:
+          CELLX_TEST_POSTGRES: postgres://postgres@localhost/postgres?sslmode=disable
+          CELLX_TEST_POSTGRES_PASSWORD: cellxtest
+        run: cargo test -p cellx-run --test power_query_postgres
 
   connect:
     name: 데이터베이스 연결 테스트
