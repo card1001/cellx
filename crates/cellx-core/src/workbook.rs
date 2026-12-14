@@ -2326,6 +2326,129 @@ mod tests {
     }
 
     #[test]
+    fn statistics_and_distinct_counts_match_a_regular_sheet() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql(
+                "orders",
+                "SELECT * FROM (VALUES
+                    (10.0::DOUBLE, 'Kim', 'x'),
+                    (4.0, 'kim', NULL),
+                    (NULL, 'Lee', NULL),
+                    (7.5, NULL, NULL),
+                    (-2.0, 'Park', NULL),
+                    (10.0, 'LEE', 'y')
+                 ) AS t(amount, customer, note)",
+            )
+            .unwrap();
+        // The same values in A1:C6 of the sheet.
+        let rows: &[[&str; 3]] = &[
+            ["10", "Kim", "x"],
+            ["4", "kim", ""],
+            ["", "Lee", ""],
+            ["7.5", "", ""],
+            ["-2", "Park", ""],
+            ["10", "LEE", "y"],
+        ];
+        for (i, cells) in rows.iter().enumerate() {
+            for (j, v) in cells.iter().enumerate() {
+                if !v.is_empty() {
+                    wb.set_input(0, 1 + i as i32, 1 + j as i32, v).unwrap();
+                }
+            }
+        }
+        let mut formulas: Vec<String> = [
+            "=COUNT({a})",
+            "=AVERAGE({a})",
+            "=MIN({a})",
+            "=MAX({a})",
+            "=MEDIAN({a})",
+            "=STDEV({a})",
+            "=STDEV.S({a})",
+            "=STDEVP({a})",
+            "=_xlfn.STDEV.P({a})",
+            "=VAR({a})",
+            "=VAR.S({a})",
+            "=VARP({a})",
+            "=VAR.P({a})",
+            "=PERCENTILE({a}, 0.9)",
+            "=PERCENTILE.INC({a}, 0)",
+            "=PERCENTILE.INC({a}, 1)",
+            "=PERCENTILE.INC({a}, \"0.25\")",
+            "=PERCENTILE.INC({a}, 1.5)",
+            "=PERCENTILE.INC({a}, -0.1)",
+            "=QUARTILE({a}, 1)",
+            "=QUARTILE.INC({a}, 3.9)",
+            "=QUARTILE.INC({a}, 5)",
+            // Text only: nothing to count.
+            "=MEDIAN({b})",
+            "=AVERAGE({b})",
+            "=STDEV.S({b})",
+            "=VAR.P({b})",
+            "=MIN({b})",
+            "=COUNT({b})",
+            // One number is not enough for a sample.
+            "=STDEV.S({c})",
+            "=COUNTA(UNIQUE({b}))",
+            "=ROWS(UNIQUE({b}))",
+            "=COUNTA(_xlfn.UNIQUE({a}))",
+            "=ROWS(UNIQUE({c}))+1",
+            // Column expressions: a blank is 0 once it is computed with.
+            "=AVERAGE({a}*2)",
+            "=MIN({a}+100)",
+            "=MAX(-{a})",
+            "=COUNT({a}*1)",
+            "=MEDIAN({a}*2)",
+            "=STDEV.S({a}/2)",
+            "=PERCENTILE.INC({a}*10, 0.3)",
+            "=AVERAGE({a}>0)",
+            "=MAX({a}>0)",
+            "=COUNT(1/{a})",
+            "=AVERAGE(1/{a})",
+            "=AVERAGE({b}*1)",
+        ]
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+        // ROWS of a data column that is not UNIQUE stays an ordinary formula.
+        formulas.push("=ROWS(A1:A6)".into());
+        for (i, template) in formulas.iter().enumerate() {
+            let row = 10 + i as i32;
+            let data = template
+                .replace("{a}", "orders[amount]")
+                .replace("{b}", "orders[customer]")
+                .replace("{c}", "orders[note]");
+            let mut sheet =
+                template.replace("{a}", "A1:A6").replace("{b}", "B1:B6").replace("{c}", "C1:C1");
+            // The engine skips the blank of UNIQUE differently from Excel
+            // (which lists it once), so count it here.
+            // Excel ignores the TRUE/FALSE of an array in these functions, as
+            // the data sheet does; the engine counts them.
+            if template.contains(">0") {
+                sheet = if template.starts_with("=AVERAGE") { "=1/0" } else { "=0" }.into();
+            }
+            if template.contains("UNIQUE") {
+                sheet = match template.as_str() {
+                    "=COUNTA(UNIQUE({b}))" | "=ROWS(UNIQUE({b}))" => "=4".into(),
+                    "=COUNTA(_xlfn.UNIQUE({a}))" => "=5".into(),
+                    _ => "=3+1".into(),
+                };
+            }
+            wb.set_input(0, row, 5, &sheet).unwrap();
+            wb.set_input(0, row, 6, &data).unwrap();
+            let want = wb.value(0, row, 5).unwrap();
+            let got = wb.value(0, row, 6).unwrap();
+            let error = wb.detail(0, row, 6).unwrap().bridge_error;
+            match (&want, &got) {
+                (Scalar::Number(w), Scalar::Number(g)) => {
+                    assert!((w - g).abs() <= 1e-12 * w.abs().max(1.0), "{data}: {g} != {w}")
+                }
+                _ => assert_eq!(got, want, "{data}: {error:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn nested_data_sheet_bridge_calls_are_evaluated_inside_out() {
         let mut wb = book();
         wb.data()

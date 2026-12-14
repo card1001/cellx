@@ -39,7 +39,9 @@ CellX가 할 수 있는 일을 정리합니다. 소개와 설치는 [README](../
 - 같은 SQL과 파라미터의 결과는 캐시합니다. 데이터 시트(관련 표 포함)나 데이터 모델(관계·측정값)이 바뀌면 캐시가 무효화됩니다.
 - xlsx로 저장하면 결과 값이 들어간 수식(`=ROUND(184520000,0)`)이 저장되므로 Excel에서도 같은 값이 보입니다. 원래 수식과 데이터 시트는 `.cellx` 프로젝트에 저장됩니다.
 
-지원 함수(인수가 `표[열]`일 때): `SUM` `COUNT` `COUNTA` `AVERAGE` `MIN` `MAX` `SUMIF` `COUNTIF` `AVERAGEIF` `SUMIFS` `COUNTIFS` `AVERAGEIFS` `MINIFS` `MAXIFS` `XLOOKUP` `SUMPRODUCT`, 그리고 쿼리 결과를 시트에 펼치는 `DQUERY("SELECT ...")`.
+지원 함수(인수가 `표[열]`일 때): `SUM` `COUNT` `COUNTA` `AVERAGE` `MIN` `MAX` `SUMIF` `COUNTIF` `AVERAGEIF` `SUMIFS` `COUNTIFS` `AVERAGEIFS` `MINIFS` `MAXIFS` `XLOOKUP` `SUMPRODUCT` `MEDIAN` `STDEV(.S/.P)` `STDEVP` `VAR(.S/.P)` `VARP` `PERCENTILE(.INC)` `QUARTILE(.INC)`, 고유 개수 `COUNTA(UNIQUE(표[열]))`·`ROWS(UNIQUE(표[열]))`, 그리고 쿼리 결과를 시트에 펼치는 `DQUERY("SELECT ...")`.
+
+통계 함수는 Excel의 범위 규칙을 따릅니다: 텍스트·TRUE/FALSE·빈 칸은 건너뛰고, 수가 모자라면 `AVERAGE`·`STDEV`·`VAR`는 #DIV/0!, `MEDIAN`·`PERCENTILE`·`QUARTILE`은 #NUM!이며, k가 0~1(quart는 0~4) 밖이면 #NUM!입니다. `UNIQUE`로 센 고유 개수는 대소문자를 구분하지 않고 빈 칸 전체를 한 값으로 셉니다. `COUNT`·`AVERAGE`·`MIN`·`MAX`와 통계 함수는 첫 인수에 열 식도 받습니다(`AVERAGE(orders[amount]*2)`): 계산에서 빈 칸은 0, 비교 결과(TRUE/FALSE)는 세지 않고, `COUNT`는 오류 행을 건너뜁니다.
 
 `SUMPRODUCT`와 `SUM`에는 한 데이터 시트의 열을 엮은 식을 쓸 수 있습니다: `SUMPRODUCT(orders[qty],orders[price])`, `SUMPRODUCT((orders[region]="서울")*orders[amount])`, `SUMPRODUCT(--(orders[amount]>B1))`, `SUM(orders[qty]*orders[price])`. 열끼리, 또는 열과 값(숫자·문자열·셀·데이터 시트를 읽지 않는 식)의 `+ - * /`, 비교(`= <> < > <= >=`), 부호(`-`, `--`)를 행마다 SQL로 계산해 한 번의 집계로 실행합니다. Excel 규칙을 따릅니다: 범위 인수(`orders[qty]`) 안의 텍스트·TRUE/FALSE·빈 칸은 0, 계산에서는 빈 칸이 0·TRUE가 1이고 텍스트는 숫자로 바꾸며 숫자가 아니면 #VALUE!, 0으로 나누면 #DIV/0!, 비교 결과(TRUE/FALSE)는 곱하거나 `--`해야 수가 됩니다. 비교는 대소문자를 무시하고 종류가 다르면 숫자 < 텍스트 < 논리값, 빈 칸은 상대 종류의 빈 값(0, `""`, FALSE)입니다. 행 하나라도 오류면 그 오류가 결과입니다(인수 순서, 그다음 행 순서로 첫 오류). `SUMPRODUCT(orders[qty], 2)`처럼 값 하나를 열과 함께 주면 모양이 달라 #VALUE!입니다.
 
@@ -224,7 +226,7 @@ xlsx를 그대로 열고 저장합니다. 기능마다 xlsx에 어떻게 저장�
 - 서식 복사: 값이 둘 이상 있는 대상 블록은 값을 지키기 위해 병합하지 않습니다(Excel은 숨긴 값을 남긴 채 병합). 일반 범위를 원본으로 행·열 머리글 전체에 칠하면 시트에서 쓰인 범위까지만 칠합니다. 키보드로 고른 선택에는 적용하지 않습니다.
 - 동적 배열(FILTER, SORT 등)은 넘치는 범위의 크기가 그대로인 동안 증분 재계산됩니다. 범위 크기가 바뀌거나 넘칠 자리가 막히면 그때만 전체를 계산합니다.
 - 병렬 재계산은 지난 전체 계산이 250 ms 이상 걸린 무거운 통합 문서에만 씁니다(가벼운 시트는 나누는 비용이 더 큽니다). 서로 읽지 않는 수식 묶음을 코어마다 나눠 계산하고, INDIRECT·OFFSET·이름처럼 입력을 미리 알 수 없는 수식과 그것을 읽는 수식은 마지막에 한 스레드에서 계산합니다. 넘치는 동적 배열이 있으면 한 스레드로 계산합니다. `CELLX_THREADS`로 스레드 수를 정할 수 있습니다.
-- 수식→SQL 변환기에서 열에 연산을 씌운 식은 `SUMPRODUCT`와 `SUM`의 인수로만 받고, 그 밖의 함수(`AVERAGE(orders[amount]*2)`, `SUMIFS`의 범위 등)는 `표[열]` 그대로만 받습니다. 열 식에서 열에 함수를 씌우는 것(`ABS(orders[x])`, `LEFT(orders[x],2)`), `^`·`&`·`%`, 일반 시트 범위(`A1:A10`)와 섞는 것, 다른 데이터 시트나 관계로 이어진 표의 열을 함께 쓰는 것은 셀 오류(#VALUE!)와 이유를 냅니다. 이런 계산은 SQL 편집기나 데이터 정리로 합니다. 텍스트 → 숫자 변환은 DuckDB `TRY_CAST`라 Excel이 숫자로 읽는 `"1,000"`·`"50%"`·날짜 텍스트는 #VALUE!가 되고, 텍스트 크기 비교(`<`, `>`)는 소문자로 바꾼 뒤 코드 순서라 Excel의 정렬 순서와 다를 수 있습니다. 행이 하나인 데이터 시트에서 `SUMPRODUCT(orders[note],orders[qty])`처럼 범위끼리 곱하면 텍스트는 0입니다(일반 시트에서 한 칸짜리 범위끼리의 곱은 #VALUE!이고 값 하나와 열을 함께 준 `SUMPRODUCT(orders[qty],2)`도 행 수와 상관없이 #VALUE!).
+- 수식→SQL 변환기에서 열에 연산을 씌운 식은 `SUMPRODUCT`·`SUM`·`COUNT`·`AVERAGE`·`MIN`·`MAX`·통계 함수의 인수로만 받고, 그 밖(`SUMIFS`의 범위, `COUNTA`, `UNIQUE` 등)은 `표[열]` 그대로만 받습니다. `UNIQUE`는 `COUNTA`·`ROWS` 안에서 열 하나를 셀 때만 지원합니다. 열 식에서 열에 함수를 씌우는 것(`ABS(orders[x])`, `LEFT(orders[x],2)`), `^`·`&`·`%`, 일반 시트 범위(`A1:A10`)와 섞는 것, 다른 데이터 시트나 관계로 이어진 표의 열을 함께 쓰는 것은 셀 오류(#VALUE!)와 이유를 냅니다. 이런 계산은 SQL 편집기나 데이터 정리로 합니다. 텍스트 → 숫자 변환은 DuckDB `TRY_CAST`라 Excel이 숫자로 읽는 `"1,000"`·`"50%"`·날짜 텍스트는 #VALUE!가 되고, 텍스트 크기 비교(`<`, `>`)는 소문자로 바꾼 뒤 코드 순서라 Excel의 정렬 순서와 다를 수 있습니다. 행이 하나인 데이터 시트에서 `SUMPRODUCT(orders[note],orders[qty])`처럼 범위끼리 곱하면 텍스트는 0입니다(일반 시트에서 한 칸짜리 범위끼리의 곱은 #VALUE!이고 값 하나와 열을 함께 준 `SUMPRODUCT(orders[qty],2)`도 행 수와 상관없이 #VALUE!).
 - VBA(매크로)는 지원하지 않습니다.
 - 계산된 열은 비어 있는 표 열에 수식을 넣으면 바로 생깁니다. 이미 값이 있는 열에 수식을 넣으면 Excel처럼 채우지 않고, 상태 표시줄에 '이 열의 모든 셀을 이 수식으로 덮어쓰기'를 보여 줍니다.
 - 셀 잠금 해제는 xlsx에 「편집 가능 범위」(protectedRanges)로 저장됩니다. Excel에서 연 파일의 잠금 해제 셀은 불러옵니다.
