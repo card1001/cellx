@@ -32,8 +32,78 @@ pub const DQUERY_MAX_CELLS: usize = 100_000;
 
 const AGGREGATES: &[&str] = &[
     "SUM", "COUNT", "COUNTA", "AVERAGE", "MIN", "MAX", "SUMIF", "COUNTIF", "AVERAGEIF", "SUMIFS",
-    "COUNTIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "XLOOKUP", "SUMPRODUCT",
+    "COUNTIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "XLOOKUP", "SUMPRODUCT", "MEDIAN", "STDEV",
+    "STDEV.S", "STDEVP", "STDEV.P", "VAR", "VAR.S", "VARP", "VAR.P", "PERCENTILE",
+    "PERCENTILE.INC", "QUARTILE", "QUARTILE.INC",
 ];
+
+/// Functions of one range that skip text, TRUE/FALSE and blanks, and also take
+/// a column expression (`AVERAGE(orders[amount]*2)`). `PERCENTILE` and
+/// `QUARTILE` take a second value.
+const STATISTICS: &[&str] = &[
+    "COUNT", "AVERAGE", "MIN", "MAX", "MEDIAN", "STDEV", "STDEV.S", "STDEVP", "STDEV.P", "VAR",
+    "VAR.S", "VARP", "VAR.P", "PERCENTILE", "PERCENTILE.INC", "QUARTILE", "QUARTILE.INC",
+];
+
+fn takes_k(f: &str) -> bool {
+    f.starts_with("PERCENTILE") || f.starts_with("QUARTILE")
+}
+
+/// The SQL aggregate of a [`STATISTICS`] function over the row values `v` (NULL
+/// is skipped) and the result when there are not enough numbers.
+fn statistic_sql(f: &str, v: &str, k: Option<f64>) -> (String, Scalar) {
+    let error = |e: &str| Scalar::Error(e.into());
+    match f {
+        "COUNT" => (format!("COUNT({v})"), Scalar::Number(0.0)),
+        "AVERAGE" => (format!("AVG({v})"), error("#DIV/0!")),
+        "MIN" => (format!("MIN({v})"), Scalar::Number(0.0)),
+        "MAX" => (format!("MAX({v})"), Scalar::Number(0.0)),
+        "STDEV" | "STDEV.S" => (format!("stddev_samp({v})"), error("#DIV/0!")),
+        "STDEVP" | "STDEV.P" => (format!("stddev_pop({v})"), error("#DIV/0!")),
+        "VAR" | "VAR.S" => (format!("var_samp({v})"), error("#DIV/0!")),
+        "VARP" | "VAR.P" => (format!("var_pop({v})"), error("#DIV/0!")),
+        // MEDIAN, PERCENTILE(.INC) and QUARTILE(.INC): linear interpolation at k·(n−1).
+        _ => (format!("quantile_cont({v}, {:?})", k.unwrap_or(0.5)), error("#NUM!")),
+    }
+}
+
+/// The fraction `PERCENTILE`'s k or `QUARTILE`'s quart stands for, or the
+/// error the call results in.
+fn quantile_k(f: &str, v: Scalar) -> std::result::Result<f64, Scalar> {
+    let n = match v {
+        Scalar::Number(n) => n,
+        Scalar::Bool(b) => f64::from(u8::from(b)),
+        Scalar::Empty => 0.0,
+        Scalar::Text(s) => s.trim().parse().map_err(|_| Scalar::Error("#VALUE!".into()))?,
+        Scalar::Error(e) => return Err(Scalar::Error(e)),
+    };
+    let k = if f.starts_with("QUARTILE") { n.trunc() / 4.0 } else { n };
+    if (0.0..=1.0).contains(&k) {
+        Ok(k)
+    } else {
+        Err(Scalar::Error("#NUM!".into()))
+    }
+}
+
+/// A function name without the prefixes xlsx files put before newer functions.
+fn plain_name(name: &str) -> &str {
+    let name = name.strip_prefix("_XLFN.").unwrap_or(name);
+    name.strip_prefix("_XLWS.").unwrap_or(name)
+}
+
+/// Whether `inner` is `UNIQUE(table[column])` of a data sheet, the form
+/// `ROWS` and `COUNTA` count as distinct values.
+fn is_unique_column(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool {
+    let Ok(Arg(terms)) = parse_one_arg(inner.trim()) else {
+        return false;
+    };
+    match terms.as_slice() {
+        [Term::Function { name, args }] if plain_name(name) == "UNIQUE" => {
+            matches!(args.as_slice(), [Arg(a)] if matches!(a.as_slice(), [Term::Column { table, .. }] if is_table(table)))
+        }
+        _ => false,
+    }
+}
 
 /// A reference to a single cell of the calculation engine, e.g. `Sheet2!$B$4`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -196,7 +266,8 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
             i = j.max(i + 1);
             continue;
         }
-        let is_bridge_name = name == "DQUERY" || AGGREGATES.contains(&name.as_str());
+        let is_bridge_name =
+            name == "DQUERY" || name == "ROWS" || AGGREGATES.contains(&name.as_str());
         if !is_bridge_name {
             i = j + 1;
             continue;
@@ -207,7 +278,12 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
             continue;
         };
         let inner = &formula[open + 1..close - 1];
-        let refers_to_table = name == "DQUERY" || mentions_table(inner, is_table);
+        // `ROWS` is a data-sheet function only as `ROWS(UNIQUE(table[column]))`.
+        let refers_to_table = if name == "ROWS" {
+            is_unique_column(inner, is_table)
+        } else {
+            name == "DQUERY" || mentions_table(inner, is_table)
+        };
         if refers_to_table && has_nested_bridge_call(inner, is_table) {
             // Resolve the innermost data-sheet call first; the workbook re-scans
             // the rewritten formula so the enclosing call is parsed on the next pass.
@@ -271,12 +347,17 @@ fn has_nested_bridge_call(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool 
         let raw = inner[off..end].to_ascii_uppercase();
         let name = raw.strip_prefix("_XLFN.").unwrap_or(&raw);
         if j < chars.len() && chars[j].1 == '('
-            && (name == "DQUERY" || AGGREGATES.contains(&name))
+            && (name == "DQUERY" || name == "ROWS" || AGGREGATES.contains(&name))
         {
             let open = chars[j].0;
             if let Some(close) = matching_paren(inner, open) {
                 let args = &inner[open + 1..close - 1];
-                if name == "DQUERY" || mentions_table(args, is_table) {
+                let data_call = if name == "ROWS" {
+                    is_unique_column(args, is_table)
+                } else {
+                    name == "DQUERY" || mentions_table(args, is_table)
+                };
+                if data_call {
                     return true;
                 }
             }
@@ -888,6 +969,36 @@ pub fn compile_with_model(
         return colexpr::compile_sum(f, inputs, store, cells);
     }
 
+    // `COUNTA(UNIQUE(table[column]))` / `ROWS(UNIQUE(…))`: the distinct values.
+    if let [Arg(terms)] = call.args.as_slice() {
+        if let [Term::Function { name, args }] = terms.as_slice() {
+            if (f == "COUNTA" || f == "ROWS") && plain_name(name) == "UNIQUE" {
+                let [column] = args.as_slice() else {
+                    return Err(CellxError::Bridge("UNIQUE는 표[열] 하나만 받습니다".into()));
+                };
+                let (col, t) = expect_column(resolve_arg(column, store, cells)?, "UNIQUE", 0)?;
+                return Ok(distinct_count(&col, t));
+            }
+        }
+    }
+
+    if has_calc && STATISTICS.contains(&f) {
+        if call.args.len() != 1 + usize::from(takes_k(f)) {
+            return Err(CellxError::Bridge(format!("{f}의 인수 개수가 맞지 않습니다")));
+        }
+        let [Term::Calc(e)] = call.args[0].0.as_slice() else {
+            return Err(CellxError::Bridge(format!("{f}의 첫 번째 인수는 표 열이어야 합니다")));
+        };
+        let mut k = None;
+        if let Some(a) = call.args.get(1) {
+            match quantile_k(f, expect_value(resolve_arg(a, store, cells)?, f, 1)?) {
+                Ok(v) => k = Some(v),
+                Err(error) => return Ok(constant(error)),
+            }
+        }
+        return colexpr::compile_statistic(f, e, k, store, cells);
+    }
+
     let mut resolved = Vec::with_capacity(call.args.len());
     for a in &call.args {
         resolved.push(resolve_arg(a, store, cells)?);
@@ -935,11 +1046,19 @@ pub fn compile_with_model(
     let mut used: Vec<(ColumnInfo, String)> = Vec::new();
     let mut criteria: Vec<(usize, Scalar)> = Vec::new();
     let mut target: Option<usize> = None;
+    let mut k = None;
     match f {
-        "SUM" | "COUNT" | "COUNTA" | "AVERAGE" | "MIN" | "MAX" => {
-            arity(1, 1)?;
+        _ if f == "SUM" || f == "COUNTA" || STATISTICS.contains(&f) => {
+            let count = 1 + usize::from(takes_k(f));
+            arity(count, count)?;
             used.push(expect_column(resolved.remove(0), f, 0)?);
             target = Some(0);
+            if !resolved.is_empty() {
+                match quantile_k(f, expect_value(resolved.remove(0), f, 1)?) {
+                    Ok(v) => k = Some(v),
+                    Err(error) => return Ok(constant(error)),
+                }
+            }
         }
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => {
             arity(2, if f == "COUNTIF" { 2 } else { 3 })?;
@@ -1032,7 +1151,6 @@ pub fn compile_with_model(
     let num = target.map(|i| numeric_expr(&used[i])).unwrap_or_default();
     let (select, if_empty) = match f {
         "SUM" | "SUMIF" | "SUMIFS" => (format!("SUM({num})"), Scalar::Number(0.0)),
-        "COUNT" => (format!("COUNT({num})"), Scalar::Number(0.0)),
         "COUNTA" => {
             let c = quote_ident(&used[0].name);
             (
@@ -1040,9 +1158,10 @@ pub fn compile_with_model(
                 Scalar::Number(0.0),
             )
         }
-        "AVERAGE" | "AVERAGEIF" | "AVERAGEIFS" => (format!("AVG({num})"), Scalar::Error("#DIV/0!".into())),
-        "MIN" | "MINIFS" => (format!("MIN({num})"), Scalar::Number(0.0)),
-        "MAX" | "MAXIFS" => (format!("MAX({num})"), Scalar::Number(0.0)),
+        "AVERAGEIF" | "AVERAGEIFS" => statistic_sql("AVERAGE", &num, None),
+        "MINIFS" => statistic_sql("MIN", &num, None),
+        "MAXIFS" => statistic_sql("MAX", &num, None),
+        _ if STATISTICS.contains(&f) => statistic_sql(f, &num, k),
         _ => ("COUNT(*)".to_string(), Scalar::Number(0.0)),
     };
     let where_clause = if where_parts.is_empty() {
@@ -1057,6 +1176,25 @@ pub fn compile_with_model(
         kind: CallKind::Scalar,
         if_empty,
     })
+}
+
+/// The number of different values of a column, as `UNIQUE` returns them: text
+/// regardless of case, and all blanks as one value.
+fn distinct_count(col: &ColumnInfo, table: String) -> CompiledCall {
+    let c = quote_ident(&col.name);
+    let blank = format!("({c} IS NULL OR CAST({c} AS VARCHAR) = '')");
+    let sql = format!(
+        "SELECT COUNT(DISTINCT CASE WHEN NOT {blank} THEN lower(CAST({c} AS VARCHAR)) END) \
+         + COALESCE(MAX(CASE WHEN {blank} THEN 1 ELSE 0 END), 0) FROM {}",
+        quote_ident(&table)
+    );
+    CompiledCall {
+        sql,
+        params: vec![],
+        tables: vec![table],
+        kind: CallKind::Scalar,
+        if_empty: Scalar::Number(0.0),
+    }
 }
 
 fn constant(v: Scalar) -> CompiledCall {
@@ -1357,8 +1495,8 @@ mod tests {
         assert!(e.contains("같은 데이터 시트"), "{e}");
         let e = run_orders("=SUMPRODUCT(orders[qty]*sales[amount])").unwrap_err().to_string();
         assert!(e.contains("같은 데이터 시트"), "{e}");
-        // Other functions still take plain columns only.
-        let e = run_orders("=AVERAGE(orders[qty]*2)").unwrap_err().to_string();
+        // Criteria and lookup ranges take plain columns only.
+        let e = run_orders("=SUMIF(orders[qty]*2, 1)").unwrap_err().to_string();
         assert!(e.contains("SUMPRODUCT"), "{e}");
         // A function applied to a column is not a column expression.
         assert!(run_orders("=SUMPRODUCT(ABS(orders[qty]))").is_err());

@@ -495,6 +495,77 @@ pub enum Input {
     Scalar,
 }
 
+/// The one data sheet whose columns the expressions read.
+fn single_table(function: &str, exprs: &[ColExpr], store: &DataStore) -> Result<String> {
+    let mut tables: Vec<String> = Vec::new();
+    for e in exprs {
+        let mut names = Vec::new();
+        e.columns(&mut names);
+        for n in names {
+            let canonical = store
+                .canonical_table(n)
+                .ok_or_else(|| CellxError::UnknownTable(n.to_string()))?;
+            if !tables.contains(&canonical) {
+                tables.push(canonical);
+            }
+        }
+    }
+    match tables.len() {
+        1 => Ok(tables.remove(0)),
+        0 => {
+            return Err(CellxError::Bridge(format!(
+                "{function}의 인수에 데이터 시트 열이 없습니다"
+            )))
+        }
+        _ => {
+            return Err(CellxError::Bridge(format!(
+                "{function}: 열 식의 열은 모두 같은 데이터 시트에 있어야 합니다 ({}). 다른 데이터 시트의 열은 행이 맞춰지지 않습니다",
+                tables.join(", ")
+            )))
+        }
+    }
+}
+
+/// The first error of the rows of an expression, in row order.
+fn first_error(err: &str) -> String {
+    format!("arg_min({err}, _rid) FILTER (WHERE ({err}) IS NOT NULL)")
+}
+
+/// Compiles a statistic (`AVERAGE`, `MEDIAN`, …) of a column expression. Like a
+/// range, a computed array counts only its numbers; `COUNT` also skips errors,
+/// the other functions result in the first one.
+pub fn compile_statistic(
+    function: &str,
+    expr: &ColExpr,
+    k: Option<f64>,
+    store: &mut DataStore,
+    cells: &dyn CellResolver,
+) -> Result<CompiledCall> {
+    let table = single_table(function, std::slice::from_ref(expr), store)?;
+    let mut ctx = Ctx { store, cells, table: table.clone() };
+    let x = ctx.sql(expr)?;
+    // A range (`(orders[qty])`) skips blanks and errors are not computed from it.
+    let is_range = expr.as_column().is_some();
+    let mut value = match x.kind {
+        Kind::Num if is_range => x.val,
+        Kind::Num => format!("COALESCE({}, 0.0)", x.val),
+        _ => "CAST(NULL AS DOUBLE)".into(),
+    };
+    let mut err = "CAST(NULL AS INTEGER)".to_string();
+    if let Some(e) = x.err.filter(|_| !is_range) {
+        value = format!("CASE WHEN ({e}) IS NULL THEN {value} END");
+        if function != "COUNT" {
+            err = first_error(&e);
+        }
+    }
+    let (select, if_empty) = super::statistic_sql(function, &value, k);
+    let sql = format!("SELECT {select}, {err} FROM {}", quote_ident(&table));
+    if sql.len() > 200_000 {
+        return Err(CellxError::Bridge(format!("{function}: 열 식이 너무 깁니다")));
+    }
+    Ok(CompiledCall { sql, params: vec![], tables: vec![table], kind: CallKind::Checked, if_empty })
+}
+
 /// Compiles `SUMPRODUCT(args)` or `SUM(expr)`: the sum over the rows of the
 /// product of the arguments, plus the first error.
 pub fn compile_sum(
@@ -515,33 +586,7 @@ pub fn compile_sum(
         }
     }
 
-    let mut tables: Vec<String> = Vec::new();
-    for e in &exprs {
-        let mut names = Vec::new();
-        e.columns(&mut names);
-        for n in names {
-            let canonical = store
-                .canonical_table(n)
-                .ok_or_else(|| CellxError::UnknownTable(n.to_string()))?;
-            if !tables.contains(&canonical) {
-                tables.push(canonical);
-            }
-        }
-    }
-    let table = match tables.len() {
-        1 => tables.remove(0),
-        0 => {
-            return Err(CellxError::Bridge(format!(
-                "{function}의 인수에 데이터 시트 열이 없습니다"
-            )))
-        }
-        _ => {
-            return Err(CellxError::Bridge(format!(
-                "{function}: 열 식의 열은 모두 같은 데이터 시트에 있어야 합니다 ({}). 다른 데이터 시트의 열은 행이 맞춰지지 않습니다",
-                tables.join(", ")
-            )))
-        }
-    };
+    let table = single_table(function, &exprs, store)?;
 
     let mut ctx = Ctx { store, cells, table: table.clone() };
     let mut factors = Vec::new();
@@ -558,7 +603,7 @@ pub fn compile_sum(
         factors.push(factor);
         if !is_range {
             if let Some(err) = x.err {
-                errors.push(format!("arg_min({err}, _rid) FILTER (WHERE ({err}) IS NOT NULL)"));
+                errors.push(first_error(&err));
             }
         }
     }
