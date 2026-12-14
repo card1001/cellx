@@ -250,6 +250,7 @@ fn main() {
             commands::delete_conditional_format,
             commands::clear_conditional_formats,
             commands::paste_special,
+            commands::paint_format,
             commands::pivot_fields,
             commands::pivot_field_values,
             ai_commands::ai_models,

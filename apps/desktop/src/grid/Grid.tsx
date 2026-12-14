@@ -46,6 +46,8 @@ interface Props {
   scrollTarget: Pos;
   refBoxes?: RefBox[];
   copyRange?: Range | null;
+  /** 서식 복사 is on: the cells show the brush pointer. */
+  painting?: boolean;
   /** Renders the cell editor / key catcher over this cell. */
   editorAt: Pos;
   renderEditor(rect: CellRect, font: string): ReactNode;
@@ -86,6 +88,10 @@ export interface OverlayGeometry {
   width: number;
   height: number;
 }
+
+const BRUSH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M5 1v18M1 10h8" stroke="#000" stroke-width="1.5" fill="none"/><path d="M14 4h6v6h-2v4h-2v-4h-2z" fill="#e8b04b" stroke="#000"/></svg>',
+)}") 5 10, copy`;
 
 const ICON_GLYPHS: Record<string, string> = {
   ArrowUp: "⬆",
@@ -1099,7 +1105,7 @@ export function Grid(props: Props) {
       props.onFilterButton?.(h.c, host.left + b.x, host.top + b.y + b.h + 1);
       return;
     }
-    if (h.area === "cell" && onFillHandle(h.x, h.y)) {
+    if (h.area === "cell" && !props.painting && onFillHandle(h.x, h.y)) {
       e.preventDefault();
       gesture.current = { kind: "fill", source: expandForMerges(normalize(selection.anchor, selection.focus)) };
       return;
@@ -1119,6 +1125,7 @@ export function Grid(props: Props) {
       let cursor = "cell";
       if (h.area === "colHeader") cursor = props.onColumnResize && colBorderAt(h.x) !== null ? "col-resize" : "s-resize";
       else if (h.area === "rowHeader") cursor = props.onRowResize && rowBorderAt(h.y) !== null ? "row-resize" : "e-resize";
+      else if (h.area === "cell" && props.painting) cursor = BRUSH_CURSOR;
       else if (h.area === "cell" && onFillHandle(h.x, h.y)) cursor = "crosshair";
       else if (h.area === "cell" && source.cell(h.r, h.c)?.link) cursor = "pointer";
       else if (

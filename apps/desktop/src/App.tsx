@@ -106,7 +106,7 @@ import { canPointAt, completeFunctions, cycleAbsolute, functionPrefixAt, insertR
 import { fontCss, Grid, type Hit, type RefBox, type Selection } from "./grid/Grid";
 import { addr, colName, normalize, parseAddr, type Pos, type Range, rangeLabel, toTsv } from "./grid/model";
 import { DataSource, SheetSource } from "./grid/sources";
-import { START, tabKey, type Session, type Tab } from "./appTypes";
+import { START, tabKey, type Painter, type Session, type Tab } from "./appTypes";
 import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
@@ -201,6 +201,13 @@ export default function App() {
   const [source, setSource] = useState<SheetSource | DataSource | null>(null);
   const [charts, setCharts] = useState<Chart[]>([]);
   const [chartVersion, setChartVersion] = useState(0);
+  // 서식 복사: the picked source; a locked brush stays after a stroke.
+  const [painter, setPainterState] = useState<Painter | null>(null);
+  const painterRef = useRef<Painter | null>(null);
+  const setPainter = (p: Painter | null) => {
+    painterRef.current = p;
+    setPainterState(p);
+  };
   const [selectedChart, setSelectedChart] = useState<number | null>(null);
   const [pictures, setPictures] = useState<Picture[]>([]);
   const [selectedPicture, setSelectedPicture] = useState<number | null>(null);
@@ -1032,6 +1039,34 @@ export default function App() {
     }
   };
 
+  // ---------------------------------------------------------------- 서식 복사
+  const startPainter = (lock: boolean) => {
+    const t = tabRef.current;
+    if (!lock && painterRef.current) return setPainter(null);
+    if (t.kind !== "sheet") return say("서식 복사는 일반 시트에서 할 수 있습니다", true);
+    // The second click of a double click: keep the source the first one took.
+    const picked = painterRef.current ?? { sheet: sheetName(t.index), range: range() };
+    setPainter({ ...picked, locked: lock });
+    focusGrid();
+  };
+
+  /** A mouse selection finished while the brush is on: paint it. */
+  const paintSelection = async () => {
+    const from = painterRef.current;
+    const t = tabRef.current;
+    if (!from || t.kind !== "sheet" || sessionRef.current) return;
+    const source = infoRef.current?.sheets.indexOf(from.sheet) ?? -1;
+    const target = range();
+    if (!from.locked || source < 0) setPainter(null);
+    if (source < 0) return;
+    const done = await run("서식 복사", () => api.paintFormat(source, from.range, t.index, target));
+    if (!done) return;
+    const [painted, st] = done;
+    await afterChange(st);
+    setSelection({ anchor: { r: painted.r1, c: painted.c1 }, focus: { r: painted.r0, c: painted.c0 } });
+    focusGrid();
+  };
+
   // ---------------------------------------------------------------- shared actions
   const onSheetOnly = <T,>(label: string, fn: (sheet: number) => Promise<T>) => {
     const t = tabRef.current;
@@ -1180,6 +1215,7 @@ export default function App() {
     sources.current.clear();
     selections.current.clear();
     setCopyMark(null);
+    setPainter(null);
     setInfo(i);
     switchTab({ kind: "sheet", index: 0 });
     setSelection(START);
@@ -2562,6 +2598,8 @@ export default function App() {
       if (mod && k === "s") {
         e.preventDefault();
         void (e.shiftKey ? saveAs() : save());
+      } else if (e.key === "Escape" && painterRef.current) {
+        setPainter(null);
       } else if (mod && k === "o") {
         e.preventDefault();
         void openFile();
@@ -2671,6 +2709,7 @@ export default function App() {
         skip_blanks: false,
         transpose: kind === "Transpose",
       }),
+    formatPainter: startPainter,
     pasteSpecial: () => {
       if (!copyMark) return say("먼저 CellX에서 셀을 복사(Ctrl+C)하세요", true);
       setDialog({ kind: "pasteSpecial" });
@@ -3029,6 +3068,7 @@ export default function App() {
         protectedBook={!!info?.book_protected}
         date1904={!!info?.date1904}
         iterate={!!info?.iterate}
+        painting={!!painter}
         hasArrows={arrows.length > 0}
       />
 
@@ -3126,7 +3166,14 @@ export default function App() {
               zoom={zoom}
               scrollTarget={scrollTarget}
               refBoxes={refBoxes}
-              copyRange={copyMark && copyMark.tab === tabKey(tab) ? copyMark.range : null}
+              copyRange={
+                painter && onSheetTab && painter.sheet === sheetName(tab.kind === "sheet" ? tab.index : -1)
+                  ? painter.range
+                  : copyMark && copyMark.tab === tabKey(tab)
+                    ? copyMark.range
+                    : null
+              }
+              painting={!!painter && onSheetTab}
               editorAt={editorPos}
               renderEditor={(rect, font) => {
                 const width = editingHere ? editorWidth(session!.text, font, rect.w) : rect.w;
@@ -3184,6 +3231,7 @@ export default function App() {
                 drag.current = null;
                 const lc = linkClick.current;
                 linkClick.current = null;
+                if (painterRef.current) return void paintSelection();
                 const f = selectionRef.current.focus;
                 if (lc && Date.now() - lc.t < 500 && f.r === lc.r && f.c === lc.c && selectionRef.current.anchor.r === lc.r) void followLink(lc);
               }}

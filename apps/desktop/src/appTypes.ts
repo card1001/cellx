@@ -24,3 +24,10 @@ export interface Session {
   origin: "cell" | "bar";
   point: PointRef | null;
 }
+
+/** 서식 복사: the source picked from a sheet; `locked` keeps the brush on. */
+export interface Painter {
+  sheet: string;
+  range: import("./grid/model").Range;
+  locked: boolean;
+}
