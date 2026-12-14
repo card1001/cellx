@@ -931,6 +931,12 @@ pub async fn paste_special(state: State<'_, AppState>, sheet: u32, row: i32, col
     edit(&state, |wb| wb.paste_special(sheet, row, col, options))
 }
 
+/// 서식 복사: paints the formats of the source range onto the target.
+#[tauri::command]
+pub async fn paint_format(state: State<'_, AppState>, source_sheet: u32, source: CellRange, sheet: u32, target: CellRange) -> CmdResult<(CellRange, RecalcStats)> {
+    edit(&state, |wb| wb.paint_format(source_sheet, source, sheet, target))
+}
+
 #[tauri::command]
 pub async fn pivot_fields(state: State<'_, AppState>, source: PivotSource, sheet: u32) -> CmdResult<Vec<String>> {
     read(&state, |wb| wb.pivot_fields(&source, sheet))

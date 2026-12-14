@@ -62,6 +62,8 @@ export interface RibbonActions {
   zoomToSelection(): void;
   pasteAs(kind: "Values" | "Formulas" | "Formats" | "Transpose"): void;
   pasteSpecial(): void;
+  /** 서식 복사: `lock` keeps the brush on until Esc (double click). */
+  formatPainter(lock: boolean): void;
   highlight(kind: HighlightKind): void;
   dataBar(color: string, gradient: boolean): void;
   colorScale(colors: string[]): void;
@@ -156,6 +158,7 @@ interface Props {
   protectedBook: boolean;
   hasArrows: boolean;
   date1904: boolean;
+  painting: boolean;
   iterate: boolean;
 }
 
@@ -174,7 +177,7 @@ function Group(props: { label: string; children: ReactNode }) {
 function Btn(props: {
   children: ReactNode;
   title: string;
-  onClick(): void;
+  onClick(e: React.MouseEvent): void;
   on?: boolean;
   big?: boolean;
   disabled?: boolean;
@@ -329,6 +332,13 @@ export function Ribbon(props: Props) {
                 </Btn>
                 <Btn title={tr("복사 (Ctrl+C)")} onClick={a.copy}>
                   {tr("⧉ 복사")}
+                </Btn>
+                <Btn
+                  title={tr("서식 복사 (두 번 누르면 계속 적용, Esc로 끝냄)")}
+                  on={props.painting}
+                  onClick={(e) => a.formatPainter(e.detail >= 2)}
+                >
+                  {tr("🖌 서식 복사")}
                 </Btn>
               </div>
             </Group>

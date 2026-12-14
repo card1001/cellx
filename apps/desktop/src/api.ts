@@ -1090,6 +1090,8 @@ export const api = {
     invoke<RecalcStats>("clear_conditional_formats", { sheet, range }),
   pasteSpecial: (sheet: number, row: number, col: number, options: PasteSpecial) =>
     invoke<RecalcStats>("paste_special", { sheet, row, col, options }),
+  paintFormat: (sourceSheet: number, source: Range, sheet: number, target: Range) =>
+    invoke<[Range, RecalcStats]>("paint_format", { sourceSheet, source, sheet, target }),
   pivotFields: (source: PivotSource, sheet: number) => invoke<string[]>("pivot_fields", { source, sheet }),
   pivotFieldValues: (def: PivotDef, field: string) => invoke<string[]>("pivot_field_values", { def, field }),
   listPivots: () => invoke<PivotDef[]>("list_pivots"),
