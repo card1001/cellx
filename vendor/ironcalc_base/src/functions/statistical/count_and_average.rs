@@ -43,9 +43,8 @@ impl<'a> Model<'a> {
                                 ArrayNode::Number(value) => {
                                     f(value);
                                 }
-                                ArrayNode::Boolean(b) => {
-                                    f(if b { 1.0 } else { 0.0 });
-                                }
+                                // Logical array elements behave like referenced logical cells.
+                                ArrayNode::Boolean(_) => {}
                                 ArrayNode::Error(error) => {
                                     return Err(CalcResult::Error {
                                         error,

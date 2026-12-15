@@ -1953,7 +1953,7 @@ impl Workbook {
             protection: self.book_protection_xml(),
             views: self.custom_workbook_views_xml(),
             names: self.custom_view_names_xml(),
-            pivot_caches: self.pivot_parts().into_iter().map(|p| p.cache).collect(),
+            pivot_caches: self.pivot_parts().into_iter().map(|p| (p.cache_id, p.cache)).collect::<std::collections::BTreeMap<_, _>>().into_values().collect(),
             external_links: self.external_links.clone(),
             power_query: self.power_query_parts.clone(),
         };

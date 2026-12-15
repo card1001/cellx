@@ -640,7 +640,8 @@ impl Workbook {
             p.views = self.custom_sheet_views_xml(i as u32);
         }
         let pivot_xml = self.pivot_parts();
-        for (k, x) in pivot_xml.iter().enumerate() {
+        for x in &pivot_xml {
+            let k = (x.cache_id - crate::pivotxml::CACHE_ID_BASE) as usize;
             if let Some(p) = parts.get_mut(x.sheet as usize) {
                 p.pivots.push((k, x.table.clone()));
             }
@@ -1163,27 +1164,38 @@ impl Workbook {
 
     /// A slicer's click: the values of `field` the pivot keeps (`None` for
     /// all), as the pivot's filter on that field, and the pivot refreshed.
-    pub(crate) fn set_pivot_filter(&mut self, id: u32, field: &str, values: Option<Vec<String>>) -> Result<RecalcStats> {
-        let mut def = self.pivots.iter().find(|p| p.id == id).cloned().ok_or_else(|| CellxError::Calc("피벗 테이블이 없습니다".into()))?;
-        let values = values.filter(|v| !v.is_empty());
-        match (def.filters.iter().position(|f| f.field.eq_ignore_ascii_case(field)), values) {
-            (Some(k), Some(values)) => def.filters[k].values = values,
-            (None, Some(values)) => def.filters.push(PivotFilter { field: field.to_string(), values }),
-            (Some(k), None) => {
-                def.filters.remove(k);
+    pub(crate) fn set_pivot_filters(&mut self, ids: &[u32], field: &str, values: Option<Vec<String>>) -> Result<RecalcStats> {
+        let mut updates = Vec::new();
+        let mut base = None;
+        // Prepare all queries before changing any worksheet.
+        for &id in ids {
+            let mut def = self.pivots.iter().find(|p| p.id == id).cloned().ok_or_else(|| CellxError::Calc("피벗 테이블이 없습니다".into()))?;
+            if let Some(first) = &base {
+                if !crate::slicers::compatible(first, &def) {
+                    return Err(CellxError::Calc("피벗 테이블의 원본이 변경되었습니다".into()));
+                }
+            } else { base = Some(def.clone()); }
+            match (def.filters.iter().position(|f| f.field.eq_ignore_ascii_case(field)), values.clone().filter(|v| !v.is_empty())) {
+                (Some(k), Some(values)) => def.filters[k].values = values,
+                (None, Some(values)) => def.filters.push(PivotFilter { field: field.to_string(), values }),
+                (Some(k), None) => { def.filters.remove(k); }
+                (None, None) => {}
             }
-            (None, None) => {}
+            let grid = self.compute_pivot(&def)?;
+            updates.push((def, grid));
         }
         let start = self.begin();
-        let out = self.write_pivot(&mut def);
-        if out.is_ok() {
-            if let Some(p) = self.pivots.iter_mut().find(|p| p.id == id) {
-                *p = def;
+        let before = self.pivots.clone();
+        for (mut def, grid) in updates {
+            if let Err(err) = self.write_pivot_grid(&mut def, grid) {
+                let changed = self.um.undo_depth() > start.0 || self.pivots != before;
+                self.commit(start)?;
+                if changed { self.undo()?; }
+                return Err(err);
             }
+            if let Some(p) = self.pivots.iter_mut().find(|p| p.id == def.id) { *p = def; }
         }
-        let stats = self.commit(start);
-        out?;
-        stats
+        self.commit(start)
     }
 
     pub fn delete_pivot(&mut self, id: u32) -> Result<RecalcStats> {
@@ -1194,6 +1206,12 @@ impl Workbook {
                 self.um.range_clear_all(&area.area(p.sheet))?;
             }
             self.pivots.retain(|x| x.id != id);
+            for slicer in &mut self.slicers {
+                slicer.linked_pivots.retain(|p| *p != id);
+                if slicer.pivot == Some(id) && !slicer.linked_pivots.is_empty() {
+                    slicer.pivot = Some(slicer.linked_pivots.remove(0));
+                }
+            }
             self.slicers.retain(|s| s.pivot != Some(id));
         }
         self.commit(start)
@@ -1201,6 +1219,10 @@ impl Workbook {
 
     fn write_pivot(&mut self, def: &mut PivotDef) -> Result<()> {
         let grid = self.compute_pivot(def)?;
+        self.write_pivot_grid(def, grid)
+    }
+
+    fn write_pivot_grid(&mut self, def: &mut PivotDef, grid: PivotGrid) -> Result<()> {
         if def.extent.0 > 0 {
             let old = CellRange {
                 r0: def.row,

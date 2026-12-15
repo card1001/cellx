@@ -2,7 +2,7 @@
 // Click shows one value, Ctrl+click adds or removes values, ✕ clears the filter.
 import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
-import type { Slicer, SlicerView } from "../api";
+import { api, type PivotDef, type Slicer, type SlicerView } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
 import { normalizeAnchor } from "./Chart";
 import { Modal } from "./Dialogs";
@@ -171,6 +171,22 @@ export function SlicerInsertDialog(props: { table: string; columns: string[]; on
 /** 슬라이서 설정: caption and button columns. */
 export function SlicerSettingsDialog(props: { slicer: Slicer; onDone(s: Slicer | null): void }) {
   const [s, setS] = useState(props.slicer);
+  const [pivots, setPivots] = useState<PivotDef[]>([]);
+  useEffect(() => {
+    if (s.pivot == null) return;
+    let active = true;
+    void api.listPivots().then((all) => {
+      if (!active) return;
+      const base = all.find((p) => p.id === s.pivot);
+      if (!base) return;
+      setPivots(all.filter((p) => {
+        if (p.id === base.id || JSON.stringify(p.source) !== JSON.stringify(base.source)) return false;
+        return p.source.kind !== "Range" || (!p.date_groups?.length && !base.date_groups?.length &&
+          (p.sheet === base.sheet || p.source.range.includes("!")));
+      }));
+    }).catch(() => { if (active) setPivots([]); });
+    return () => { active = false; };
+  }, [s.pivot]);
   return (
     <Modal title={tr("슬라이서 설정")} onClose={() => props.onDone(null)}>
       <form
@@ -189,6 +205,19 @@ export function SlicerSettingsDialog(props: { slicer: Slicer; onDone(s: Slicer |
           <span>{tr("열 개수")}</span>
           <input type="number" min={1} max={20} value={s.columns} onChange={(e) => setS({ ...s, columns: Number(e.target.value) || 1 })} />
         </label>
+        {pivots.length > 0 && <fieldset>
+          <legend>{tr("보고서 연결")}</legend>
+          {pivots.map((p) => <label key={p.id} className="shape-fmt-row">
+            <input type="checkbox" checked={s.linked_pivots?.includes(p.id) ?? false}
+              onChange={(event) => {
+                const ids = new Set(s.linked_pivots ?? []);
+                if (event.target.checked) ids.add(p.id);
+                else ids.delete(p.id);
+                setS({ ...s, linked_pivots: [...ids] });
+              }} />
+            {tr("피벗 테이블")} #{p.id} · {p.sheet + 1}!R{p.row}C{p.col}
+          </label>)}
+        </fieldset>}
         <div className="actions">
           <button type="submit" className="primary">
             {tr("확인")}

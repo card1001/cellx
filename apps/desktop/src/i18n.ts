@@ -1891,6 +1891,7 @@ Object.assign(traditionalChinese, {
 
 Object.assign(english, {
   "테마 색":"Theme Colors","표준 색":"Standard Colors","도형 서식":"Format Shape","선 두께(px)":"Line Width (px)","글꼴 크기(pt)":"Font Size (pt)","가로 맞춤":"Horizontal Alignment","세로 맞춤":"Vertical Alignment",
+  "보고서 연결":"Report Connections",
   "XLSX는 사본입니다. 프로젝트 변경 내용은 .cellx로 저장하세요.":"XLSX is a copy. Save project changes as .cellx.",
   "의 변경 내용을 저장하시겠습니까?":"Do you want to save changes to","저장하지 않으면 변경 내용이 사라집니다.":"If you do not save, your changes will be lost.","저장 안 함":"Don't Save",
   "CellX가 정상적으로 종료되지 않았습니다. 자동으로 저장해 둔 다음 파일을 복구할 수 있습니다.":"CellX did not shut down properly. You can recover the following automatically saved files.",
@@ -1904,6 +1905,7 @@ Object.assign(english, {
 });
 Object.assign(japanese, {
   "테마 색":"テーマの色","표준 색":"標準の色","도형 서식":"図形の書式設定","선 두께(px)":"線の太さ (px)","글꼴 크기(pt)":"フォント サイズ (pt)","가로 맞춤":"横位置","세로 맞춤":"縦位置",
+  "보고서 연결":"レポート接続",
   "XLSX는 사본입니다. 프로젝트 변경 내용은 .cellx로 저장하세요.":"XLSX はコピーです。プロジェクトの変更は .cellx で保存してください。",
   "의 변경 내용을 저장하시겠습니까?":"の変更内容を保存しますか？","저장하지 않으면 변경 내용이 사라집니다.":"保存しないと変更内容は失われます。","저장 안 함":"保存しない",
   "CellX가 정상적으로 종료되지 않았습니다. 자동으로 저장해 둔 다음 파일을 복구할 수 있습니다.":"CellX は正常に終了しませんでした。自動保存された次のファイルを復元できます。",
@@ -1917,6 +1919,7 @@ Object.assign(japanese, {
 });
 Object.assign(simplifiedChinese, {
   "테마 색":"主题颜色","표준 색":"标准颜色","도형 서식":"设置形状格式","선 두께(px)":"线条宽度 (px)","글꼴 크기(pt)":"字体大小 (pt)","가로 맞춤":"水平对齐","세로 맞춤":"垂直对齐",
+  "보고서 연결":"报表连接",
   "XLSX는 사본입니다. 프로젝트 변경 내용은 .cellx로 저장하세요.":"XLSX 是副本。请将项目更改保存为 .cellx。",
   "의 변경 내용을 저장하시겠습니까?":"的更改要保存吗？","저장하지 않으면 변경 내용이 사라집니다.":"如果不保存，更改将会丢失。","저장 안 함":"不保存",
   "CellX가 정상적으로 종료되지 않았습니다. 자동으로 저장해 둔 다음 파일을 복구할 수 있습니다.":"CellX 未正常关闭。您可以恢复以下自动保存的文件。",
@@ -1930,6 +1933,7 @@ Object.assign(simplifiedChinese, {
 });
 Object.assign(traditionalChinese, {
   "테마 색":"佈景主題色彩","표준 색":"標準色彩","도형 서식":"設定圖案格式","선 두께(px)":"線條粗細 (px)","글꼴 크기(pt)":"字型大小 (pt)","가로 맞춤":"水平對齊","세로 맞춤":"垂直對齊",
+  "보고서 연결":"報表連線",
   "XLSX는 사본입니다. 프로젝트 변경 내용은 .cellx로 저장하세요.":"XLSX 是副本。請將專案變更儲存為 .cellx。",
   "의 변경 내용을 저장하시겠습니까?":"的變更要儲存嗎？","저장하지 않으면 변경 내용이 사라집니다.":"如果不儲存，變更將會遺失。","저장 안 함":"不儲存",
   "CellX가 정상적으로 종료되지 않았습니다. 자동으로 저장해 둔 다음 파일을 복구할 수 있습니다.":"CellX 未正常結束。您可以復原下列自動儲存的檔案。",

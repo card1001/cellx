@@ -167,6 +167,7 @@ export interface Slicer {
   columns: number;
   /** The pivot table it filters, instead of a table. */
   pivot?: number | null;
+  linked_pivots?: number[];
 }
 
 export interface SlicerView {

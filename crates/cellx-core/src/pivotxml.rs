@@ -99,7 +99,8 @@ impl Workbook {
     /// The pivots of sheet ranges as xlsx parts; `cache_id` numbers the caches.
     pub(crate) fn pivot_parts(&self) -> Vec<PivotXml> {
         let names = self.sheet_names();
-        let mut out = Vec::new();
+        let mut out: Vec<PivotXml> = Vec::new();
+        let mut cache_count = 0u32;
         for def in &self.pivots {
             let k = out.len();
             let PivotSource::Range { range } = &def.source else { continue };
@@ -120,9 +121,20 @@ impl Workbook {
             let filter_of = |i: usize| def.filters.iter().find(|f| index(&f.field) == Some(i));
             // Fields with a slicer list their items too; off the axes they are
             // no page fields (Excel keeps a slicer's filter in the items alone).
-            let slicer_fields: Vec<usize> = self.slicers.iter().filter(|s| s.pivot == Some(def.id)).filter_map(|s| index(&s.column)).collect();
+            let slicer_fields: Vec<usize> = self.slicers.iter().filter(|s| s.pivot == Some(def.id) || s.linked_pivots.contains(&def.id)).filter_map(|s| index(&s.column)).collect();
             let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some() || slicer_fields.contains(i)).collect();
             let page_fields: Vec<usize> = listed.iter().copied().filter(|i| !axis.contains(i) && !slicer_fields.contains(i)).collect();
+            // A connected group must use the same cache and field-item ordering.
+            let peers: Vec<_> = self.pivots.iter().filter(|p| crate::slicers::compatible(def, p)).collect();
+            let shared = self.slicers.iter().any(|s| !s.linked_pivots.is_empty() && peers.iter().any(|p| s.pivot == Some(p.id)));
+            let mut cache_list = listed.clone();
+            if shared {
+                for p in &peers {
+                    cache_list.extend(p.rows.iter().chain(p.columns.iter()).filter_map(|f| index(f)));
+                    cache_list.extend(p.filters.iter().filter_map(|f| index(&f.field)));
+                    cache_list.extend(self.slicers.iter().filter(|s| s.pivot == Some(p.id)).filter_map(|s| index(&s.column)));
+                }
+            }
             let mut plain: Vec<bool> = vec![false; fields.len()];
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
@@ -189,7 +201,7 @@ impl Workbook {
                     ));
                     continue;
                 }
-                if listed.contains(&i) {
+                if cache_list.contains(&i) {
                     plain[i] = true;
                     let mut vals: Vec<(Scalar, String)> = Vec::new();
                     for row in (r0 + 1)..=r1 {
@@ -206,9 +218,13 @@ impl Workbook {
                     cache_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0"><sharedItems/></cacheField>"#, esc(name)));
                 }
             }
-            let cache_id = CACHE_ID_BASE + k as u32;
+            let previous = out.iter().find(|x| shared && peers.iter().any(|p| p.id == x.id));
+            let cache_id = previous.map(|x| x.cache_id).unwrap_or_else(|| {
+                cache_count += 1;
+                CACHE_ID_BASE + cache_count - 1
+            });
             // Slicer caches name the cache by this id (Excel 2010).
-            let slicer_ext = if slicer_fields.is_empty() {
+            let slicer_ext = if !shared && slicer_fields.is_empty() {
                 String::new()
             } else {
                 format!(

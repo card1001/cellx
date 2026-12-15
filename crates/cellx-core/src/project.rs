@@ -557,6 +557,20 @@ mod tests {
     use crate::value::Scalar;
 
     #[test]
+    fn interrupted_project_write_leaves_last_complete_workbook_readable() {
+        let path = new_work_dir().unwrap().join("recover.cellx");
+        let mut wb = Workbook::new().unwrap();
+        wb.set_input(0, 1, 1, "complete").unwrap();
+        save_project(&mut wb, &path).unwrap();
+        // Simulate process loss after opening the temporary archive and before rename.
+        std::fs::write(path.with_extension("cellx-tmp"), b"PK").unwrap();
+        assert_eq!(open_project(&path).unwrap().input(0, 1, 1).unwrap(), "complete");
+        wb.set_input(0, 1, 1, "next").unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(open_project(&path).unwrap().input(0, 1, 1).unwrap(), "next");
+    }
+
+    #[test]
     fn repeated_save_reuses_only_identical_database_bytes() {
         let path = new_work_dir().unwrap().join("repeat.cellx");
         let mut wb = Workbook::new().unwrap();

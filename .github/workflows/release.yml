@@ -190,10 +190,10 @@ jobs:
           mkdir dist
           find packages -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' \) -exec cp {} dist/ \;
           cd dist
-          for ext in msi exe dmg; do
-            found=( *."$ext" )
-            test "${#found[@]}" -eq 1
-            test -s "${found[0]}"
+          test -s CellX_0.1.1_x64-setup.exe
+          test -s CellX_0.1.1_universal.dmg
+          for lang in en-US ja-JP ko-KR zh-CN zh-TW; do
+            test -s "CellX_0.1.1_x64_${lang}.msi"
           done
           sha256sum *.exe *.msi *.dmg > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
