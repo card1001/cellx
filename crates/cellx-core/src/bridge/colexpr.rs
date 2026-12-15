@@ -425,7 +425,16 @@ fn to_number(x: Sql) -> (String, Option<String>) {
         Kind::Bool => (format!("(CASE WHEN {} THEN 1.0 ELSE 0.0 END)", x.val), x.err),
         Kind::Blank => ("0.0".into(), x.err),
         Kind::Text => {
-            let t = format!("TRY_CAST(trim({}) AS DOUBLE)", x.val);
+            // Keep bare SUMPRODUCT range arguments untouched. Only arithmetic
+            // coerces text. Reject malformed grouping rather than removing every comma.
+            let t = format!(r"(CASE
+                WHEN regexp_full_match(trim({v}), '[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}') THEN
+                    CAST(try_cast(trim({v}) AS DATE) - DATE '1899-12-31' AS DOUBLE)
+                    + CASE WHEN try_cast(trim({v}) AS DATE) >= DATE '1900-03-01' THEN 1 ELSE 0 END
+                WHEN regexp_full_match(trim({v}), '[+-]?[$]?([0-9]{{1,3}}(,[0-9]{{3}})+|[0-9]+)([.][0-9]*)?%?') THEN
+                    TRY_CAST(translate(trim({v}), ',$%', '') AS DOUBLE)
+                    / CASE WHEN ends_with(trim({v}), '%') THEN 100.0 ELSE 1.0 END
+                ELSE TRY_CAST(trim({v}) AS DOUBLE) END)", v = x.val);
             let bad = format!(
                 "(CASE WHEN {v} IS NOT NULL AND NOT COALESCE(isfinite({t}), FALSE) THEN {code} END)",
                 v = x.val,

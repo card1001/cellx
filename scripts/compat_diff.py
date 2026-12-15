@@ -12,3 +12,29 @@ a, b = files(old), files(new)
 for k in sorted(set(a) | set(b)):
     if a.get(k) != b.get(k):
         print(f"  {k}: {a.get(k)} → {b.get(k)}")
+
+def regressions(before, after):
+    """Ignore volatile and non-Excel values, but never hide a broken file behind gains elsewhere."""
+    current = {key(f): f for f in after["files"]}
+    if not before["files"] or not current:
+        yield "empty compatibility corpus"
+    for previous in before["files"]:
+        name = key(previous)
+        if previous.get("error"):
+            continue
+        item = current.get(name)
+        if not item or item.get("error"):
+            yield f"{name}: missing or newly unreadable"
+            continue
+        if item["formula_cells"] < previous["formula_cells"]:
+            yield f"{name}: fewer formula cells"
+        def count(f):
+            return f["mismatches"] - f["volatile"] - f["not_excel"]
+        if count(item) > count(previous):
+            yield f"{name}: comparable mismatches {count(previous)} -> {count(item)}"
+
+if "--check" in sys.argv:
+    problems = list(regressions(old, new))
+    for problem in problems:
+        print("REGRESSION:", problem)
+    sys.exit(int(bool(problems)))

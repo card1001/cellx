@@ -179,6 +179,7 @@ const TOP_N_ROWS: u64 = 20_000;
 /// Without it every page deep in a sorted 10-million-row sheet re-sorts the
 /// whole table (1.4 s a page; 24 s at 100 million rows).
 struct PageView {
+    slot: usize,
     key: String,
     total: u64,
     deps: ViewDeps,
@@ -228,7 +229,9 @@ impl ViewDeps {
     }
 }
 
-const PAGE_VIEW_TABLE: &str = "_cellx_page_view";
+// Two reusable temporary tables. The row budget counts 8-byte row IDs, not DuckDB overhead.
+const PAGE_SLOTS: [&str; 2] = ["_cellx_page_view", "_cellx_page_view_alt"];
+const PAGE_ROW_BUDGET: u64 = 200_000_000;
 
 fn col_table(store: &DataStore, table: &str) -> String {
     store.canonical_table(table).unwrap_or_else(|| table.to_string())
@@ -257,7 +260,9 @@ pub struct DataStore {
     /// Progress and cancellation of the long job running on this store.
     monitor: Arc<JobMonitor>,
     /// The saved row order of the grid's current sort and filter, if any.
-    page_view: Option<PageView>,
+    page_views: Vec<PageView>,
+    view_hits: u64,
+    view_misses: u64,
     /// Matching-row count of the grid's current filter, by the same key.
     page_count: Option<CachedCount>,
     /// Which database this store is connected to; shared by its `share`s.
@@ -353,7 +358,9 @@ impl DataStore {
         let monitor = Arc::new(JobMonitor::new(conn.interrupt_handle(), conn.progress_handle()));
         let mut store = DataStore {
             monitor,
-            page_view: None,
+            page_views: Vec::new(),
+            view_hits: 0,
+            view_misses: 0,
             page_count: None,
             db_id,
             _spill: spill,
@@ -419,6 +426,10 @@ impl DataStore {
             .keys()
             .find(|t| t.eq_ignore_ascii_case(name))
             .cloned()
+    }
+
+    pub fn order_cache_stats(&self) -> (u64, u64) {
+        (self.view_hits, self.view_misses)
     }
 
     pub fn version(&self, table: &str) -> u64 {
@@ -1556,6 +1567,8 @@ impl DataStore {
         );
         let total = if plain {
             info.rows
+        } else if let Some(view) = self.page_views.iter().find(|v| v.key == key) {
+            view.total
         } else if let Some(n) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
             n
         } else {
@@ -1570,25 +1583,38 @@ impl DataStore {
         };
         let deep = !plain && offset.saturating_add(limit) > TOP_N_ROWS;
         let sql = if deep {
-            if self.page_view.as_ref().map(|v| v.key.as_str()) != Some(key.as_str()) {
-                self.page_view = None;
-                let view = quote_ident(PAGE_VIEW_TABLE);
+            // Most recently used at the end. Only publish a slot after creation succeeds.
+            if let Some(i) = self.page_views.iter().position(|v| v.key == key) {
+                self.view_hits += 1;
+                let cached = self.page_views.remove(i);
+                self.page_views.push(cached);
+            } else {
+                self.view_misses += 1;
+                while !self.page_views.is_empty() && (self.page_views.len() >= PAGE_SLOTS.len()
+                    || self.page_views.iter().fold(total, |n, v| n.saturating_add(v.total)) > PAGE_ROW_BUDGET)
+                {
+                    let victim = self.page_views.remove(0);
+                    self.conn.execute(&format!("DROP TABLE IF EXISTS temp.{}", PAGE_SLOTS[victim.slot]), [])?;
+                }
+                let slot = (0..PAGE_SLOTS.len()).find(|&i| self.page_views.iter().all(|v| v.slot != i)).unwrap();
+                let view = quote_ident(PAGE_SLOTS[slot]);
                 // Insertion order is kept, so the temp table's rowid is the position.
                 // A whole-table sort (7 s at 100 million rows): reported and cancellable.
                 let sql = format!("CREATE OR REPLACE TEMP TABLE {view} AS SELECT _rid FROM {t} {where_clause} {order}");
                 self.monitor.check()?;
                 self.monitor.set_phase(JobPhase::Querying);
                 self.conn.execute(&sql, params_from_iter(params.iter()))?;
-                self.page_view = Some(PageView { key: key.clone(), total, deps: ViewDeps::new(&info.name, sort, filters) });
+                self.page_views.push(PageView { slot, key: key.clone(), total, deps: ViewDeps::new(&info.name, sort, filters) });
             }
-            let total = self.page_view.as_ref().map(|v| v.total).unwrap_or(total);
+            let cached = self.page_views.last().unwrap();
+            let total = cached.total;
             let end = offset.saturating_add(limit).min(total);
             params.clear();
             format!(
                 "SELECT t._rid, {cols} FROM (SELECT rowid AS pos, _rid FROM {view} WHERE rowid >= {offset} AND rowid < {end}) v \
                  JOIN {t} t ON t._rid = v._rid ORDER BY v.pos",
                 cols = cols.iter().map(|c| format!("t.{c}")).collect::<Vec<_>>().join(", "),
-                view = quote_ident(PAGE_VIEW_TABLE),
+                view = quote_ident(PAGE_SLOTS[cached.slot]),
             )
         } else {
             format!(
@@ -1775,6 +1801,8 @@ impl DataStore {
         );
         let total = if filter_clause.is_empty() {
             info.rows
+        } else if let Some(view) = self.page_views.iter().find(|v| v.key == key) {
+            view.total
         } else if let Some(n) = self.page_count.as_ref().filter(|c| c.key == key).map(|c| c.total) {
             n
         } else {
@@ -1863,13 +1891,10 @@ impl DataStore {
         // An edit outside the sort and filter columns keeps the grid's saved
         // order and row count (rebuilding them takes seconds on a large table).
         // Entries for other tables are unaffected (their keys hold their own version).
-        if let Some(view) = self.page_view.as_mut() {
-            if view.deps.table.eq_ignore_ascii_case(&canonical)
-                && !view.deps.clone().rekey(&mut view.key, &canonical, &col.name, old, new)
-            {
-                self.page_view = None;
-            }
-        }
+        self.page_views.retain_mut(|view| {
+            !view.deps.table.eq_ignore_ascii_case(&canonical)
+                || view.deps.rekey(&mut view.key, &canonical, &col.name, old, new)
+        });
         if let Some(count) = self.page_count.as_mut() {
             if count.deps.table.eq_ignore_ascii_case(&canonical)
                 && !count.deps.clone().rekey(&mut count.key, &canonical, &col.name, old, new)
@@ -2664,6 +2689,21 @@ mod tests {
     }
 
     #[test]
+    fn alternating_deep_views_hit_then_evict_the_least_recent_order() {
+        let mut store = DataStore::open_in_memory().unwrap();
+        let sort = Sort { column: "id".into(), descending: true };
+        for name in ["aa", "bb", "cc"] {
+            store.create_table_from_sql(name, "SELECT i AS id FROM range(30000) r(i)").unwrap();
+        }
+        for name in ["aa", "bb", "aa", "cc", "aa", "bb"] {
+            let page = store.page(name, 25000, 2, Some(&sort), &[]).unwrap();
+            assert_eq!(page.rows[0][0], Scalar::Number(4999.0));
+            assert!(store.page_views.len() <= 2);
+        }
+        assert_eq!(store.order_cache_stats(), (2, 4));
+    }
+
+    #[test]
     fn an_edit_outside_the_sort_and_filter_keeps_the_saved_row_order() {
         let mut store = DataStore::open_in_memory().unwrap();
         store
@@ -2674,12 +2714,12 @@ mod tests {
         let filters = [ColumnFilter { column: "g".into(), criterion: "1".into() }];
         let deep = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
         let rid = deep.row_ids[0];
-        let key = store.page_view.as_ref().unwrap().key.clone();
+        let key = store.page_views.last().unwrap().key.clone();
 
         // Another column of the same table, and another table: kept.
         store.update_cell("t", rid, "note", "edited").unwrap();
         store.update_cell("other", 1, "a", "2").unwrap();
-        let view = store.page_view.as_ref().expect("order kept");
+        let view = store.page_views.last().expect("order kept");
         assert_ne!(view.key, key, "moved to the new table version");
         let again = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
         assert_eq!(again.row_ids, deep.row_ids);
@@ -2689,10 +2729,10 @@ mod tests {
 
         // The sort column, or a filter column: rebuilt.
         store.update_cell("t", rid, "v", "-1").unwrap();
-        assert!(store.page_view.is_none() && store.page_count.is_none());
+        assert!(store.page_views.is_empty() && store.page_count.is_none());
         store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
         store.update_cell("t", rid, "g", "0").unwrap();
-        assert!(store.page_view.is_none());
+        assert!(store.page_views.is_empty());
         let after = store.page("t", 0, 50, Some(&sort), &filters).unwrap();
         assert!(!after.row_ids.contains(&rid));
     }

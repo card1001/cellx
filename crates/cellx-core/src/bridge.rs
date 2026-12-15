@@ -1440,6 +1440,17 @@ mod tests {
     }
 
     #[test]
+    fn arithmetic_text_and_bare_sumproduct_ranges_are_distinct() {
+        let mut db = store();
+        db.create_table_from_sql("orders", "SELECT * FROM (VALUES ('1,000'), ('50%'), ('$5'), ('2026-01-05')) t(txt)").unwrap();
+        for (formula, expected) in [("=SUMPRODUCT(orders[txt]*1)", 47032.5), ("=SUMPRODUCT(orders[txt])", 0.0)] {
+            let call = find_calls(formula, &|n| n.eq_ignore_ascii_case("orders")).remove(0).unwrap();
+            let compiled = compile(&call, &mut db, &NoCells).unwrap();
+            assert_eq!(execute(&compiled, &db).unwrap(), BridgeValue::Scalar(Scalar::Number(expected)));
+        }
+    }
+
+    #[test]
     fn sumproduct_and_column_expressions() {
         let cases: &[(&str, Scalar)] = &[
             // The backlog's three formulas.

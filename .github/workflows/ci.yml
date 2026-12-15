@@ -35,6 +35,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'crates/**'
+              - 'scripts/*compat*.py'
               - 'vendor/**'
               - 'apps/desktop/src-tauri/**'
               - '.github/workflows/**'
@@ -174,18 +175,24 @@ jobs:
       # annotation of this job (scripts/compat-diff.sh ci <PR> prints it).
       - name: main과 비교
         if: github.event_name == 'pull_request'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n compat-report -D base
-          { python3 scripts/compat_diff.py base/compat.json compat.json IronCalc
-            python3 scripts/compat_diff.py base/compat-poi.json compat-poi.json POI; } > compat-diff.txt
+          python3 scripts/test_compat_diff.py
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          for attempt in 1 2 3; do
+            if gh run download "$run" -R "$GITHUB_REPOSITORY" -n compat-report -D base; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 5
+          done
+          failed=0
+          { python3 scripts/compat_diff.py base/compat.json compat.json IronCalc --check || failed=1
+            python3 scripts/compat_diff.py base/compat-poi.json compat-poi.json POI --check || failed=1; } > compat-diff.txt
           cat compat-diff.txt
           { echo '### main과 비교'; echo '```'; cat compat-diff.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           msg=$(head -c 3500 compat-diff.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
           echo "::notice title=호환성 비교::$msg"
+          exit "$failed"
 
   frontend:
     name: 화면 테스트
