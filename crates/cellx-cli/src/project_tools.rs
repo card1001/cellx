@@ -10,6 +10,8 @@ use std::{fs::{self, File, OpenOptions}, io::Write, path::{Path, PathBuf}};
 
 #[derive(Subcommand)]
 pub enum Tool {
+    /// XLSX에서 같은 이름의 시트 표로 구성된 데이터 모델 관계만 새 프로젝트로 만듭니다.
+    ImportModel { file: PathBuf, out: PathBuf },
     /// 프로젝트에서 참조하는 표와 피벗, 대시보드, 보고서를 Graphviz DOT로 출력합니다.
     Lineage { file: PathBuf },
     /// 저장된 파이프라인을 1단계부터 순서대로 누적 실행한 시간을 출력합니다.
@@ -62,12 +64,22 @@ fn edge(a: &str, b: &str) {
 pub fn run(tool: Tool) -> Result<()> {
     use Tool::*;
     let input = match &tool {
+        ImportModel { file, out } => {
+            project_path(out)?;
+            let mut model = Workbook::from_xlsx_model(file)?;
+            let tmp = cellx_core::project::new_work_dir()?.join("model.cellx");
+            cellx_core::project::save_project(&mut model, &tmp)?;
+            let result = run(Restore { file: tmp.clone(), out: out.clone() });
+            let _ = fs::remove_file(tmp);
+            return result;
+        }
         Lineage { file } | Profile { file, .. } | Diff { file, .. } | Preflight { file }
         | Snapshot { file, .. } | Restore { file, .. } | Template { file, .. } | Apply { file, .. } => file,
     };
     project_path(input)?;
     let (mut wb, mut assets) = open_project_assets(input)?;
     match tool {
+        ImportModel { .. } => unreachable!(),
         Lineage { .. } => {
             println!("digraph CellX {{");
             for c in &assets.connectors {
@@ -182,6 +194,32 @@ mod tests {
         wb.data().create_table_from_sql("new_data", "SELECT * FROM (VALUES (NULL),(2),(1)) t(v)").unwrap();
         assert_eq!(diff(&mut wb, "old_data", "new_data").unwrap(), (1, 1));
     }
+    #[test]
+    fn pipeline_template_is_portable_without_saved_checkpoints() {
+        let dir = cellx_core::project::new_work_dir().unwrap();
+        let file = dir.join("input.cellx");
+        let template = dir.join("steps.json");
+        let out = dir.join("copy.cellx");
+        let mut wb = Workbook::new().unwrap();
+        wb.data().create_table_from_sql("sales", "SELECT 1 AS amount").unwrap();
+        let recipe = SavedPipeline {
+            id: "clean".into(), name: "Clean".into(),
+            pipeline: TransformPipeline { source_table: "sales".into(),
+                steps: vec![cellx_core::transform::TransformStep::Limit { rows: 1 }] },
+            last_incremental_source_rid: Some(1), incremental_output_table: Some("summary".into()),
+            incremental_source_signature: None, power_query: None,
+        };
+        cellx_core::project::save_project_with_pipelines(&mut wb, &file, &[recipe]).unwrap();
+        run(Tool::Profile { file: file.clone(), id: "clean".into() }).unwrap();
+        run(Tool::Template { file: file.clone(), id: "clean".into(), out: template.clone() }).unwrap();
+        run(Tool::Apply { file: file.clone(), template, id: "clone".into(), out: out.clone() }).unwrap();
+        let (_, assets) = open_project_assets(&out).unwrap();
+        assert_eq!(assets.pipelines.len(), 2);
+        assert_eq!(assets.pipelines[0].pipeline, assets.pipelines[1].pipeline);
+        assert!(assets.pipelines[1].last_incremental_source_rid.is_none());
+        assert_eq!(open_project_assets(&file).unwrap().1.pipelines.len(), 1);
+    }
+
     #[test]
     fn snapshots_refuse_overwrite_and_can_restore() {
         let dir = cellx_core::project::new_work_dir().unwrap();

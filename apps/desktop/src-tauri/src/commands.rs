@@ -194,6 +194,7 @@ pub struct BookInfo {
 fn project_features(book: &Book, has_data: bool) -> Vec<&'static str> {
     let mut items = Vec::new();
     if has_data { items.push("Data"); }
+    if book.wb.bridge_formula_count() > 0 { items.push("Formulas"); }
     if !book.wb.dashboards().is_empty() { items.push("Dashboard"); }
     if !book.wb.data_model().is_empty() { items.push("Data Model"); }
     if !book.connectors.is_empty() { items.push("Connections"); }

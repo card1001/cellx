@@ -4,6 +4,7 @@
 
 | 명령 | 결과 |
 |---|---|
+| `cellx project import-model source.xlsx model.cellx` | x15 관계에 참여한 같은 이름의 워크시트 표를 별도 프로젝트로 복사. 외부 데이터 모델·측정값·원본 일반 시트는 제외 |
 | `cellx project preflight sales.cellx` | XLSX로 보존되지 않는 항목과 값으로 변환되는 수식 수를 JSON으로 표시 |
 | `cellx project snapshot sales.cellx sales-v1.cellx` | 프로젝트를 새 파일에 복사하고 재열기 검증 |
 | `cellx project restore sales-v1.cellx restored.cellx` | 버전을 새 경로로 복원하고 기존 파일은 유지 |

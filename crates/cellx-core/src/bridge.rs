@@ -266,8 +266,9 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
             i = j.max(i + 1);
             continue;
         }
+        let cube = matches!(name.as_str(), "CUBEVALUE" | "CUBEMEMBER");
         let is_bridge_name =
-            name == "DQUERY" || name == "ROWS" || AGGREGATES.contains(&name.as_str());
+            cube || name == "DQUERY" || name == "ROWS" || AGGREGATES.contains(&name.as_str());
         if !is_bridge_name {
             i = j + 1;
             continue;
@@ -279,7 +280,9 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         };
         let inner = &formula[open + 1..close - 1];
         // `ROWS` is a data-sheet function only as `ROWS(UNIQUE(table[column]))`.
-        let refers_to_table = if name == "ROWS" {
+        let refers_to_table = if cube {
+            inner.trim_start().get(..23).is_some_and(|s| s.eq_ignore_ascii_case(r#""ThisWorkbookDataModel""#))
+        } else if name == "ROWS" {
             is_unique_column(inner, is_table)
         } else {
             name == "DQUERY" || mentions_table(inner, is_table)

@@ -17,11 +17,11 @@ xlsx를 열고 저장하는 Excel 호환 시트 위에 DuckDB 기반 **데이터
 
 ## 설치
 
-첫 릴리스가 공개되면 [GitHub Releases](https://github.com/card1001/cellx/releases)에서 받습니다(Windows `CellX_x.y.z_x64-setup.exe`, macOS `CellX_x.y.z_universal.dmg`). 아직 코드 서명이 없어 처음 실행할 때 Windows SmartScreen·macOS Gatekeeper 경고가 뜹니다. 소스에서 빌드하려면 [docs/building.md](docs/building.md)를 보세요.
+공개된 설치 파일은 [GitHub Releases](https://github.com/card1001/cellx/releases)에서 받습니다(Windows `CellX_x.y.z_x64-setup.exe`, macOS `CellX_x.y.z_universal.dmg`). 아직 코드 서명이 없어 처음 실행할 때 Windows SmartScreen·macOS Gatekeeper 경고가 뜹니다. 소스에서 빌드하려면 [docs/building.md](docs/building.md)를 보세요.
 
 ## 현재 단계
 
-**1단계(엔진 검증) + 프로토타입**입니다. 첫 릴리스(0.1.0, 사전 릴리스)를 준비하고 있습니다.
+**1단계(엔진 검증) + 프로토타입**입니다. 0.1.1 사전 릴리스의 [기능과 한계](docs/releases/v0.1.1.md), [프로젝트 도구](docs/project-tools.md)를 확인하세요.
 
 - Excel 호환성(2026-12-03, CI): IronCalc 테스트 xlsx 수식 77,959개 중 99.55%, Apache POI 테스트 xlsx 수식 27,349개 중 99.80% 일치.
 - 게이트 A(실무형 xlsx 수식 일치율 90% 이상): **통과**. Enron 스프레드시트 코퍼스의 실제 업무 파일 395개(수식 310,360개)에서 94.56% 일치. 남은 불일치는 3차원 참조·일부 이름 정의 등이고, 측정 방법과 분류는 [측정 결과](docs/benchmarks.md#게이트-a-실무형-xlsx-enron-스프레드시트-코퍼스-2026-12-03)에 있습니다.

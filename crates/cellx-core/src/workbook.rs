@@ -1422,6 +1422,29 @@ impl Workbook {
         changed
     }
 
+    // A local grand total for one named measure. Do not ignore unknown
+    // members, external connections, filters or tuples and return a wrong total.
+    fn cube_measure(&mut self, call: &bridge::BridgeCall) -> Result<Scalar> {
+        let text = |i: usize| match call.args.get(i)?.0.as_slice() {
+            [bridge::Term::Str(s)] => Some(s.as_str()),
+            _ => None,
+        };
+        let bad = || CellxError::Bridge("ThisWorkbookDataModel: [Measures].[name]".into());
+        let member = text(1).ok_or_else(bad)?;
+        if !text(0).is_some_and(|c| c.eq_ignore_ascii_case("ThisWorkbookDataModel"))
+            || !member.get(..12).is_some_and(|p| p.eq_ignore_ascii_case("[Measures].["))
+            || !member.ends_with(']') || member.len() <= 13 {
+            return Err(bad());
+        }
+        let name = self.measure_name(&member[12..member.len() - 1].replace("]]", "]"))?;
+        match (call.function.as_str(), call.args.len()) {
+            ("CUBEMEMBER", 2) => Ok(Scalar::Text(name)),
+            ("CUBEMEMBER", 3) => Ok(Scalar::Text(text(2).ok_or_else(bad)?.into())),
+            ("CUBEVALUE", 2) => self.measure_total(&name, &[]),
+            _ => Err(bad()),
+        }
+    }
+
     /// Replaces every bridge call in `formula` by its current result.
     fn rewrite(&mut self, formula: &str, (sheet, row, column): Key, stats: &mut RecalcStats) -> (String, Option<String>) {
         let mut current = formula.to_string();
@@ -1435,6 +1458,11 @@ impl Workbook {
             let mut last = 0;
             for call in calls {
                 let result = call.and_then(|call| {
+                    if matches!(call.function.as_str(), "CUBEMEMBER" | "CUBEVALUE") {
+                        let value = self.cube_measure(&call)?;
+                        stats.bridge_calls += 1;
+                        return Ok((call.span, BridgeValue::Scalar(value)));
+                    }
                     let resolver = ModelCells {
                         model: std::cell::RefCell::new(self.um.get_model_mut()),
                         sheet,

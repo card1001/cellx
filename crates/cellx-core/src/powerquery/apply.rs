@@ -587,6 +587,42 @@ fn source_range(
     Ok((range, names))
 }
 
+impl Workbook {
+    /// Explicit import only. Copy matching worksheet tables into a new model,
+    /// never infer external connections or reinterpret the source's formulas.
+    pub fn from_xlsx_model(path: &std::path::Path) -> Result<Self> {
+        let bytes = std::fs::read(path)?;
+        let xml = crate::ooxml::workbook_xml(&bytes)
+            .ok_or_else(|| CellxError::Xlsx("workbook.xml".into()))?;
+        let model = crate::workbook::model_from_xlsx_bytes(&bytes, "Source")?;
+        Self::from_model_relationships(&model, &xml)
+    }
+
+    fn from_model_relationships(source: &Model<'_>, xml: &str) -> Result<Self> {
+        const NS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
+        let doc = roxmltree::Document::parse(xml).map_err(|e| CellxError::Xlsx(e.to_string()))?;
+        let mut wb = Self::new()?;
+        for relation in doc.descendants().filter(|n| n.has_tag_name((NS, "dataModel")))
+            .flat_map(|n| n.children().filter(|c| c.has_tag_name((NS, "modelRelationships"))))
+            .flat_map(|n| n.children().filter(|c| c.has_tag_name((NS, "modelRelationship")))) {
+            let attr = |key: &str| relation.attribute(key).filter(|v| !v.is_empty())
+                .ok_or_else(|| CellxError::Xlsx(format!("modelRelationship: {key}")));
+            let (from, to) = (attr("fromTable")?, attr("toTable")?);
+            for name in [from, to] {
+                if !wb.data.has_table(name) {
+                    let (range, _) = source_range(source, name, false, Some("Table")).map_err(CellxError::Xlsx)?;
+                    wb.data.import_range(&range, name, true)?;
+                }
+            }
+            wb.add_relationship(from, attr("fromColumn")?, to, attr("toColumn")?)?;
+        }
+        if wb.data_model().relationships.is_empty() {
+            return Err(CellxError::Xlsx("x15:modelRelationships".into()));
+        }
+        Ok(wb)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::m::parse_section;
@@ -639,6 +675,22 @@ shared Big = let Source = Sql.Database("srv", "db"), t = Source{[Schema="dbo",It
     }
 
     /// Region / Amount / Day as an Excel table `Sales` on A1:C5 with a totals row.
+    #[test]
+    fn import_only_model_relationships_backed_by_named_tables() {
+        use crate::workbook::CellRange;
+        let mut source = Workbook::new().unwrap();
+        source.set_inputs(0, &[(1,1,"pid".into()),(2,1,"7".into()),(1,4,"id".into()),(2,4,"7".into())]).unwrap();
+        let mut names = Vec::new();
+        for c in [1, 4] {
+            names.push(source.create_table(0, CellRange {r0:1,c0:c,r1:2,c1:c}, true, "TableStyleMedium2").unwrap().name);
+        }
+        let xml = format!(r#"<workbook xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:dataModel><x15:modelRelationships><x15:modelRelationship fromTable="{}" fromColumn="pid" toTable="{}" toColumn="id"/></x15:modelRelationships></x15:dataModel></workbook>"#, names[0],names[1]);
+        let mut result = Workbook::from_model_relationships(source.model(), &xml).unwrap();
+        assert_eq!(result.tables().unwrap().len(), 2);
+        assert_eq!(result.data_model().relationships.len(), 1);
+        assert!(Workbook::from_model_relationships(source.model(), &xml.replace(&names[0], "External")).is_err());
+    }
+
     fn workbook_with_table() -> Workbook {
         let mut wb = Workbook::new().unwrap();
         let rows = [
