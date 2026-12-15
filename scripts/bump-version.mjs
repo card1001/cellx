@@ -35,5 +35,7 @@ for (const rel of ["apps/desktop/src-tauri/tauri.conf.json", "apps/desktop/packa
 }
 console.log(`\n다음 순서로 배포합니다:
   git commit -am "v${version}"
-  git tag v${version}
-  git push && git push origin v${version}`);
+  버전 변경 PR을 main에 병합하고 main 푸시 CI가 성공한 커밋 SHA를 확인합니다.
+  git fetch origin main
+  git tag v${version} "$VERIFIED_MAIN_SHA"  # CI가 성공한 커밋 SHA를 먼저 설정
+  git push origin v${version}`);

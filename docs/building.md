@@ -29,11 +29,16 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push마다 엔진 테스트, 화�
 
 ```bash
 node scripts/bump-version.mjs 0.2.0      # Cargo.toml·Cargo.lock·tauri.conf.json·package.json 버전을 한 번에
-git commit -am "v0.2.0" && git tag v0.2.0
-git push && git push origin v0.2.0
+git commit -am "v0.2.0"             # 버전 변경을 PR로 올려 main에 병합
+# main 푸시 CI가 통과한 정확한 커밋에만 태그를 붙입니다.
+git fetch origin main
+git tag v0.2.0 "$VERIFIED_MAIN_SHA"   # 통과한 커밋 SHA를 변수에 먼저 설정
+git push origin v0.2.0
 ```
 
-릴리스 노트는 `docs/releases/<태그>.md`(예: `docs/releases/v0.1.0.md`)에 미리 써 둡니다. 없으면 `docs/releases/default.md`의 설치 안내만 들어갑니다. 태그를 푸시하면 `.github/workflows/release.yml`이 태그와 앱 버전이 같은지 확인하고, 엔진 테스트 후 설치 파일을 빌드해 **GitHub Release 초안**에 올립니다. 초안을 확인하고 「Publish」를 누르면 공개됩니다(0.x 버전은 사전 릴리스로 표시).
+릴리스 노트는 `docs/releases/<태그>.md`(예: `docs/releases/v0.1.0.md`)에 미리 써 둡니다. 없으면 `docs/releases/default.md`의 설치 안내만 들어갑니다. 태그를 푸시하면 `.github/workflows/release.yml`이 태그와 앱 버전, 태그 커밋의 `main` 이력, 해당 커밋의 `main` 푸시 CI 성공을 확인합니다. 통과하면 설치 파일 7개와 `SHA256SUMS.txt`를 릴리스 초안에 올리고, 모두 다시 내려받아 빌드 직후의 체크섬과 비교합니다.
+
+워크플로가 성공한 초안만 확인하고 「Publish」를 누르세요(0.x는 사전 릴리스). CI가 진행 중이라 작업이 실패한 경우 CI 통과 후 릴리스 워크플로를 다시 실행하세요. 업로드 후 검증에 실패한 초안은 `[검증 미완료]` 제목으로 남습니다. 공개하지 말고 원인을 확인한 뒤, 해당 미공개 초안만 제거하고 다시 실행하세요. 태그나 기존 공개 릴리스는 삭제하지 마세요.
 
 | 파일 | 용도 |
 | --- | --- |
