@@ -1,3 +1,4 @@
+import { ThemePicker } from "./components/ThemePicker";
 import { getActiveLocale, tr } from "./i18n";
 import { DataJobProgress } from "./components/DataJobProgress";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -2934,6 +2935,7 @@ export default function App() {
           {fileName} - CellX
         </span>
         {busy && <span className="busy">{busy}…</span>}
+        <ThemePicker locale={locale} />
         <label className="language-picker">
           <span>{t("language")}</span>
           <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label={t("language")}>
@@ -3949,7 +3951,10 @@ export default function App() {
       {dialog?.kind === "customViews" && (
         <CustomViewsDialog
           active={sheetIndex >= 0 ? sheetIndex : 0}
-          onShown={async (s) => {
+          zoom={zoom}
+          onChanged={() => void refreshInfo()}
+          onShown={async (s, scale) => {
+            if (scale) setZoom(scale / 100);
             setDialog(null);
             await afterChange();
             switchTab({ kind: "sheet", index: s });

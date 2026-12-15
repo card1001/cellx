@@ -239,6 +239,31 @@ pub struct ProjectAssets {
     pub power_query: Option<crate::powerquery::Mashup>,
 }
 
+// Reuse the compressed database only after an exact streaming comparison.
+// Neither timestamps nor an untrusted manifest are sufficient proof of equality.
+fn unchanged_database(path: &Path, data: &Path) -> Result<Option<zip::ZipArchive<File>>> {
+    let mut old = zip_err(zip::ZipArchive::new(File::open(path)?))?;
+    {
+        let mut entry = zip_err(old.by_name("data.duckdb"))?;
+        let mut current = File::open(data)?;
+        if entry.size() != current.metadata()?.len() || entry.compression() != zip::CompressionMethod::Deflated {
+            return Ok(None);
+        }
+        let mut a = vec![0; 256 * 1024];
+        let mut b = vec![0; a.len()];
+        loop {
+            let n = current.read(&mut a)?;
+            if n == 0 {
+                if entry.read(&mut b[..1])? != 0 { return Ok(None); }
+                break;
+            }
+            entry.read_exact(&mut b[..n])?;
+            if a[..n] != b[..n] { return Ok(None); }
+        }
+    }
+    Ok(Some(old))
+}
+
 pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAssets) -> Result<()> {
     let ProjectAssets { pipelines, connectors, transform_runs, reports, power_query } = assets;
     if wb.data_path().is_none() {
@@ -316,10 +341,14 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("bridges.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&bridges).map_err(json_err)?)?;
 
-        zip_err(zip.start_file("data.duckdb", opts))?;
-        let mut f = File::open(&data_path)?;
-        std::io::copy(&mut f, &mut zip)?;
-        zip_err(zip.finish())?;
+        if let Ok(Some(mut old)) = unchanged_database(path, &data_path) {
+            zip_err(zip.raw_copy_file(zip_err(old.by_name("data.duckdb"))?))?;
+        } else {
+            zip_err(zip.start_file("data.duckdb", opts.large_file(true)))?;
+            let mut f = File::open(&data_path)?;
+            std::io::copy(&mut f, &mut zip)?;
+        }
+        zip_err(zip.finish())?.sync_all()?;
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
@@ -526,6 +555,23 @@ fn json_err(e: serde_json::Error) -> CellxError {
 mod tests {
     use super::*;
     use crate::value::Scalar;
+
+    #[test]
+    fn repeated_save_reuses_only_identical_database_bytes() {
+        let path = new_work_dir().unwrap().join("repeat.cellx");
+        let mut wb = Workbook::new().unwrap();
+        wb.data().create_table_from_sql("facts", "SELECT 1 AS amount").unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert!(unchanged_database(&path, wb.data_path().unwrap()).unwrap().is_some());
+        wb.set_input(0, 1, 1, "=SUM(facts[amount])").unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(open_project(&path).unwrap().value(0, 1, 1).unwrap(), Scalar::Number(1.0));
+        wb.update_data_cell("facts", 1, "amount", "17").unwrap();
+        wb.data().checkpoint().unwrap();
+        assert!(unchanged_database(&path, wb.data_path().unwrap()).unwrap().is_none());
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(open_project(&path).unwrap().value(0, 1, 1).unwrap(), Scalar::Number(17.0));
+    }
 
     #[test]
     fn project_round_trip() {

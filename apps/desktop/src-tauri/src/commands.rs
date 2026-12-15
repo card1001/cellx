@@ -1534,8 +1534,8 @@ pub async fn custom_views(state: State<'_, AppState>) -> CmdResult<Vec<CustomVie
 }
 
 #[tauri::command]
-pub async fn add_custom_view(state: State<'_, AppState>, name: String, active: u32) -> CmdResult<CustomView> {
-    edit(&state, |wb| wb.add_custom_view(&name, active))
+pub async fn add_custom_view(state: State<'_, AppState>, name: String, active: u32, zoom: Option<u16>) -> CmdResult<CustomView> {
+    edit(&state, |wb| wb.add_custom_view_at_zoom(&name, active, zoom))
 }
 
 #[tauri::command]

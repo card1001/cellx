@@ -20,6 +20,7 @@
 mod bench;
 mod compat;
 mod inspect;
+mod project_tools;
 
 use std::path::PathBuf;
 
@@ -35,6 +36,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 프로젝트 이력, 계보, 템플릿과 데이터 시트 비교
+    Project { #[command(subcommand)] tool: project_tools::Tool },
     /// xlsx 파일의 Excel 저장값과 CellX 재계산값을 셀 단위로 비교합니다.
     Compat {
         /// xlsx 파일 또는 폴더(하위 폴더 포함)
@@ -191,6 +194,7 @@ fn main() -> Result<()> {
         std::process::exit(cellx_run::cli_main(args));
     }
     match cli.command {
+        Command::Project { tool } => project_tools::run(tool)?,
         Command::CompatOne { file } => compat::run_one(&file),
         Command::Compat { inputs, json, verbose, min_rate, timeout } => {
             let report = compat::run(&inputs, std::time::Duration::from_secs(timeout));

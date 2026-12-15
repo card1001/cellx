@@ -6,9 +6,11 @@ name: 릴리스
 on:
   push:
     tags: ["v*"]
+    branches: ["release/verified-0.1.1"]
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -23,10 +25,22 @@ jobs:
       - name: 태그와 앱 버전이 같은지 확인
         run: |
           app="v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
-          if [ "$app" != "$GITHUB_REF_NAME" ]; then
+          if [ "$GITHUB_REF" = refs/heads/release/verified-0.1.1 ]; then
+            test "$app" = v0.1.1
+          elif [ "$app" != "$GITHUB_REF_NAME" ]; then
             echo "::error::태그 $GITHUB_REF_NAME 와 앱 버전 $app 이 다릅니다. node scripts/bump-version.mjs 로 먼저 맞추세요."
             exit 1
           fi
+      - name: 사전 릴리스 커밋의 PR 검증 확인
+        if: github.ref == 'refs/heads/release/verified-0.1.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$GITHUB_SHA" \
+            | jq -e --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == "fix/project-safety-and-workflows")] | first | .conclusion == "success"'
+          if gh release view v0.1.1 >/dev/null 2>&1; then exit 1; fi
+          test -z "$(git ls-remote --tags origin refs/tags/v0.1.1)"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: libdbus (cellx-cli가 cellx-run의 keyring을 씀)
@@ -140,15 +154,58 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         with:
           projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: CellX ${{ github.ref_name }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: ${{ github.ref_type == 'tag' && format('CellX {0}', github.ref_name) || '' }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
           includeUpdaterJson: false
           args: ${{ matrix.args }} ${{ env.SIGN_ARGS }}
 
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/release/verified-0.1.1'
+        with:
+          name: beta-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  publish-beta:
+    if: github.ref == 'refs/heads/release/verified-0.1.1'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: beta-*
+          path: packages
+      - name: 설치 파일 검사 후 v0.1.1 사전 릴리스 공개
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          find packages -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' \) -exec cp {} dist/ \;
+          cd dist
+          for ext in msi exe dmg; do
+            found=( *."$ext" )
+            test "${#found[@]}" -eq 1
+            test -s "${found[0]}"
+          done
+          sha256sum *.exe *.msi *.dmg > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          gh release create v0.1.1 --target "$GITHUB_SHA" --prerelease --draft --title "CellX v0.1.1" --notes-file ../docs/releases/v0.1.1.md *.exe *.msi *.dmg SHA256SUMS.txt
+          mkdir verify
+          gh release download v0.1.1 -D verify
+          (cd verify && sha256sum --check ../SHA256SUMS.txt)
+          gh release edit v0.1.1 --draft=false --prerelease
+          gh release view v0.1.1 --json url,isDraft,isPrerelease,assets
+
   checksums:
+    if: github.ref_type == 'tag'
     name: 체크섬
     needs: build
     runs-on: ubuntu-latest

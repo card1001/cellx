@@ -324,8 +324,8 @@ export function BookProtectDialog(props: { onDone(pw: string | null | undefined)
 }
 
 /** 사용자 지정 보기: show, add or delete named views. */
-export function CustomViewsDialog(props: { active: number; onShown(sheet: number): void; onError(e: unknown): void; onClose(): void }) {
-  const [list, setList] = useState<{ name: string }[]>([]);
+export function CustomViewsDialog(props: { active: number; zoom: number; onChanged(): void; onShown(sheet: number, zoom?: number | null): void; onError(e: unknown): void; onClose(): void }) {
+  const [list, setList] = useState<{ name: string; zoom?: number | null }[]>([]);
   const [pick, setPick] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const reload = () =>
@@ -340,7 +340,7 @@ export function CustomViewsDialog(props: { active: number; onShown(sheet: number
   const show = async (name: string) => {
     try {
       const s = await api.showCustomView(name);
-      props.onShown(s);
+      props.onShown(s, list.find((v) => v.name === name)?.zoom);
     } catch (e) {
       props.onError(e);
     }
@@ -353,7 +353,8 @@ export function CustomViewsDialog(props: { active: number; onShown(sheet: number
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await api.addCustomView(adding, props.active);
+              await api.addCustomView(adding, props.active, Math.round(props.zoom * 100));
+              props.onChanged();
               setAdding(null);
               await reload();
             } catch (err) {
