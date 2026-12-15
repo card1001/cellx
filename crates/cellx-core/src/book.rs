@@ -67,6 +67,8 @@ impl BookProtection {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SheetViewState {
+    #[serde(default)]
+    pub frozen: Option<(i32, i32)>,
     pub sheet: u32,
     pub hidden_rows: Vec<i32>,
     pub hidden_cols: Vec<i32>,
@@ -81,6 +83,8 @@ pub struct SheetViewState {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct CustomView {
+    #[serde(default)]
+    pub zoom: Option<u16>,
     pub name: String,
     pub guid: String,
     pub active_sheet: u32,
@@ -152,18 +156,24 @@ impl Workbook {
         let hidden_rows = ws.map(|w| w.rows.iter().filter(|r| r.hidden).map(|r| r.r).collect()).unwrap_or_default();
         let hidden_cols = ws.map(|w| w.cols.iter().filter(|c| c.hidden).flat_map(|c| c.min..=c.max.min(16384)).collect()).unwrap_or_default();
         let filter = self.filters.iter().find(|f| f.sheet == sheet).map(|f| f.columns.clone());
-        SheetViewState { sheet, hidden_rows, hidden_cols, filter, page: Some(self.page_setup(sheet)) }
+        let frozen = self.um.get_frozen_rows_count(sheet).ok().zip(self.um.get_frozen_columns_count(sheet).ok());
+        SheetViewState { sheet, hidden_rows, hidden_cols, filter, frozen, page: Some(self.page_setup(sheet)) }
     }
 
     /// 사용자 지정 보기 → 추가: what is hidden and filtered now, on every sheet.
     pub fn add_custom_view(&mut self, name: &str, active_sheet: u32) -> Result<CustomView> {
+        self.add_custom_view_at_zoom(name, active_sheet, None)
+    }
+
+    pub fn add_custom_view_at_zoom(&mut self, name: &str, active_sheet: u32, zoom: Option<u16>) -> Result<CustomView> {
+        let zoom = zoom.filter(|z| (10..=400).contains(z));
         let name = name.trim();
         if name.is_empty() {
             return Err(CellxError::Calc("보기 이름을 입력하세요".into()));
         }
         let sheets = (0..self.sheet_names().len() as u32).map(|s| self.capture_sheet(s)).collect();
         let old = self.custom_views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).map(|v| v.guid.clone());
-        let view = CustomView { name: name.to_string(), guid: old.unwrap_or_else(|| guid(name)), active_sheet, sheets };
+        let view = CustomView { zoom, name: name.to_string(), guid: old.unwrap_or_else(|| guid(name)), active_sheet, sheets };
         let start = self.begin();
         self.custom_views.retain(|v| !v.name.eq_ignore_ascii_case(name));
         self.custom_views.push(view.clone());
@@ -187,6 +197,12 @@ impl Workbook {
         for st in view.sheets.iter().filter(|s| s.sheet < sheets) {
             let s = st.sheet;
             let now = self.capture_sheet(s);
+            if let Some((rows, cols)) = st.frozen {
+                if now.frozen != st.frozen {
+                    self.um.set_frozen_rows_count(s, rows)?;
+                    self.um.set_frozen_columns_count(s, cols)?;
+                }
+            }
             if let Some(cols) = &st.filter {
                 if let Some(f) = self.filters.iter_mut().find(|f| f.sheet == s) {
                     f.columns = cols.clone();
@@ -287,8 +303,10 @@ impl Workbook {
                     }
                     _ => String::new(),
                 };
+                let zoom = v.zoom.map(|z| format!(r#" scale="{z}""#)).unwrap_or_default();
+                let frozen = s.frozen.map(|(r,c)| format!(r#" frozenRows="{r}" frozenCols="{c}""#)).unwrap_or_default();
                 format!(
-                    r#"<customSheetView guid="{}"{flags}><selection activeCell="A1" sqref="A1"/>{page}{filter}<extLst><ext uri="urn:cellx:hidden"><cx:hidden xmlns:cx="urn:cellx" rows="{}" cols="{}"/></ext></extLst></customSheetView>"#,
+                    r#"<customSheetView guid="{}"{flags}{zoom}><selection activeCell="A1" sqref="A1"/>{page}{filter}<extLst><ext uri="urn:cellx:hidden"><cx:hidden xmlns:cx="urn:cellx" rows="{}" cols="{}"{frozen}/></ext></extLst></customSheetView>"#,
                     v.guid,
                     list(&s.hidden_rows),
                     list(&s.hidden_cols)
@@ -387,7 +405,7 @@ impl Workbook {
             wvu.entry((key(g), sheet)).or_default().push((kind.to_ascii_lowercase(), dn.text().unwrap_or("").to_string()));
         }
         let print: Vec<bool> = views.iter().map(|v| v.3).collect();
-        let mut list: Vec<CustomView> = views.into_iter().map(|(name, guid, active_sheet, _)| CustomView { name, guid, active_sheet, sheets: Vec::new() }).collect();
+        let mut list: Vec<CustomView> = views.into_iter().map(|(name, guid, active_sheet, _)| CustomView { zoom: None, name, guid, active_sheet, sheets: Vec::new() }).collect();
         for (sheet, xml) in crate::ooxml::sheet_xmls(xlsx, "customSheetView") {
             let Ok(d) = roxmltree::Document::parse(&xml) else { continue };
             for csv in d.descendants().filter(|n| n.has_tag_name("customSheetView")) {
@@ -411,7 +429,15 @@ impl Workbook {
                     p.title_rows = name("printtitles").and_then(crate::ooxml::parse_title_rows);
                     p
                 });
-                list[at].sheets.push(SheetViewState { sheet, hidden_rows, hidden_cols, filter, page });
+                if sheet == list[at].active_sheet {
+                    list[at].zoom = csv.attribute("scale").and_then(|v| v.parse().ok()).filter(|z| (10..=400).contains(z));
+                }
+                let frozen = ext.and_then(|n| {
+                    let rows = n.attribute("frozenRows")?.parse::<i32>().ok()?;
+                    let cols = n.attribute("frozenCols")?.parse::<i32>().ok()?;
+                    ((0..1048576).contains(&rows) && (0..16384).contains(&cols)).then_some((rows, cols))
+                });
+                list[at].sheets.push(SheetViewState { sheet, hidden_rows, hidden_cols, filter, page, frozen });
             }
         }
         self.custom_views = list;
@@ -480,6 +506,20 @@ mod tests {
         assert!(back.unprotect_book(Some("틀림")).is_err());
         back.unprotect_book(Some("암호1")).unwrap();
         back.add_sheet().unwrap();
+    }
+
+    #[test]
+    fn custom_view_zoom_and_frozen_panes_round_trip() {
+        let mut wb = Workbook::new().unwrap();
+        wb.set_frozen(0, 3, 2).unwrap();
+        wb.add_custom_view_at_zoom("zoom", 0, Some(135)).unwrap();
+        wb.set_frozen(0, 0, 0).unwrap();
+        let path = crate::project::new_work_dir().unwrap().join("view.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let mut back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.custom_views()[0].zoom, Some(135));
+        back.show_custom_view("zoom").unwrap();
+        assert_eq!(back.capture_sheet(0).frozen, Some((3, 2)));
     }
 
     #[test]

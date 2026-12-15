@@ -50,3 +50,4 @@ CellX에서 바꾼 부분:
 42. SUMPRODUCT: 인수가 모두 셀·한 칸 범위·상수이고 1×1이면 텍스트 값은 0이 아니라 #VALUE!(POI FormulaEvalTestData_Copy J1328의 Excel 저장값, POI `Sumproduct.java`).
 43. 합집합 참조 보완: AREAS·INDEX의 영역 번호, 합집합과 교집합, 다른 시트끼리의 합집합은 #VALUE!, 합집합으로 정의한 이름(`parse_union_name`; 이전에는 첫 참조만 저장·계산), PRODUCT의 합집합·배열, LARGE·SMALL·PERCENTILE·QUARTILE·MODE의 배열 안 오류 전달. 근거는 IronCalc UNION_INTERSECTION.xlsx·AGGREGATE.xlsx의 저장값.
 44. 괄호 없는 합집합: 셀에 `=A1,B1`·`=A1:B2,D6:E7`처럼 저장된 합집합을 첫 참조만 읽지 않고 `(A1,B1)`로 읽음(`Parser::parse`의 맨 위 수준). 셀에 단독이면 Excel처럼 #VALUE!. 다시 쓸 때는 `=(A1,B1)`로 저장. xlsx에서 읽은 이름 정의(`multi`=`Names!$A$1:$B$2,Names!$D$6:$E$7`)도 이 경로로 합집합이 됨(이전에는 파일을 열면 첫 참조만). INDEX에 행·열 번호(1 이상 숫자)가 둘 다 있으면 한 칸이라 파일을 읽을 때 `@`를 붙이지 않음(`static_analysis_index`). 근거는 IronCalc UNION_INTERSECTION.xlsx(Names 시트 E23·C25·H22·E12·G12·B13·B15·B18, Examples 시트 J24 FORMULATEXT의 저장값).
+45. 정수 거듭제곱 결과가 i128 범위에 있으면 정수 연산을 끝낸 뒤 한 번만 반올림합니다. AVERAGE 등 일반 통계 함수는 배열 안의 논리값을 건너뛰며, 직접 전달한 TRUE/FALSE와 AVERAGEA는 기존 변환 규칙을 따릅니다.

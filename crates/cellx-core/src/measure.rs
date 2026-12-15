@@ -1556,6 +1556,18 @@ mod tests {
     // customers: 10 서울, 11 부산, 12 서울. products: p1 A, p2 B.
 
     #[test]
+    fn local_cube_measure_calls_do_not_silently_drop_filters() {
+        let mut wb = model_book();
+        measure(&mut wb, "SalesTotal", "SUM(sales[amount])");
+        wb.set_input(0,1,1,r#"=CUBEVALUE("ThisWorkbookDataModel","[Measures].[SalesTotal]")"#).unwrap();
+        wb.set_input(0,2,1,r#"=CUBEMEMBER("ThisWorkbookDataModel","[Measures].[SalesTotal]","Total")"#).unwrap();
+        wb.set_input(0,3,1,r#"=CUBEVALUE("ThisWorkbookDataModel","[Measures].[SalesTotal]","filter")"#).unwrap();
+        assert_eq!(wb.value(0,1,1).unwrap(), Scalar::Number(19.0));
+        assert_eq!(wb.value(0,2,1).unwrap(), Scalar::Text("Total".into()));
+        assert_eq!(wb.value(0,3,1).unwrap(), Scalar::Error("#VALUE!".into()));
+    }
+
+    #[test]
     fn measures_are_saved_checked_and_previewed() {
         let mut wb = model_book();
         let v0 = wb.model_version();

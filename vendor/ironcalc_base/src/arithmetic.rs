@@ -48,6 +48,15 @@ pub(crate) fn power(x: f64, y: f64) -> Result<f64, Error> {
     if y == 0.0 {
         return Ok(1.0);
     }
+    // Integer powers that fit i128 can be rounded once, without libm's
+    // platform-dependent last bit (e.g. the cubic LINEST source column).
+    if x.fract() == 0.0 && x.abs() <= 9007199254740992.0
+        && y.fract() == 0.0 && (1.0..=127.0).contains(&y)
+    {
+        if let Some(exact) = (x as i128).checked_pow(y as u32) {
+            return Ok(exact as f64);
+        }
+    }
     let result = if x < 0.0 && is_one_over_an_odd_integer(y) {
         // An odd root of a negative number is a real number: the cube root of
         // -8 is -2. `powf` cannot tell, a third is just another fraction to it.

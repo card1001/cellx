@@ -188,12 +188,28 @@ pub struct BookInfo {
     iterate_delta: f64,
     /// Power Query queries in the opened xlsx (0 when none).
     power_queries: usize,
+    project_only: Vec<&'static str>,
+}
+
+fn project_features(book: &Book, has_data: bool) -> Vec<&'static str> {
+    let mut items = Vec::new();
+    if has_data { items.push("Data"); }
+    if book.wb.bridge_formula_count() > 0 { items.push("Formulas"); }
+    if !book.wb.dashboards().is_empty() { items.push("Dashboard"); }
+    if !book.wb.data_model().is_empty() { items.push("Data Model"); }
+    if !book.connectors.is_empty() { items.push("Connections"); }
+    if !book.pipelines.is_empty() || !book.transform_runs.is_empty() { items.push("Pipelines"); }
+    if !book.reports.is_empty() { items.push("Reports"); }
+    if book.mashup.is_some() { items.push("Power Query"); }
+    items
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
+    let tables = book.wb.tables().map_err(err)?;
     Ok(BookInfo {
+        project_only: project_features(book, !tables.is_empty()),
         sheets: book.wb.sheet_names(),
-        tables: book.wb.tables().map_err(err)?,
+        tables,
         path: book.path.as_ref().map(|p| p.display().to_string()),
         dirty: book.dirty,
         can_undo: book.wb.can_undo(),
@@ -255,7 +271,12 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
         let assets = book.assets();
         project::save_project_assets(&mut book.wb, &p, &assets).map_err(err)?;
     } else {
+        let has_data = !book.wb.data_store().table_names().map_err(err)?.is_empty();
+        let export_only = !project_features(&book, has_data).is_empty() || book.path.as_deref().is_some_and(is_project);
         book.wb.save_xlsx(&p).map_err(err)?;
+        if export_only {
+            return info(&mut book);
+        }
     }
     book.path = Some(p);
     book.hold_project();
@@ -272,18 +293,12 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
 pub async fn save_xlsx_with_data_sheets(
     state: State<'_, AppState>,
     jobs: State<'_, DataJobState>,
-    recovery: State<'_, RecoveryState>,
     path: String,
 ) -> CmdResult<BookInfo> {
     let p = PathBuf::from(&path);
     data_jobs::run(&state, &jobs, "export", file_label(&path), false, |wb| wb.save_xlsx_with_data_sheets(&p, None))?;
+    // An XLSX snapshot cannot replace the project, even when it includes data tabs.
     let mut book = lock(&state)?;
-    book.path = Some(p);
-    book.hold_project();
-    book.dirty = false;
-    if let Ok(mut r) = recovery.0.lock() {
-        r.clear();
-    }
     info(&mut book)
 }
 
@@ -1520,8 +1535,8 @@ pub async fn custom_views(state: State<'_, AppState>) -> CmdResult<Vec<CustomVie
 }
 
 #[tauri::command]
-pub async fn add_custom_view(state: State<'_, AppState>, name: String, active: u32) -> CmdResult<CustomView> {
-    edit(&state, |wb| wb.add_custom_view(&name, active))
+pub async fn add_custom_view(state: State<'_, AppState>, name: String, active: u32, zoom: Option<u16>) -> CmdResult<CustomView> {
+    edit(&state, |wb| wb.add_custom_view_at_zoom(&name, active, zoom))
 }
 
 #[tauri::command]

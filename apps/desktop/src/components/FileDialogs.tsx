@@ -33,12 +33,14 @@ export function SaveChangesDialog(props: { name: string; onChoose(c: SaveChoice)
  * xlsx로 저장할 때 데이터 시트를 탭으로 넣을지 고릅니다(기본 꺼짐).
  * `onChoose(null)`: 저장하지 않음.
  */
-export function XlsxDataSheetsDialog(props: { tables: string[]; initial?: boolean; onChoose(withDataSheets: boolean | null): void }) {
+export function XlsxDataSheetsDialog(props: { tables: string[]; features: string[]; initial?: boolean; onChoose(withDataSheets: boolean | null): void }) {
   const [include, setInclude] = useState(props.initial ?? false);
   return (
     <Modal title={tr("xlsx로 저장")} onClose={() => props.onChoose(null)}>
       <div className="modal-body">
-        <label>
+        <p>{tr("XLSX는 사본입니다. 프로젝트 변경 내용은 .cellx로 저장하세요.")}</p>
+        <p>{props.features.join(" · ")}</p>
+        {props.tables.length > 0 && <><label>
           <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} />
           {tr("데이터 시트도 탭으로 넣기")}
         </label>
@@ -46,7 +48,7 @@ export function XlsxDataSheetsDialog(props: { tables: string[]; initial?: boolea
           {include
             ? `${tr("데이터 시트의 모든 행을 값만 탭으로 넣습니다. 1,048,575행을 넘으면 여러 탭으로 나눕니다.")} (${props.tables.join(", ")})`
             : tr("데이터 시트는 .cellx 프로젝트에만 저장됩니다. 데이터 시트를 참조하는 수식은 값으로 저장됩니다.")}
-        </div>
+        </div></>}
         <div className="actions">
           <button className="primary" autoFocus onClick={() => props.onChoose(include)}>
             {tr("저장")}

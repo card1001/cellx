@@ -34,6 +34,8 @@ pub struct Slicer {
     /// The pivot table it filters, instead of a table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pivot: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_pivots: Vec<u32>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -50,6 +52,15 @@ pub struct SlicerView {
     pub items: Vec<SlicerItem>,
     /// Some value is filtered out (the 필터 지우기 button is on).
     pub filtered: bool,
+}
+
+pub(crate) fn compatible(a: &crate::extras::PivotDef, b: &crate::extras::PivotDef) -> bool {
+    if a.source != b.source { return false; }
+    match &a.source {
+        PivotSource::Range { range } => a.date_groups.is_empty() && b.date_groups.is_empty()
+            && (a.sheet == b.sheet || range.contains('!')),
+        _ => true,
+    }
 }
 
 impl Workbook {
@@ -120,7 +131,7 @@ impl Workbook {
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
         let (row, col) = if sheet == def.sheet { (def.row, def.col + def.extent.1.max(1) + 1) } else { (1, 1) };
         let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
-        let slicer = Slicer { id: self.next_object_id, sheet, name, caption, table: String::new(), column: field, anchor, columns: 1, pivot: Some(pivot) };
+        let slicer = Slicer { id: self.next_object_id, sheet, name, caption, table: String::new(), column: field, anchor, columns: 1, linked_pivots: Vec::new(), pivot: Some(pivot) };
         self.next_object_id += 1;
         let start = self.begin();
         self.slicers.push(slicer.clone());
@@ -191,7 +202,7 @@ impl Workbook {
         let name = self.new_slicer_name(&column);
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
         let anchor = Anchor { row: t.range.r0, col: t.range.c1 + 2, dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
-        let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1, pivot: None };
+        let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1, linked_pivots: Vec::new(), pivot: None };
         self.next_object_id += 1;
         let start = self.begin();
         // The table's filter is what the slicer sets.
@@ -205,7 +216,18 @@ impl Workbook {
     }
 
     /// Moves, resizes or renames a slicer, or changes its button columns.
-    pub fn update_slicer(&mut self, slicer: Slicer) -> Result<()> {
+    pub fn update_slicer(&mut self, mut slicer: Slicer) -> Result<()> {
+        slicer.linked_pivots.sort_unstable();
+        slicer.linked_pivots.dedup();
+        let primary = self.slicers.iter().find(|s| s.id == slicer.id).and_then(|s| s.pivot);
+        if !slicer.linked_pivots.is_empty() {
+            let Some(base) = self.pivots.iter().find(|p| Some(p.id) == primary) else {
+                return Err(CellxError::Calc("피벗 테이블이 없습니다".into()));
+            };
+            if slicer.linked_pivots.iter().any(|id| *id == base.id || !self.pivots.iter().any(|p| p.id == *id && compatible(base, p))) {
+                return Err(CellxError::Calc("동일한 원본의 피벗 테이블만 연결할 수 있습니다".into()));
+            }
+        }
         let start = self.begin();
         if let Some(s) = self.slicers.iter_mut().find(|s| s.id == slicer.id) {
             *s = Slicer {
@@ -234,7 +256,11 @@ impl Workbook {
     pub fn slicer_select(&mut self, id: u32, values: Option<Vec<String>>) -> Result<RecalcStats> {
         let s = self.slicers.iter().find(|s| s.id == id).cloned().ok_or_else(|| CellxError::Calc("슬라이서가 없습니다".into()))?;
         if let Some(p) = s.pivot {
-            return self.set_pivot_filter(p, &s.column, values);
+            let mut ids = vec![p];
+            ids.extend(s.linked_pivots);
+            ids.sort_unstable();
+            ids.dedup();
+            return self.set_pivot_filters(&ids, &s.column, values);
         }
         let (ts, _, col, _) = self.slicer_target(&s).ok_or_else(|| CellxError::Calc(format!("슬라이서의 표나 열이 없습니다: {}[{}]", s.table, s.column)))?;
         self.set_filter_column(ts, ColumnFilter { col, values, conditions: Vec::new(), and: true })
@@ -255,6 +281,12 @@ impl Workbook {
                     let own = def.filters.iter().find(|f| f.field.eq_ignore_ascii_case(&s.column) && !f.values.is_empty());
                     let items = shared.iter().map(|t| own.is_none_or(|f| f.values.iter().any(|v| v == t))).collect();
                     let tab = self.model().workbook.worksheets.get(px.sheet as usize)?.sheet_id;
+                    let mut tables = vec![(tab, px.name.clone())];
+                    for id in &s.linked_pivots {
+                        if let Some(other) = pivots.iter().find(|p| p.id == *id && p.cache_id == px.cache_id) {
+                            tables.push((self.model().workbook.worksheets.get(other.sheet as usize)?.sheet_id, other.name.clone()));
+                        }
+                    }
                     let (from, to) = self.to_marker(s.sheet, &s.anchor);
                     return Some((
                         s.sheet,
@@ -270,7 +302,7 @@ impl Workbook {
                             to,
                             cx: (s.anchor.width * EMU_PER_PX) as i64,
                             cy: (s.anchor.height * EMU_PER_PX) as i64,
-                            pivot: Some(PivotSlicerXml { tables: vec![(tab, px.name.clone())], cache_id: px.cache_id, items }),
+                            pivot: Some(PivotSlicerXml { tables, cache_id: px.cache_id, items }),
                         },
                     ));
                 }
@@ -300,7 +332,7 @@ impl Workbook {
 
     /// The slicers of an xlsx file; `pivots` gives (sheet, name, id) of the
     /// pivot tables read from it. A slicer connected to several pivot tables
-    /// filters the first of them that CellX read.
+    /// retains all compatible report connections.
     pub(crate) fn import_slicers(&mut self, xlsx: &[u8], pivots: &[(u32, String, u32)]) {
         for (sheet, x) in crate::ooxml::read_slicers(xlsx) {
             let sheet = sheet as u32;
@@ -313,6 +345,16 @@ impl Workbook {
                     None => continue,
                 }
             };
+            let mut linked_pivots = Vec::new();
+            if let Some(base) = self.pivots.iter().find(|p| Some(p.id) == pivot) {
+                for (ps, pn) in &x.pivot_tables {
+                    if let Some((_, _, id)) = pivots.iter().find(|(s,n,_)| s == ps && n == pn) {
+                        if *id != base.id && self.pivots.iter().any(|p| p.id == *id && compatible(base,p)) {
+                            linked_pivots.push(*id);
+                        }
+                    }
+                }
+            }
             let dx = x.from.col_off as f64 / EMU_PER_PX;
             let dy = x.from.row_off as f64 / EMU_PER_PX;
             let (width, height) = if x.cx > 0 && x.cy > 0 {
@@ -334,6 +376,7 @@ impl Workbook {
                 column: x.column,
                 anchor: Anchor { row: x.from.row + 1, col: x.from.col + 1, dx, dy, width: width.max(40.0), height: height.max(40.0) },
                 columns: x.columns.max(1),
+                linked_pivots,
                 pivot,
             });
         }
@@ -483,6 +526,28 @@ mod tests {
         back.slicer_select(id, None).unwrap();
         assert_eq!(total(&back, pivot), Scalar::Number(200.0));
         assert!(back.pivots()[0].filters.is_empty());
+        // A second pivot over the same range shares a cache and one undo action.
+        let mut second = wb.pivots()[0].clone();
+        second.id = 0;
+        second.col = 12;
+        second.extent = (0, 0);
+        second.filters.clear();
+        let second = wb.save_pivot(second, false).unwrap();
+        let mut linked = goods.clone();
+        linked.linked_pivots = vec![second.id];
+        wb.update_slicer(linked).unwrap();
+        wb.slicer_select(goods.id, Some(vec!["B".into()])).unwrap();
+        assert_eq!(total(&wb, second.id), Scalar::Number(30.0));
+        wb.undo().unwrap();
+        assert_eq!(total(&wb, second.id), Scalar::Number(200.0));
+        wb.redo().unwrap();
+        wb.save_xlsx(&path).unwrap();
+        let mut restored = Workbook::open_xlsx(&path).unwrap();
+        let shared = restored.slicers(0).into_iter().find(|v| v.slicer.column == "상품").unwrap().slicer;
+        assert_eq!(shared.linked_pivots.len(), 1);
+        restored.slicer_select(shared.id, None).unwrap();
+        assert_eq!(total(&restored, shared.linked_pivots[0]), Scalar::Number(200.0));
+
         // Deleting the pivot deletes its slicers.
         back.delete_pivot(pivot).unwrap();
         assert!(back.slicers(0).is_empty());

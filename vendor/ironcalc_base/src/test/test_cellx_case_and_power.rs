@@ -74,3 +74,18 @@ fn power_overflow_is_num_unless_the_exponent_is_negative() {
         assert_eq!(model._get_text(&format!("A{}", i + 1)), *want, "{formula}");
     }
 }
+
+#[test]
+fn exact_integer_power_and_boolean_array_arguments() {
+    assert_eq!(crate::arithmetic::power(1000004.0, 3.0).unwrap(), 1000004_i128.pow(3) as f64);
+    let mut model = new_empty_model();
+    model._set("A1", "1");
+    model._set("A2", "-1");
+    model._set("B1", "=AVERAGE(A1:A2>0)");
+    model._set("B2", "=AVERAGE(TRUE,3)");
+    model._set("B3", "=AVERAGE(--(A1:A2>0))");
+    model.evaluate();
+    assert_eq!(model._get_text("B1"), "#DIV/0!");
+    assert_eq!(model._get_text("B2"), "2");
+    assert_eq!(model._get_text("B3"), "0.5");
+}

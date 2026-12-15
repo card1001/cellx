@@ -116,7 +116,7 @@ const ICON_GLYPHS: Record<string, string> = {
   ThumbsDown: "▼",
 };
 
-const ACCENT = "#4f46e5";
+
 export const UI_FONT = '"맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 
 export function fontCss(style: CellStyle | undefined, base: [string, number], zoom: number): string {
@@ -217,6 +217,11 @@ export function Grid(props: Props) {
   const firstCol = Math.max(fc + 1, cols.indexAt(frozenW + scrollX));
   const lastCol = Math.min(cols.count, cols.indexAt(frozenW + scrollX + bodyW) + 1);
 
+  useEffect(() => {
+    const redraw = () => setTick((t) => t + 1);
+    window.addEventListener("cellx-theme", redraw);
+    return () => window.removeEventListener("cellx-theme", redraw);
+  }, []);
   useEffect(() => source.subscribe(() => setTick((t) => t + 1)), [source]);
 
   useEffect(() => {
@@ -353,12 +358,14 @@ export function Grid(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const bg = "#ffffff";
-    const gridLine = "#d4d4d4";
-    const headerBg = "#f3f3f3";
-    const headerSel = "#e1e1e9";
-    const headerText = "#444444";
-    const textColor = "#000000";
+    const dark = document.documentElement.dataset.theme === "dark";
+    const ACCENT = dark ? "#a5b4fc" : "#4f46e5";
+    const bg = dark ? "#191c23" : "#ffffff";
+    const gridLine = dark ? "#373e4b" : "#d4d4d4";
+    const headerBg = dark ? "#252a34" : "#f3f3f3";
+    const headerSel = dark ? "#35436a" : "#e1e1e9";
+    const headerText = dark ? "#e3e8f2" : "#444444";
+    const textColor = dark ? "#f1f5f9" : "#000000";
     const sel = expandForMerges(normalize(selection.anchor, selection.focus));
     const baseFont = source.font;
 
@@ -423,7 +430,7 @@ export function Grid(props: Props) {
             seenMerges.add(m);
             const rect = cellRect(m.r, m.c, m);
             const cell = source.cell(m.r, m.c);
-            ctx.fillStyle = cell?.style?.fill ?? bg;
+            ctx.fillStyle = cell?.style?.fill ?? (cell?.style?.color ? "#ffffff" : bg);
             ctx.fillRect(rect.x, rect.y, rect.w - 1, rect.h - 1);
             items.push({ r: m.r, c: m.c, rect, cell, merge: m });
             continue;
@@ -546,7 +553,7 @@ export function Grid(props: Props) {
         ctx.beginPath();
         ctx.rect(clipX, rect.y, clipW, rect.h);
         ctx.clip();
-        ctx.fillStyle = st?.color ?? textColor;
+        ctx.fillStyle = st?.color ?? (st?.fill ? "#000000" : textColor);
         const lines = st?.wrap ? wrapLines(ctx, text, rect.w - 2 * pad) : [text];
         const lineH = fontPx * 1.25;
         const blockH = lines.length * lineH;
@@ -846,7 +853,7 @@ export function Grid(props: Props) {
       ctx.restore();
     }
     // Header separators.
-    ctx.strokeStyle = "#c6c6c6";
+    ctx.strokeStyle = dark ? gridLine : "#c6c6c6";
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (const c of headerCols) {

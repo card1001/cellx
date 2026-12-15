@@ -167,6 +167,7 @@ export interface Slicer {
   columns: number;
   /** The pivot table it filters, instead of a table. */
   pivot?: number | null;
+  linked_pivots?: number[];
 }
 
 export interface SlicerView {
@@ -920,6 +921,7 @@ export interface SheetTab {
 }
 
 export interface BookInfo {
+  project_only?: string[];
   sheets: string[];
   tables: TableInfo[];
   path: string | null;
@@ -1028,8 +1030,8 @@ export const api = {
   setIteration: (on: boolean, count?: number, delta?: number) =>
     invoke<RecalcStats>("set_iteration", { on, count: count ?? null, delta: delta ?? null }),
   unprotectBook: (password: string | null) => invoke<void>("unprotect_book", { password }),
-  customViews: () => invoke<{ name: string; active_sheet: number }[]>("custom_views"),
-  addCustomView: (name: string, active: number) => invoke<unknown>("add_custom_view", { name, active }),
+  customViews: () => invoke<{ name: string; active_sheet: number; zoom?: number | null }[]>("custom_views"),
+  addCustomView: (name: string, active: number, zoom: number) => invoke<unknown>("add_custom_view", { name, active, zoom }),
   deleteCustomView: (name: string) => invoke<void>("delete_custom_view", { name }),
   showCustomView: (name: string) => invoke<number>("show_custom_view", { name }),
   formulaSteps: (sheet: number, row: number, col: number) => invoke<EvalStep[]>("formula_steps", { sheet, row, col }),

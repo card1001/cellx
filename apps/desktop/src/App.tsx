@@ -1,3 +1,4 @@
+import { ThemePicker } from "./components/ThemePicker";
 import { getActiveLocale, tr } from "./i18n";
 import { DataJobProgress } from "./components/DataJobProgress";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -56,7 +57,7 @@ import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog }
 import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
-import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog, type SaveChoice } from "./components/FileDialogs";
+import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
 import { ColorPicker } from "./components/ColorPicker";
@@ -68,7 +69,7 @@ import { emptyPivotDraft, formatPivotValues, pivotDraft, pivotStep, pivotValueSt
 import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } from "./computedColumn";
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
 import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useFileCommands } from "./hooks/useFileCommands";
 import { listen } from "@tauri-apps/api/event";
 import {
   type ColumnChoice,
@@ -181,13 +182,11 @@ export default function App() {
   const traceFrontier = useRef<{ kind: "prec" | "dep"; root: string; cells: { sheet: number; row: number; col: number }[] } | null>(null);
   const [formulaSheets, setFormulaSheets] = useState<Set<number>>(() => new Set());
   const [msgBox, setMsgBox] = useState<string | null>(null);
-  const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
-  const [xlsxPrompt, setXlsxPrompt] = useState<{ tables: string[]; initial: boolean; resolve(c: boolean | null): void } | null>(null);
-  /** Whether 저장 (Ctrl+S) to this xlsx puts the data sheets in as tabs: the last 「xlsx로 저장」 choice. */
-  const xlsxDataSheets = useRef(false);
+
   const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
   const [sheetDialog, setSheetDialog] = useState<{ kind: "move"; sheet: number } | { kind: "unhide" } | { kind: "headerFooter" } | null>(null);
   const [tabColorAt, setTabColorAt] = useState<{ sheet: number; x: number; y: number } | null>(null);
+  const dragDashboard = useRef<number | null>(null);
   const dragTab = useRef<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const protectionRef = useRef<ProtectionView | null>(null);
@@ -1211,7 +1210,7 @@ export default function App() {
 
   // ---------------------------------------------------------------- files
   const resetBook = (i: BookInfo) => {
-    xlsxDataSheets.current = false;
+
     sources.current.clear();
     selections.current.clear();
     setCopyMark(null);
@@ -1224,35 +1223,9 @@ export default function App() {
     setPqNotice(i.power_queries ?? 0);
   };
 
-  /** 「변경 내용을 저장하시겠습니까?」 before the open workbook goes away. False: stay. */
-  const confirmLeave = async (): Promise<boolean> => {
-    const cur = infoRef.current;
-    if (!cur?.dirty) return true;
-    const name = cur.path?.split(/[\\/]/).pop() ?? "통합 문서1";
-    const choice = await new Promise<SaveChoice>((resolve) => setSavePrompt({ name, resolve }));
-    setSavePrompt(null);
-    if (choice === "cancel") return false;
-    if (choice === "discard") return true;
-    return save();
-  };
-
-  // Closing the window asks too.
-  useEffect(() => {
-    if (!isTauri()) return;
-    const w = getCurrentWindow();
-    let closing = false;
-    const off = w.onCloseRequested(async (event) => {
-      if (closing || !infoRef.current?.dirty) return;
-      event.preventDefault();
-      if (await confirmLeave()) {
-        closing = true;
-        await w.destroy();
-      }
-    });
-    return () => {
-      void off.then((f) => f());
-    };
-  }, []);
+  const { savePrompt, xlsxPrompt, saveAs, save, confirmLeave } = useFileCommands({
+    infoRef, tabRef, sourceRef, dashboardTab, setInfo, run, runDataJob, say,
+  });
 
   const newBook = async () => {
     if (!(await confirmLeave())) return;
@@ -1284,65 +1257,6 @@ export default function App() {
     if (!i) return;
     resetBook(i);
     say(`${path} (${Math.round(performance.now() - t)} ms)`);
-  };
-
-  /** Returns whether it saved. */
-  const saveAs = async (): Promise<boolean> => {
-    const path = await saveDialog({
-      defaultPath: infoRef.current?.path ?? "통합 문서1.xlsx",
-      filters: [
-        { name: tr("Excel 통합 문서"), extensions: ["xlsx"] },
-        { name: tr("CellX 프로젝트 (데이터 시트 포함)"), extensions: ["cellx"] },
-        { name: tr("CSV UTF-8 (현재 시트)"), extensions: ["csv"] },
-      ],
-    });
-    if (!path) return false;
-    if (path.toLowerCase().endsWith(".csv")) {
-      // One sheet as text: the workbook's own file and unsaved state stay as they are.
-      const sheet = tab.kind === "sheet" ? tab.index : 0;
-      const ok = await run("내보내는 중", () => api.exportSheetCsv(sheet, path));
-      if (ok !== undefined) say(`${tr("CSV로 내보냈습니다")}: ${path}`);
-      return false;
-    }
-    const xlsx = path.toLowerCase().endsWith(".xlsx");
-    const tables = (infoRef.current?.tables ?? []).map((t) => t.name);
-    let withData = false;
-    if (xlsx && tables.length > 0) {
-      const choice = await new Promise<boolean | null>((resolve) => setXlsxPrompt({ tables, initial: xlsxDataSheets.current, resolve }));
-      setXlsxPrompt(null);
-      if (choice === null) return false;
-      withData = choice;
-    }
-    const i = await saveTo(path, withData);
-    if (!i) return false;
-    xlsxDataSheets.current = withData;
-    say(
-      xlsx && tables.length > 0
-        ? withData
-          ? "xlsx로 저장했습니다. 데이터 시트는 값만 탭으로 들어갔습니다"
-          : "xlsx로 저장했습니다. 데이터 시트는 .cellx 프로젝트에만 저장됩니다"
-        : `저장했습니다: ${path}`,
-    );
-    return true;
-  };
-
-  /** Saves to `path`; an xlsx with data sheets as tabs runs as a data job (progress, cancel). */
-  const saveTo = async (path: string, withData: boolean) => {
-    const i = withData
-      ? await runDataJob("저장 중", () => api.saveXlsxWithDataSheets(path))
-      : await run("저장 중", () => api.saveFile(path));
-    if (i) setInfo(i);
-    return i;
-  };
-
-  const save = async (): Promise<boolean> => {
-    const path = infoRef.current?.path;
-    if (!path) return saveAs();
-    const withData = xlsxDataSheets.current && path.toLowerCase().endsWith(".xlsx") && (infoRef.current?.tables.length ?? 0) > 0;
-    const i = await saveTo(path, withData);
-    if (!i) return false;
-    say(`저장했습니다: ${path}`);
-    return true;
   };
 
   const importData = async () => {
@@ -3021,6 +2935,7 @@ export default function App() {
           {fileName} - CellX
         </span>
         {busy && <span className="busy">{busy}…</span>}
+        <ThemePicker locale={locale} />
         <label className="language-picker">
           <span>{t("language")}</span>
           <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label={t("language")}>
@@ -3616,6 +3531,21 @@ export default function App() {
               key={`b${d.id}`}
               className={`tab dash ${dashboardTab === d.id ? "on" : ""}`}
               onMouseDown={(e) => e.preventDefault()}
+              draggable
+              onDragStart={(e) => {
+                dragDashboard.current = d.id;
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", d.name);
+              }}
+              onDragOver={(e) => { if (dragDashboard.current !== null) e.preventDefault(); }}
+              onDrop={(e) => {
+                const id = dragDashboard.current;
+                dragDashboard.current = null;
+                if (id === null || id === d.id) return;
+                e.preventDefault();
+                void moveDashboard(id, i);
+              }}
+              onDragEnd={() => { dragDashboard.current = null; }}
               onClick={() => void showDashboard(d.id)}
               onDoubleClick={() => void renameDashboard(d)}
               onContextMenu={(e) => {
@@ -4021,7 +3951,10 @@ export default function App() {
       {dialog?.kind === "customViews" && (
         <CustomViewsDialog
           active={sheetIndex >= 0 ? sheetIndex : 0}
-          onShown={async (s) => {
+          zoom={zoom}
+          onChanged={() => void refreshInfo()}
+          onShown={async (s, scale) => {
+            if (scale) setZoom(scale / 100);
             setDialog(null);
             await afterChange();
             switchTab({ kind: "sheet", index: s });
@@ -4200,7 +4133,7 @@ export default function App() {
       )}
       {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
-      {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} initial={xlsxPrompt.initial} onChoose={xlsxPrompt.resolve} />}
+      {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} features={xlsxPrompt.features} onChoose={xlsxPrompt.resolve} />}
       {sheetDialog?.kind === "move" && info && (
         <MoveCopyDialog
           tabs={info.tabs}
