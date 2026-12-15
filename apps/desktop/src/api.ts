@@ -920,6 +920,7 @@ export interface SheetTab {
 }
 
 export interface BookInfo {
+  project_only?: string[];
   sheets: string[];
   tables: TableInfo[];
   path: string | null;
