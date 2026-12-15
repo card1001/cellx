@@ -16,6 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-script:
+    name: 릴리스 검증 스크립트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/test-release.sh
+
   # Which parts changed. On main (push) and manual runs everything runs, so the
   # packaged build always has every check behind it.
   changes:
