@@ -202,16 +202,26 @@ mod tests {
         let out = dir.join("copy.cellx");
         let mut wb = Workbook::new().unwrap();
         wb.data().create_table_from_sql("sales", "SELECT 1 AS amount").unwrap();
-        use cellx_core::dashboard::{Dashboard, DashboardFilter};
-        let dashboard = wb.save_dashboard(Dashboard {
-            id: 0,
-            name: "Sales".into(),
-            items: vec![],
-            filters: vec![
-                DashboardFilter::Values { column: "amount".into(), values: vec!["1".into()] },
-                DashboardFilter::Range { column: "sales[amount]".into(), from: Some("1".into()), to: None },
-            ],
-        }).unwrap();
+        use cellx_core::dashboard::{Dashboard, DashboardFilter, RangeKind};
+        let dashboard = wb
+            .save_dashboard(Dashboard {
+                id: 0,
+                name: "Sales".into(),
+                items: vec![],
+                filters: vec![
+                    DashboardFilter::Values {
+                        column: "amount".into(),
+                        values: vec!["1".into()],
+                    },
+                    DashboardFilter::Range {
+                        kind: RangeKind::Number,
+                        column: "sales[amount]".into(),
+                        from: Some("1".into()),
+                        to: None,
+                    },
+                ],
+            })
+            .unwrap();
         let recipe = SavedPipeline {
             id: "clean".into(), name: "Clean".into(),
             pipeline: TransformPipeline { source_table: "sales".into(),

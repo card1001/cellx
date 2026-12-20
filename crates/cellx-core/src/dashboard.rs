@@ -82,18 +82,35 @@ fn default_span() -> u8 {
     1
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RangeKind {
+    Date,
+    Number,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DashboardFilter {
-    Values { column: String, values: Vec<String> },
-    Range { column: String, from: Option<String>, to: Option<String> },
+    Values {
+        column: String,
+        values: Vec<String>,
+    },
+    Range {
+        column: String,
+        kind: RangeKind,
+        from: Option<String>,
+        to: Option<String>,
+    },
 }
 
 impl DashboardFilter {
     fn active_column(&self) -> Option<&str> {
         match self {
             Self::Values { column, values } if !values.is_empty() => Some(column),
-            Self::Range { column, from, to } if from.is_some() || to.is_some() => Some(column),
+            Self::Range {
+                column, from, to, ..
+            } if from.is_some() || to.is_some() => Some(column),
             _ => None,
         }
     }
@@ -112,7 +129,14 @@ pub struct Dashboard {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemView {
-    Card { title: String, value: Option<f64>, text: String, unapplied_filters: Vec<String> },
+    Card {
+        title: String,
+        value: Option<f64>,
+        text: String,
+        unapplied_filters: Vec<String>,
+        mismatched_filters: Vec<String>,
+        partial_filters: Vec<String>,
+    },
     /// The frontend draws the chart from `chart_data` like a sheet's chart.
     Chart { chart_id: u32, title: String },
     Pivot { title: String, cells: Vec<Vec<String>> },
@@ -261,7 +285,11 @@ impl Workbook {
         for t in qualified {
             let Some(table) = self.data().canonical_table(&t) else { continue };
             for col in self.data().table_info(&table)?.columns {
-                let kind = if col.kind == ColumnKind::Timestamp { ColumnKind::Date } else { col.kind };
+                let kind = match col.kind {
+                    ColumnKind::Timestamp => ColumnKind::Date,
+                    ColumnKind::Text if col.sql_type == "UUID" => ColumnKind::Other,
+                    other => other,
+                };
                 let source = (table.clone(), col.name.clone(), kind);
                 if plain.contains(&t) && parse_model_field(&col.name).is_none() {
                     sources.entry(col.name.clone()).or_default().push(source.clone());
@@ -273,11 +301,27 @@ impl Workbook {
     }
 
     pub fn dashboard_filter_columns(&mut self, id: u32) -> Result<BTreeMap<String, ColumnKind>> {
-        Ok(self.filter_sources(id)?.into_iter().map(|(field, sources)| {
-            let kind = sources[0].2;
-            let same = sources.iter().all(|s| s.2 == kind);
-            (field, if same { kind } else { ColumnKind::Other })
-        }).collect())
+        Ok(self
+            .filter_sources(id)?
+            .into_iter()
+            .map(|(field, sources)| {
+                let kind = sources[0].2;
+                let same = sources.iter().all(|s| s.2 == kind);
+                let date = sources
+                    .iter()
+                    .all(|s| matches!(s.2, ColumnKind::Date | ColumnKind::Text));
+                (
+                    field,
+                    if same {
+                        kind
+                    } else if date {
+                        ColumnKind::Date
+                    } else {
+                        ColumnKind::Other
+                    },
+                )
+            })
+            .collect())
     }
 
     /// Bound the dropdown size even for high-cardinality columns.
@@ -286,8 +330,16 @@ impl Workbook {
         let selects = sources.iter().map(|(t, c, _)| {
             format!("SELECT COALESCE(CAST({} AS VARCHAR), '') AS v FROM {}", quote_ident(c), quote_ident(t))
         }).collect::<Vec<_>>().join(" UNION ALL ");
-        let sql = format!("SELECT DISTINCT v FROM ({selects}) AS choices WHERE contains(lower(v), lower(?)) ORDER BY v LIMIT 1000");
-        let (_, rows, _) = self.data().rows(&sql, &[duckdb::types::Value::Text(search.into())], 1000)?;
+        // The extra row lets the UI distinguish exactly 1,000 hits from a truncated list.
+        let sql = format!(
+            "SELECT v FROM (SELECT DISTINCT v FROM ({selects}) AS choices) AS hits
+             WHERE contains(lower(v), lower($1))
+             ORDER BY (v = $1) DESC, (lower(v) = lower($1)) DESC,
+                      starts_with(lower(v), lower($1)) DESC, v LIMIT 1001"
+        );
+        let (_, rows, _) =
+            self.data()
+                .rows(&sql, &[duckdb::types::Value::Text(search.into())], 1001)?;
         Ok(rows.into_iter().map(|r| r[0].display()).collect())
     }
 
@@ -298,6 +350,9 @@ impl Workbook {
         let prog = measure.as_deref().map(|name| self.card_program(name)).transpose()?;
         let mut outer = Vec::new();
         let mut unapplied_filters = Vec::new();
+        let mut mismatched_filters = Vec::new();
+        let mut partial_filters = Vec::new();
+        let mut applied = Vec::new();
         for filter in filters {
             let Some(field) = filter.active_column() else { continue };
             let (t, c) = parse_model_field(field).unwrap_or_else(|| (table.clone(), field.into()));
@@ -313,12 +368,24 @@ impl Workbook {
             };
             let condition = match filter {
                 DashboardFilter::Values { values, .. } => OuterCondition::Values(values.clone()),
-                DashboardFilter::Range { from, to, .. } => OuterCondition::Range {
-                    from: from.clone(),
-                    to: to.clone(),
-                    date: matches!(col.kind, ColumnKind::Date | ColumnKind::Timestamp),
-                },
+                DashboardFilter::Range { kind, from, to, .. } => {
+                    let number_type = match (kind, col.kind) {
+                        (RangeKind::Number, ColumnKind::Number) => Some(col.sql_type),
+                        (RangeKind::Date, ColumnKind::Date | ColumnKind::Timestamp) => None,
+                        (RangeKind::Date, ColumnKind::Text) if col.sql_type != "UUID" => None,
+                        _ => {
+                            mismatched_filters.push(field.to_string());
+                            continue;
+                        }
+                    };
+                    OuterCondition::Range {
+                        from: from.clone(),
+                        to: to.clone(),
+                        number_type,
+                    }
+                }
             };
+            applied.push(field);
             outer.push(OuterFilter { table: t, column: col.name, condition });
         }
         if let Some(prog) = prog {
@@ -329,12 +396,28 @@ impl Workbook {
                 outer.push(OuterFilter { table: t, column: c, condition: OuterCondition::Values(f.values.clone()) });
             }
             let cells = self.evaluate_program(&prog, &[], 0, false, &outer)?;
+            // Dashboard conditions precede the optional card condition. Count
+            // actual survivors after all nested CALCULATE steps, before SQL grouping.
+            for (field, uses) in applied.into_iter().zip(cells.outer_uses) {
+                if uses == 0 {
+                    unapplied_filters.push(field.to_string());
+                } else if uses < prog.items.len() {
+                    partial_filters.push(field.to_string());
+                }
+            }
             let (value, text) = match cells.grand.into_iter().next() {
                 Some(Scalar::Number(n)) => (Some(n), format!("{prefix}{}{suffix}", format_number(n, *decimals))),
                 Some(Scalar::Error(e)) => (None, e),
                 _ => (None, "—".to_string()),
             };
-            return Ok(ItemView::Card { title: title.clone(), value, text, unapplied_filters });
+            return Ok(ItemView::Card {
+                title: title.clone(),
+                value,
+                text,
+                unapplied_filters,
+                mismatched_filters,
+                partial_filters,
+            });
         }
         let info = self.data().table_info(table).map_err(|_| bad(format!("데이터 시트가 없습니다: {table}")))?;
         let find = |name: &str| {
@@ -373,7 +456,14 @@ impl Workbook {
         };
         let decimals = if matches!(aggregate, CardAggregate::Count | CardAggregate::CountDistinct) { 0 } else { *decimals };
         let text = value.map_or_else(|| "—".to_string(), |v| format!("{prefix}{}{suffix}", format_number(v, decimals)));
-        Ok(ItemView::Card { title: title.clone(), value, text, unapplied_filters })
+        Ok(ItemView::Card {
+            title: title.clone(),
+            value,
+            text,
+            unapplied_filters,
+            mismatched_filters,
+            partial_filters,
+        })
     }
 
     fn chart_view(&self, chart_id: u32) -> ItemView {
@@ -465,6 +555,134 @@ mod tests {
         assert_eq!(serde_json::to_value(d).unwrap(), old);
     }
 
+    fn range(
+        column: &str,
+        kind: RangeKind,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> DashboardFilter {
+        DashboardFilter::Range {
+            column: column.into(),
+            kind,
+            from: from.map(str::to_owned),
+            to: to.map(str::to_owned),
+        }
+    }
+
+    fn count_dashboard(wb: &mut Workbook) -> Dashboard {
+        wb.save_dashboard(Dashboard {
+            id: 0,
+            name: "d".into(),
+            items: vec![DashboardItem {
+                span: 1,
+                widget: Widget::Card {
+                    title: "n".into(),
+                    table: "sales".into(),
+                    column: None,
+                    aggregate: CardAggregate::Count,
+                    filter: None,
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    decimals: 0,
+                    measure: None,
+                },
+            }],
+            filters: vec![],
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn range_bounds_preserve_exact_numbers_and_round_outward_with_strict_operators() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql(
+                "sales",
+                "SELECT * FROM (VALUES
+            (9007199254740992::BIGINT, 9007199254740992.11::DECIMAL(24,2), -2),
+            (9007199254740993::BIGINT, 9007199254740992.12::DECIMAL(24,2), -1)
+        ) AS t(id, amount, n)",
+            )
+            .unwrap();
+        let mut d = count_dashboard(&mut wb);
+        for (column, from, to) in [
+            ("id", "9007199254740993", "9007199254740993"),
+            ("id", "9007199254740992.1", "9007199254740993"),
+            ("amount", "9007199254740992.12", "9007199254740992.12"),
+            ("amount", "9007199254740992.111", "9007199254740992.129"),
+            ("n", "-2", "-1.1"),
+        ] {
+            d.filters = vec![range(column, RangeKind::Number, Some(from), Some(to))];
+            wb.save_dashboard(d.clone()).unwrap();
+            let views = wb.dashboard_view(d.id).unwrap();
+            assert!(
+                matches!(
+                    views[0],
+                    ItemView::Card {
+                        value: Some(1.0),
+                        ..
+                    }
+                ),
+                "{column}: {views:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn iso_dates_ignore_invalid_text_and_numeric_refresh_marks_type_mismatch() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql(
+                "sales",
+                "SELECT * FROM (VALUES ('2026-01-01'), ('bad')) t(day)",
+            )
+            .unwrap();
+        let mut d = count_dashboard(&mut wb);
+        d.filters = vec![range("day", RangeKind::Date, Some("2026-01-01"), None)];
+        let id = wb.save_dashboard(d).unwrap().id;
+        assert!(matches!(
+            wb.dashboard_view(id).unwrap()[0],
+            ItemView::Card {
+                value: Some(1.0),
+                ..
+            }
+        ));
+        wb.data()
+            .create_table_from_sql("sales", "SELECT * FROM (VALUES (1), (2)) t(day)")
+            .unwrap();
+        let views = wb.dashboard_view(id).unwrap();
+        let ItemView::Card {
+            value,
+            mismatched_filters,
+            ..
+        } = &views[0]
+        else {
+            panic!("{views:?}")
+        };
+        assert_eq!(*value, Some(2.0));
+        assert_eq!(mismatched_filters, &["day"]);
+    }
+
+    #[test]
+    fn value_search_prioritizes_exact_then_prefix_and_includes_overflow_row() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data()
+            .create_table_from_sql(
+                "sales",
+                "SELECT 'a' || i || 'z' AS label FROM range(1000) t(i)
+            UNION ALL SELECT 'z' UNION ALL SELECT 'zz'",
+            )
+            .unwrap();
+        let id = count_dashboard(&mut wb).id;
+        let hits = wb.dashboard_filter_values(id, "label", "z").unwrap();
+        assert_eq!(hits.len(), 1001);
+        assert_eq!(&hits[..2], &["z", "zz"]);
+        assert_eq!(
+            wb.dashboard_filter_values(id, "label", "a").unwrap().len(),
+            1000
+        );
+    }
+
     #[test]
     fn dashboard_filters_intersect_and_skip_unrelated_fields() {
         let mut wb = Workbook::new().unwrap();
@@ -473,27 +691,56 @@ mod tests {
             ('O''Brien, & <x>', 20, TIMESTAMP '2026-02-02 00:00:00', 'A'),
             ('O''Brien, & <x>', 12, TIMESTAMP '2026-02-03 00:00:00', 'B'),
             ('other', 15, TIMESTAMP '2026-02-03 00:00:00', 'A')
-        ) AS t(client, amount, sold, team)").unwrap();
-        wb.data().create_table_from_sql("other", "SELECT 10 AS amount").unwrap();
-        let mut d = wb.save_dashboard(Dashboard {
-            id: 0, name: "d".into(),
-            items: vec![DashboardItem {
-                span: 1,
-                widget: Widget::Card {
-                    table: "sales".into(), title: "t".into(), column: Some("amount".into()),
-                    aggregate: CardAggregate::Sum, prefix: String::new(), suffix: String::new(),
-                    decimals: 0, measure: None,
-                    filter: Some(CardFilter { column: "team".into(), values: vec!["A".into()] }),
-                },
-            }],
-            filters: vec![
-                DashboardFilter::Values { column: "client".into(), values: vec!["O'Brien, & <x>".into(), "') OR TRUE --".into()] },
-                DashboardFilter::Range { column: "sales[amount]".into(), from: Some("10".into()), to: Some("20".into()) },
-                DashboardFilter::Range { column: "sold".into(), from: Some("2026-02-03".into()), to: Some("2026-02-03".into()) },
-                DashboardFilter::Values { column: "other[amount]".into(), values: vec!["0".into()] },
-                DashboardFilter::Values { column: "missing".into(), values: vec!["z".into()] },
-            ],
-        }).unwrap();
+        ) AS t(client, amount, sold, team)",
+            )
+            .unwrap();
+        wb.data()
+            .create_table_from_sql("other", "SELECT 10 AS amount")
+            .unwrap();
+        let mut d = wb
+            .save_dashboard(Dashboard {
+                id: 0,
+                name: "d".into(),
+                items: vec![DashboardItem {
+                    span: 1,
+                    widget: Widget::Card {
+                        table: "sales".into(),
+                        title: "t".into(),
+                        column: Some("amount".into()),
+                        aggregate: CardAggregate::Sum,
+                        prefix: String::new(),
+                        suffix: String::new(),
+                        decimals: 0,
+                        measure: None,
+                        filter: Some(CardFilter {
+                            column: "team".into(),
+                            values: vec!["A".into()],
+                        }),
+                    },
+                }],
+                filters: vec![
+                    DashboardFilter::Values {
+                        column: "client".into(),
+                        values: vec!["O'Brien, & <x>".into(), "') OR TRUE --".into()],
+                    },
+                    range("sales[amount]", RangeKind::Number, Some("10"), Some("20")),
+                    range(
+                        "sold",
+                        RangeKind::Date,
+                        Some("2026-02-03"),
+                        Some("2026-02-03"),
+                    ),
+                    DashboardFilter::Values {
+                        column: "other[amount]".into(),
+                        values: vec!["0".into()],
+                    },
+                    DashboardFilter::Values {
+                        column: "missing".into(),
+                        values: vec!["z".into()],
+                    },
+                ],
+            })
+            .unwrap();
         let fields = wb.dashboard_filter_columns(d.id).unwrap();
         assert_eq!(fields["sales[amount]"], ColumnKind::Number);
         assert!(!fields.contains_key("other[amount]"));
@@ -502,10 +749,10 @@ mod tests {
         let ItemView::Card { value, unapplied_filters, .. } = &views[0] else { panic!("{views:?}") };
         assert_eq!(*value, Some(10.0));
         assert_eq!(unapplied_filters, &["other[amount]", "missing"]);
-        d.filters[2] = DashboardFilter::Range { column: "sold".into(), from: None, to: Some("2026-02-02".into()) };
+        d.filters[2] = range("sold", RangeKind::Date, None, Some("2026-02-02"));
         wb.save_dashboard(d.clone()).unwrap();
         assert!(matches!(wb.dashboard_view(d.id).unwrap()[0], ItemView::Card { value: Some(20.0), .. }));
-        d.filters[1] = DashboardFilter::Range { column: "amount".into(), from: Some("21".into()), to: None };
+        d.filters[1] = range("amount", RangeKind::Number, Some("21"), None);
         wb.save_dashboard(d.clone()).unwrap();
         assert!(matches!(wb.dashboard_view(d.id).unwrap()[0], ItemView::Card { value: None, .. }));
     }

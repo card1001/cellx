@@ -9,7 +9,7 @@
 //! function:= SUM(t[c]) | AVERAGE(t[c]) | MIN(t[c]) | MAX(t[c]) | COUNT(t[c])
 //!          | COUNTROWS(t) | DISTINCTCOUNT(t[c]) | DISTINCTCOUNTNOBLANK(t[c])
 //!          | DIVIDE(expr, expr [, expr]) | CALCULATE(expr [, filter]*) | BLANK()
-//! filter  := t[c] op constant | t[c] IN { constant, … } | ALL(t) | ALL(t[c])
+//! filter  := t[c] op constant | t[c] IN { constant, … } | (ALL | REMOVEFILTERS)([t | t[c]])
 //! ```
 //!
 //! A measure is split into **aggregate items** (`SUM(sales[amount])` under
@@ -75,6 +75,7 @@ pub enum AggFunc {
 pub enum FilterArg {
     Compare { table: String, column: String, op: CompareOp, value: Constant },
     In { table: String, column: String, values: Vec<Constant> },
+    All,
     AllTable(String),
     AllColumn { table: String, column: String },
 }
@@ -463,9 +464,15 @@ impl Parser {
     fn filter(&mut self) -> PResult<FilterArg> {
         let pos = self.pos();
         if let Tok::Ident(n) = self.peek().clone() {
-            if n.eq_ignore_ascii_case("ALL") && *self.peek2() == Tok::LParen {
+            if (n.eq_ignore_ascii_case("ALL") || n.eq_ignore_ascii_case("REMOVEFILTERS"))
+                && *self.peek2() == Tok::LParen
+            {
                 self.next();
                 self.next();
+                if *self.peek() == Tok::RParen {
+                    self.next();
+                    return Ok(FilterArg::All);
+                }
                 let table = self.table_name()?;
                 let f = if let Tok::Bracket(c) = self.peek().clone() {
                     self.next();
@@ -477,7 +484,7 @@ impl Parser {
                 return Ok(f);
             }
             if *self.peek2() == Tok::LParen {
-                return Err(perr(pos, format!("CALCULATE의 조건으로는 표[열] 비교와 ALL만 쓸 수 있습니다: {n}")));
+                return Err(perr(pos, format!("CALCULATE의 조건으로는 표[열] 비교와 ALL, REMOVEFILTERS만 쓸 수 있습니다: {n}")));
             }
         }
         let (table, column) = self.column_ref()?;
@@ -725,7 +732,77 @@ pub(crate) struct OuterFilter {
 
 pub(crate) enum OuterCondition {
     Values(Vec<String>),
-    Range { from: Option<String>, to: Option<String>, date: bool },
+    Range {
+        from: Option<String>,
+        to: Option<String>,
+        number_type: Option<String>,
+    },
+}
+
+// Keep the column in its native type. DuckDB rounds when casting to integers
+// or a narrower decimal scale. Truncate the *literal* toward zero instead and
+// use a strict comparison on the side where truncation would include an extra
+// value (e.g. n >= 1.2 becomes n > 1, n <= -1.2 becomes n < -1).
+fn numeric_bound(column: &str, sql_type: &str, raw: &str, lower: bool) -> Option<String> {
+    let inclusive = if lower { ">=" } else { "<=" };
+    let ty = sql_type.to_ascii_uppercase();
+    let scale = match ty.as_str() {
+        "FLOAT" | "DOUBLE" => {
+            let quoted = raw.replace('\'', "''");
+            return Some(format!("{column} {inclusive} TRY_CAST('{quoted}' AS {ty})"));
+        }
+        "TINYINT" | "SMALLINT" | "INTEGER" | "BIGINT" | "HUGEINT" | "UTINYINT" | "USMALLINT"
+        | "UINTEGER" | "UBIGINT" | "UHUGEINT" => 0,
+        _ => {
+            let args = ty.strip_prefix("DECIMAL(")?.strip_suffix(')')?;
+            let (width, scale) = args.split_once(',')?;
+            let width = width.trim().parse::<usize>().ok()?;
+            let scale = scale.trim().parse::<usize>().ok()?;
+            if !(1..=38).contains(&width) || scale > width {
+                return None;
+            }
+            scale
+        }
+    };
+    let raw = raw.trim();
+    let negative = raw.starts_with('-');
+    let unsigned = raw.strip_prefix(['-', '+']).unwrap_or(raw);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let significant = digits.trim_start_matches('0');
+    let point = significant.len() as i64 - fraction.len() as i64 + i64::from(exponent);
+    let overflow = if lower == negative {
+        format!("{column} IS NOT NULL")
+    } else {
+        "FALSE".into()
+    };
+    if point > 39 && !significant.is_empty() {
+        return Some(overflow);
+    }
+    let keep = (point + scale as i64).clamp(0, 77) as usize;
+    let discarded = significant.bytes().skip(keep).any(|b| b != b'0');
+    let op = match (lower, negative, discarded) {
+        (true, false, true) => ">",
+        (false, true, true) => "<",
+        _ => inclusive,
+    };
+    let scaled = format!("{:0<keep$}", &significant[..keep.min(significant.len())]);
+    let mut value = format!("{scaled:0>width$}", width = scale + 1);
+    if scale > 0 {
+        value.insert(value.len() - scale, '.');
+    }
+    if negative {
+        value.insert(0, '-');
+    }
+    let bound = format!("TRY_CAST('{value}' AS {ty})");
+    Some(format!("COALESCE({column} {op} {bound}, {overflow})"))
 }
 
 impl OuterCondition {
@@ -737,13 +814,25 @@ impl OuterCondition {
                 let list = values.iter().map(|v| literal(v)).collect::<Vec<_>>().join(", ");
                 format!("COALESCE(CAST({column} AS VARCHAR), '') IN ({list})")
             }
-            Self::Range { from, to, date } => {
-                // Date bounds include the whole day for timestamps.
-                let kind = if *date { "DATE" } else { "DOUBLE" };
+            Self::Range {
+                from,
+                to,
+                number_type,
+            } => {
                 let mut terms = Vec::new();
-                for (op, bound) in [(">=", from), ("<=", to)] {
+                for (lower, bound) in [(true, from), (false, to)] {
                     if let Some(v) = bound {
-                        terms.push(format!("TRY_CAST({column} AS {kind}) {op} CAST({} AS {kind})", literal(v)));
+                        terms.push(match number_type {
+                            Some(ty) => numeric_bound(column, ty, v, lower)
+                                .unwrap_or_else(|| "FALSE".into()),
+                            None => {
+                                let op = if lower { ">=" } else { "<=" };
+                                format!(
+                                    "TRY_CAST({column} AS DATE) {op} TRY_CAST({} AS DATE)",
+                                    literal(v)
+                                )
+                            }
+                        });
                     }
                 }
                 terms.join(" AND ")
@@ -754,6 +843,8 @@ impl OuterCondition {
 
 /// Evaluated values for every pivot position, keyed as `pivot_query` keys them.
 pub(crate) struct MeasureCells {
+    /// Number of compiled aggregates retaining each outer filter after CALCULATE.
+    pub outer_uses: Vec<usize>,
     pub row_keys: Vec<Vec<Scalar>>,
     pub col_keys: Vec<Scalar>,
     pub cells: HashMap<(String, String), Vec<Scalar>>,
@@ -878,6 +969,7 @@ impl Workbook {
                 prog.kinds.insert(lc(&t, &c), k);
                 FilterArg::In { table: t, column: c, values: values.clone() }
             }
+            FilterArg::All => FilterArg::All,
             FilterArg::AllTable(t) => FilterArg::AllTable(self.measure_table(t)?),
             FilterArg::AllColumn { table, column } => {
                 let (t, c, _) = self.measure_column(table, column)?;
@@ -1113,6 +1205,7 @@ impl Workbook {
 
         // Each item's conditions after its CALCULATE filters, grouped into queries.
         let mut queries: Vec<Query> = Vec::new();
+        let mut outer_uses = vec![0; outer.len()];
         let mut item_at: Vec<(usize, usize)> = Vec::with_capacity(prog.items.len());
         for (ii, item) in prog.items.iter().enumerate() {
             let mut ctx: Vec<Ctx> = (0..nf).map(Ctx::Slicer).chain((0..outer.len()).map(Ctx::Outer)).collect();
@@ -1135,6 +1228,7 @@ impl Workbook {
                             let key = lc(table, column);
                             ctx.retain(|c| column_of(c) != key);
                         }
+                        FilterArg::All => ctx.clear(),
                         FilterArg::AllTable(t) => {
                             let reach = self.model_reach(t);
                             ctx.retain(|c| !reach.contains(&column_of(c).0));
@@ -1149,7 +1243,10 @@ impl Workbook {
             for c in ctx {
                 match c {
                     Ctx::Slicer(i) => kept |= 1 << i,
-                    Ctx::Outer(i) => kept_outer.push(i),
+                    Ctx::Outer(i) => {
+                        outer_uses[i] += 1;
+                        kept_outer.push(i);
+                    }
                     Ctx::Added(f) => added.push(f),
                 }
             }
@@ -1256,7 +1353,15 @@ impl Workbook {
             let k = key_text(ck);
             !col_totals.get(&k).is_none_or(|v| empty(v)) || row_keys.iter().any(|rk| cells.contains_key(&(row_id(rk), k.clone())))
         });
-        Ok(MeasureCells { row_keys, col_keys, cells, row_totals, col_totals, grand })
+        Ok(MeasureCells {
+            row_keys,
+            col_keys,
+            cells,
+            row_totals,
+            col_totals,
+            grand,
+            outer_uses,
+        })
     }
 
     /// Runs one query: its items grouped by every needed subset of its kept
@@ -1785,7 +1890,12 @@ mod tests {
         let mut d = d;
         d.filters = vec![
             DashboardFilter::Values { column: "customers[region]".into(), values: vec!["서울".into()] },
-            DashboardFilter::Range { column: "customers[cid]".into(), from: None, to: Some("10".into()) },
+            DashboardFilter::Range {
+                kind: crate::dashboard::RangeKind::Number,
+                column: "customers[cid]".into(),
+                from: None,
+                to: Some("10".into()),
+            },
             DashboardFilter::Values { column: "unrelated[id]".into(), values: vec!["1".into()] },
         ];
         let id = wb.save_dashboard(d).unwrap().id;
@@ -1796,5 +1906,47 @@ mod tests {
         assert_eq!(unapplied_filters, &["unrelated[id]"]);
         assert!(matches!(views[1], ItemView::Card { value: Some(5.0), .. }));
         assert!(matches!(views[3], ItemView::Card { value: Some(7.0), .. }));
+
+        measure(&mut wb, "전체매출", "CALCULATE([매출], ALL(customers))");
+        measure(&mut wb, "조건제거", "CALCULATE([매출], REMOVEFILTERS())");
+        measure(
+            &mut wb,
+            "합산",
+            "[매출] + CALCULATE([매출], REMOVEFILTERS(customers[region]))",
+        );
+        let mut d = wb.dashboards().pop().unwrap();
+        d.filters.truncate(1);
+        d.items = vec![
+            card("전체매출", None),
+            card("합산", None),
+            card("조건제거", None),
+        ];
+        wb.save_dashboard(d).unwrap();
+        let views = wb.dashboard_view(id).unwrap();
+        assert!(matches!(
+            &views[2],
+            ItemView::Card { value: Some(19.0), unapplied_filters, .. }
+                if unapplied_filters == &["customers[region]"]
+        ));
+        let ItemView::Card {
+            value,
+            unapplied_filters,
+            ..
+        } = &views[0]
+        else {
+            panic!("{views:?}")
+        };
+        assert_eq!(*value, Some(19.0));
+        assert_eq!(unapplied_filters, &["customers[region]"]);
+        let ItemView::Card {
+            value,
+            partial_filters,
+            ..
+        } = &views[1]
+        else {
+            panic!("{views:?}")
+        };
+        assert_eq!(*value, Some(31.0));
+        assert_eq!(partial_filters, &["customers[region]"]);
     }
 }

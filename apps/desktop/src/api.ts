@@ -266,10 +266,11 @@ export type DashboardWidget =
 export interface DashboardItem { widget: DashboardWidget; span: number }
 export type DashboardFilter =
   | { type: "values"; column: string; values: string[] }
-  | { type: "range"; column: string; from?: string | null; to?: string | null };
+  | { type: "range"; kind: "date" | "number"; column: string; from?: string | null; to?: string | null };
 export interface Dashboard { id: number; name: string; items: DashboardItem[]; filters?: DashboardFilter[] }
 export type DashboardItemView =
-  | { type: "card"; title: string; value: number | null; text: string; unapplied_filters?: string[] }
+  | { type: "card"; title: string; value: number | null; text: string; unapplied_filters?: string[];
+      mismatched_filters?: string[]; partial_filters?: string[] }
   | { type: "chart"; chart_id: number; title: string }
   | { type: "pivot"; title: string; cells: string[][] }
   | { type: "missing"; message: string };

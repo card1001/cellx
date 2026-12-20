@@ -82,8 +82,7 @@ function itemSvg(item: ExportItem, x: number, y: number, w: number, h: number, f
   let out = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="#fff" stroke="#e2e4e8"/>`;
   const inner = w - 24;
   if (v.type === "missing") return out + text(x + 12, y + 28, fitText(v.message, inner, 13), 13, `fill="#b91c1c"`);
-  const skipped = v.type === "card" ? v.unapplied_filters?.join(", ") : undefined;
-  const label = skipped ? `${tr("필터 미적용")} (${skipped})` : filtered && v.type !== "card" ? tr("필터 미적용") : "";
+  const label = v.type === "card" ? cardFilterNotice(v) : filtered ? tr("필터 미적용") : "";
   const title = label ? `${label} · ${v.title}` : v.title;
   out += text(x + 12, y + 26, fitText(title, inner, 13), 13, `fill="#6b7280"`);
   if (v.type === "card") return out + text(x + 12, y + 68, fitText(v.text, inner, 28), 28, `font-weight="600" fill="#111"`);
@@ -128,6 +127,18 @@ export function gridRows(items: ExportItem[]): { height: number; cells: { item: 
 
 export type SvgPage = { svg: string; width: number; height: number };
 
+export function isActiveFilter(filter: DashboardFilter): boolean {
+  return filter.type === "values" ? filter.values.length > 0 : filter.from != null || filter.to != null;
+}
+
+export function cardFilterNotice(view: Extract<DashboardItemView, { type: "card" }>): string {
+  return [
+    view.unapplied_filters?.length && `${tr("필터 미적용")} (${view.unapplied_filters.join(", ")})`,
+    view.mismatched_filters?.length && `${tr("필터 미적용 (열 형식이 맞지 않음)")} · ${view.mismatched_filters.join(", ")}`,
+    view.partial_filters?.length && `${tr("필터 일부 적용")} (${view.partial_filters.join(", ")})`,
+  ].filter(Boolean).join(" / ");
+}
+
 export function filterSummary(filter: DashboardFilter): string {
   const selection = filter.type === "values"
     ? filter.values.map((v) => v || tr("(빈 값)")).join(", ")
@@ -143,8 +154,9 @@ export function dashboardSvg(name: string, items: ExportItem[], pageHeight = Inf
   const pages: SvgPage[] = [];
   let body = text(PAD, 28, fitText(name, WIDTH - 2 * PAD, 18), 18, `font-weight="600" fill="#111"`);
   let y = HEAD;
-  const summary = filters.length
-    ? text(PAD, 46, fitText(filters.map(filterSummary).join("   |   "), WIDTH - 2 * PAD, 13), 13, `fill="#4b5563"`)
+  const active = filters.filter(isActiveFilter);
+  const summary = active.length
+    ? text(PAD, 46, fitText(active.map(filterSummary).join("   |   "), WIDTH - 2 * PAD, 13), 13, `fill="#4b5563"`)
     : "";
   if (summary) {
     body += summary;

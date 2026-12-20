@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { dashboardSvg, exportItem, fitText, gridRows, PAGE_HEIGHT, type ExportItem } from "./dashboardExport";
+import { cardFilterNotice, dashboardSvg, exportItem, fitText, gridRows, PAGE_HEIGHT, type ExportItem } from "./dashboardExport";
 
 const card = (span: number, title = "매출", value = "₩1,000"): ExportItem =>
   exportItem({ span, widget: { type: "chart", chart_id: 0 } }, { type: "card", title, value: 1000, text: value });
 
 describe("dashboard export", () => {
+  it("names the columns with incompatible types or only partially filtered aggregates", () => {
+    const notice = cardFilterNotice({
+      type: "card", value: 10, text: "10", title: "Sales",
+      mismatched_filters: ["day"], partial_filters: ["customers[region]"],
+    });
+    expect(notice).toContain("필터 미적용 (열 형식이 맞지 않음) · day");
+    expect(notice).toContain("필터 일부 적용 (customers[region])");
+  });
+
   it("prints escaped filter summaries and distinguishes unfiltered widgets on every page", () => {
     const pivot = exportItem({ span: 4, widget: { type: "pivot", pivot_id: 1 } }, { type: "pivot", title: "지역", cells: [] });
     const pages = dashboardSvg("d", Array.from({ length: 20 }, () => pivot), PAGE_HEIGHT, [
       { type: "values", column: "client", values: ["A&B", "<x>"] },
-      { type: "range", column: "sold", to: "2026-01-01" },
+      { type: "range", kind: "date", column: "sold", to: "2026-01-01" },
     ]);
     expect(pages.length).toBeGreaterThan(1);
     for (const page of pages) {
@@ -17,6 +26,14 @@ describe("dashboard export", () => {
       expect(page.svg).toContain("sold ·  ~ 2026-01-01");
       expect(page.svg).toContain("필터 미적용");
     }
+  });
+
+  it("treats empty selections and open ranges like a dashboard without filters", () => {
+    const pivot = exportItem({ span: 4, widget: { type: "pivot", pivot_id: 1 } }, { type: "pivot", title: "지역", cells: [] });
+    expect(dashboardSvg("d", [pivot], Infinity, [
+      { type: "values", column: "city", values: [] },
+      { type: "range", kind: "number", column: "price", from: null, to: null },
+    ])).toEqual(dashboardSvg("d", [pivot]));
   });
 
   it("packs items into rows of four columns as the grid does", () => {
