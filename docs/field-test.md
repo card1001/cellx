@@ -22,8 +22,22 @@
 - [ ] 서식(병합, 열 너비, 표시 형식, 조건부 서식, 틀 고정)이 비슷하게 보인다
 - [ ] 차트·피벗 테이블·표·유효성 검사·메모가 남아 있다
 - [ ] 다른 이름으로 저장한 파일이 Excel에서 복구 안내 없이 열린다
-- [ ] 그 파일에서 위 항목(특히 피벗 테이블·슬라이서·차트)이 유지된다. 이 부분은 Excel에서 확인한 적이 없습니다
+- [ ] 그 파일에서 위 항목(특히 피벗 테이블·슬라이서·차트)이 유지된다. 아래 자동 검사와 별도로 실무 파일에서도 확인합니다.
 - [ ] 한글을 입력하고 Enter·Tab으로 옮길 때 글자가 빠지거나 겹치지 않는다
+
+### Excel 왕복 자동 검사
+
+2026-12-20 Windows Excel 16.0에서 생성한 샘플을 Linux의 CellX 엔진으로 열어 B2를 100에서 150으로 수정하고 저장했습니다. Excel에서 결과 파일을 다시 열어 **12개 항목을 모두 확인했습니다**. 복구 모드 없이 열림, 한글, 수정값, SUM 수식, 계산값(400), 숫자 형식, 굵은 글씨, 병합, 차트, 피벗, 슬라이서, 피벗 새로 고침 후 합계(400)입니다. 차트 모양이나 슬라이서 클릭 동작은 검사하지 않습니다.
+
+Windows에서 Excel과 Rust 빌드 환경을 갖춘 경우 저장소 루트에서 실행합니다. 기존 파일 덮어쓰기를 막기 위해 실행마다 새 폴더를 씁니다.
+
+```powershell
+cargo build --locked -p cellx-core --example file_check
+$dir = Join-Path 'target' ([guid]::NewGuid().ToString())
+.\scripts\excel-roundtrip.ps1 -WithPivot -Directory $dir
+```
+
+빌드 환경이 따로 있으면 같은 폴더에 대해 `-Mode Create`로 원본을 생성하고, 빌드 환경에서 `file_check roundtrip source.xlsx result.xlsx`를 실행한 뒤 Windows에서 `-Mode Verify`로 검증합니다. 두 단계에 모두 `-WithPivot`을 지정합니다.
 
 ## 2. 대용량 CSV
 

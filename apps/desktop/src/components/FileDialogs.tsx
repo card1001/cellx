@@ -38,18 +38,19 @@ export function XlsxDataSheetsDialog(props: { tables: string[]; initial?: boolea
   return (
     <Modal title={tr("xlsx로 저장")} onClose={() => props.onChoose(null)}>
       <div className="modal-body">
-        <label>
+        <p>{tr("XLSX에는 연결, 변환 및 대시보드 설정이 보존되지 않습니다. 작업을 계속하려면 .cellx로 저장하세요.")}</p>
+        {props.tables.length > 0 && <label>
           <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} />
           {tr("데이터 시트도 탭으로 넣기")}
-        </label>
-        <div className="hint">
+        </label>}
+        {props.tables.length > 0 && <div className="hint">
           {include
             ? `${tr("데이터 시트의 모든 행을 값만 탭으로 넣습니다. 1,048,575행을 넘으면 여러 탭으로 나눕니다.")} (${props.tables.join(", ")})`
             : tr("데이터 시트는 .cellx 프로젝트에만 저장됩니다. 데이터 시트를 참조하는 수식은 값으로 저장됩니다.")}
-        </div>
+        </div>}
         <div className="actions">
           <button className="primary" autoFocus onClick={() => props.onChoose(include)}>
-            {tr("저장")}
+            {tr("내보내기")}
           </button>
           <button onClick={() => props.onChoose(null)}>{tr("취소")}</button>
         </div>
