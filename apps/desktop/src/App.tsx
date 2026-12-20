@@ -23,7 +23,6 @@ import { type Dashboard,
   type SlicerView,
   type SparkKind,
   type SparklineView,
-  type RecoveredFile,
   type Direction,
   type PasteSpecial,
   type PivotDef,
@@ -45,7 +44,6 @@ import { type Dashboard,
   type ConnectorStatus,
   type TableProfile,
   type TransformJobSnapshot,
-  type CombineSource,
   TEXT_ENCODINGS,
   type FormulaProblem,
 } from "./api";
@@ -69,7 +67,8 @@ import { emptyPivotDraft, formatPivotValues, pivotDraft, pivotStep, pivotValueSt
 import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } from "./computedColumn";
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
 import { conditionalDraft, conditionalStep, emptyConditionalDraft, type ConditionalDraft } from "./conditionalColumn";
-import { useFileCommands } from "./hooks/useFileCommands";
+import { importDataFiles } from "./importDataFiles";
+import { useFileOperations } from "./hooks/useFileOperations";
 import { listen } from "@tauri-apps/api/event";
 import {
   type ColumnChoice,
@@ -92,7 +91,6 @@ import {
   ProtectDialog,
   SubtotalDialog,
   ImportDataDialog,
-  type ImportChoice,
   ExportEncodingDialog,
 } from "./components/DataDialogs";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
@@ -182,8 +180,6 @@ export default function App() {
   const traceFrontier = useRef<{ kind: "prec" | "dep"; root: string; cells: { sheet: number; row: number; col: number }[] } | null>(null);
   const [formulaSheets, setFormulaSheets] = useState<Set<number>>(() => new Set());
   const [msgBox, setMsgBox] = useState<string | null>(null);
-
-  const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
   const [sheetDialog, setSheetDialog] = useState<{ kind: "move"; sheet: number } | { kind: "unhide" } | { kind: "headerFooter" } | null>(null);
   const [tabColorAt, setTabColorAt] = useState<{ sheet: number; x: number; y: number } | null>(null);
   const dragDashboard = useRef<number | null>(null);
@@ -467,8 +463,6 @@ export default function App() {
       setPqNotice(i.power_queries ?? 0);
     }).catch(fail);
     void api.functionNames().then(setFunctions).catch(() => {});
-    // 문서 복구: files an earlier CellX saved before it stopped.
-    void api.recoveryList().then(setRecovered).catch(() => {});
     focusGrid();
   }, []);
 
@@ -479,22 +473,8 @@ export default function App() {
     if (next >= 0) switchTab({ kind: "sheet", index: next });
   }, [info, tab]);
 
-  // 자동 복구 저장: every 3 minutes while there are unsaved changes.
   const infoRef = useRef(info);
   infoRef.current = info;
-  useEffect(() => {
-    if (!isTauri()) return;
-    const id = window.setInterval(() => {
-      if (infoRef.current?.dirty) {
-        void api.autosave().catch((error) => {
-          // A failed recovery write must be visible; silently swallowing it
-          // would give the user a false sense that unsaved work is protected.
-          fail(`자동 복구 파일을 저장하지 못했습니다: ${errorText(error)}`);
-        });
-      }
-    }, 3 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   /** Active cell details: formula bar text and ribbon state. */
   const loadDetail = useCallback(async () => {
@@ -1210,7 +1190,6 @@ export default function App() {
 
   // ---------------------------------------------------------------- files
   const resetBook = (i: BookInfo) => {
-
     sources.current.clear();
     selections.current.clear();
     setCopyMark(null);
@@ -1223,153 +1202,13 @@ export default function App() {
     setPqNotice(i.power_queries ?? 0);
   };
 
-  const { savePrompt, xlsxPrompt, saveAs, save, confirmLeave } = useFileCommands({
-    infoRef, tabRef, sourceRef, dashboardTab, setInfo, run, runDataJob, say,
+  const { save, saveAs, newBook, openFile, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt } =
+    useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, run, runDataJob, say, fail });
+
+  const importData = () => importDataFiles({
+    locale, setDialog, say, runDataJob, refreshInfo, switchTab, invalidateSheets,
+    forgetTable: (name) => sources.current.delete(tabKey({ kind: "data", name })),
   });
-
-  const newBook = async () => {
-    if (!(await confirmLeave())) return;
-    const i = await run("새 문서", api.newBook);
-    if (i) resetBook(i);
-  };
-
-  const openRecovered = async (id: string) => {
-    if (!(await confirmLeave())) return;
-    const i = await run("복구 중", () => api.recoveryOpen(id));
-    if (!i) return;
-    resetBook(i);
-    setRecovered((list) => list.filter((f) => f.id !== id));
-    say("복구한 파일입니다. 확인한 뒤 저장하세요.");
-  };
-
-  const openFile = async () => {
-    if (!(await confirmLeave())) return;
-    const path = await openDialog({
-      multiple: false,
-      filters: [
-        { name: tr("Excel 통합 문서 / CellX 프로젝트"), extensions: ["xlsx", "cellx"] },
-        { name: tr("모든 파일"), extensions: ["*"] },
-      ],
-    });
-    if (!path || Array.isArray(path)) return;
-    const t = performance.now();
-    const i = await run("여는 중", () => api.openFile(path));
-    if (!i) return;
-    resetBook(i);
-    say(`${path} (${Math.round(performance.now() - t)} ms)`);
-  };
-
-  const importData = async () => {
-    const selected = await openDialog({
-      multiple: true,
-      filters: [
-        { name: tr("데이터 파일"), extensions: ["csv", "tsv", "txt", "parquet", ...SPREADSHEET_EXTENSIONS] },
-        { name: tr("Excel·OpenDocument 통합 문서"), extensions: SPREADSHEET_EXTENSIONS },
-      ],
-    });
-    if (!selected) return;
-    const paths = (Array.isArray(selected) ? selected : [selected]).filter(Boolean);
-    if (paths.length === 0) return;
-
-    const imported: { name: string; rows: number }[] = [];
-    const failed: { path: string; reason: string }[] = [];
-    const started = performance.now();
-    const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
-    const describe = (p: string) => {
-      const base = p.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "data";
-      const ext = p.split(".").pop()?.toLowerCase() ?? "";
-      const spreadsheet = (SPREADSHEET_EXTENSIONS as readonly string[]).includes(ext);
-      return {
-        suggested: base.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^(\d)/, "_$1"),
-        spreadsheet,
-        csv: !spreadsheet && ext !== "parquet",
-      };
-    };
-
-    // Several files: offer to append them into one data sheet. The first
-    // dialog names it; every file still gets its own encoding or sheet choice.
-    if (paths.length > 1 && window.confirm(tr("선택한 파일을 하나의 데이터 시트로 합칠까요? 취소를 누르면 파일마다 따로 가져옵니다."))) {
-      const files: CombineSource[] = [];
-      let target: string | undefined;
-      for (const path of paths) {
-        const info = describe(path);
-        const choice = await new Promise<ImportChoice | null>((resolve) =>
-          setDialog({ kind: "importData", path, ...info, combineInto: target, resolve }),
-        );
-        if (!choice) {
-          say(tr("사용자가 가져오기를 취소했습니다"));
-          return;
-        }
-        target ??= choice.name;
-        files.push({ path, encoding: choice.encoding, sheet: choice.sheet, header: choice.header });
-      }
-      try {
-        const table = await runDataJob("가져오는 중", () => api.importCombined(files, target!, locale));
-        if (!table) {
-          say(tr("가져오기가 완료되지 않았습니다"));
-          return;
-        }
-        sources.current.delete(tabKey({ kind: "data", name: table.name }));
-        await refreshInfo();
-        switchTab({ kind: "data", name: table.name });
-        await invalidateSheets();
-        const elapsed = ((performance.now() - started) / 1000).toFixed(1);
-        say(`${tr("합쳐서 가져왔습니다")}: ${table.name} · ${paths.length} ${tr("개 파일")} · ${formatCount(table.rows)} ${tr("행")} · ${elapsed} s`);
-      } catch (error) {
-        say(`${tr("가져오지 못했습니다")}: ${errorText(error)}`);
-      }
-      return;
-    }
-
-    // Import one file at a time: each file keeps its own encoding/sheet/header
-    // choices, and a failure never prevents later selected files from importing.
-    for (const path of paths) {
-      const base = path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "data";
-      const suggested = base.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^(\d)/, "_$1");
-      const ext = path.split(".").pop()?.toLowerCase() ?? "";
-      const spreadsheet = (SPREADSHEET_EXTENSIONS as readonly string[]).includes(ext);
-      const csv = !spreadsheet && ext !== "parquet";
-      const choice = await new Promise<ImportChoice | null>((resolve) =>
-        setDialog({ kind: "importData", path, suggested, csv, spreadsheet, resolve }),
-      );
-      if (!choice) {
-        failed.push({ path, reason: tr("사용자가 가져오기를 취소했습니다") });
-        break;
-      }
-
-      try {
-        const { name, encoding, sheet, header } = choice;
-        const table = await runDataJob("가져오는 중", () =>
-          spreadsheet ? api.importSpreadsheet(path, name, sheet, header) : api.importData(path, name, locale, encoding),
-        );
-        if (!table) {
-          failed.push({ path, reason: tr("가져오기가 완료되지 않았습니다") });
-          continue;
-        }
-        imported.push({ name: table.name, rows: table.rows });
-        sources.current.delete(tabKey({ kind: "data", name: table.name }));
-      } catch (error) {
-        failed.push({ path, reason: errorText(error) });
-      }
-    }
-
-    if (imported.length > 0) {
-      await refreshInfo();
-      switchTab({ kind: "data", name: imported[imported.length - 1].name });
-      await invalidateSheets();
-    }
-    const elapsed = ((performance.now() - started) / 1000).toFixed(1);
-    const totalRows = imported.reduce((sum, item) => sum + item.rows, 0);
-    const summary =
-      paths.length === 1 && imported.length === 1
-        ? `${tr("가져왔습니다")}: ${imported[0].name} · ${formatCount(totalRows)} ${tr("행")} · ${elapsed} s`
-        : `${tr("가져오기 완료")}: ${imported.length}/${paths.length} · ${formatCount(totalRows)} ${tr("행")} · ${elapsed} s`;
-    if (failed.length > 0) {
-      say(`${summary}. ${tr("실패")}: ${failed.map((item) => `${fileName(item.path)} (${item.reason})`).join("; ")}`);
-    } else {
-      say(summary);
-    }
-  };
 
   const exportTable = async () => {
     const src = sourceRef.current;

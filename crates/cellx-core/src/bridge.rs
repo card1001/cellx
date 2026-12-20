@@ -734,6 +734,10 @@ pub trait CellResolver {
     fn evaluate(&self, _expression: &str) -> Option<Scalar> {
         None
     }
+    /// The workbook's 1904 date system (파일 → 옵션 → 1904 날짜 체계).
+    fn date1904(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -25,6 +25,10 @@ case "$1 $2" in
       --arg status "${CI_STATUS:-completed}" --arg conclusion "${RESULT:-success}" \
       '{workflow_runs:[{head_sha:$sha,head_branch:$branch,event:$event,status:$status,conclusion:$conclusion}]}'
     ;;
+  'release view')
+    [[ ${EXISTING:-0} == 1 ]] || exit 1
+    echo '[검증 미완료] CellX v0.1.2 (초안: true)'
+    ;;
   'release create')
     [[ " $* " == *' --verify-tag --draft --prerelease '* && " $* " == *'[검증 미완료] CellX v0.1.2'* ]]
     touch created
@@ -97,6 +101,8 @@ reject '설치 파일 누락' "${draft[@]}"
 rm packages/macos/wrong.dmg
 cp held.dmg packages/macos/CellX_0.1.2_universal.dmg
 [[ ! -e created ]]
+reject '이미 있습니다' env EXISTING=1 "${draft[@]}"
+[[ ! -e created ]]
 
 "${draft[@]}" >/dev/null
 [[ -e created && -e verified ]]
@@ -113,4 +119,4 @@ for val in manifest payload absent; do
   reject "$error" env DAMAGE="$val" "${draft[@]}"
   [[ -e created && ! -e verified ]]
 done
-echo '릴리스 검증 테스트 통과 (CI, 태그, 설치 파일, 다운로드 체크섬)'
+echo '릴리스 검증 테스트 통과 (CI, 태그, 기존 초안, 설치 파일, 다운로드 체크섬)'

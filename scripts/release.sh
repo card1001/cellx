@@ -53,6 +53,11 @@ case $mode in
     actual=$(awk 'NR == 1 { direct=$1 } /\^\{\}$/ { peeled=$1 } END { print (peeled ? peeled : direct) }' <<< "$refs")
     [[ $actual == "$sha" ]] || die '원격 태그가 더 이상 이 커밋을 가리키지 않습니다.'
 
+    # 재실행이 두 번째 초안을 만들거나 기존 릴리스에 섞이지 않게 합니다(초안도 찾습니다).
+    if existing=$(gh release view "$tag" --repo "$repo" --json isDraft,name --jq '"\(.name) (초안: \(.isDraft))"' 2>/dev/null); then
+      die "$tag 릴리스가 이미 있습니다: $existing. 검증에 실패한 미공개 초안이면 GitHub에서 그 초안만 삭제한 뒤 이 작업을 다시 실행하세요. 공개 릴리스와 태그는 삭제하지 마세요."
+    fi
+
     flags=()
     [[ $tag != v0.* ]] || flags+=(--prerelease)
     gh release create "$tag" --repo "$repo" --verify-tag --draft "${flags[@]}" \

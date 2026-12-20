@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api, errorText, isTauri, type BookInfo, type RecoveredFile } from "../api";
+import type { Tab } from "../appTypes";
+import type { SaveChoice } from "../components/FileDialogs";
+import { DataSource, type SheetSource } from "../grid/sources";
+import { getActiveLocale, tr } from "../i18n";
+import type { useAppCommands } from "./useAppCommands";
+import { csvTarget, defaultSavePath, needsProject, saveTarget } from "../savePolicy";
+
+type FileOptions = Pick<ReturnType<typeof useAppCommands>, "run" | "runDataJob" | "say" | "fail"> & {
+  infoRef: RefObject<BookInfo | null>;
+  tabRef: RefObject<Tab>;
+  sourceRef: RefObject<SheetSource | DataSource | null>;
+  dashboardTab: number | null;
+  resetBook: (info: BookInfo) => void;
+  setInfo: (info: BookInfo) => void;
+};
+
+export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, run, runDataJob, say, fail }: FileOptions) {
+  const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
+  const [xlsxPrompt, setXlsxPrompt] = useState<{ tables: string[]; features: string[]; resolve(c: boolean | null): void } | null>(null);
+  const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
+  /** One save at a time: a second Ctrl+S or a close request during a save must not start another. */
+  const saving = useRef(false);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void api.recoveryList().then(setRecovered).catch(fail);
+  }, [fail]);
+
+  // 자동 복구 저장: every 3 minutes while there are unsaved changes.
+  useEffect(() => {
+    if (!isTauri()) return;
+    const id = window.setInterval(() => {
+      if (infoRef.current?.dirty) {
+        void api.autosave().catch((error) => {
+          // A failed recovery write must be visible; silently swallowing it
+          // would give the user a false sense that unsaved work is protected.
+          fail(`자동 복구 파일을 저장하지 못했습니다: ${errorText(error)}`);
+        });
+      }
+    }, 3 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [infoRef, fail]);
+
+  /** 「변경 내용을 저장하시겠습니까?」 before the open workbook goes away. False: stay. */
+  const confirmLeave = async (): Promise<boolean> => {
+    const cur = infoRef.current;
+    if (!cur?.dirty) return true;
+    const name = cur.path?.split(/[\\/]/).pop() ?? "통합 문서1";
+    const choice = await new Promise<SaveChoice>((resolve) => setSavePrompt({ name, resolve }));
+    setSavePrompt(null);
+    if (choice === "cancel") return false;
+    if (choice === "discard") return true;
+    return save();
+  };
+
+  // The window listener lives for the window lifetime, but must use the latest tab and commands.
+  const leaveRef = useRef(confirmLeave);
+  leaveRef.current = confirmLeave;
+  // Closing the window asks too.
+  useEffect(() => {
+    if (!isTauri()) return;
+    const w = getCurrentWindow();
+    let closing = false;
+    const off = w.onCloseRequested(async (event) => {
+      if (closing || !infoRef.current?.dirty) return;
+      event.preventDefault();
+      // Closing mid-save would ask again and race the write; the user can close once it ends.
+      if (saving.current) return;
+      if (await leaveRef.current()) {
+        closing = true;
+        await w.destroy();
+      }
+    });
+    return () => {
+      void off.then((f) => f());
+    };
+  }, []);
+
+  const newBook = async () => {
+    if (!(await confirmLeave())) return;
+    const i = await run("새 문서", api.newBook);
+    if (i) resetBook(i);
+  };
+
+  const openRecovered = async (id: string) => {
+    if (!(await confirmLeave())) return;
+    const i = await run("복구 중", () => api.recoveryOpen(id));
+    if (!i) return;
+    resetBook(i);
+    setRecovered((list) => list.filter((f) => f.id !== id));
+    say("복구한 파일입니다. 확인한 뒤 저장하세요.");
+  };
+
+  const openFile = async () => {
+    if (!(await confirmLeave())) return;
+    const path = await openDialog({
+      multiple: false,
+      filters: [
+        { name: tr("Excel 통합 문서 / CellX 프로젝트"), extensions: ["xlsx", "cellx"] },
+        { name: tr("모든 파일"), extensions: ["*"] },
+      ],
+    });
+    if (!path || Array.isArray(path)) return;
+    const t = performance.now();
+    const i = await run("여는 중", () => api.openFile(path));
+    if (!i) return;
+    resetBook(i);
+    say(`${path} (${Math.round(performance.now() - t)} ms)`);
+  };
+
+  /** The book as the backend has it now: the UI copy can predate an import or a data job. */
+  const latest = async (): Promise<BookInfo | null> => {
+    const book = await run("저장 중", api.bookInfo);
+    if (book) setInfo(book);
+    return book ?? null;
+  };
+
+  /** Runs one save; false while another is in progress. */
+  const exclusive = async (job: () => Promise<boolean>): Promise<boolean> => {
+    if (saving.current) return false;
+    saving.current = true;
+    try {
+      return await job();
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  const exportCsv = async (path: string): Promise<void> => {
+    const src = sourceRef.current;
+    const target = csvTarget(tabRef.current, dashboardTab, src instanceof DataSource ? src.info.name : null);
+    if (!target) {
+      say(tr("CSV로 내보낼 시트를 먼저 여세요."), true);
+      return;
+    }
+    const ok = target.kind === "sheet"
+      ? await run("내보내는 중", () => api.exportSheetCsv(target.index, path).then(() => true))
+      : src instanceof DataSource && await runDataJob("내보내는 중", () =>
+          api.exportTable(target.name, path, getActiveLocale(), null, src.sort, src.filters).then(() => true));
+    if (ok) say(`${tr("CSV로 내보냈습니다")}: ${path}`);
+  };
+
+  /** Returns whether it saved (an export or a CSV is not a save). */
+  const askAndSave = async (current: BookInfo): Promise<boolean> => {
+    const project = needsProject(current);
+    const excel = { name: tr("Excel 통합 문서"), extensions: ["xlsx"] };
+    const cellx = { name: tr("CellX 프로젝트 (데이터 시트 포함)"), extensions: ["cellx"] };
+    const path = await saveDialog({
+      defaultPath: defaultSavePath(current),
+      filters: [
+        ...(project ? [cellx, excel] : [excel, cellx]),
+        ...(dashboardTab === null ? [{ name: tr("CSV UTF-8 (현재 시트)"), extensions: ["csv"] }] : []),
+      ],
+    });
+    if (!path) return false;
+    if (/\.csv$/i.test(path)) {
+      // One sheet as text: the workbook's own file and unsaved state stay as they are.
+      await exportCsv(path);
+      return false;
+    }
+    if (!/\.(xlsx|cellx)$/i.test(path)) {
+      say(tr("Excel 통합 문서 / CellX 프로젝트") + " (.xlsx / .cellx)", true);
+      return false;
+    }
+    return saveTo(current, path);
+  };
+
+  const saveTo = async (current: BookInfo, path: string): Promise<boolean> => {
+    const exportOnly = needsProject(current) && /\.xlsx$/i.test(path);
+    let withData = false;
+    if (exportOnly) {
+      const tables = current.tables.map((t) => t.name);
+      const choice = await new Promise<boolean | null>((resolve) =>
+        setXlsxPrompt({ tables, features: current.project_only ?? [], resolve }));
+      setXlsxPrompt(null);
+      if (choice === null) return false;
+      withData = choice;
+    }
+    const result = withData
+      ? await runDataJob("저장 중", () => api.saveXlsxWithDataSheets(path))
+      : await run("저장 중", () => api.saveFile(path, exportOnly));
+    if (!result) return false;
+    setInfo(result);
+    if (exportOnly) {
+      say(tr("XLSX로 내보냈습니다. 프로젝트를 보존하려면 .cellx로 저장하세요."));
+      return false; // An export must never authorize closing/replacing the current book.
+    }
+    say(`저장했습니다: ${path}`);
+    return !result.dirty;
+  };
+
+  /** Returns whether it saved. */
+  const saveAs = (): Promise<boolean> => exclusive(async () => {
+    const current = await latest();
+    return current ? askAndSave(current) : false;
+  });
+
+  const save = (): Promise<boolean> => exclusive(async () => {
+    const current = await latest();
+    if (!current) return false;
+    const target = saveTarget(current);
+    return target ? saveTo(current, target) : askAndSave(current);
+  });
+
+  return { save, saveAs, newBook, openFile, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt };
+}

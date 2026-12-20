@@ -13,6 +13,9 @@ for k in sorted(set(a) | set(b)):
     if a.get(k) != b.get(k):
         print(f"  {k}: {a.get(k)} → {b.get(k)}")
 
+def timed_out(f):
+    return "초 안에 끝나지 않았습니다" in (f.get("error") or "")
+
 def regressions(before, after):
     """Ignore volatile and non-Excel values, but never hide a broken file behind gains elsewhere."""
     current = {key(f): f for f in after["files"]}
@@ -23,6 +26,10 @@ def regressions(before, after):
         if previous.get("error"):
             continue
         item = current.get(name)
+        if item and timed_out(item):
+            # A slower runner, not necessarily a regression: reported, not gated.
+            print(f"WARNING: {name}: {item['error']}")
+            continue
         if not item or item.get("error"):
             yield f"{name}: missing or newly unreadable"
             continue

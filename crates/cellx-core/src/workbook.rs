@@ -343,6 +343,10 @@ struct ModelCells<'m, 'a> {
 }
 
 impl CellResolver for ModelCells<'_, '_> {
+    fn date1904(&self) -> bool {
+        self.model.borrow().workbook.settings.date1904
+    }
+
     fn evaluate(&self, expression: &str) -> Option<Scalar> {
         self.model
             .borrow_mut()
@@ -1401,6 +1405,16 @@ impl Workbook {
             }
             changes = Some(written);
         }
+        // The final bridge pass may have set fresh formula text. IronCalc cannot
+        // serialize unevaluated cells, even for a recovery copy. Finish that
+        // pending evaluation without claiming the bridge itself has converged.
+        if let Some(pending) = changes {
+            let t = Instant::now();
+            let model = self.um.get_model_mut();
+            model.evaluate_changed(&pending);
+            stats.calc_ms += t.elapsed().as_secs_f64() * 1000.0;
+            stats.evaluated = stats.evaluated.zip(model.last_partial_evaluation()).map(|(a, b)| a + b);
+        }
         stats.not_converged = !converged;
         self.last_recalc = stats.clone();
         Ok(stats)
@@ -2014,6 +2028,15 @@ impl Workbook {
 
     pub fn bridge_formula_count(&self) -> usize {
         self.bridges.len()
+    }
+
+    /// Project definitions that XLSX cannot round-trip. Check data tables separately.
+    pub fn has_project_metadata(&self) -> bool {
+        !self.bridges.is_empty()
+            || !self.dashboards.is_empty()
+            || self.pivots.iter().any(|p| !matches!(p.source, crate::extras::PivotSource::Range { .. }))
+            || !self.quality_rules.is_empty()
+            || !self.data_model.is_empty()
     }
 }
 

@@ -24,6 +24,7 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(run([sample], [dict(sample, mismatches=2, volatile=1)]), 0)
         self.assertEqual(run([sample], [dict(sample, mismatches=2, not_excel=1)]), 0)
         self.assertEqual(run([sample], [sample]), 0)
+        self.assertEqual(run([sample], [dict(sample, error="60초 안에 끝나지 않았습니다")]), 0)
 
 if __name__ == "__main__":
     unittest.main()

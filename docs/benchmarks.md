@@ -276,3 +276,25 @@ cargo run --release -p cellx-cli -- eval 파일.xlsx "Sheet1!B3"
 | 두 번째 재방문 | 73.1 ms | 77.7 ms |
 
 조회한 1,536개 값 일치, 적중 4회·미적중 2회, 최대 RSS 3,341,384 KiB. 재현 명령은 `CELLX_MEMORY_LIMIT=4GB cargo run -p cellx-core --example alternating_views -- 100000000`입니다. 메모리 사용량은 프로세스 외부에서 측정했습니다. 실제 여러 열이 있는 데이터나 더 복잡한 정렬의 성능은 달라질 수 있습니다.
+
+## 프로젝트 저장·다시 열기 메모리 (2026-12-20)
+
+Windows Docker Desktop의 Linux 컨테이너(메모리 약 30 GiB, Rust 1.100.1, debug 프로필, 의존성 opt-level 2)에서 GNU time으로 각 프로세스의 최대 상주 메모리(RSS)를 측정했습니다. 최종 빌드 1회 측정값이며, 시간은 파일 캐시와 동시 빌드의 영향을 받습니다.
+
+| 행 수 | 프로젝트 크기(바이트) | 생성·저장 최대 RSS | 다시 열기 최대 RSS | 생성·저장 | 다시 열기 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100만 | 8,034,598 | 78.6 MiB | 49.6 MiB | 0.47초 | 0.10초 |
+| 1,000만 | 80,251,664 | 177.7 MiB | 68.3 MiB | 2.64초 | 0.21초 |
+| 1억 | 802,413,381 | 1,088.0 MiB | 252.8 MiB | 22.96초 | 1.42초 |
+
+파일 기반 DuckDB에서 순번, 순번을 1,000으로 나눈 나머지, 순번의 해시를 생성합니다. 일반 시트에 금액 합계 수식을 넣고 프로젝트를 저장한 뒤 새 프로세스에서 다시 엽니다. 두 단계에서 행 수, 원본 브리지 수식 개수, 계산 수렴과 합계까지 검사합니다. 1억 행의 합계는 49,950,000,000입니다. 데스크톱 화면, CSV 파싱, 실제 업무 데이터의 문자열 분포는 측정 범위에 포함되지 않습니다.
+
+Linux에서 GNU time을 설치하고 다음과 같이 실행합니다. 스크립트는 기본적으로 release 빌드를 사용합니다. 표와 같은 프로필로 측정하려면 아래처럼 실행 파일을 지정합니다.
+
+```bash
+CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p cellx-core --example file_check
+export CELLX_FILE_CHECK=target/debug/examples/file_check
+for rows in 1000000 10000000 100000000; do
+  bash scripts/project-memory.sh "$rows"
+done
+```

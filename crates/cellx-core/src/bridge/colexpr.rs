@@ -358,6 +358,8 @@ struct Ctx<'a> {
     store: &'a mut DataStore,
     cells: &'a dyn CellResolver,
     table: String,
+    /// The workbook's 1904 date system, for date text in arithmetic.
+    date1904: bool,
 }
 
 impl Ctx<'_> {
@@ -402,7 +404,7 @@ impl Ctx<'_> {
             ColExpr::Paren(e) | ColExpr::Plus(e) => self.sql(e)?,
             ColExpr::Neg(e) => {
                 let x = self.sql(e)?;
-                let (v, err) = to_number(x);
+                let (v, err) = to_number(x, self.date1904);
                 Sql { val: format!("(-{v})"), kind: Kind::Num, err }
             }
             ColExpr::Bin(op, a, b) => {
@@ -411,15 +413,16 @@ impl Ctx<'_> {
                 if op.is_comparison() {
                     compare(*op, a, b)
                 } else {
-                    arithmetic(*op, a, b)
+                    arithmetic(*op, a, b, self.date1904)
                 }
             }
         })
     }
 }
 
-/// The value as a number for arithmetic, with the row's error.
-fn to_number(x: Sql) -> (String, Option<String>) {
+/// The value as a number for arithmetic, with the row's error. `date1904`: the
+/// workbook's date system, so ISO date text becomes the serial a cell would hold.
+fn to_number(x: Sql, date1904: bool) -> (String, Option<String>) {
     match x.kind {
         Kind::Num => (format!("COALESCE({}, 0.0)", x.val), x.err),
         Kind::Bool => (format!("(CASE WHEN {} THEN 1.0 ELSE 0.0 END)", x.val), x.err),
@@ -427,10 +430,18 @@ fn to_number(x: Sql) -> (String, Option<String>) {
         Kind::Text => {
             // Keep bare SUMPRODUCT range arguments untouched. Only arithmetic
             // coerces text. Reject malformed grouping rather than removing every comma.
+            // 1900: day 1 is 1900-01-01 and Excel's phantom 1900-02-29 shifts later days by one.
+            // 1904: day 0 is 1904-01-01; earlier dates are not dates (#VALUE!).
+            let date = if date1904 {
+                "(CASE WHEN try_cast(trim({v}) AS DATE) >= DATE '1904-01-01' THEN
+                    CAST(try_cast(trim({v}) AS DATE) - DATE '1904-01-01' AS DOUBLE) END)"
+            } else {
+                "(CAST(try_cast(trim({v}) AS DATE) - DATE '1899-12-31' AS DOUBLE)
+                    + CASE WHEN try_cast(trim({v}) AS DATE) >= DATE '1900-03-01' THEN 1 ELSE 0 END)"
+            }
+            .replace("{v}", &x.val);
             let t = format!(r"(CASE
-                WHEN regexp_full_match(trim({v}), '[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}') THEN
-                    CAST(try_cast(trim({v}) AS DATE) - DATE '1899-12-31' AS DOUBLE)
-                    + CASE WHEN try_cast(trim({v}) AS DATE) >= DATE '1900-03-01' THEN 1 ELSE 0 END
+                WHEN regexp_full_match(trim({v}), '[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}') THEN {date}
                 WHEN regexp_full_match(trim({v}), '[+-]?[$]?([0-9]{{1,3}}(,[0-9]{{3}})+|[0-9]+)([.][0-9]*)?%?') THEN
                     TRY_CAST(translate(trim({v}), ',$%', '') AS DOUBLE)
                     / CASE WHEN ends_with(trim({v}), '%') THEN 100.0 ELSE 1.0 END
@@ -445,9 +456,9 @@ fn to_number(x: Sql) -> (String, Option<String>) {
     }
 }
 
-fn arithmetic(op: Op, a: Sql, b: Sql) -> Sql {
-    let (av, ae) = to_number(a);
-    let (bv, be) = to_number(b);
+fn arithmetic(op: Op, a: Sql, b: Sql, date1904: bool) -> Sql {
+    let (av, ae) = to_number(a, date1904);
+    let (bv, be) = to_number(b, date1904);
     if op == Op::Div {
         let div0 = format!("(CASE WHEN {bv} = 0 THEN {} END)", error_code("#DIV/0!"));
         return Sql {
@@ -551,7 +562,7 @@ pub fn compile_statistic(
     cells: &dyn CellResolver,
 ) -> Result<CompiledCall> {
     let table = single_table(function, std::slice::from_ref(expr), store)?;
-    let mut ctx = Ctx { store, cells, table: table.clone() };
+    let mut ctx = Ctx { store, cells, table: table.clone(), date1904: cells.date1904() };
     let x = ctx.sql(expr)?;
     // A range (`(orders[qty])`) skips blanks and errors are not computed from it.
     let is_range = expr.as_column().is_some();
@@ -597,7 +608,7 @@ pub fn compile_sum(
 
     let table = single_table(function, &exprs, store)?;
 
-    let mut ctx = Ctx { store, cells, table: table.clone() };
+    let mut ctx = Ctx { store, cells, table: table.clone(), date1904: cells.date1904() };
     let mut factors = Vec::new();
     let mut errors = Vec::new();
     for e in &exprs {

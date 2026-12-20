@@ -149,25 +149,49 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    # 측정 입력을 커밋으로 고정합니다. 바꿀 때는 두 SHA를 함께 올리고, 첫 비교는
+    # main 기준선과 입력이 달라 회귀 판정 없이 차이만 보고됩니다.
+    env:
+      IRONCALC_SHA: 535bce3c9bba2ae7987b7cd709a1aeed2c7d8c7f
+      POI_SHA: e34e5aa20f91862c692afa6f5da86c5f1f32083f
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: libdbus (cellx-cli가 cellx-run의 keyring을 씀)
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: 측정 입력 캐시
+        id: corpus
+        uses: actions/cache@v6
+        with:
+          path: |
+            /tmp/ironcalc/xlsx/tests
+            /tmp/poi/test-data/spreadsheet
+          key: compat-corpus-${{ env.IRONCALC_SHA }}-${{ env.POI_SHA }}
       - name: IronCalc 테스트 파일 받기 (Excel이 만든 xlsx)
+        if: steps.corpus.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/ironcalc/IronCalc /tmp/ironcalc
+          git init -q /tmp/ironcalc
+          git -C /tmp/ironcalc remote add origin https://github.com/ironcalc/IronCalc
           git -C /tmp/ironcalc sparse-checkout set xlsx/tests
+          git -C /tmp/ironcalc fetch -q --depth 1 --filter=blob:none origin "$IRONCALC_SHA"
+          git -C /tmp/ironcalc checkout -q FETCH_HEAD
       - name: 호환성 측정
         run: cargo run --release -p cellx-cli -- compat /tmp/ironcalc/xlsx/tests --json compat.json
       # Apache POI's test spreadsheets: files from many Excel versions and other
       # generators, including malformed ones. Reported separately so the IronCalc
       # rate above stays comparable between runs.
       - name: Apache POI 테스트 파일 받기
+        if: steps.corpus.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/apache/poi /tmp/poi
+          git init -q /tmp/poi
+          git -C /tmp/poi remote add origin https://github.com/apache/poi
           git -C /tmp/poi sparse-checkout set --no-cone '/test-data/spreadsheet/*.xlsx'
+          git -C /tmp/poi fetch -q --depth 1 --filter=blob:none origin "$POI_SHA"
+          git -C /tmp/poi checkout -q FETCH_HEAD
+      - name: 측정 입력 버전 기록
+        run: |
+          jq -n --arg ironcalc "$IRONCALC_SHA" --arg poi "$POI_SHA" '{ironcalc: $ironcalc, poi: $poi}' > compat-inputs.json
       - name: 호환성 측정 (Apache POI)
         run: |
           cargo run --release -p cellx-cli -- compat /tmp/poi/test-data/spreadsheet --json compat-poi.json --timeout 60 | tee compat-poi.txt
@@ -178,6 +202,7 @@ jobs:
           path: |
             compat.json
             compat-poi.json
+            compat-inputs.json
       # The change against main, short enough to read from the API: an
       # annotation of this job (scripts/compat-diff.sh ci <PR> prints it).
       - name: main과 비교
@@ -192,9 +217,15 @@ jobs:
             if [ "$attempt" = 3 ]; then exit 1; fi
             sleep 5
           done
+          # 같은 입력끼리만 회귀를 판정합니다. 입력이 다르면 차이만 보고합니다.
+          check=--check
+          if ! cmp -s base/compat-inputs.json compat-inputs.json; then
+            check=
+            echo "::warning title=호환성 비교::main 기준선과 측정 입력 버전이 달라 회귀 판정을 건너뜁니다."
+          fi
           failed=0
-          { python3 scripts/compat_diff.py base/compat.json compat.json IronCalc --check || failed=1
-            python3 scripts/compat_diff.py base/compat-poi.json compat-poi.json POI --check || failed=1; } > compat-diff.txt
+          { python3 scripts/compat_diff.py base/compat.json compat.json IronCalc $check || failed=1
+            python3 scripts/compat_diff.py base/compat-poi.json compat-poi.json POI $check || failed=1; } > compat-diff.txt
           cat compat-diff.txt
           { echo '### main과 비교'; echo '```'; cat compat-diff.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           msg=$(head -c 3500 compat-diff.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
@@ -241,6 +272,8 @@ jobs:
             librsvg2-dev
       - name: 데스크톱 명령 크레이트 및 전체 타깃 컴파일
         run: cargo check -p cellx-desktop --all-targets
+      - name: 데스크톱 저장·복구 및 명령 테스트
+        run: cargo test -p cellx-desktop --locked
       # cellx-run uses the OS credential store (keyring), which needs libdbus on Linux.
       - name: 새로 고침·자격 증명(cellx-run) 테스트
         run: cargo test -p cellx-run

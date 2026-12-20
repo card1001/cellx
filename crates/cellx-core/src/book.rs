@@ -761,4 +761,21 @@ mod tests {
         assert!(back.date1904());
         assert_eq!(back.value(0, 1, 2).unwrap(), crate::value::Scalar::Number(1904.0));
     }
+
+    #[test]
+    fn data_sheet_date_text_follows_the_workbook_date_system() {
+        use crate::value::Scalar;
+        let mut wb = Workbook::new().unwrap();
+        wb.data().create_table_from_sql("orders", "SELECT * FROM (VALUES ('2026-01-05'), ('1,000')) t(txt)").unwrap();
+        wb.set_inputs(0, &[
+            (1, 1, "=SUMPRODUCT(orders[txt]*1)".to_string()),
+            (2, 1, "=DATE(2026,1,5)+1000".to_string()),
+        ]).unwrap();
+        // The bridge must coerce like a cell does, in either date system.
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(47027.0));
+        assert_eq!(wb.value(0, 1, 1).unwrap(), wb.value(0, 2, 1).unwrap());
+        wb.set_date1904(true).unwrap();
+        assert_eq!(wb.value(0, 1, 1).unwrap(), Scalar::Number(47027.0 - 1462.0));
+        assert_eq!(wb.value(0, 1, 1).unwrap(), wb.value(0, 2, 1).unwrap());
+    }
 }

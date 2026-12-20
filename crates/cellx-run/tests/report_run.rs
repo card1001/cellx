@@ -94,6 +94,31 @@ fn leftovers(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn unstable_bridge_stops_before_outputs_and_project_save() {
+    let f = fixture(vec![daily()]);
+    let (mut wb, assets) = project::open_project_assets(&f.project).unwrap();
+    // orders has ids 1 and 2. C1 alternates between 0 and 1 via D1.
+    wb.set_input(0, 1, 4, "=1-C1").unwrap();
+    wb.set_input(0, 1, 3, "=COUNTIFS(orders[id],D1)").unwrap();
+    assert!(wb.recalc().unwrap().not_converged);
+    project::save_project_assets(&mut wb, &f.project, &assets).unwrap();
+    drop(wb);
+    let before = std::fs::read(&f.project).unwrap();
+    let out = f.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("clean.csv"), "original").unwrap();
+    let r = cellx_run::run(&f.project, &options(&f));
+    assert_eq!((r.status, r.exit_code), (RunStatus::Failed, exit::STEP_FAILED), "{r:#?}");
+    let last = r.steps.last().unwrap();
+    assert_eq!(last.kind, "recalc");
+    assert_eq!(last.status, StepStatus::Failed);
+    assert!(r.outputs.is_empty() && !r.project_saved);
+    assert_eq!(std::fs::read(f.project).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(out.join("clean.csv")).unwrap(), "original");
+    assert_eq!(std::fs::read_dir(out).unwrap().count(), 1);
+}
+
+#[test]
 fn a_whole_run_writes_every_output_and_saves_the_project() {
     let f = fixture(vec![daily()]);
     std::fs::write(&f.source, "id,amount,note\n1,10,a\n2,20,b\n3,30,c\n").unwrap();

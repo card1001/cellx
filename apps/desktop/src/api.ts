@@ -921,7 +921,9 @@ export interface SheetTab {
 }
 
 export interface BookInfo {
-  project_only?: string[];
+  needs_project: boolean;
+  /** What XLSX would not keep (`Data`, `Dashboard`, …); see `projectFeatureLabel`. */
+  project_only: string[];
   sheets: string[];
   tables: TableInfo[];
   path: string | null;
@@ -986,7 +988,7 @@ export const api = {
   /** Writes one sheet as shown (Excel "CSV UTF-8"); `encoding` null = UTF-8 with BOM. */
   exportSheetCsv: (sheet: number, path: string, encoding: string | null = null) =>
     invoke<void>("export_sheet_csv", { sheet, path, encoding }),
-  saveFile: (path: string) => invoke<BookInfo>("save_file", { path }),
+  saveFile: (path: string, exportOnly = false) => invoke<BookInfo>("save_file", { path, exportOnly }),
   /** xlsx with every data sheet added as tabs (values only, split at 1,048,575 rows). */
   saveXlsxWithDataSheets: (path: string) => invoke<BookInfo>("save_xlsx_with_data_sheets", { path }),
   functionNames: () => invoke<string[]>("function_names"),

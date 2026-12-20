@@ -775,9 +775,17 @@ fn run_opened(
         record.step("pivots", "", started, StepStatus::Ok, Some(wb.pivots().len() as u64), None);
     }
     let started = Instant::now();
-    if let Err(e) = wb.recalc() {
-        record.step("recalc", "", started, StepStatus::Failed, None, Some(e.to_string()));
-        return Err(watchdog.classify(exit::STEP_FAILED, format!("다시 계산할 수 없습니다: {e}")));
+    let failure = match wb.recalc() {
+        Ok(stats) if stats.not_converged => Some(format!(
+            "{}회 계산 후에도 데이터 시트 또는 데이터 표 결과가 수렴하지 않았습니다. 순환 참조를 확인하세요.",
+            stats.passes
+        )),
+        Ok(_) => None,
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(reason) = failure {
+        record.step("recalc", "", started, StepStatus::Failed, None, Some(reason.clone()));
+        return Err(watchdog.classify(exit::STEP_FAILED, format!("다시 계산할 수 없습니다: {reason}")));
     }
     record.step("recalc", "", started, StepStatus::Ok, None, None);
 

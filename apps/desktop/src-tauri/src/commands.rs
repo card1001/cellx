@@ -36,6 +36,27 @@ pub struct Book {
 }
 
 impl Book {
+    /// What XLSX cannot keep, by name for the export dialog. Empty: XLSX is a full save.
+    /// Power Query is absent on purpose: XLSX keeps the opened file's query parts.
+    pub(crate) fn project_features(&self, has_tables: bool) -> Vec<&'static str> {
+        let wb = &self.wb;
+        let mut items = Vec::new();
+        if has_tables { items.push("Data"); }
+        if wb.bridge_formula_count() > 0 { items.push("Formulas"); }
+        if !wb.dashboards().is_empty() { items.push("Dashboard"); }
+        if !wb.data_model().is_empty() { items.push("Data Model"); }
+        if !self.connectors.is_empty() { items.push("Connections"); }
+        if !self.pipelines.is_empty() || !self.transform_runs.is_empty() { items.push("Pipelines"); }
+        if !self.reports.is_empty() { items.push("Reports"); }
+        // Pivots on data sheets and quality rules have no label of their own.
+        if items.is_empty() && wb.has_project_metadata() { items.push("Project settings"); }
+        items
+    }
+
+    fn needs_project(&self, has_tables: bool) -> bool {
+        !self.project_features(has_tables).is_empty()
+    }
+
     /// What the project file keeps beside the workbook.
     pub fn assets(&self) -> project::ProjectAssets {
         project::ProjectAssets {
@@ -165,6 +186,7 @@ fn read<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_c
 
 #[derive(Serialize)]
 pub struct BookInfo {
+    needs_project: bool,
     sheets: Vec<String>,
     tables: Vec<TableInfo>,
     path: Option<String>,
@@ -188,26 +210,15 @@ pub struct BookInfo {
     iterate_delta: f64,
     /// Power Query queries in the opened xlsx (0 when none).
     power_queries: usize,
+    /// Why XLSX would only be a copy (see [`Book::project_features`]).
     project_only: Vec<&'static str>,
-}
-
-fn project_features(book: &Book, has_data: bool) -> Vec<&'static str> {
-    let mut items = Vec::new();
-    if has_data { items.push("Data"); }
-    if book.wb.bridge_formula_count() > 0 { items.push("Formulas"); }
-    if !book.wb.dashboards().is_empty() { items.push("Dashboard"); }
-    if !book.wb.data_model().is_empty() { items.push("Data Model"); }
-    if !book.connectors.is_empty() { items.push("Connections"); }
-    if !book.pipelines.is_empty() || !book.transform_runs.is_empty() { items.push("Pipelines"); }
-    if !book.reports.is_empty() { items.push("Reports"); }
-    if book.mashup.is_some() { items.push("Power Query"); }
-    items
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
     let tables = book.wb.tables().map_err(err)?;
     Ok(BookInfo {
-        project_only: project_features(book, !tables.is_empty()),
+        needs_project: book.needs_project(!tables.is_empty()),
+        project_only: book.project_features(!tables.is_empty()),
         sheets: book.wb.sheet_names(),
         tables,
         path: book.path.as_ref().map(|p| p.display().to_string()),
@@ -264,18 +275,26 @@ pub async fn open_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
 }
 
 #[tauri::command]
-pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryState>, path: String) -> CmdResult<BookInfo> {
-    let p = PathBuf::from(&path);
+pub async fn save_file(
+    state: State<'_, AppState>, recovery: State<'_, RecoveryState>, path: String, export_only: bool,
+) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
+    save_book(&mut book, &recovery, PathBuf::from(path), export_only)
+}
+
+pub(crate) fn save_book(book: &mut Book, recovery: &RecoveryState, p: PathBuf, export_only: bool) -> CmdResult<BookInfo> {
     if is_project(&p) {
         let assets = book.assets();
         project::save_project_assets(&mut book.wb, &p, &assets).map_err(err)?;
     } else {
-        let has_data = !book.wb.data_store().table_names().map_err(err)?.is_empty();
-        let export_only = !project_features(&book, has_data).is_empty() || book.path.as_deref().is_some_and(is_project);
+        check_xlsx_path(&p)?;
+        // The UI snapshot might predate an import. Never silently commit a partial save.
+        if !export_only && book.needs_project(!book.wb.data_store().table_names().map_err(err)?.is_empty()) {
+            return Err("데이터와 설정을 보존하려면 .cellx 프로젝트로 저장하세요.".into());
+        }
         book.wb.save_xlsx(&p).map_err(err)?;
         if export_only {
-            return info(&mut book);
+            return info(book);
         }
     }
     book.path = Some(p);
@@ -284,7 +303,15 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     if let Ok(mut r) = recovery.0.lock() {
         r.clear();
     }
-    info(&mut book)
+    info(book)
+}
+
+fn check_xlsx_path(path: &Path) -> CmdResult<()> {
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("xlsx")) {
+        Ok(())
+    } else {
+        Err("Excel 파일의 확장자는 .xlsx여야 합니다.".into())
+    }
 }
 
 /// xlsx로 저장하면서 데이터 시트도 탭으로 넣습니다(값만, 1,048,575행마다 나눔).
@@ -296,8 +323,9 @@ pub async fn save_xlsx_with_data_sheets(
     path: String,
 ) -> CmdResult<BookInfo> {
     let p = PathBuf::from(&path);
+    check_xlsx_path(&p)?;
     data_jobs::run(&state, &jobs, "export", file_label(&path), false, |wb| wb.save_xlsx_with_data_sheets(&p, None))?;
-    // An XLSX snapshot cannot replace the project, even when it includes data tabs.
+    // Value tabs cannot restore the data model. Keep the active book and recovery copy.
     let mut book = lock(&state)?;
     info(&mut book)
 }
@@ -1547,4 +1575,27 @@ pub async fn delete_custom_view(state: State<'_, AppState>, name: String) -> Cmd
 #[tauri::command]
 pub async fn show_custom_view(state: State<'_, AppState>, name: String) -> CmdResult<u32> {
     edit(&state, |wb| wb.show_custom_view(&name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_dialog_lists_what_xlsx_would_drop_and_matches_the_save_guard() {
+        let dir = project::new_work_dir().unwrap();
+        let mut book = Book::new().unwrap();
+        let plain = info(&mut book).unwrap();
+        assert!(!plain.needs_project && plain.project_only.is_empty());
+
+        let csv = dir.join("orders.csv");
+        std::fs::write(&csv, "id,amount\n1,20\n2,30\n").unwrap();
+        book.wb.import_data(&csv, "orders").unwrap();
+        book.wb.set_input(0, 1, 1, "=SUM(orders[amount])").unwrap();
+        let data = info(&mut book).unwrap();
+        assert_eq!(data.project_only, vec!["Data", "Formulas"]);
+        assert!(data.needs_project);
+        // The flag the UI reads and the list it shows must never disagree.
+        assert_eq!(data.needs_project, !data.project_only.is_empty());
+    }
 }
