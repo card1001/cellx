@@ -5,6 +5,9 @@ CellX's desktop UI is being decomposed incrementally. The current `App.tsx` rema
 ## Current boundaries
 
 - `api.ts`: typed Tauri command boundary. UI components should not call Rust commands directly.
+- `hooks/useFileOperations.ts`: new/open, save, export, recovery, close prompts and window lifecycle.
+- `savePolicy.ts`: direct-save eligibility and default path. The Rust command checks the live workbook before writing a plain XLSX.
+- `importDataFiles.ts`: file selection, per-file options, single/combined imports and result feedback.
 - `components/*`: feature-specific presentation and dialogs.
 - `grid/*`: grid model, rendering, and data sources.
 - `appTypes.ts`: navigation tab identity and in-progress cell-edit session contracts.

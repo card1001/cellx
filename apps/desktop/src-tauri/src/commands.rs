@@ -36,6 +36,14 @@ pub struct Book {
 }
 
 impl Book {
+    fn needs_project(&self, has_tables: bool) -> bool {
+        has_tables || self.wb.has_project_metadata()
+            || !self.connectors.is_empty()
+            || !self.pipelines.is_empty()
+            || !self.transform_runs.is_empty()
+            || !self.reports.is_empty()
+    }
+
     /// What the project file keeps beside the workbook.
     pub fn assets(&self) -> project::ProjectAssets {
         project::ProjectAssets {
@@ -165,6 +173,7 @@ fn read<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_c
 
 #[derive(Serialize)]
 pub struct BookInfo {
+    needs_project: bool,
     sheets: Vec<String>,
     tables: Vec<TableInfo>,
     path: Option<String>,
@@ -191,9 +200,11 @@ pub struct BookInfo {
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
+    let tables = book.wb.tables().map_err(err)?;
     Ok(BookInfo {
+        needs_project: book.needs_project(!tables.is_empty()),
         sheets: book.wb.sheet_names(),
-        tables: book.wb.tables().map_err(err)?,
+        tables,
         path: book.path.as_ref().map(|p| p.display().to_string()),
         dirty: book.dirty,
         can_undo: book.wb.can_undo(),
@@ -248,14 +259,27 @@ pub async fn open_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
 }
 
 #[tauri::command]
-pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryState>, path: String) -> CmdResult<BookInfo> {
-    let p = PathBuf::from(&path);
+pub async fn save_file(
+    state: State<'_, AppState>, recovery: State<'_, RecoveryState>, path: String, export_only: bool,
+) -> CmdResult<BookInfo> {
     let mut book = lock(&state)?;
+    save_book(&mut book, &recovery, PathBuf::from(path), export_only)
+}
+
+pub(crate) fn save_book(book: &mut Book, recovery: &RecoveryState, p: PathBuf, export_only: bool) -> CmdResult<BookInfo> {
     if is_project(&p) {
         let assets = book.assets();
         project::save_project_assets(&mut book.wb, &p, &assets).map_err(err)?;
     } else {
+        check_xlsx_path(&p)?;
+        // The UI snapshot might predate an import. Never silently commit a partial save.
+        if !export_only && book.needs_project(!book.wb.data_store().table_names().map_err(err)?.is_empty()) {
+            return Err("데이터와 설정을 보존하려면 .cellx 프로젝트로 저장하세요.".into());
+        }
         book.wb.save_xlsx(&p).map_err(err)?;
+        if export_only {
+            return info(book);
+        }
     }
     book.path = Some(p);
     book.hold_project();
@@ -263,7 +287,15 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     if let Ok(mut r) = recovery.0.lock() {
         r.clear();
     }
-    info(&mut book)
+    info(book)
+}
+
+fn check_xlsx_path(path: &Path) -> CmdResult<()> {
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("xlsx")) {
+        Ok(())
+    } else {
+        Err("Excel 파일의 확장자는 .xlsx여야 합니다.".into())
+    }
 }
 
 /// xlsx로 저장하면서 데이터 시트도 탭으로 넣습니다(값만, 1,048,575행마다 나눔).
@@ -272,18 +304,13 @@ pub async fn save_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
 pub async fn save_xlsx_with_data_sheets(
     state: State<'_, AppState>,
     jobs: State<'_, DataJobState>,
-    recovery: State<'_, RecoveryState>,
     path: String,
 ) -> CmdResult<BookInfo> {
     let p = PathBuf::from(&path);
+    check_xlsx_path(&p)?;
     data_jobs::run(&state, &jobs, "export", file_label(&path), false, |wb| wb.save_xlsx_with_data_sheets(&p, None))?;
+    // Value tabs cannot restore the data model. Keep the active book and recovery copy.
     let mut book = lock(&state)?;
-    book.path = Some(p);
-    book.hold_project();
-    book.dirty = false;
-    if let Ok(mut r) = recovery.0.lock() {
-        r.clear();
-    }
     info(&mut book)
 }
 

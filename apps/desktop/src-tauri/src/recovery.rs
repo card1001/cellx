@@ -125,7 +125,7 @@ impl Recovery {
     }
 }
 
-fn rec<'a>(state: &'a State<'_, RecoveryState>) -> CmdResult<std::sync::MutexGuard<'a, Recovery>> {
+fn rec(state: &RecoveryState) -> CmdResult<std::sync::MutexGuard<'_, Recovery>> {
     state.0.lock().map_err(|_| "복구 상태를 잠글 수 없습니다".to_string())
 }
 
@@ -133,9 +133,13 @@ fn rec<'a>(state: &'a State<'_, RecoveryState>) -> CmdResult<std::sync::MutexGua
 /// whether it saved.
 #[tauri::command]
 pub async fn autosave(state: State<'_, AppState>, recovery: State<'_, RecoveryState>) -> CmdResult<bool> {
-    let mut r = rec(&recovery)?;
+    autosave_book(&state, &recovery)
+}
+
+fn autosave_book(state: &AppState, recovery: &RecoveryState) -> CmdResult<bool> {
+    // Same order as save, open and new. Never wait for Book while holding Recovery.
     let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
-    r.save(&mut book)
+    rec(recovery)?.save(&mut book)
 }
 
 #[tauri::command]
@@ -177,6 +181,64 @@ pub async fn recovery_discard(recovery: State<'_, RecoveryState>, id: String) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{save_book, BookLock};
+    use std::sync::Arc;
+
+    #[test]
+    fn exporting_an_imported_table_preserves_the_original_and_recovery() {
+        let dir = project::new_work_dir().unwrap();
+        let source = dir.join("original.xlsx");
+        Book::new().unwrap().wb.save_xlsx(&source).unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let mut book = Book::open(&source).unwrap();
+        let csv = dir.join("orders.csv");
+        std::fs::write(&csv, "id,amount\n1,20\n2,30\n").unwrap();
+        book.wb.import_data(&csv, "orders").unwrap();
+        book.dirty = true;
+        book.edits += 1;
+        let mut recovery = Recovery::new(dir.clone());
+        recovery.save(&mut book).unwrap();
+        let copy = recovery.file(&recovery.id, "cellx");
+        let state = RecoveryState(Mutex::new(recovery));
+        assert!(save_book(&mut book, &state, source.clone(), false).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        let export = dir.join("export.xlsx");
+        save_book(&mut book, &state, export.clone(), true).unwrap();
+        assert!(export.exists() && book.dirty && copy.exists());
+        assert_eq!(book.path.as_ref(), Some(&source));
+        let project = dir.join("saved.cellx");
+        save_book(&mut book, &state, project.clone(), false).unwrap();
+        assert!(!book.dirty && !copy.exists());
+        assert_eq!(book.path.as_ref(), Some(&project));
+        assert_eq!(Book::open(&project).unwrap().wb.tables().unwrap()[0].rows, 2);
+    }
+
+    #[test]
+    fn queued_autosave_does_not_block_a_manual_save() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = project::new_work_dir().unwrap();
+        let state = Arc::new(AppState(Arc::new(BookLock::new(Book::new().unwrap()))));
+        let recovery = Arc::new(RecoveryState(Mutex::new(Recovery::new(dir.clone()))));
+        let mut book = state.0.lock().unwrap();
+        book.dirty = true;
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let state = state.clone();
+            let recovery = recovery.clone();
+            std::thread::spawn(move || {
+                tx.send(()).unwrap();
+                autosave_book(&state, &recovery)
+            })
+        };
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // A queued autosave must not reserve Recovery while waiting for the book.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(recovery.0.try_lock().is_ok());
+        save_book(&mut book, &recovery, dir.join("manual.xlsx"), false).unwrap();
+        drop(book);
+        assert!(!worker.join().unwrap().unwrap());
+    }
 
     #[test]
     fn left_behind_only_when_not_running() {
