@@ -47,3 +47,16 @@ const FEATURE_LABELS: Record<string, string> = {
 export function projectFeatureLabel(id: string): string {
   return FEATURE_LABELS[id] ?? id;
 }
+
+export type LeaveAction = "close" | "wait" | "ask";
+
+/**
+ * Whether the window may close or the book be replaced now. A save, export or CSV in
+ * progress blocks it whether or not the book is dirty: leaving would cut off the write.
+ * `closing`: the user already confirmed, so the close goes through.
+ */
+export function leaveAction(state: { closing: boolean; saving: boolean; dirty: boolean }): LeaveAction {
+  if (state.closing) return "close";
+  if (state.saving) return "wait";
+  return state.dirty ? "ask" : "close";
+}

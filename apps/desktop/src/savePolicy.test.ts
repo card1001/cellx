@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvTarget, defaultSavePath, needsProject, projectFeatureLabel, saveTarget } from "./savePolicy";
+import { csvTarget, defaultSavePath, leaveAction, needsProject, projectFeatureLabel, saveTarget } from "./savePolicy";
 
 describe("save and save on close", () => {
   const book = { path: "C:\\a.b\\sales.XLSX", tables: [], needs_project: false };
@@ -41,5 +41,19 @@ describe("CSV export target", () => {
     const sheet = { kind: "sheet", index: 3 } as const;
     expect(csvTarget(sheet, null, null)).toBe(sheet);
     expect(csvTarget(sheet, 1, null)).toBeNull();
+  });
+});
+
+describe("closing or leaving the book", () => {
+  it("waits for a save in progress even when nothing is unsaved", () => {
+    // Save As of a clean project, or an XLSX/CSV export: the write must not be cut off.
+    expect(leaveAction({ closing: false, saving: true, dirty: false })).toBe("wait");
+    expect(leaveAction({ closing: false, saving: true, dirty: true })).toBe("wait");
+  });
+  it("keeps the normal close and the save prompt", () => {
+    expect(leaveAction({ closing: false, saving: false, dirty: false })).toBe("close");
+    expect(leaveAction({ closing: false, saving: false, dirty: true })).toBe("ask");
+    // After the user confirmed, the second close event must go through.
+    expect(leaveAction({ closing: true, saving: false, dirty: true })).toBe("close");
   });
 });

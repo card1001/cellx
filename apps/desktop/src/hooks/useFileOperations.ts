@@ -7,7 +7,7 @@ import type { SaveChoice } from "../components/FileDialogs";
 import { DataSource, type SheetSource } from "../grid/sources";
 import { getActiveLocale, tr } from "../i18n";
 import type { useAppCommands } from "./useAppCommands";
-import { csvTarget, defaultSavePath, needsProject, saveTarget } from "../savePolicy";
+import { csvTarget, defaultSavePath, leaveAction, needsProject, saveTarget } from "../savePolicy";
 
 type FileOptions = Pick<ReturnType<typeof useAppCommands>, "run" | "runDataJob" | "say" | "fail"> & {
   infoRef: RefObject<BookInfo | null>;
@@ -45,10 +45,22 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
     return () => window.clearInterval(id);
   }, [infoRef, fail]);
 
-  /** 「변경 내용을 저장하시겠습니까?」 before the open workbook goes away. False: stay. */
+  const sayRef = useRef(say);
+  sayRef.current = say;
+  const waitForSave = () => sayRef.current(tr("저장이 끝난 뒤 다시 시도하세요."), true);
+
+  /**
+   * 「변경 내용을 저장하시겠습니까?」 before the open workbook goes away. False: stay.
+   * New, open and recover also stay while a save or export is still writing.
+   */
   const confirmLeave = async (): Promise<boolean> => {
     const cur = infoRef.current;
-    if (!cur?.dirty) return true;
+    const action = leaveAction({ closing: false, saving: saving.current, dirty: !!cur?.dirty });
+    if (action === "wait") {
+      waitForSave();
+      return false;
+    }
+    if (action === "close" || !cur) return true;
     const name = cur.path?.split(/[\\/]/).pop() ?? "통합 문서1";
     const choice = await new Promise<SaveChoice>((resolve) => setSavePrompt({ name, resolve }));
     setSavePrompt(null);
@@ -66,10 +78,14 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
     const w = getCurrentWindow();
     let closing = false;
     const off = w.onCloseRequested(async (event) => {
-      if (closing || !infoRef.current?.dirty) return;
+      const action = leaveAction({ closing, saving: saving.current, dirty: !!infoRef.current?.dirty });
+      if (action === "close") return;
+      // Checked before dirty: a clean project's Save As or an export is still writing.
       event.preventDefault();
-      // Closing mid-save would ask again and race the write; the user can close once it ends.
-      if (saving.current) return;
+      if (action === "wait") {
+        waitForSave();
+        return;
+      }
       if (await leaveRef.current()) {
         closing = true;
         await w.destroy();

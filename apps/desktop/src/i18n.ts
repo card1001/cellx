@@ -4412,6 +4412,7 @@ Object.assign(english, {
   "프로젝트 설정": "Project settings",
   "데이터 시트 수식": "Data sheet formulas",
   "CSV로 내보낼 시트를 먼저 여세요.": "Open the sheet to export as CSV first.",
+  "저장이 끝난 뒤 다시 시도하세요.": "Try again after the save finishes.",
 });
 Object.assign(japanese, {
   "XLSX에는 연결, 변환 및 대시보드 설정이 보존되지 않습니다. 작업을 계속하려면 .cellx로 저장하세요.": "XLSX には接続、変換、ダッシュボードの設定が保存されません。作業を続けるには .cellx で保存してください。",
@@ -4420,6 +4421,7 @@ Object.assign(japanese, {
   "프로젝트 설정": "プロジェクト設定",
   "데이터 시트 수식": "データシートの数式",
   "CSV로 내보낼 시트를 먼저 여세요.": "CSV にエクスポートするシートを先に開いてください。",
+  "저장이 끝난 뒤 다시 시도하세요.": "保存が終わってから、もう一度お試しください。",
 });
 Object.assign(simplifiedChinese, {
   "XLSX에는 연결, 변환 및 대시보드 설정이 보존되지 않습니다. 작업을 계속하려면 .cellx로 저장하세요.": "XLSX 不会保留连接、转换或仪表板设置。要继续工作，请保存为 .cellx。",
@@ -4428,6 +4430,7 @@ Object.assign(simplifiedChinese, {
   "프로젝트 설정": "项目设置",
   "데이터 시트 수식": "数据表公式",
   "CSV로 내보낼 시트를 먼저 여세요.": "请先打开要导出为 CSV 的工作表。",
+  "저장이 끝난 뒤 다시 시도하세요.": "请在保存完成后重试。",
 });
 Object.assign(traditionalChinese, {
   "XLSX에는 연결, 변환 및 대시보드 설정이 보존되지 않습니다. 작업을 계속하려면 .cellx로 저장하세요.": "XLSX 不會保留連線、轉換或儀表板設定。若要繼續工作，請儲存為 .cellx。",
@@ -4436,4 +4439,5 @@ Object.assign(traditionalChinese, {
   "프로젝트 설정": "專案設定",
   "데이터 시트 수식": "資料表公式",
   "CSV로 내보낼 시트를 먼저 여세요.": "請先開啟要匯出為 CSV 的工作表。",
+  "저장이 끝난 뒤 다시 시도하세요.": "請在儲存完成後重試。",
 });
