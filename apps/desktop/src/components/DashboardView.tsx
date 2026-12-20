@@ -17,6 +17,7 @@ import {
 import { dashboardSvg, exportItem, PAGE_HEIGHT, svgToPng, type SvgPage } from "../dashboardExport";
 import { tr } from "../i18n";
 import { ChartSvg } from "./Chart";
+import { DashboardFilters } from "./DashboardFilters";
 
 const AGGREGATES: [CardAggregate, string][] = [
   ["sum", "합계"],
@@ -223,7 +224,7 @@ export function DashboardView(props: {
       const items = await exportItems();
       if (!items) return;
       props.onBeforePrint();
-      setPrintPages(dashboardSvg(current!.name, items, PAGE_HEIGHT));
+      setPrintPages(dashboardSvg(current!.name, items, PAGE_HEIGHT, current!.filters));
     });
   const savePicture = () =>
     run(async () => {
@@ -231,7 +232,7 @@ export function DashboardView(props: {
       if (!items) return;
       const name = current!.name.replace(/[\\/:*?"<>|]/g, "_");
       const path = await saveDialog({ defaultPath: `${name}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
-      if (path) await api.savePng(path, await svgToPng(dashboardSvg(current!.name, items)[0]));
+      if (path) await api.savePng(path, await svgToPng(dashboardSvg(current!.name, items, Infinity, current!.filters)[0]));
     });
   useEffect(() => {
     if (!printPages) return;
@@ -277,6 +278,10 @@ export function DashboardView(props: {
           ))}
         </div>,
         document.body,
+      )}
+      {current && (editing || !!current.filters?.length) && (
+        <DashboardFilters key={current.id} dashboard={current} editing={editing} refresh={props.refresh}
+          onChange={(filters) => void save({ ...current, filters })} />
       )}
       {current && editing && (
         <div className="dashboard-editor">
@@ -378,6 +383,10 @@ export function DashboardView(props: {
                   </div>
                 )}
                 {!view && <p className="muted">…</p>}
+                {!!current.filters?.length && item.widget.type !== "card" && <small className="dashboard-skipped">{tr("필터 미적용")}</small>}
+                {view?.type === "card" && !!view.unapplied_filters?.length && (
+                  <small className="dashboard-skipped">{tr("필터 미적용")} · {view.unapplied_filters.join(", ")}</small>
+                )}
                 {view?.type === "card" && <div className="dashboard-card"><div className="muted">{view.title}</div><div className="dashboard-number">{view.text}</div></div>}
                 {view?.type === "chart" && <>
                   <div className="muted">{view.title}</div>

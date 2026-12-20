@@ -1050,6 +1050,16 @@ pub async fn dashboard_view(state: State<'_, AppState>, id: u32) -> CmdResult<Ve
     read(&state, |wb| wb.dashboard_view(id))
 }
 
+#[tauri::command]
+pub async fn dashboard_filter_columns(state: State<'_, AppState>, id: u32) -> CmdResult<std::collections::BTreeMap<String, cellx_core::data::ColumnKind>> {
+    read(&state, |wb| wb.dashboard_filter_columns(id))
+}
+
+#[tauri::command]
+pub async fn dashboard_filter_values(state: State<'_, AppState>, id: u32, field: String, search: String) -> CmdResult<Vec<String>> {
+    read(&state, |wb| wb.dashboard_filter_values(id, &field, &search))
+}
+
 /// The data quality rules saved with the project for a data sheet.
 #[tauri::command]
 pub async fn quality_rules(state: State<'_, AppState>, table: String) -> CmdResult<Vec<cellx_core::quality::QualityRule>> {

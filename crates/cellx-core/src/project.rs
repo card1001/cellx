@@ -644,6 +644,11 @@ mod tests {
         let dashboard = wb.save_dashboard(crate::dashboard::Dashboard {
             id: 0,
             name: "요약".into(),
+            filters: vec![crate::dashboard::DashboardFilter::Range {
+                column: "v".into(),
+                from: Some("1".into()),
+                to: None,
+            }],
             items: vec![crate::dashboard::DashboardItem {
                 widget: crate::dashboard::Widget::Card {
                     title: "합계".into(),

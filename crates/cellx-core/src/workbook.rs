@@ -2,7 +2,7 @@
 //! which brings Excel's editing operations) plus the data engine (DuckDB), joined by
 //! the formula → SQL bridge.
 //!
-//! Undo: every user action is one [`Action`]. It records how many steps the action
+//! Undo: each sheet edit is one [`Action`]. It records how many steps the action
 //! pushed onto IronCalc's own history and the bridge formulas before and after, so
 //! undoing restores both. Bridge *results* are written straight into the model
 //! (outside IronCalc's history): they are recomputed, never undone.
@@ -326,6 +326,14 @@ struct Action {
     formulas: Vec<(usize, usize, String, String)>,
 }
 
+// Dashboard filters share the edit timeline but do not touch the sheet model.
+// Keep just the previous selection so undo cannot revert a rename or card edit.
+#[derive(Debug, Clone)]
+enum HistoryEntry {
+    Sheet(Box<Action>),
+    DashboardFilters(u32, Vec<crate::dashboard::DashboardFilter>),
+}
+
 pub(crate) struct StoredClipboard {
     pub(crate) clip: ironcalc_base::Clipboard,
     /// Bridge formulas in the copied range, by offset from its top-left cell.
@@ -381,8 +389,8 @@ pub struct Workbook {
     data_path: Option<PathBuf>,
     pub(crate) bridges: BridgeMap,
     cache: HashMap<String, BridgeValue>,
-    undo: Vec<Action>,
-    redo: Vec<Action>,
+    undo: Vec<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
     /// Formula rewrites of the action under way, for its undo entry.
     pub(crate) pending_formulas: Vec<(usize, usize, String, String)>,
     pub(crate) clipboard: Option<StoredClipboard>,
@@ -650,10 +658,21 @@ impl Workbook {
         let changes = if start.1.affects_values(&after) { None } else { self.um.content_changes_since(start.0) };
         let formulas = std::mem::take(&mut self.pending_formulas);
         if steps > 0 || start.1 != after || !formulas.is_empty() {
-            self.undo.push(Action { steps, before: start.1, after, formulas });
+            self.undo.push(HistoryEntry::Sheet(Box::new(Action { steps, before: start.1, after, formulas })));
             self.redo.clear();
         }
         self.recalc_changes(changes)
+    }
+
+    pub(crate) fn record_dashboard_filters(&mut self, id: u32, previous: Vec<crate::dashboard::DashboardFilter>) {
+        self.undo.push(HistoryEntry::DashboardFilters(id, previous));
+        self.redo.clear();
+    }
+
+    pub(crate) fn forget_dashboard_filters(&mut self, id: u32) {
+        for stack in [&mut self.undo, &mut self.redo] {
+            stack.retain(|entry| !matches!(entry, HistoryEntry::DashboardFilters(key, _) if *key == id));
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -664,8 +683,28 @@ impl Workbook {
         !self.redo.is_empty()
     }
 
+    /// Filter changes are reversible by swapping selections. Sheet edits
+    /// still need IronCalc's direction-specific undo or redo below.
+    fn take_sheet_action(&mut self, redo: bool) -> Option<Box<Action>> {
+        let (source, target) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        match source.pop()? {
+            HistoryEntry::Sheet(a) => Some(a),
+            HistoryEntry::DashboardFilters(id, mut filters) => {
+                if let Some(d) = self.dashboards.iter_mut().find(|d| d.id == id) {
+                    std::mem::swap(&mut d.filters, &mut filters);
+                    target.push(HistoryEntry::DashboardFilters(id, filters));
+                }
+                None
+            }
+        }
+    }
+
     pub fn undo(&mut self) -> Result<RecalcStats> {
-        let Some(a) = self.undo.pop() else { return Ok(RecalcStats::default()) };
+        let Some(a) = self.take_sheet_action(false) else { return Ok(RecalcStats::default()) };
         let changes = if a.before.affects_values(&a.after) { None } else { self.um.content_changes_on_top(a.steps, false) };
         for _ in 0..a.steps {
             self.um.undo()?;
@@ -675,13 +714,13 @@ impl Workbook {
             let back: Vec<(usize, usize, &str)> = a.formulas.iter().rev().map(|(s, i, b, _)| (*s, *i, b.as_str())).collect();
             self.model_mut().set_shared_formulas(&back);
         }
-        self.redo.push(a);
+        self.redo.push(HistoryEntry::Sheet(a));
         self.mark_bridges_dirty();
         self.recalc_changes(changes)
     }
 
     pub fn redo(&mut self) -> Result<RecalcStats> {
-        let Some(a) = self.redo.pop() else { return Ok(RecalcStats::default()) };
+        let Some(a) = self.take_sheet_action(true) else { return Ok(RecalcStats::default()) };
         let changes = if a.before.affects_values(&a.after) { None } else { self.um.content_changes_on_top(a.steps, true) };
         for _ in 0..a.steps {
             self.um.redo()?;
@@ -691,7 +730,7 @@ impl Workbook {
             let again: Vec<(usize, usize, &str)> = a.formulas.iter().map(|(s, i, _, t)| (*s, *i, t.as_str())).collect();
             self.model_mut().set_shared_formulas(&again);
         }
-        self.undo.push(a);
+        self.undo.push(HistoryEntry::Sheet(a));
         self.mark_bridges_dirty();
         self.recalc_changes(changes)
     }

@@ -716,12 +716,40 @@ pub(crate) struct Slicer {
     pub group: Option<DateGroup>,
 }
 
-/// A condition from outside the measures (a pivot report filter or a card
-/// condition): rows whose column, as text, is one of `values`.
+/// A pivot, card or dashboard condition in the measure's outer context.
 pub(crate) struct OuterFilter {
     pub table: String,
     pub column: String,
-    pub values: Vec<String>,
+    pub condition: OuterCondition,
+}
+
+pub(crate) enum OuterCondition {
+    Values(Vec<String>),
+    Range { from: Option<String>, to: Option<String>, date: bool },
+}
+
+impl OuterCondition {
+    /// The caller supplies a quoted column, possibly qualified by a join alias.
+    pub(crate) fn sql(&self, column: &str) -> String {
+        let literal = |v: &str| format!("'{}'", v.replace('\'', "''"));
+        match self {
+            Self::Values(values) => {
+                let list = values.iter().map(|v| literal(v)).collect::<Vec<_>>().join(", ");
+                format!("COALESCE(CAST({column} AS VARCHAR), '') IN ({list})")
+            }
+            Self::Range { from, to, date } => {
+                // Date bounds include the whole day for timestamps.
+                let kind = if *date { "DATE" } else { "DOUBLE" };
+                let mut terms = Vec::new();
+                for (op, bound) in [(">=", from), ("<=", to)] {
+                    if let Some(v) = bound {
+                        terms.push(format!("TRY_CAST({column} AS {kind}) {op} CAST({} AS {kind})", literal(v)));
+                    }
+                }
+                terms.join(" AND ")
+            }
+        }
+    }
 }
 
 /// Evaluated values for every pivot position, keyed as `pivot_query` keys them.
@@ -1284,12 +1312,10 @@ impl Workbook {
         if select.is_empty() {
             select.push("1 AS _one".into());
         }
-        let text = |v: &str| format!("'{}'", v.replace('\'', "''"));
         let mut conditions = Vec::new();
         for i in &q.outer {
             let f = &outer[*i];
-            let list = f.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
-            conditions.push(format!("COALESCE(CAST({} AS VARCHAR), '') IN ({list})", col(&f.table, &f.column)));
+            conditions.push(f.condition.sql(&col(&f.table, &f.column)));
         }
         for f in &q.added {
             let (t, c) = f.condition_column().expect("conditions");
@@ -1409,13 +1435,9 @@ impl Workbook {
                 };
                 select.push(format!("{expr} AS _f{k}"));
             }
-            let text = |v: &str| format!("'{}'", v.replace('\'', "''"));
             let conditions: Vec<String> = usable
                 .iter()
-                .map(|f| {
-                    let list = f.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
-                    format!("COALESCE(CAST({} AS VARCHAR), '') IN ({list})", plan.column_sql(&f.table, &f.column).expect("joined"))
-                })
+                .map(|f| f.condition.sql(&plan.column_sql(&f.table, &f.column).expect("joined")))
                 .collect();
             let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
             let sql = format!("SELECT DISTINCT {} FROM {}{filtered}", select.join(", "), plan.from_sql());
@@ -1732,6 +1754,7 @@ mod tests {
             .save_dashboard(Dashboard {
                 id: 0,
                 name: "d".into(),
+                filters: vec![],
                 items: vec![
                     card("매출", None),
                     card("매출", a("A")),
@@ -1756,5 +1779,22 @@ mod tests {
         assert!(texts[4].starts_with("missing: 열이 없습니다"), "{}", texts[4]);
         assert!(texts[5].contains("측정값이 없습니다"), "{}", texts[5]);
         assert_eq!(crate::project::format_version_for(&wb), 2, "an older CellX cannot read measure cards");
+
+        use crate::dashboard::DashboardFilter;
+        wb.data().create_table_from_sql("unrelated", "SELECT 1 AS id").unwrap();
+        let mut d = d;
+        d.filters = vec![
+            DashboardFilter::Values { column: "customers[region]".into(), values: vec!["서울".into()] },
+            DashboardFilter::Range { column: "customers[cid]".into(), from: None, to: Some("10".into()) },
+            DashboardFilter::Values { column: "unrelated[id]".into(), values: vec!["1".into()] },
+        ];
+        let id = wb.save_dashboard(d).unwrap().id;
+        assert!(wb.dashboard_filter_columns(id).unwrap().contains_key("customers[region]"));
+        let views = wb.dashboard_view(id).unwrap();
+        let ItemView::Card { value, unapplied_filters, .. } = &views[0] else { panic!("{views:?}") };
+        assert_eq!(*value, Some(12.0));
+        assert_eq!(unapplied_filters, &["unrelated[id]"]);
+        assert!(matches!(views[1], ItemView::Card { value: Some(5.0), .. }));
+        assert!(matches!(views[3], ItemView::Card { value: Some(7.0), .. }));
     }
 }

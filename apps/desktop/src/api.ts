@@ -264,9 +264,12 @@ export type DashboardWidget =
   | { type: "chart"; chart_id: number }
   | { type: "pivot"; pivot_id: number };
 export interface DashboardItem { widget: DashboardWidget; span: number }
-export interface Dashboard { id: number; name: string; items: DashboardItem[] }
+export type DashboardFilter =
+  | { type: "values"; column: string; values: string[] }
+  | { type: "range"; column: string; from?: string | null; to?: string | null };
+export interface Dashboard { id: number; name: string; items: DashboardItem[]; filters?: DashboardFilter[] }
 export type DashboardItemView =
-  | { type: "card"; title: string; value: number | null; text: string }
+  | { type: "card"; title: string; value: number | null; text: string; unapplied_filters?: string[] }
   | { type: "chart"; chart_id: number; title: string }
   | { type: "pivot"; title: string; cells: string[][] }
   | { type: "missing"; message: string };
@@ -1104,6 +1107,8 @@ export const api = {
   deleteDashboard: (id: number) => invoke<void>("delete_dashboard", { id }),
   moveDashboard: (id: number, to: number) => invoke<void>("move_dashboard", { id, to }),
   dashboardView: (id: number) => invoke<DashboardItemView[]>("dashboard_view", { id }),
+  dashboardFilterColumns: (id: number) => invoke<Record<string, ColumnKind>>("dashboard_filter_columns", { id }),
+  dashboardFilterValues: (id: number, field: string, search: string) => invoke<string[]>("dashboard_filter_values", { id, field, search }),
   qualityRules: (table: string) => invoke<QualityRule[]>("quality_rules", { table }),
   setQualityRules: (table: string, rules: QualityRule[]) => invoke<void>("set_quality_rules", { table, rules }),
   pivotAt: (sheet: number, row: number, col: number) => invoke<PivotDef | null>("pivot_at", { sheet, row, col }),
