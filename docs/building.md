@@ -40,14 +40,7 @@ git push origin v0.2.0
 
 워크플로가 성공한 초안만 확인하고 「Publish」를 누르세요(0.x는 사전 릴리스). CI가 진행 중이라 작업이 실패한 경우 CI 통과 후 릴리스 워크플로를 다시 실행하세요. 업로드 후 검증에 실패한 초안은 `[검증 미완료]` 제목으로 남습니다. 공개하지 말고 원인을 확인한 뒤, 해당 미공개 초안만 제거하고 다시 실행하세요. 같은 태그의 릴리스나 초안이 남아 있으면 재실행은 업로드 전에 멈추고 남은 항목의 이름을 알려 줍니다. 태그나 기존 공개 릴리스는 삭제하지 마세요.
 
-| 파일 | 용도 |
-| --- | --- |
-| `CellX_x.y.z_x64-setup.exe` | Windows 권장. 관리자 권한 없이 사용자 계정에 설치, 한국어 설치 화면 |
-| `CellX_x.y.z_x64_ko-KR.msi` | Windows 관리자·그룹 정책 배포용 |
-| `CellX_x.y.z_universal.dmg` | macOS (Apple Silicon·Intel 공용) |
-| `SHA256SUMS.txt` | 설치 파일 체크섬 |
-
-WebView2가 없는 PC(오래된 Windows 10)에서는 설치 중에 자동으로 받아 설치합니다(인터넷 필요). 앱 버전은 파일 탭 → 정보에 표시됩니다.
+릴리스가 올리는 설치 파일(setup.exe, 언어별 msi 5개, dmg, `SHA256SUMS.txt`)과 사용자 설치 안내는 [README의 설치](../README.md#설치)에 있습니다. 올릴 파일 목록은 `scripts/release.sh`가 검사합니다.
 
 **코드 서명**: 저장소 비밀값에 인증서를 넣으면 릴리스 워크플로가 자동으로 서명합니다(Windows: PFX 또는 Azure Key Vault, macOS: Developer ID + 공증). 비밀값이 없으면 서명 없이 빌드합니다. 인증서 종류, 비용, 설정 방법은 [code-signing.md](code-signing.md)에 정리했습니다. 서명된 파일도 SmartScreen 평판이 쌓일 때까지는 경고가 뜰 수 있습니다.
 
@@ -55,7 +48,9 @@ WebView2가 없는 PC(오래된 Windows 10)에서는 설치 중에 자동으로 
 
 ```
 crates/cellx-core     엔진: IronCalc(계산) + DuckDB(데이터) + 수식→SQL 변환기
-crates/cellx-cli      `cellx` 명령: 호환성·성능 측정
+crates/cellx-connect  DB 연결: PostgreSQL·MySQL/MariaDB·SQL Server 쿼리 결과를 CSV로 받아 데이터 시트로 가져옴
+crates/cellx-run      창 없이 연결 새로 고침·자동 보고서 실행 (`CellX run`)
+crates/cellx-cli      `cellx` 명령: 호환성·성능 측정, 프로젝트 관리(`cellx project`), 예제 데이터
 apps/desktop          Tauri 2 데스크톱 앱 (React + Canvas 그리드)
 ```
 
