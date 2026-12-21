@@ -30,7 +30,7 @@
 - 판단이 필요한 문제나 Draft PR은 머지하지 않고 보고만 합니다.
 
 ## 2. 개발 거리 찾기
-- `docs/backlog.md`의 '나중'·'사용자 확인 필요'를 뺀 체크되지 않은 항목이 3개 미만이면 새 항목을 추가합니다. 이 절은 Opus 하위 작업이 합니다(위 '모델 나누기'). 백로그 변경은 `docs/backlog-<날짜>` 브랜치의 PR로 올리고 `scripts/ci-merge.sh`로 머지합니다.
+- `docs/backlog.md`의 '나중'·'사용자 확인 필요'를 뺀 체크되지 않은 항목(`grep -n '^- \[ \]\|^## ' docs/backlog.md`로 확인)이 3개 미만이면 새 항목을 추가합니다. 이 절은 Opus 하위 작업이 합니다(위 '모델 나누기'). 백로그 변경은 `docs/backlog-<날짜>` 브랜치의 PR로 올리고 `scripts/ci-merge.sh`로 머지합니다.
 - 찾는 곳
   - 호환성 불일치: 최근 PR의 `scripts/compat-diff.sh ci <PR>`, 또는 로컬 `cellx compat ... -v`
   - 최근 PR 본문과 문서의 '제한'
@@ -43,15 +43,17 @@
 - 체크되지 않은 항목을 위에서부터 진행합니다. `(opus)` 표시 항목은 작업 브랜치를 푸시한 뒤 Opus 하위 작업에 맡깁니다. 한 번에 여러 항목을 할 수 있으면 여러 개를 진행합니다.
   - 서로 독립적인 항목은 항목별 브랜치·PR로 나눕니다.
   - 작고 관련된 항목은 한 PR로 묶어도 됩니다.
-- 항목마다 테스트를 추가합니다.
-  - 엔진(`vendor/ironcalc_base`): `scripts/test-vendored.sh [필터]`
-  - 앱 코어: `cargo test -q -p cellx-core`
-  - DB 연결: `cargo test -q -p cellx-connect`
-  - 화면: `apps/desktop`에서 `npx tsc --noEmit -p .`와 `npx vitest run`
+- 항목마다 테스트를 추가합니다. 테스트는 `scripts/quiet.sh`로 돌려 요약만 봅니다(전체 로그는 `target/agent-logs/`).
+  - 엔진(`vendor/ironcalc_base`): `bash scripts/quiet.sh test-vendored bash scripts/test-vendored.sh [필터]`
+  - 앱 코어: `bash scripts/quiet.sh test-core cargo test -q -p cellx-core`
+  - DB 연결: `bash scripts/quiet.sh test-connect cargo test -q -p cellx-connect`
+  - 화면: `apps/desktop`에서 `bash ../../scripts/quiet.sh tsc npx tsc --noEmit -p .`와 `bash ../../scripts/quiet.sh vitest npx vitest run`
 - 같은 PR에서 백로그 항목을 `[x]`와 PR 번호로 체크합니다.
-- 토큰을 아끼는 습관
-  - 파일 전체를 읽지 않고 `grep -n`으로 위치를 찾은 뒤 필요한 줄만 봅니다.
-  - 명령 출력은 `tail`/`grep`으로 줄이고, 호환성은 `scripts/compat-diff.sh`의 요약만 봅니다.
+- 토큰을 아끼는 습관: 저장소 루트의 `AGENTS.md`(Claude는 `CLAUDE.md`로 불러옴)를 따릅니다. 요점은 다음과 같습니다.
+  - 파일 전체를 읽지 않고 `grep -n`으로 위치를 찾은 뒤 필요한 줄만 봅니다. `i18n.ts`, `App.tsx`, 잠금 파일은 통째로 읽지 않습니다.
+  - 백로그는 할 일만 봅니다: `grep -n '^- \[ \]' docs/backlog.md`. 설계 문서는 제목 목록을 본 뒤 해당 절만 읽습니다.
+  - 실패한 테스트는 다시 돌리지 말고 남은 로그에서 `grep -n`으로 찾습니다. 호환성은 `scripts/compat-diff.sh`의 요약만 봅니다.
+  - context-mode가 있으면 20줄이 넘는 출력의 집계·검색은 `ctx_execute`로 하고 답만 출력합니다.
   - 불일치 예시는 `CELLX_EXAMPLES`를 작게 둡니다.
 
 ## 4. PR과 머지
