@@ -149,16 +149,17 @@ pub struct SavedTransformRun {
     pub finished_at_ms: Option<u64>,
 }
 
-/// The newest project format this version opens. Version 2 adds what an
-/// older CellX cannot read (data model pivots, measure cards); a project without it is still
-/// saved as version 1 so that older versions keep opening it.
-pub const FORMAT_VERSION: u32 = 2;
+/// Version 2 added model pivots and measure cards. Version 3 prevents older
+/// readers from silently discarding dashboard filters when saving a project.
+pub const FORMAT_VERSION: u32 = 3;
 
-/// The format version a workbook is saved with: 2 when it uses the data model
-/// in a way version 1 cannot read (a data model pivot or a measure card), else 1.
+/// Write the oldest format that preserves every feature in the workbook.
 pub fn format_version_for(wb: &Workbook) -> u32 {
+    if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {
+        return 3;
+    }
     let model_pivot = wb.pivots().iter().any(|p| matches!(p.source, crate::extras::PivotSource::Model));
-    let measure_card = wb.dashboards().iter().flat_map(|d| d.items.iter()).any(|i| {
+    let measure_card = wb.dashboards.iter().flat_map(|d| d.items.iter()).any(|i| {
         matches!(&i.widget, crate::dashboard::Widget::Card { measure: Some(_), .. })
     });
     if model_pivot || measure_card { 2 } else { 1 }
@@ -641,24 +642,32 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             finished_at_ms: Some(1_700_000_001_000),
         };
-        let dashboard = wb.save_dashboard(crate::dashboard::Dashboard {
-            id: 0,
-            name: "요약".into(),
-            items: vec![crate::dashboard::DashboardItem {
-                widget: crate::dashboard::Widget::Card {
-                    title: "합계".into(),
-                    table: "sales".into(),
-                    column: Some("v".into()),
-                    aggregate: crate::dashboard::CardAggregate::Sum,
-                    filter: None,
-                    prefix: String::new(),
-                    suffix: String::new(),
-                    decimals: 0,
-                    measure: None,
-                },
-                span: 2,
-            }],
-        }).unwrap();
+        let dashboard = wb
+            .save_dashboard(crate::dashboard::Dashboard {
+                id: 0,
+                name: "요약".into(),
+                filters: vec![crate::dashboard::DashboardFilter::Range {
+                    kind: crate::dashboard::RangeKind::Number,
+                    column: "v".into(),
+                    from: Some("1".into()),
+                    to: None,
+                }],
+                items: vec![crate::dashboard::DashboardItem {
+                    widget: crate::dashboard::Widget::Card {
+                        title: "합계".into(),
+                        table: "sales".into(),
+                        column: Some("v".into()),
+                        aggregate: crate::dashboard::CardAggregate::Sum,
+                        filter: None,
+                        prefix: String::new(),
+                        suffix: String::new(),
+                        decimals: 0,
+                        measure: None,
+                    },
+                    span: 2,
+                }],
+            })
+            .unwrap();
         let rules = vec![crate::quality::QualityRule::NotEmpty { column: "v".into() }];
         wb.set_quality_rules("sales", rules.clone());
         wb.data()
@@ -696,8 +705,34 @@ mod tests {
         m.format_version
     }
 
-    /// Only a project with a data model pivot is saved as format 2 (older
-    /// CellX cannot read its pivots.json); relationships alone keep format 1.
+    #[test]
+    fn even_inactive_dashboard_filters_require_format_three() {
+        use crate::dashboard::{Dashboard, DashboardFilter};
+        let mut wb = Workbook::new().unwrap();
+        let path = new_work_dir().unwrap().join("filtered.cellx");
+        let mut dashboard = wb
+            .save_dashboard(Dashboard {
+                id: 0,
+                name: "d".into(),
+                items: vec![],
+                filters: vec![DashboardFilter::Values {
+                    column: "city".into(),
+                    values: vec![],
+                }],
+            })
+            .unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(manifest_version(&path), 3);
+        assert_eq!(
+            open_project(&path).unwrap().dashboards(),
+            vec![dashboard.clone()]
+        );
+        dashboard.filters.clear();
+        wb.save_dashboard(dashboard).unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(manifest_version(&path), 1);
+    }
+
     #[test]
     fn data_model_pivots_need_format_version_2() {
         use crate::extras::{Aggregate, PivotSource};

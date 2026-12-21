@@ -1,7 +1,8 @@
 // The dashboard as SVG, for "save as picture" and printing: the same four-column
 // grid as on screen, without the editing controls.
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Chart, ChartData, DashboardItem, DashboardItemView } from "./api";
+import type { Chart, ChartData, DashboardFilter, DashboardItem, DashboardItemView } from "./api";
+import { tr } from "./i18n";
 import { ChartSvg } from "./components/Chart";
 
 export type ExportItem = { span: number } & (
@@ -76,12 +77,14 @@ function pivotSvg(cells: string[][], x: number, y: number, width: number): strin
   return out;
 }
 
-function itemSvg(item: ExportItem, x: number, y: number, w: number, h: number): string {
+function itemSvg(item: ExportItem, x: number, y: number, w: number, h: number, filtered: boolean): string {
   const v = item.view;
   let out = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="#fff" stroke="#e2e4e8"/>`;
   const inner = w - 24;
   if (v.type === "missing") return out + text(x + 12, y + 28, fitText(v.message, inner, 13), 13, `fill="#b91c1c"`);
-  out += text(x + 12, y + 26, fitText(v.title, inner, 13), 13, `fill="#6b7280"`);
+  const label = v.type === "card" ? cardFilterNotice(v) : filtered ? tr("필터 미적용") : "";
+  const title = label ? `${label} · ${v.title}` : v.title;
+  out += text(x + 12, y + 26, fitText(title, inner, 13), 13, `fill="#6b7280"`);
   if (v.type === "card") return out + text(x + 12, y + 68, fitText(v.text, inner, 28), 28, `font-weight="600" fill="#111"`);
   if (v.type === "pivot") return out + pivotSvg(v.cells, x + 12, y + 36, inner);
   const it = item as Extract<ExportItem, { chart?: Chart }>;
@@ -124,14 +127,41 @@ export function gridRows(items: ExportItem[]): { height: number; cells: { item: 
 
 export type SvgPage = { svg: string; width: number; height: number };
 
+export function isActiveFilter(filter: DashboardFilter): boolean {
+  return filter.type === "values" ? filter.values.length > 0 : filter.from != null || filter.to != null;
+}
+
+export function cardFilterNotice(view: Extract<DashboardItemView, { type: "card" }>): string {
+  return [
+    view.unapplied_filters?.length && `${tr("필터 미적용")} (${view.unapplied_filters.join(", ")})`,
+    view.mismatched_filters?.length && `${tr("필터 미적용 (열 형식이 맞지 않음)")} · ${view.mismatched_filters.join(", ")}`,
+    view.partial_filters?.length && `${tr("필터 일부 적용")} (${view.partial_filters.join(", ")})`,
+  ].filter(Boolean).join(" / ");
+}
+
+export function filterSummary(filter: DashboardFilter): string {
+  const selection = filter.type === "values"
+    ? filter.values.map((v) => v || tr("(빈 값)")).join(", ")
+    : filter.from || filter.to ? `${filter.from ?? ""} ~ ${filter.to ?? ""}` : "";
+  return `${filter.column} · ${selection || tr("전체")}`;
+}
+
 /**
  * The dashboard as one SVG, or — with `pageHeight` — as pages that break between
  * grid rows. A row taller than a page gets a page of its own (printing shrinks it).
  */
-export function dashboardSvg(name: string, items: ExportItem[], pageHeight = Infinity): SvgPage[] {
+export function dashboardSvg(name: string, items: ExportItem[], pageHeight = Infinity, filters: DashboardFilter[] = []): SvgPage[] {
   const pages: SvgPage[] = [];
   let body = text(PAD, 28, fitText(name, WIDTH - 2 * PAD, 18), 18, `font-weight="600" fill="#111"`);
   let y = HEAD;
+  const active = filters.filter(isActiveFilter);
+  const summary = active.length
+    ? text(PAD, 46, fitText(active.map(filterSummary).join("   |   "), WIDTH - 2 * PAD, 13), 13, `fill="#4b5563"`)
+    : "";
+  if (summary) {
+    body += summary;
+    y += 20;
+  }
   let filled = false;
   const flush = () => {
     const height = Number.isFinite(pageHeight) ? Math.max(pageHeight, y + PAD - GAP) : y + (filled ? PAD - GAP : 0);
@@ -140,14 +170,14 @@ export function dashboardSvg(name: string, items: ExportItem[], pageHeight = Inf
       height,
       svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}"><rect width="${WIDTH}" height="${height}" fill="#fff"/>${body}</svg>`,
     });
-    body = "";
-    y = PAD;
+    body = summary;
+    y = summary ? HEAD + 20 : PAD;
     filled = false;
   };
   for (const row of gridRows(items)) {
     if (filled && y + row.height + PAD > pageHeight) flush();
     for (const { item, col, span } of row.cells) {
-      body += itemSvg(item, PAD + col * (COL + GAP), y, span * COL + (span - 1) * GAP, row.height);
+      body += itemSvg(item, PAD + col * (COL + GAP), y, span * COL + (span - 1) * GAP, row.height, !!summary);
     }
     y += row.height + GAP;
     filled = true;

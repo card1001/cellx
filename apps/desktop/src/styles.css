@@ -516,6 +516,14 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .dashboard-bar { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; padding: 10px 0; background: inherit; z-index: 1; }
 .dashboard-editor { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding: 8px 0 12px; border-bottom: 1px solid #ddd; margin-bottom: 12px; }
 .dashboard-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; width: 100%; }
+.dashboard-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.dashboard-filter { position: relative; display: flex; }
+.dashboard-filter > button:first-child, .dashboard-filters select { max-width: 240px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dashboard-filter-menu { position: absolute; top: calc(100% + 4px); z-index: 2; display: grid; gap: 8px; min-width: 220px; padding: 12px; background: var(--panel); border: 1px solid #adb5bd; border-radius: 6px; box-shadow: 0 4px 14px #0002; }
+.dashboard-choices { max-height: 230px; overflow: auto; }
+.dashboard-choices label { display: flex; gap: 6px; flex-direction: row; align-items: center; padding: 3px; overflow-wrap: anywhere; }
+.dashboard-filter-menu > div:last-child { display: flex; gap: 6px; justify-content: flex-end; }
+.dashboard-skipped { display: block; margin-bottom: 6px; font-weight: 600; overflow-wrap: anywhere; }
 .dashboard-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .dashboard-item { background: var(--panel); border: 1px solid #e2e4e8; border-radius: 8px; padding: 12px; min-height: 96px; overflow: hidden; }
 .dashboard-item-tools { display: flex; gap: 4px; margin-bottom: 6px; }

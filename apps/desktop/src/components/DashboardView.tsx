@@ -14,9 +14,11 @@ import {
   type PivotDef,
   type TableInfo,
 } from "../api";
-import { dashboardSvg, exportItem, PAGE_HEIGHT, svgToPng, type SvgPage } from "../dashboardExport";
+import { cardFilterNotice, dashboardSvg, exportItem, isActiveFilter, PAGE_HEIGHT, svgToPng, type SvgPage } from "../dashboardExport";
 import { tr } from "../i18n";
 import { ChartSvg } from "./Chart";
+import { DashboardFilters } from "./DashboardFilters";
+import { DashboardEdits } from "../dashboardEdits";
 
 const AGGREGATES: [CardAggregate, string][] = [
   ["sum", "합계"],
@@ -78,6 +80,7 @@ export function DashboardView(props: {
   onBeforePrint(): void;
 }) {
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
+  const [edits] = useState(() => new DashboardEdits(api, setDashboards));
   const selected = props.selected;
   const [views, setViews] = useState<DashboardItemView[]>([]);
   const [charts, setCharts] = useState<Chart[]>([]);
@@ -106,6 +109,7 @@ export function DashboardView(props: {
   const [span, setSpan] = useState(1);
 
   const current = dashboards.find((d) => d.id === selected);
+  const filtered = current?.filters?.some(isActiveFilter);
   const measure = measures.find((m) => m.name === measureName);
   const tableInfo = props.tables.find((t) => t.name === (table || props.tables[0]?.name));
 
@@ -120,8 +124,7 @@ export function DashboardView(props: {
 
   useEffect(() => {
     void run(async () => {
-      const list = await api.dashboards();
-      setDashboards(list);
+      await edits.refresh();
       const all: Chart[] = [];
       for (let sheet = 0; sheet < props.sheetCount; sheet += 1) all.push(...(await api.charts(sheet)));
       setCharts(all);
@@ -145,13 +148,12 @@ export function DashboardView(props: {
     };
   }, [selected, props.refresh, tick, current]);
 
-  const save = (next: Dashboard) =>
-    run(async () => {
-      const saved = await api.saveDashboard(next);
-      setDashboards((list) => (list.some((d) => d.id === saved.id) ? list.map((d) => (d.id === saved.id ? saved : d)) : [...list, saved]));
-      props.onSelect(saved.id);
-      props.onChanged();
+  const save = (update: (latest: Dashboard) => Dashboard) => {
+    const saving = edits.edit(selected, update);
+    if (saving) void run(async () => {
+      try { await saving; } finally { props.onChanged(); }
     });
+  };
 
   const addItem = () => {
     if (!current) return;
@@ -193,7 +195,7 @@ export function DashboardView(props: {
       if (!id) return setError(tr("통합 문서에 피벗 테이블이 없습니다"));
       item = { span: Math.max(span, 2), widget: { type: "pivot", pivot_id: id } };
     }
-    void save({ ...current, items: [...current.items, item] });
+    save((d) => ({ ...d, items: [...d.items, item] }));
     setTitle("");
   };
 
@@ -203,7 +205,7 @@ export function DashboardView(props: {
     const target = index + by;
     if (target < 0 || target >= items.length) return;
     [items[index], items[target]] = [items[target], items[index]];
-    void save({ ...current, items });
+    save((d) => ({ ...d, items }));
   };
 
   const width = useMemo(() => 260, []);
@@ -212,6 +214,7 @@ export function DashboardView(props: {
   const [printPages, setPrintPages] = useState<SvgPage[] | null>(null);
   const exportItems = async () => {
     if (!current) return null;
+    await edits.idle();
     const list = await api.dashboardView(current.id);
     return Promise.all(list.map(async (view, i) => {
       const chart = view.type === "chart" ? charts.find((c) => c.id === view.chart_id) : undefined;
@@ -223,7 +226,7 @@ export function DashboardView(props: {
       const items = await exportItems();
       if (!items) return;
       props.onBeforePrint();
-      setPrintPages(dashboardSvg(current!.name, items, PAGE_HEIGHT));
+      setPrintPages(dashboardSvg(current!.name, items, PAGE_HEIGHT, current!.filters));
     });
   const savePicture = () =>
     run(async () => {
@@ -231,7 +234,7 @@ export function DashboardView(props: {
       if (!items) return;
       const name = current!.name.replace(/[\\/:*?"<>|]/g, "_");
       const path = await saveDialog({ defaultPath: `${name}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
-      if (path) await api.savePng(path, await svgToPng(dashboardSvg(current!.name, items)[0]));
+      if (path) await api.savePng(path, await svgToPng(dashboardSvg(current!.name, items, Infinity, current!.filters)[0]));
     });
   useEffect(() => {
     if (!printPages) return;
@@ -260,7 +263,14 @@ export function DashboardView(props: {
     <div className="dashboard-view" role="region" aria-label={tr("대시보드")}>
       <header className="dashboard-bar">
         <strong>{current?.name ?? tr("대시보드")}</strong>
-        <button onClick={() => void save({ id: 0, name: `${tr("대시보드")} ${dashboards.length + 1}`, items: [] }).then(() => setEditing(true))}>{tr("새 대시보드")}</button>
+        <button onClick={() => void run(async () => {
+          await edits.idle();
+          const saved = await api.saveDashboard({ id: 0, name: `${tr("대시보드")} ${dashboards.length + 1}`, items: [] });
+          await edits.refresh();
+          props.onSelect(saved.id);
+          props.onChanged();
+          setEditing(true);
+        })}>{tr("새 대시보드")}</button>
         {current && <>
           <button onClick={() => setEditing(!editing)}>{editing ? tr("편집 끝") : tr("편집")}</button>
           <button onClick={() => setTick((t) => t + 1)}>{tr("새로 고침")}</button>
@@ -278,15 +288,21 @@ export function DashboardView(props: {
         </div>,
         document.body,
       )}
+      {current && (editing || !!current.filters?.length) && (
+        <DashboardFilters key={current.id} dashboard={current} editing={editing} refresh={props.refresh}
+          onChange={(update) => save((d) => ({ ...d, filters: update(d.filters ?? []) }))} />
+      )}
       {current && editing && (
         <div className="dashboard-editor">
-          <label>{tr("이름")}<input value={current.name} onChange={(e) => setDashboards((list) => list.map((d) => (d.id === current.id ? { ...d, name: e.target.value } : d)))} onBlur={() => void save(current)} /></label>
+          <label>{tr("이름")}<input value={current.name}
+            onChange={(e) => edits.edit(selected, (d) => ({ ...d, name: e.target.value }), false)}
+            onBlur={() => save((d) => d)} /></label>
           <button onClick={() => void run(async () => {
             if (!window.confirm(tr("이 대시보드를 삭제할까요? 차트·피벗·데이터는 지워지지 않습니다."))) return;
+            await edits.idle();
             await api.deleteDashboard(current.id);
-            const list = await api.dashboards();
-            setDashboards(list);
-            props.onSelect(list[0]?.id ?? 0);
+            const list = await edits.refresh();
+            if (list) props.onSelect(list[0]?.id ?? 0);
             props.onChanged();
           })}>{tr("대시보드 삭제")}</button>
           <div className="dashboard-form">
@@ -365,19 +381,22 @@ export function DashboardView(props: {
         <div className="dashboard-grid">
           {current.items.map((item, i) => {
             const view = views[i];
+            const notice = view?.type === "card" ? cardFilterNotice(view) : "";
             return (
               <section key={i} className="dashboard-item" style={{ gridColumn: `span ${item.span}` }}>
                 {editing && (
                   <div className="dashboard-item-tools">
                     <button onClick={() => move(i, -1)} title={tr("앞으로")}>←</button>
                     <button onClick={() => move(i, 1)} title={tr("뒤로")}>→</button>
-                    <select value={item.span} onChange={(e) => void save({ ...current, items: current.items.map((x, j) => (j === i ? { ...x, span: Number(e.target.value) } : x)) })}>
+                    <select value={item.span} onChange={(e) => save((d) => ({ ...d, items: d.items.map((x, j) => (j === i ? { ...x, span: Number(e.target.value) } : x)) }))}>
                       {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}/4</option>)}
                     </select>
-                    <button onClick={() => void save({ ...current, items: current.items.filter((_, j) => j !== i) })}>{tr("삭제")}</button>
+                    <button onClick={() => save((d) => ({ ...d, items: d.items.filter((_, j) => j !== i) }))}>{tr("삭제")}</button>
                   </div>
                 )}
                 {!view && <p className="muted">…</p>}
+                {filtered && item.widget.type !== "card" && <small className="dashboard-skipped">{tr("필터 미적용")}</small>}
+                {filtered && notice && <small className="dashboard-skipped">{notice}</small>}
                 {view?.type === "card" && <div className="dashboard-card"><div className="muted">{view.title}</div><div className="dashboard-number">{view.text}</div></div>}
                 {view?.type === "chart" && <>
                   <div className="muted">{view.title}</div>

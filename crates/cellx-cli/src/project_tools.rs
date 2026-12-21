@@ -202,6 +202,26 @@ mod tests {
         let out = dir.join("copy.cellx");
         let mut wb = Workbook::new().unwrap();
         wb.data().create_table_from_sql("sales", "SELECT 1 AS amount").unwrap();
+        use cellx_core::dashboard::{Dashboard, DashboardFilter, RangeKind};
+        let dashboard = wb
+            .save_dashboard(Dashboard {
+                id: 0,
+                name: "Sales".into(),
+                items: vec![],
+                filters: vec![
+                    DashboardFilter::Values {
+                        column: "amount".into(),
+                        values: vec!["1".into()],
+                    },
+                    DashboardFilter::Range {
+                        kind: RangeKind::Number,
+                        column: "sales[amount]".into(),
+                        from: Some("1".into()),
+                        to: None,
+                    },
+                ],
+            })
+            .unwrap();
         let recipe = SavedPipeline {
             id: "clean".into(), name: "Clean".into(),
             pipeline: TransformPipeline { source_table: "sales".into(),
@@ -213,7 +233,8 @@ mod tests {
         run(Tool::Profile { file: file.clone(), id: "clean".into() }).unwrap();
         run(Tool::Template { file: file.clone(), id: "clean".into(), out: template.clone() }).unwrap();
         run(Tool::Apply { file: file.clone(), template, id: "clone".into(), out: out.clone() }).unwrap();
-        let (_, assets) = open_project_assets(&out).unwrap();
+        let (copy, assets) = open_project_assets(&out).unwrap();
+        assert_eq!(copy.dashboards(), vec![dashboard]);
         assert_eq!(assets.pipelines.len(), 2);
         assert_eq!(assets.pipelines[0].pipeline, assets.pipelines[1].pipeline);
         assert!(assets.pipelines[1].last_incremental_source_rid.is_none());

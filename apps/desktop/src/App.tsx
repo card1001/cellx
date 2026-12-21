@@ -2348,6 +2348,12 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      if (dashboardTab !== null && mod && (k === "z" || k === "y") && !e.defaultPrevented
+        && !(e.target instanceof Element && e.target.closest("input, textarea, [contenteditable=true]"))) {
+        e.preventDefault();
+        void (k === "y" || e.shiftKey ? redo() : undo());
+        return;
+      }
       if (mod && k === "s") {
         e.preventDefault();
         void (e.shiftKey ? saveAs() : save());

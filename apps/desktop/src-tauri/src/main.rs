@@ -261,6 +261,8 @@ fn main() {
             commands::save_dashboard,
             commands::delete_dashboard,
             commands::dashboard_view,
+            commands::dashboard_filter_columns,
+            commands::dashboard_filter_values,
             commands::quality_rules,
             commands::set_quality_rules,
             commands::pivot_at,

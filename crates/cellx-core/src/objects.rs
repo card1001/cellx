@@ -1614,7 +1614,7 @@ impl Workbook {
     /// plain column value is one item. Rows and columns whose values are all
     /// blank are left out, as Excel does for measures.
     fn measure_pivot(&mut self, def: &PivotDef) -> Result<PivotGrid> {
-        use crate::measure::{AggFunc, OuterFilter, Program, Slicer};
+        use crate::measure::{AggFunc, OuterCondition, OuterFilter, Program, Slicer};
         let mut slicers = Vec::new();
         for f in def.rows.iter().chain(def.columns.iter()) {
             let (table, column) = self.model_column(f)?;
@@ -1624,7 +1624,7 @@ impl Workbook {
         let mut outer = Vec::new();
         for f in def.filters.iter().filter(|f| !f.values.is_empty()) {
             let (table, column) = self.model_column(&f.field)?;
-            outer.push(OuterFilter { table, column, values: f.values.clone() });
+            outer.push(OuterFilter { table, column, condition: OuterCondition::Values(f.values.clone()) });
         }
         let mut prog = Program::default();
         for v in &def.values {
