@@ -1,14 +1,14 @@
 {
   "scripts": {
-    "desktop-install": { "command": "cd apps/desktop && pnpm install --frozen-lockfile" },
+    "desktop-install": { "command": "cd apps/desktop && bash ../../scripts/quiet.sh desktop-install pnpm install --frozen-lockfile" },
     "desktop-dev": { "command": "cd apps/desktop && pnpm tauri dev" },
-    "test-core": { "command": "cargo test -p cellx-core -p cellx-cli" },
-    "test-connect": { "command": "cargo test -p cellx-connect" },
-    "test-run": { "command": "cargo test -p cellx-run" },
-    "test-desktop": { "command": "cd apps/desktop && pnpm test" },
-    "build-desktop": { "command": "cd apps/desktop && pnpm build" },
-    "check-tauri": { "command": "cargo check -p cellx-desktop --all-targets" },
-    "compat-local": { "command": "cargo build -p cellx-cli && bash scripts/compat-diff.sh local" }
+    "test-core": { "command": "bash scripts/quiet.sh test-core cargo test -q -p cellx-core -p cellx-cli" },
+    "test-connect": { "command": "bash scripts/quiet.sh test-connect cargo test -q -p cellx-connect" },
+    "test-run": { "command": "bash scripts/quiet.sh test-run cargo test -q -p cellx-run" },
+    "test-desktop": { "command": "cd apps/desktop && bash ../../scripts/quiet.sh test-desktop pnpm test" },
+    "build-desktop": { "command": "cd apps/desktop && bash ../../scripts/quiet.sh build-desktop pnpm build" },
+    "check-tauri": { "command": "bash scripts/quiet.sh check-tauri cargo check -p cellx-desktop --all-targets" },
+    "compat-local": { "command": "bash scripts/quiet.sh build-cli cargo build -p cellx-cli && bash scripts/compat-diff.sh local" }
   },
   "metadataGeneration": {
     "branchName": { "instructions": "영문 소문자 <type>/<짧은-설명> 형식(type: feat, fix, chore, docs, refactor, test)." },
