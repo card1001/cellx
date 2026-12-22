@@ -11,7 +11,7 @@ use crate::data::quote_ident;
 use crate::error::{CellxError, Result};
 use crate::extras::{
     chart_data, default_series_in_rows, model_field, parse_model_field, parse_range, Aggregate, Anchor, Chart,
-    ChartData, ChartKind, DateGroup, PivotDef, PivotFilter, PivotSource, PivotValue,
+    ChartData, ChartKind, DateGroup, PivotDef, PivotFilter, PivotSource, PivotValue, ShowAs,
 };
 use crate::ooxml::{self, ChartXml, Marker, MemoXml, SheetParts, EMU_PER_PX};
 use crate::refs::{self, column_name, Axis};
@@ -1109,6 +1109,9 @@ impl Workbook {
                 if v.measure.is_none() {
                     canon(&mut v.field)?;
                 }
+                if let Some(ShowAs::RunningTotal { field }) = &mut v.show_as {
+                    canon(field)?;
+                }
             }
             for f in &mut def.filters {
                 canon(&mut f.field)?;
@@ -1121,6 +1124,13 @@ impl Workbook {
                     let name = self.measure_name(m)?;
                     v.field = name.clone();
                     v.measure = Some(name);
+                }
+            }
+        }
+        for v in &def.values {
+            if let Some(ShowAs::RunningTotal { field }) = &v.show_as {
+                if !def.rows.iter().chain(def.columns.iter()).any(|f| f.eq_ignore_ascii_case(field)) {
+                    return Err(CellxError::Calc(format!("누계의 기준 필드가 피벗의 행이나 열에 없습니다: {field}")));
                 }
             }
         }
@@ -1266,12 +1276,26 @@ impl Workbook {
             }
             let body = CellRange { r0: def.row + grid.header_rows, c0: def.col + grid.label_cols, r1: def.row + rows - 1, c1: def.col + cols - 1 };
             if body.r1 >= body.r0 && body.c1 >= body.c0 {
-                let all_whole = grid.cells.iter().skip(grid.header_rows as usize).flat_map(|r| r.iter()).all(|v| match v {
-                    Scalar::Number(n) => n.fract() == 0.0,
+                // Which value a column holds, and whether it is a percentage.
+                let nv = def.values.len().max(1) as i32;
+                let percent = |c: i32| {
+                    c >= grid.label_cols
+                        && def.values.get(((c - grid.label_cols) % nv) as usize).and_then(|v| v.show_as.as_ref()).is_some_and(ShowAs::is_percent)
+                };
+                let all_whole = grid.cells.iter().skip(grid.header_rows as usize).flat_map(|r| r.iter().enumerate()).all(|(c, v)| match v {
+                    Scalar::Number(n) => n.fract() == 0.0 || percent(c as i32),
                     _ => true,
                 });
                 let fmt = if all_whole { "#,##0" } else { "#,##0.00" };
-                self.um.update_range_style(&body.area(def.sheet), "num_fmt", fmt)?;
+                if (0..nv).all(|k| percent(grid.label_cols + k)) {
+                    self.um.update_range_style(&body.area(def.sheet), "num_fmt", "0.00%")?;
+                } else {
+                    self.um.update_range_style(&body.area(def.sheet), "num_fmt", fmt)?;
+                    for c in (grid.label_cols..cols).filter(|c| percent(*c)) {
+                        let column = CellRange { c0: def.col + c, c1: def.col + c, ..body };
+                        self.um.update_range_style(&column.area(def.sheet), "num_fmt", "0.00%")?;
+                    }
+                }
             }
         }
         def.extent = (rows, cols);
@@ -1783,10 +1807,10 @@ impl Workbook {
         def: &PivotDef,
         mut row_keys: Vec<Vec<Scalar>>,
         mut col_keys: Vec<Scalar>,
-        cells: HashMap<(String, String), Vec<Scalar>>,
-        row_totals: HashMap<String, Vec<Scalar>>,
-        col_totals: HashMap<String, Vec<Scalar>>,
-        grand: Vec<Scalar>,
+        mut cells: HashMap<(String, String), Vec<Scalar>>,
+        mut row_totals: HashMap<String, Vec<Scalar>>,
+        mut col_totals: HashMap<String, Vec<Scalar>>,
+        mut grand: Vec<Scalar>,
     ) -> Result<PivotGrid> {
         let nr = def.rows.len();
         let has_c = def.columns.is_some();
@@ -1810,11 +1834,13 @@ impl Workbook {
         if let Some(top) = def.top.filter(|t| *t > 0) {
             row_keys.truncate(top as usize);
         }
+        // Sorted by the values themselves; what the cells show comes after.
+        show_values_as(def, &row_keys, &col_keys, &mut cells, &mut row_totals, &mut col_totals, &mut grand);
 
         let labels: Vec<String> = if def.values.is_empty() {
             vec!["개수".into()]
         } else {
-            def.values.iter().map(|v| def.value_label(v)).collect()
+            def.value_labels()
         };
         let label_cols = nr.max(1);
         let mut out: Vec<Vec<Scalar>> = Vec::new();
@@ -1894,6 +1920,132 @@ pub(crate) fn date_group_sql(f: &str, group: DateGroup) -> String {
         DateGroup::Quarter => format!("CAST(year({d}) AS VARCHAR) || '-Q' || CAST(quarter({d}) AS VARCHAR)"),
         DateGroup::Month => format!("printf('%02d', month({d}))"),
         DateGroup::YearMonth => format!("strftime({d}, '%Y-%m')"),
+    }
+}
+
+/// 값 표시 형식: replaces the values that have one by what their cells show,
+/// over the rows and columns in the order they are laid out. Percentages are
+/// of the totals the pivot shows; an item without rows is 0%. A running total
+/// has no total along its own field (blank, as in Excel) and starts again for
+/// each combination of the other fields.
+fn show_values_as(
+    def: &PivotDef,
+    row_keys: &[Vec<Scalar>],
+    col_keys: &[Scalar],
+    cells: &mut HashMap<(String, String), Vec<Scalar>>,
+    row_totals: &mut HashMap<String, Vec<Scalar>>,
+    col_totals: &mut HashMap<String, Vec<Scalar>>,
+    grand: &mut [Scalar],
+) {
+    if def.values.iter().all(|v| v.show_as.is_none()) {
+        return;
+    }
+    let nv = def.values.len();
+    let join = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
+    let rows: Vec<String> = row_keys.iter().map(|k| join(k)).collect();
+    let cols: Vec<String> = col_keys.iter().map(key_text).collect();
+    let blank = || vec![Scalar::Empty; nv];
+    // Cells without rows also show something (0%, or the running total so far).
+    for r in &rows {
+        for c in &cols {
+            cells.entry((r.clone(), c.clone())).or_insert_with(blank);
+        }
+    }
+    let ratio = |v: &Scalar, of: &Scalar| match (v, of) {
+        (Scalar::Error(_), _) => v.clone(),
+        (_, Scalar::Error(_)) => of.clone(),
+        (Scalar::Number(_), Scalar::Number(d)) if *d == 0.0 => Scalar::Error("#DIV/0!".into()),
+        (Scalar::Number(n), Scalar::Number(d)) => Scalar::Number(n / d),
+        (Scalar::Empty, Scalar::Number(d)) if *d != 0.0 => Scalar::Number(0.0),
+        _ => Scalar::Empty,
+    };
+    for (k, v) in def.values.iter().enumerate() {
+        match &v.show_as {
+            None => {}
+            Some(ShowAs::RunningTotal { field }) => {
+                // Adds a value to a running total; a blank shows the total so far.
+                let run = |sum: &mut Scalar, v: &mut Scalar| {
+                    *sum = match (&*sum, &*v) {
+                        (Scalar::Error(_), _) | (_, Scalar::Empty) => sum.clone(),
+                        (Scalar::Number(a), Scalar::Number(b)) => Scalar::Number(a + b),
+                        _ => v.clone(),
+                    };
+                    *v = sum.clone();
+                };
+                if let Some(at) = def.rows.iter().position(|f| f.eq_ignore_ascii_case(field)) {
+                    // The row's other fields: each combination runs on its own.
+                    let others: Vec<String> = row_keys
+                        .iter()
+                        .map(|key| join(&key.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, x)| x.clone()).collect::<Vec<_>>()))
+                        .collect();
+                    for c in &cols {
+                        let mut sums: HashMap<&str, Scalar> = HashMap::new();
+                        for (r, other) in rows.iter().zip(&others) {
+                            if let Some(slot) = cells.get_mut(&(r.clone(), c.clone())) {
+                                run(sums.entry(other).or_insert(Scalar::Empty), &mut slot[k]);
+                            }
+                        }
+                        if let Some(slot) = col_totals.get_mut(c) {
+                            slot[k] = Scalar::Empty;
+                        }
+                    }
+                    let mut sums: HashMap<&str, Scalar> = HashMap::new();
+                    for (r, other) in rows.iter().zip(&others) {
+                        if let Some(slot) = row_totals.get_mut(r) {
+                            run(sums.entry(other).or_insert(Scalar::Empty), &mut slot[k]);
+                        }
+                    }
+                } else if def.columns.as_ref().is_some_and(|f| f.eq_ignore_ascii_case(field)) {
+                    for r in &rows {
+                        let mut sum = Scalar::Empty;
+                        for c in &cols {
+                            if let Some(slot) = cells.get_mut(&(r.clone(), c.clone())) {
+                                run(&mut sum, &mut slot[k]);
+                            }
+                        }
+                        if let Some(slot) = row_totals.get_mut(r) {
+                            slot[k] = Scalar::Empty;
+                        }
+                    }
+                    let mut sum = Scalar::Empty;
+                    for c in &cols {
+                        if let Some(slot) = col_totals.get_mut(c) {
+                            run(&mut sum, &mut slot[k]);
+                        }
+                    }
+                } else {
+                    // A base field no longer on the pivot: #N/A, as in Excel.
+                    let na = Scalar::Error("#N/A".into());
+                    for slot in cells.values_mut().chain(row_totals.values_mut()).chain(col_totals.values_mut()) {
+                        slot[k] = na.clone();
+                    }
+                    grand[k] = na;
+                    continue;
+                }
+                grand[k] = Scalar::Empty;
+            }
+            Some(percent) => {
+                let all = grand[k].clone();
+                let total = |m: &HashMap<String, Vec<Scalar>>, key: &str| m.get(key).map_or(Scalar::Empty, |s| s[k].clone());
+                for ((r, c), slot) in cells.iter_mut() {
+                    let of = match percent {
+                        ShowAs::PercentOfRow => total(row_totals, r),
+                        ShowAs::PercentOfColumn => total(col_totals, c),
+                        _ => all.clone(),
+                    };
+                    slot[k] = ratio(&slot[k], &of);
+                }
+                for slot in row_totals.values_mut() {
+                    let of = if *percent == ShowAs::PercentOfRow { slot[k].clone() } else { all.clone() };
+                    slot[k] = ratio(&slot[k], &of);
+                }
+                for slot in col_totals.values_mut() {
+                    let of = if *percent == ShowAs::PercentOfColumn { slot[k].clone() } else { all.clone() };
+                    slot[k] = ratio(&slot[k], &of);
+                }
+                grand[k] = ratio(&all, &all);
+            }
+        }
     }
 }
 
@@ -2070,7 +2222,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -2097,6 +2249,116 @@ pub(crate) mod tests {
         assert!(wb.data().table_names().unwrap().is_empty());
     }
 
+    /// A pivot's cells as text, one line per row, blank cells as `.`.
+    fn shown(wb: &Workbook, p: &PivotDef) -> Vec<String> {
+        (0..p.extent.0)
+            .map(|r| {
+                (0..p.extent.1)
+                    .map(|c| wb.model().get_formatted_cell_value(p.sheet, p.row + r, p.col + c).unwrap())
+                    .map(|t| if t.is_empty() { ".".to_string() } else { t })
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pivot_values_show_as_percentages_and_running_totals() {
+        let mut wb = Workbook::new().unwrap();
+        // 부산 sells no B.
+        let rows = [["지역", "상품", "금액"], ["서울", "A", "40"], ["부산", "A", "60"], ["서울", "B", "60"], ["대구", "A", "20"], ["대구", "B", "20"]];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
+            .collect();
+        wb.set_inputs(0, &cells).unwrap();
+        let value = |show_as| PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as };
+        let base = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "Sheet1!A1:C6".into() },
+            rows: vec!["지역".into()],
+            columns: Some("상품".into()),
+            values: vec![],
+            sheet: 0,
+            row: 1,
+            col: 8,
+            extent: (0, 0),
+            filters: vec![],
+            date_groups: vec![],
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        };
+        let mut id = 0;
+        let mut show = |wb: &mut Workbook, def: PivotDef| {
+            let p = wb.save_pivot(PivotDef { id, ..def }, false).unwrap();
+            id = p.id;
+            shown(wb, &p)
+        };
+        let one = |s: ShowAs| PivotDef { values: vec![value(Some(s))], ..base.clone() };
+        let run = |f: &str| ShowAs::RunningTotal { field: f.into() };
+        assert_eq!(show(&mut wb, one(ShowAs::PercentOfTotal))[2..], ["대구|10.00%|10.00%|20.00%", "부산|30.00%|0.00%|30.00%", "서울|20.00%|30.00%|50.00%", "총합계|60.00%|40.00%|100.00%"]);
+        assert_eq!(show(&mut wb, one(ShowAs::PercentOfColumn))[2..], ["대구|16.67%|25.00%|20.00%", "부산|50.00%|0.00%|30.00%", "서울|33.33%|75.00%|50.00%", "총합계|100.00%|100.00%|100.00%"]);
+        assert_eq!(show(&mut wb, one(ShowAs::PercentOfRow))[2..], ["대구|50.00%|50.00%|100.00%", "부산|100.00%|0.00%|100.00%", "서울|40.00%|60.00%|100.00%", "총합계|60.00%|40.00%|100.00%"]);
+        // Along the rows: no grand total row; along the columns: no total column.
+        assert_eq!(show(&mut wb, one(run("지역")))[2..], ["대구|20|20|40", "부산|80|20|100", "서울|120|80|200", "총합계|.|.|."]);
+        assert_eq!(show(&mut wb, one(run("상품")))[2..], ["대구|20|40|.", "부산|60|60|.", "서울|40|100|.", "총합계|120|200|."]);
+
+        // Two row fields: the inner one starts again for each outer item, the
+        // outer one runs for each inner item. The value itself stays beside it.
+        let two = |s: Option<ShowAs>| PivotDef { rows: vec!["지역".into(), "상품".into()], columns: None, values: vec![value(None), value(s)], ..base.clone() };
+        assert_eq!(
+            show(&mut wb, two(Some(run("상품")))),
+            ["지역|상품|합계 : 금액|합계 : 금액2", "대구|A|20|20", "대구|B|20|40", "부산|A|60|60", "서울|A|40|40", "서울|B|60|100", "총합계|.|200|."]
+        );
+        assert_eq!(show(&mut wb, two(Some(run("지역"))))[1..], ["대구|A|20|20", "대구|B|20|20", "부산|A|60|80", "서울|A|40|120", "서울|B|60|80", "총합계|.|200|."]);
+        assert_eq!(show(&mut wb, two(Some(ShowAs::PercentOfColumn)))[1..3], ["대구|A|20|10.00%", "대구|B|20|10.00%"]);
+        // Sorted by value, the total runs in the order shown.
+        let sorted = PivotDef { columns: None, values: vec![value(Some(run("지역")))], sort: Some(crate::extras::PivotSort { value: 0, descending: true }), ..base.clone() };
+        assert_eq!(show(&mut wb, sorted)[1..], ["서울|100", "부산|160", "대구|200", "총합계|."]);
+
+        // GETPIVOTDATA finds the second value by its own heading.
+        show(&mut wb, two(Some(ShowAs::PercentOfTotal)));
+        wb.set_input(0, 20, 1, r#"=GETPIVOTDATA("합계 : 금액2",H1,"지역","서울","상품","B")"#).unwrap();
+        assert_eq!(wb.value(0, 20, 1).unwrap(), Scalar::Number(0.3));
+
+        // The base field has to be on the pivot.
+        assert!(wb.save_pivot(PivotDef { rows: vec!["상품".into()], columns: None, ..one(run("지역")) }, false).is_err());
+
+        // Old projects have no such setting, and it is left out when not used.
+        let json = serde_json::to_string(&value(None)).unwrap();
+        assert!(!json.contains("show_as"));
+        assert_eq!(serde_json::from_str::<PivotValue>(&json).unwrap(), value(None));
+        let json = serde_json::to_string(&value(Some(run("지역")))).unwrap();
+        assert!(json.contains(r#""show_as":{"kind":"RunningTotal","field":"지역"}"#));
+    }
+
+    #[test]
+    fn percentages_of_a_zero_total_are_div_errors() {
+        let mut wb = Workbook::new().unwrap();
+        let cells = [(1, 1, "k"), (1, 2, "v"), (2, 1, "a"), (2, 2, "5"), (3, 1, "b"), (3, 2, "-5")];
+        wb.set_inputs(0, &cells.map(|(r, c, v)| (r, c, v.to_string()))).unwrap();
+        let def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "Sheet1!A1:B3".into() },
+            rows: vec!["k".into()],
+            columns: None,
+            values: vec![PivotValue { field: "v".into(), agg: Aggregate::Sum, measure: None, show_as: Some(ShowAs::PercentOfTotal) }],
+            sheet: 0,
+            row: 1,
+            col: 5,
+            extent: (0, 0),
+            filters: vec![],
+            date_groups: vec![],
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        };
+        let p = wb.save_pivot(def, false).unwrap();
+        assert_eq!(shown(&wb, &p)[1..], ["a|#DIV/0!", "b|#DIV/0!", "총합계|#DIV/0!"]);
+    }
+
     #[test]
     fn getpivotdata_finds_values_in_cellx_pivots() {
         let mut wb = sample();
@@ -2105,7 +2367,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -2168,7 +2430,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
             rows: vec!["Category".into()],
             columns: None,
-            values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 8,
             col: 1,
@@ -2220,7 +2482,7 @@ pub(crate) mod tests {
             source: PivotSource::Range { range: "A1:C6".into() },
             rows,
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 1,
             col,
@@ -2292,7 +2554,7 @@ pub(crate) mod tests {
             source: PivotSource::Model,
             rows: rows.iter().map(|r| r.to_string()).collect(),
             columns: columns.map(str::to_string),
-            values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg, measure: None }).collect(),
+            values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg, measure: None, show_as: None }).collect(),
             sheet: 0,
             row: 1,
             col,
@@ -2370,6 +2632,27 @@ pub(crate) mod tests {
                 vec!["서울", "1", "1", "2"],
                 vec!["(비어 있음)", "1", "1", "2"],
                 vec!["총합계", "3", "2", "5"],
+            ]
+        );
+    }
+
+    #[test]
+    fn model_pivot_values_show_as_percentages_and_running_totals() {
+        let mut wb = model_book();
+        let mut p = model_pivot(&["customers[region]"], None, &[("sales[amount]", Aggregate::Sum); 3], 1);
+        p.values[1].show_as = Some(ShowAs::PercentOfTotal);
+        p.values[2].show_as = Some(ShowAs::RunningTotal { field: "Customers[Region]".into() });
+        let p = wb.save_pivot(p, false).unwrap();
+        // Spelled as the data sheet spells it.
+        assert_eq!(p.values[2].show_as, Some(ShowAs::RunningTotal { field: "customers[region]".into() }));
+        assert_eq!(
+            shown(&wb, &p),
+            [
+                "region|합계 : amount|합계 : amount2|합계 : amount3",
+                "부산|1|5.26%|1",
+                "서울|12|63.16%|13",
+                "(비어 있음)|6|31.58%|19",
+                "총합계|19|100.00%|.",
             ]
         );
     }

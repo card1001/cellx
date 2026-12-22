@@ -248,6 +248,10 @@ button.primary:hover { background: #4338ca !important; }
 .pivot-head { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
 .pivot-chip { background: var(--accent-soft); border-radius: 2px; padding: 2px 6px; margin-bottom: 3px; }
 .pivot-chip select { border: 0; background: transparent; }
+.pivot-value-name { display: flex; align-items: center; gap: 4px; }
+.pivot-value-name > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pivot-value-name button { border: 0; background: transparent; padding: 0 4px; cursor: pointer; }
+.pivot-value > select { width: 100%; font-size: 11px; color: var(--muted, inherit); }
 
 /* ---------------------------------------------------------------- filter menu, list dropdown, validation */
 .filter-menu { position: fixed; z-index: 120; width: 260px; background: var(--panel); border: 1px solid var(--border); box-shadow: 2px 4px 14px rgba(0,0,0,.22); padding: 4px 0 8px; }

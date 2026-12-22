@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { groupModelFields, parseModelField } from "../pivotModel";
 import { groupMeasures, toggleMeasure } from "../measures";
 import { type Aggregate, api, type CfView, type Chart, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
+import { SHOW_AS, baseFields, dropLostBases, duplicateValue, removeValue, setShowAs, showAsKey } from "../pivotValues";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS, STACKABLE_KINDS } from "./Chart";
 import { Modal } from "./Dialogs";
@@ -190,7 +191,8 @@ export function PivotDialog(props: {
   sheetName(i: number): string;
   onDone(def: PivotDef | null, newSheet: boolean): void;
 }) {
-  const [def, setDef] = useState<PivotDef>(props.initial);
+  const [def, setDefState] = useState<PivotDef>(props.initial);
+  const setDef = (next: PivotDef) => setDefState(dropLostBases(next));
   const [fields, setFields] = useState<string[]>([]);
   const [measures, setMeasures] = useState<Measure[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -349,27 +351,38 @@ export function PivotDialog(props: {
             <div className="pivot-area">
               <div className="pivot-head">{tr("값")}</div>
               {def.values.map((v, i) => (
-                v.measure ? (
-                  <div key={v.field} className="pivot-chip">{tr("측정값")}: {v.measure}</div>
-                ) : (
-                  <div key={v.field} className="pivot-chip">
-                    <select
-                      value={v.agg}
-                      onChange={(e) => {
-                        const values = [...def.values];
-                        values[i] = { ...v, agg: e.target.value as Aggregate };
-                        setDef({ ...def, values });
-                      }}
-                    >
-                      {aggs.map(([a, l]) => (
-                        <option key={a} value={a}>
-                          {tr(l)}
-                        </option>
-                      ))}
-                    </select>
-                    : {v.field}
+                <div key={i} className="pivot-chip pivot-value">
+                  <div className="pivot-value-name">
+                    {v.measure ? (
+                      <span>{tr("측정값")}: {v.measure}</span>
+                    ) : (
+                      <span>
+                        <select
+                          value={v.agg}
+                          onChange={(e) => {
+                            const values = [...def.values];
+                            values[i] = { ...v, agg: e.target.value as Aggregate };
+                            setDef({ ...def, values });
+                          }}
+                        >
+                          {aggs.map(([a, l]) => (
+                            <option key={a} value={a}>
+                              {tr(l)}
+                            </option>
+                          ))}
+                        </select>
+                        : {v.field}
+                      </span>
+                    )}
+                    <button type="button" title={tr("같은 값을 한 번 더 추가")} aria-label={tr("같은 값을 한 번 더 추가")} onClick={() => setDef(duplicateValue(def, i))}>＋</button>
+                    <button type="button" title={tr("값 제거")} aria-label={tr("값 제거")} onClick={() => setDef(removeValue(def, i))}>×</button>
                   </div>
-                )
+                  <select aria-label={`${v.field} ${tr("값 표시 형식")}`} title={tr("값 표시 형식")} value={showAsKey(v.show_as)} onChange={(e) => setDef(setShowAs(def, i, e.target.value))}>
+                    <option value="">{tr("계산 없음")}</option>
+                    {SHOW_AS.map(([kind, label]) => <option key={kind} value={kind}>{tr(label)}</option>)}
+                    {baseFields(def).map((f) => <option key={`run:${f}`} value={`run:${f}`}>{tr("누계")}: {f}</option>)}
+                  </select>
+                </div>
               ))}
             </div>
           </div>

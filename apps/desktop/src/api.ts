@@ -238,13 +238,16 @@ export interface ChartData {
 export type Aggregate = "Sum" | "Count" | "Average" | "Max" | "Min" | "CountDistinct";
 export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; name: string } | { kind: "Model" };
 
+/** 값 표시 형식; `field` is the row or column field a running total runs along. */
+export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" } | { kind: "RunningTotal"; field: string };
+
 export interface PivotDef {
   id: number;
   source: PivotSource;
   rows: string[];
   columns: string | null;
   /** `measure` shows a data model measure; `field` is then its name. */
-  values: { field: string; agg: Aggregate; measure?: string | null }[];
+  values: { field: string; agg: Aggregate; measure?: string | null; show_as?: ShowAs | null }[];
   sheet: number;
   row: number;
   col: number;

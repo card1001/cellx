@@ -782,7 +782,7 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
     wb.add_relationship("sales", "pid", "products", "pid")?;
     let (_, relate_big_ms) = elapsed_ms(|| wb.add_relationship("refs", "order_id", "orders", "id"))?;
 
-    let sum = |field: &str| PivotValue { field: field.to_string(), agg: Aggregate::Sum, measure: None };
+    let sum = |field: &str| PivotValue { field: field.to_string(), agg: Aggregate::Sum, measure: None, show_as: None };
     let pivot = PivotDef {
         id: 0,
         source: PivotSource::Model,
