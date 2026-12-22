@@ -3,6 +3,7 @@
 
 mod commands;
 mod compare_commands;
+mod selection_commands;
 mod recovery;
 mod pipeline_commands;
 mod powerquery_commands;
@@ -222,6 +223,14 @@ fn main() {
             commands::set_date1904,
             commands::set_iteration,
             commands::relationships,
+            selection_commands::clear_ranges,
+            selection_commands::format_ranges,
+            selection_commands::fill_ranges,
+            selection_commands::selection_stats_of,
+            selection_commands::edit_lines,
+            selection_commands::copy_ranges,
+            selection_commands::add_conditional_format_to,
+            selection_commands::set_validation_of,
             compare_commands::compare_workbooks,
             compare_commands::compare_export,
             compare_commands::compare_cells,

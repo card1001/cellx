@@ -37,6 +37,7 @@ use crate::error::{CellxError, Result};
 use crate::datatools::{AutoFilter, Validation};
 use crate::sheetopts::{Guard, PageSetup, SheetProtection};
 use crate::extras::{Chart, PivotDef};
+use crate::objects::{PasteOp, PasteSpecial, PasteWhat};
 use crate::refs::{self, Axis};
 use crate::value::{from_ironcalc, Scalar};
 
@@ -283,7 +284,7 @@ pub enum Direction {
 }
 
 /// State kept outside IronCalc's history, saved before and after each action.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Side {
     bridges: BridgeMap,
     charts: Vec<Chart>,
@@ -394,6 +395,10 @@ pub struct Workbook {
     /// Formula rewrites of the action under way, for its undo entry.
     pub(crate) pending_formulas: Vec<(usize, usize, String, String)>,
     pub(crate) clipboard: Option<StoredClipboard>,
+    /// Several ranges copied together; at most one of the two clipboards is set.
+    pub(crate) multi_clipboard: Option<crate::multi_range::MultiClipboard>,
+    /// Inside [`Self::as_one_step`]: `begin` and `commit` leave the history alone.
+    in_step: bool,
     pub(crate) charts: Vec<Chart>,
     pub(crate) pictures: Vec<crate::pictures::Picture>,
     pub(crate) shapes: Vec<crate::shapes::Shape>,
@@ -479,6 +484,8 @@ impl Workbook {
             redo: Vec::new(),
             pending_formulas: Vec::new(),
             clipboard: None,
+            multi_clipboard: None,
+            in_step: false,
             charts: Vec::new(),
             pictures: Vec::new(),
             shapes: Vec::new(),
@@ -649,10 +656,42 @@ impl Workbook {
     }
 
     pub(crate) fn begin(&self) -> (usize, Side) {
+        if self.in_step {
+            return (self.um.undo_depth(), Side::default());
+        }
         (self.um.undo_depth(), self.side())
     }
 
+    /// Runs several edits as one action: one undo step and one recalculation.
+    /// If one of them fails, those before it are taken back.
+    pub(crate) fn as_one_step(&mut self, edits: impl FnOnce(&mut Self) -> Result<()>) -> Result<RecalcStats> {
+        if self.in_step {
+            return edits(self).map(|()| RecalcStats::default());
+        }
+        let start = self.begin();
+        self.in_step = true;
+        let result = edits(self);
+        self.in_step = false;
+        let Err(e) = result else { return self.commit(start) };
+        let steps = self.um.undo_depth().saturating_sub(start.0);
+        self.pending_formulas.clear();
+        if steps > 0 || start.1 != self.side() {
+            for _ in 0..steps {
+                self.um.undo()?;
+            }
+            self.restore_side(&start.1);
+            // IronCalc's redo steps are now those of the failed edit.
+            self.redo.clear();
+            self.mark_bridges_dirty();
+            self.recalc()?;
+        }
+        Err(e)
+    }
+
     pub(crate) fn commit(&mut self, start: (usize, Side)) -> Result<RecalcStats> {
+        if self.in_step {
+            return Ok(RecalcStats::default());
+        }
         let steps = self.um.undo_depth().saturating_sub(start.0);
         let after = self.side();
         let changes = if start.1.affects_values(&after) { None } else { self.um.content_changes_since(start.0) };
@@ -990,11 +1029,13 @@ impl Workbook {
             .collect();
         let text = clip.csv().to_string();
         self.clipboard = Some(StoredClipboard { clip, bridges, cut });
+        self.multi_clipboard = None;
         Ok(text)
     }
 
     pub fn clear_clipboard(&mut self) {
         self.clipboard = None;
+        self.multi_clipboard = None;
     }
 
     /// Ctrl+V. If `text` is what CellX itself copied, the cells are pasted with their
@@ -1007,6 +1048,10 @@ impl Workbook {
     /// Like [`Self::paste`]; `from_app` = the UI knows the text came from CellX's own copy
     /// (its rendering of the clipboard text may differ from the engine's).
     pub fn paste_with(&mut self, sheet: u32, at_row: i32, at_col: i32, text: &str, from_app: bool) -> Result<RecalcStats> {
+        if self.multi_clipboard.is_some() && (from_app || self.is_multi_copy(text)) {
+            let all = PasteSpecial { what: PasteWhat::All, op: PasteOp::None, skip_blanks: false, transpose: false };
+            return self.paste_multi(sheet, at_row, at_col, all);
+        }
         let normalize = |s: &str| s.replace("\r\n", "\n").trim_end_matches('\n').to_string();
         let internal = self
             .clipboard
@@ -1353,14 +1398,18 @@ impl Workbook {
     pub fn selection_stats(&self, sheet: u32, range: CellRange) -> Result<SelectionStats> {
         let r = range.normalized();
         let ws = self.model().workbook.worksheet(sheet)?;
-        let mut st = SelectionStats::default();
         let area = (r.r1 - r.r0 + 1) as i64 * (r.c1 - r.c0 + 1) as i64;
         let positions: Vec<(i32, i32)> = if area > 200_000 {
             ws.sheet_data.cells().map(|(row, col, _)| (row, col)).filter(|(row, col)| r.contains(*row, *col)).collect()
         } else {
             (r.r0..=r.r1).flat_map(|row| (r.c0..=r.c1).map(move |col| (row, col))).collect()
         };
-        for (row, col) in positions {
+        self.stats_of_cells(sheet, positions)
+    }
+
+    pub(crate) fn stats_of_cells(&self, sheet: u32, cells: impl IntoIterator<Item = (i32, i32)>) -> Result<SelectionStats> {
+        let mut st = SelectionStats::default();
+        for (row, col) in cells {
             match self.model().get_cell_value_by_index(sheet, row, col)? {
                 ironcalc_base::cell::CellValue::None => {}
                 ironcalc_base::cell::CellValue::Number(n) => {

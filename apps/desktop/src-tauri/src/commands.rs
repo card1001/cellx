@@ -171,7 +171,7 @@ pub(crate) fn lock<'a>(state: &'a State<'_, AppState>) -> CmdResult<parking_lot:
 }
 
 /// Runs an edit and marks the book as changed.
-fn edit<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_core::Result<T>) -> CmdResult<T> {
+pub(crate) fn edit<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_core::Result<T>) -> CmdResult<T> {
     let mut book = lock(state)?;
     let out = f(&mut book.wb).map_err(err)?;
     book.dirty = true;
@@ -179,7 +179,7 @@ fn edit<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_c
     Ok(out)
 }
 
-fn read<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_core::Result<T>) -> CmdResult<T> {
+pub(crate) fn read<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Workbook) -> cellx_core::Result<T>) -> CmdResult<T> {
     let mut book = lock(state)?;
     f(&mut book.wb).map_err(err)
 }

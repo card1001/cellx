@@ -1,0 +1,50 @@
+//! Commands for selections of several ranges (Ctrl+click): each edit is one undo step.
+use cellx_core::datatools::Validation;
+use cellx_core::multi_range::{ClearWhat, FormatChange, LineEdit};
+use cellx_core::objects::CfRuleInput;
+use cellx_core::refs::Axis;
+use cellx_core::workbook::{CellRange, RecalcStats, SelectionStats};
+use tauri::State;
+
+use crate::commands::{edit, read, AppState, CmdResult};
+
+#[tauri::command]
+pub async fn clear_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, what: ClearWhat) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.clear_ranges(sheet, &ranges, what))
+}
+
+#[tauri::command]
+pub async fn format_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, change: FormatChange) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.format_ranges(sheet, &ranges, &change))
+}
+
+#[tauri::command]
+pub async fn fill_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, row: i32, col: i32, input: String) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.fill_ranges(sheet, &ranges, (row, col), &input))
+}
+
+#[tauri::command]
+pub async fn selection_stats_of(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>) -> CmdResult<SelectionStats> {
+    read(&state, |wb| wb.selection_stats_of(sheet, &ranges))
+}
+
+#[tauri::command]
+pub async fn edit_lines(state: State<'_, AppState>, sheet: u32, rows: bool, ranges: Vec<CellRange>, change: LineEdit) -> CmdResult<RecalcStats> {
+    let axis = if rows { Axis::Row } else { Axis::Column };
+    edit(&state, |wb| wb.edit_lines(sheet, axis, &ranges, change))
+}
+
+#[tauri::command]
+pub async fn copy_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, cut: bool) -> CmdResult<String> {
+    read(&state, |wb| wb.copy_ranges(sheet, &ranges, cut))
+}
+
+#[tauri::command]
+pub async fn add_conditional_format_to(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, rule: CfRuleInput) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.add_conditional_format_to(sheet, &ranges, rule))
+}
+
+#[tauri::command]
+pub async fn set_validation_of(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, rule: Option<Validation>) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.set_validation_of(sheet, &ranges, rule))
+}

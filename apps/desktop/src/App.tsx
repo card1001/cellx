@@ -102,7 +102,11 @@ import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
 import { canPointAt, completeFunctions, cycleAbsolute, functionPrefixAt, insertRef, quoteSheet, refSpans } from "./formula";
-import { fontCss, Grid, type Hit, type RefBox, type Selection } from "./grid/Grid";
+import { fontCss, Grid, type Hit, type RefBox } from "./grid/Grid";
+import {
+  addToSelection, copyLayout, extendSelection, isAddClick, isOneCell, isSelected, lineSpans, mainRange, ONE_RANGE_ACTIONS,
+  rangesOf, type Selection, stepInSelection,
+} from "./grid/selection";
 import { addr, colName, normalize, parseAddr, type Pos, type Range, rangeLabel, toTsv } from "./grid/model";
 import { DataSource, SheetSource } from "./grid/sources";
 import { START, tabKey, type Painter, type Session, type Tab } from "./appTypes";
@@ -123,6 +127,12 @@ import { useDialogController } from "./hooks/useDialogController";
 
 const ARROWS: Record<string, Direction> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
 const DELTA: Record<Direction, [number, number]> = { Up: [-1, 0], Down: [1, 0], Left: [0, -1], Right: [0, 1] };
+const MULTI_MSG = "다중 선택 영역에는 이 작업을 할 수 없습니다. 범위 하나만 선택하고 다시 시도하세요.";
+/** What the name box shows: the range, or the active cell of several ranges. */
+const selectionLabel = (s: Selection) => {
+  const all = rangesOf(s);
+  return all.length > 1 ? addr(s.focus) : rangeLabel({ r: all[0].r0, c: all[0].c0 }, { r: all[0].r1, c: all[0].c1 });
+};
 const PROTECTED_MSG = "변경하려는 셀이나 차트가 보호된 시트에 있습니다. 변경하려면 검토 탭에서 시트 보호를 해제하세요. 암호를 입력해야 할 수도 있습니다.";
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
@@ -190,7 +200,7 @@ export default function App() {
   const linkClick = useRef<{ r: number; c: number; t: number } | null>(null);
   const [findMsg, setFindMsg] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const [copyMark, setCopyMark] = useState<{ tab: string; range: Range; cut: boolean } | null>(null);
+  const [copyMark, setCopyMark] = useState<{ tab: string; range: Range | Range[]; cut: boolean } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   const [acDismissed, setAcDismissed] = useState(false);
   const [source, setSource] = useState<SheetSource | DataSource | null>(null);
@@ -502,13 +512,13 @@ export default function App() {
       setSelStats(null);
       return;
     }
-    const rg = normalize(selection.anchor, selection.focus);
-    if (rg.r0 === rg.r1 && rg.c0 === rg.c1) {
+    const all = rangesOf(selection);
+    if (all.length === 1 && isOneCell(all[0])) {
       setSelStats(null);
       return;
     }
     const id = setTimeout(() => {
-      api.selectionStats(tab.index, rg).then(setSelStats).catch(() => setSelStats(null));
+      api.selectionStats(tab.index, all).then(setSelStats).catch(() => setSelStats(null));
     }, 120);
     return () => clearTimeout(id);
   }, [selection, tab, stats]);
@@ -712,7 +722,15 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------- selection helpers
-  const range = () => normalize(selectionRef.current.anchor, selectionRef.current.focus);
+  /** The active range; with several ranges, commands use `ranges()` or refuse (`refuseMulti`). */
+  const range = () => mainRange(selectionRef.current);
+  const ranges = () => rangesOf(selectionRef.current);
+  /** Says so, as Excel does, when a command cannot take several ranges. */
+  const refuseMulti = () => {
+    if (ranges().length === 1) return false;
+    setMsgBox(tr(MULTI_MSG));
+    return true;
+  };
   const rowCount = () => sourceRef.current?.rows.count ?? 1;
   const colCount = () => sourceRef.current?.cols.count ?? 1;
   const clamp = (p: Pos): Pos => ({
@@ -721,7 +739,7 @@ export default function App() {
   });
   const moveTo = (p: Pos, extend = false) => {
     const q = clamp(p);
-    setSelection({ anchor: extend ? selectionRef.current.anchor : q, focus: q });
+    setSelection(extend ? extendSelection(selectionRef.current, q) : { anchor: q, focus: q });
   };
 
   /** What the formula bar shows for the active cell (synchronously, from loaded data). */
@@ -806,7 +824,7 @@ export default function App() {
   const writeSession = async (s: Session, fill: boolean) => {
     if (s.tab.kind === "sheet") {
       const sheet = s.tab.index;
-      const st = await run("계산 중", () => (fill ? api.fillRange(sheet, range(), s.text) : api.setCell(sheet, s.pos.r, s.pos.c, s.text)));
+      const st = await run("계산 중", () => (fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : api.setCell(sheet, s.pos.r, s.pos.c, s.text)));
       if (st) await afterChange(st);
       // A formula typed into a table column that already holds values: offer
       // to make it a 계산된 열 (Excel's AutoCorrect Options).
@@ -831,32 +849,8 @@ export default function App() {
   /** Where the cursor goes after Enter/Tab, including inside a selected range (Excel). */
   const moveAfterEntry = (from: Pos, move: "down" | "up" | "right" | "left") => {
     const [dr, dc] = { down: [1, 0], up: [-1, 0], right: [0, 1], left: [0, -1] }[move];
-    const sel = range();
-    const multi = sel.r0 !== sel.r1 || sel.c0 !== sel.c1;
-    if (multi) {
-      let { r, c } = from;
-      if (dr) {
-        r += dr;
-        if (r > sel.r1) {
-          r = sel.r0;
-          c = c + 1 > sel.c1 ? sel.c0 : c + 1;
-        } else if (r < sel.r0) {
-          r = sel.r1;
-          c = c - 1 < sel.c0 ? sel.c1 : c - 1;
-        }
-      } else {
-        c += dc;
-        if (c > sel.c1) {
-          c = sel.c0;
-          r = r + 1 > sel.r1 ? sel.r0 : r + 1;
-        } else if (c < sel.c0) {
-          c = sel.c1;
-          r = r - 1 < sel.r0 ? sel.r1 : r - 1;
-        }
-      }
-      setSelection({ anchor: selectionRef.current.anchor, focus: { r, c } });
-      return;
-    }
+    const inside = stepInSelection(selectionRef.current, from, move);
+    if (inside) return setSelection(inside);
     if (move === "down" && tabStartCol.current !== null) {
       moveTo({ r: from.r + 1, c: tabStartCol.current });
       tabStartCol.current = null;
@@ -940,7 +934,7 @@ export default function App() {
   const applyStyle = async (path: string, value: string) => {
     if (tabRef.current.kind !== "sheet") return say("데이터 시트에는 서식을 적용할 수 없습니다", true);
     const sheet = tabRef.current.index;
-    const st = await run("서식", () => api.setStyle(sheet, range(), path, value));
+    const st = await run("서식", () => api.formatRanges(sheet, ranges(), { styles: [[path, value]] }));
     if (st) await afterChange(st);
   };
 
@@ -953,7 +947,6 @@ export default function App() {
   const applyFormat = async (r: FormatResult) => {
     if (tabRef.current.kind !== "sheet") return;
     const sheet = tabRef.current.index;
-    if (r.locked !== undefined) await api.setLocked(sheet, range(), r.locked).catch(fail);
     const ops: [string, string][] = [];
     if (r.numFmt !== undefined) ops.push(["num_fmt", r.numFmt]);
     if (r.align !== undefined) ops.push(["alignment.horizontal", r.align]);
@@ -967,45 +960,52 @@ export default function App() {
     if (r.strike !== undefined) ops.push(["font.strike", String(r.strike)]);
     if (r.color !== undefined) ops.push(["font.color", r.color ?? "#000000"]);
     if (r.fill !== undefined) ops.push(["fill.fg_color", r.fill ?? ""]);
-    for (const [p, v] of ops) await api.setStyle(sheet, range(), p, v).catch(fail);
-    if (r.border) await api.setBorder(sheet, range(), r.border, "thin", "#000000").catch(fail);
-    await afterChange();
+    const border = r.border ? { kind: r.border, style: "thin", color: "#000000" } : undefined;
+    const st = await run("서식", () => api.formatRanges(sheet, ranges(), { styles: ops, border, locked: r.locked }));
+    if (st) await afterChange(st);
   };
 
   // ---------------------------------------------------------------- clipboard
-  const copyFromCache = (rg: Range) => {
+  const cachedTexts = (rg: Range) => {
     const src = sourceRef.current;
-    if (!src) return "";
+    if (!src) return [];
     const rows: string[][] = [];
     for (let r = rg.r0; r <= Math.min(rg.r1, rg.r0 + 20000); r++) {
       const row: string[] = [];
       for (let c = rg.c0; c <= Math.min(rg.c1, rg.c0 + 500); c++) row.push(src.cell(r, c)?.text ?? "");
       rows.push(row);
     }
-    return toTsv(rows);
+    return rows;
   };
 
   const doCopy = (cut: boolean, e?: React.ClipboardEvent) => {
-    const rg = range();
-    const text = copyFromCache(rg);
+    const layout = copyLayout(ranges());
+    if (!layout || (cut && layout.ranges.length > 1)) {
+      e?.preventDefault();
+      setMsgBox(tr(MULTI_MSG));
+      return;
+    }
+    const parts = layout.ranges.map(cachedTexts);
+    const text = toTsv(layout.sideBySide ? parts[0].map((_, i) => parts.flatMap((p) => p[i])) : parts.flat());
     if (e) {
       e.preventDefault();
       e.clipboardData.setData("text/plain", text);
     }
     lastCopy.current = { partial: text, full: null };
-    setCopyMark({ tab: tabKey(tabRef.current), range: rg, cut });
+    setCopyMark({ tab: tabKey(tabRef.current), range: layout.ranges, cut });
     const t = tabRef.current;
     if (t.kind === "sheet") {
-      void api.copy(t.index, rg, cut).then((full) => {
+      void api.copyRanges(t.index, layout.ranges, cut).then((full) => {
         lastCopy.current.full = full;
         if (!e || full.trim() !== text.trim()) navigator.clipboard?.writeText(full).catch(() => {});
-      });
+      }).catch(fail);
     } else if (!e) navigator.clipboard?.writeText(text).catch(() => {});
   };
 
   const doPaste = async (text: string) => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return say("데이터 시트에는 붙여넣을 수 없습니다", true);
+    if (refuseMulti()) return;
     const norm = (s: string) => s.replace(/\r\n/g, "\n").replace(/\n+$/, "");
     const internal =
       copyMark !== null &&
@@ -1054,32 +1054,27 @@ export default function App() {
   };
 
   const insertRows = async () => {
-    const rg = range();
-    const st = await onSheetOnly("행 삽입", (s) => api.insertRows(s, rg.r0, rg.r1 - rg.r0 + 1));
+    const st = await onSheetOnly("행 삽입", (s) => api.editLines(s, true, ranges(), "insert"));
     if (st) await afterChange(st);
   };
   const insertColumns = async () => {
-    const rg = range();
-    const st = await onSheetOnly("열 삽입", (s) => api.insertColumns(s, rg.c0, rg.c1 - rg.c0 + 1));
+    const st = await onSheetOnly("열 삽입", (s) => api.editLines(s, false, ranges(), "insert"));
     if (st) await afterChange(st);
   };
   const deleteRows = async () => {
-    const rg = range();
-    const st = await onSheetOnly("행 삭제", (s) => api.deleteRows(s, rg.r0, rg.r1 - rg.r0 + 1));
+    const st = await onSheetOnly("행 삭제", (s) => api.editLines(s, true, ranges(), "delete"));
     if (st) await afterChange(st);
   };
   const deleteColumns = async () => {
-    const rg = range();
-    const st = await onSheetOnly("열 삭제", (s) => api.deleteColumns(s, rg.c0, rg.c1 - rg.c0 + 1));
+    const st = await onSheetOnly("열 삭제", (s) => api.editLines(s, false, ranges(), "delete"));
     if (st) await afterChange(st);
   };
   const wholeCols = () => {
-    const rg = range();
-    return rg.r0 === 1 && rg.r1 >= rowCount();
+    return ranges().every((rg) => rg.r0 === 1 && rg.r1 >= rowCount());
   };
 
   const clearRange = async (what: "contents" | "formats" | "all") => {
-    const st = await onSheetOnly("지우는 중", (s) => api.clear(s, range(), what));
+    const st = await onSheetOnly("지우는 중", (s) => api.clearRanges(s, ranges(), what));
     if (st) await afterChange(st);
   };
 
@@ -1097,6 +1092,7 @@ export default function App() {
   };
 
   const fillDir = async (dir: "down" | "right") => {
+    if (refuseMulti()) return;
     const rg = range();
     let src: Range;
     let target: Range = rg;
@@ -1120,7 +1116,7 @@ export default function App() {
     const v = await ask(rows ? "행 높이" : "열 너비", rows ? "행 높이 (픽셀)" : "열 너비 (픽셀)", String(Math.round(cur ?? 0)));
     const n = Number(v);
     if (!v || !Number.isFinite(n) || n < 0) return;
-    await (rows ? api.setRowHeight(t.index, rg.r0, rg.r1, n) : api.setColumnWidth(t.index, rg.c0, rg.c1, n)).catch(fail);
+    await api.editLines(t.index, rows, ranges(), { size: n }).catch(fail);
     await afterChange();
   };
 
@@ -1154,11 +1150,7 @@ export default function App() {
   const hide = async (rows: boolean, hidden: boolean) => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return;
-    const rg = range();
-    const from = rows ? rg.r0 : rg.c0;
-    const to = rows ? rg.r1 : rg.c1;
-    // Unhiding works on the selection and its neighbours, as in Excel.
-    await api.setHidden(t.index, rows, hidden ? from : Math.max(1, from - 1), hidden ? to : to + 1, hidden).catch(fail);
+    await api.editLines(t.index, rows, ranges(), hidden ? "hide" : "unhide").catch(fail);
     await afterChange();
   };
 
@@ -1422,7 +1414,7 @@ export default function App() {
 
   const toggleFilter = async () => {
     const sheet = sheetOrSay();
-    if (sheet === null) return;
+    if (sheet === null || refuseMulti()) return;
     const f = await run("필터", () => api.toggleAutoFilter(sheet, range()));
     if (f !== undefined) await afterChange();
   };
@@ -1773,7 +1765,7 @@ export default function App() {
   };
 
   const addCf = async (rule: Parameters<typeof api.addConditionalFormat>[2]) => {
-    const st = await onSheetOnly("조건부 서식", (s) => api.addConditionalFormat(s, range(), rule));
+    const st = await onSheetOnly("조건부 서식", (s) => api.addConditionalFormat(s, ranges(), rule));
     if (st) await afterChange(st);
   };
 
@@ -2200,6 +2192,11 @@ export default function App() {
     }
     if (s) void commit("none");
     tabStartCol.current = null;
+    const add = isAddClick(e) && !e.shiftKey && tabRef.current.kind === "sheet" && !painterRef.current;
+    const select = (anchor: Pos, focus: Pos) => {
+      const cur = selectionRef.current;
+      setSelection(add ? addToSelection(cur, anchor, focus) : e.shiftKey ? extendSelection(cur, focus, anchor) : { anchor, focus });
+    };
     if (h.area === "corner") {
       setSelection({ anchor: { r: rowCount(), c: colCount() }, focus: { r: 1, c: 1 } });
     } else if (h.area === "colHeader") {
@@ -2214,16 +2211,17 @@ export default function App() {
       }
       drag.current = "col";
       const ac0 = e.shiftKey ? selectionRef.current.anchor.c : h.c;
-      setSelection({ anchor: { r: rowCount(), c: ac0 }, focus: { r: 1, c: h.c } });
+      select({ r: rowCount(), c: ac0 }, { r: 1, c: h.c });
     } else if (h.area === "rowHeader") {
       drag.current = "row";
       const ar = e.shiftKey ? selectionRef.current.anchor.r : h.r;
-      setSelection({ anchor: { r: ar, c: colCount() }, focus: { r: h.r, c: 1 } });
+      select({ r: ar, c: colCount() }, { r: h.r, c: 1 });
     } else {
       drag.current = "cell";
-      moveTo({ r: h.r, c: h.c }, e.shiftKey);
+      const at = clamp({ r: h.r, c: h.c });
+      select(e.shiftKey ? selectionRef.current.anchor : at, at);
       // A click on a hyperlink follows it; holding the button selects the cell (Excel).
-      linkClick.current = sourceRef.current?.cell(h.r, h.c)?.link && !e.shiftKey && !e.ctrlKey ? { r: h.r, c: h.c, t: Date.now() } : null;
+      linkClick.current = sourceRef.current?.cell(h.r, h.c)?.link && !e.shiftKey && !e.ctrlKey && !e.metaKey ? { r: h.r, c: h.c, t: Date.now() } : null;
     }
     focusGrid();
   };
@@ -2231,10 +2229,12 @@ export default function App() {
   const onCellDrag = (h: Hit) => {
     const d = drag.current;
     const s = sessionRef.current;
+    // The ranges before this one stay (the first range has none).
+    const dragTo = (focus: Pos) => setSelection({ ...selectionRef.current, focus });
     if (d === "point" && s?.point) pointAt(s.point.anchor, { r: h.r, c: h.c });
-    else if (d === "cell") setSelection({ anchor: selectionRef.current.anchor, focus: { r: h.r, c: h.c } });
-    else if (d === "col") setSelection({ anchor: selectionRef.current.anchor, focus: { r: 1, c: h.c } });
-    else if (d === "row") setSelection({ anchor: selectionRef.current.anchor, focus: { r: h.r, c: 1 } });
+    else if (d === "cell") dragTo({ r: h.r, c: h.c });
+    else if (d === "col") dragTo({ r: 1, c: h.c });
+    else if (d === "row") dragTo({ r: h.r, c: 1 });
   };
 
   const onContextMenu = async (h: Hit, x: number, y: number) => {
@@ -2243,9 +2243,7 @@ export default function App() {
     setSelectedShape(null);
     setSelectedSlicer(null);
     if (sessionRef.current) void commit("none");
-    const rg = range();
-    const inside = h.r >= rg.r0 && h.r <= rg.r1 && h.c >= rg.c0 && h.c <= rg.c1;
-    if (!inside) {
+    if (!isSelected(selectionRef.current, { r: h.r, c: h.c })) {
       if (h.area === "rowHeader") setSelection({ anchor: { r: h.r, c: colCount() }, focus: { r: h.r, c: 1 } });
       else if (h.area === "colHeader") setSelection({ anchor: { r: rowCount(), c: h.c }, focus: { r: 1, c: h.c } });
       else moveTo({ r: h.r, c: h.c });
@@ -2328,6 +2326,7 @@ export default function App() {
               {
                 label: "스파크라인 지우기",
                 onClick: async () => {
+                  if (refuseMulti()) return;
                   if (t.kind === "sheet" && (await run("스파크라인 지우기", () => api.deleteSparklines(t.index, range()))) !== null) await afterChange();
                 },
               },
@@ -2408,7 +2407,7 @@ export default function App() {
     },
     border: async (kind) => {
       const thick = kind === "OuterThick";
-      const st = await onSheetOnly("테두리", (s) => api.setBorder(s, range(), thick ? "Outer" : kind, thick ? "thick" : "thin", "#000000"));
+      const st = await onSheetOnly("테두리", (s) => api.formatRanges(s, ranges(), { border: { kind: thick ? "Outer" : kind, style: thick ? "thick" : "thin", color: "#000000" } }));
       if (st) await afterChange(st);
     },
     align: (h) => void applyStyle("alignment.horizontal", detailRef.current?.style.align === h ? "general" : h),
@@ -2433,8 +2432,9 @@ export default function App() {
     rowHeight: () => void setSize(true),
     columnWidth: () => void setSize(false),
     autofitColumns: () => {
-      const rg = range();
-      void autofit(rg.c0, rg.c1);
+      void (async () => {
+        for (const [a, b] of lineSpans(ranges(), false)) await autofit(a, b);
+      })();
     },
     hide: (rows, hidden) => void hide(rows, hidden),
     autosum: (fn) => void autosum(fn),
@@ -2479,6 +2479,7 @@ export default function App() {
     iconSet: (i) => void addCf(iconSetRule(ICON_SETS[i].icons as [string, string][])),
     rating: () => void addCf(ratingRule()),
     clearCf: async (scope) => {
+      if (scope === "selection" && refuseMulti()) return;
       const st = await onSheetOnly("규칙 지우기", (s) => api.clearConditionalFormats(s, scope === "selection" ? range() : null));
       if (st) await afterChange(st);
     },
@@ -2680,9 +2681,9 @@ export default function App() {
     printGrid: (v) => pageSetupState && void changePageSetup({ ...pageSetupState, gridlines: v }),
     printHeadings: (v) => pageSetupState && void changePageSetup({ ...pageSetupState, headings: v }),
     printArea: (set) => {
-      if (!pageSetupState) return;
+      if (!pageSetupState || (set && refuseMulti())) return;
       void changePageSetup({ ...pageSetupState, print_area: set ? range() : null });
-      say(set ? `인쇄 영역: ${rangeLabel(selection.anchor, selection.focus)}` : "인쇄 영역을 해제했습니다");
+      say(set ? `인쇄 영역: ${selectionLabel(selection)}` : "인쇄 영역을 해제했습니다");
     },
     headerFooter: () => setSheetDialog({ kind: "headerFooter" }),
     printTitles: async () => {
@@ -2716,6 +2717,11 @@ export default function App() {
       setZoom(Math.min(4, Math.max(0.1, Math.floor(Math.min((host.width - 60) / w, (host.height - 30) / h) * 10) / 10)));
     },
   };
+
+  for (const name of ONE_RANGE_ACTIONS) {
+    const act = actions[name] as (...args: unknown[]) => void;
+    (actions as unknown as Record<string, typeof act>)[name] = (...args) => (refuseMulti() ? undefined : act(...args));
+  }
 
   // ---------------------------------------------------------------- rendering
   const onSheetTab = tab.kind === "sheet";
@@ -2837,9 +2843,9 @@ export default function App() {
           ref={nameBox}
           className="name-box"
           defaultValue={
-            pictures.find((p) => p.id === selectedPicture)?.name ?? shapes.find((p) => p.id === selectedShape)?.name ?? rangeLabel(selection.anchor, selection.focus)
+            pictures.find((p) => p.id === selectedPicture)?.name ?? shapes.find((p) => p.id === selectedShape)?.name ?? selectionLabel(selection)
           }
-          key={`${tabKey(tab)}:${rangeLabel(selection.anchor, selection.focus)}:${pictures.find((p) => p.id === selectedPicture)?.name ?? ""}:${shapes.find((p) => p.id === selectedShape)?.name ?? ""}`}
+          key={`${tabKey(tab)}:${selectionLabel(selection)}:${pictures.find((p) => p.id === selectedPicture)?.name ?? ""}:${shapes.find((p) => p.id === selectedShape)?.name ?? ""}`}
           onKeyDown={(e) => {
             if (e.key === "Escape") return focusGrid();
             if (e.key !== "Enter") return;
@@ -2861,7 +2867,8 @@ export default function App() {
               if (await goTo(v)) return;
               // A new name in the name box names the selection, as in Excel.
               const t = tabRef.current;
-              if (t.kind === "sheet" && /^[\p{L}_\\][\p{L}\p{N}_.]*$/u.test(v)) {
+              if (ranges().length > 1) refuseMulti();
+              else if (t.kind === "sheet" && /^[\p{L}_\\][\p{L}\p{N}_.]*$/u.test(v)) {
                 const rg = range();
                 const ref = `${quoteSheet(sheetName(t.index))}!$${colName(rg.c0)}$${rg.r0}${rg.r0 === rg.r1 && rg.c0 === rg.c1 ? "" : `:$${colName(rg.c1)}$${rg.r1}`}`;
                 try {
@@ -3030,26 +3037,25 @@ export default function App() {
                   : undefined
               }
               onColumnResize={(c, w, done) => {
-                const rg = range();
-                const [a, b] = rg.r0 === 1 && rg.r1 >= rowCount() && c >= rg.c0 && c <= rg.c1 ? [rg.c0, rg.c1] : [c, c];
-                for (let x = a; x <= b; x++) source.cols.set(x, w);
+                const all = ranges();
+                const cols = all.every((rg) => rg.r0 === 1 && rg.r1 >= rowCount()) && all.some((rg) => c >= rg.c0 && c <= rg.c1) ? all : [{ r0: 1, c0: c, r1: 1, c1: c }];
+                for (const [a, b] of lineSpans(cols, false)) for (let x = a; x <= b; x++) source.cols.set(x, w);
                 force((v) => v + 1);
-                if (done && onSheetTab) void api.setColumnWidth(sheetIndex, a, b, Math.round(w)).then(() => refreshInfo());
+                if (done && onSheetTab) void api.editLines(sheetIndex, false, cols, { size: Math.round(w) }).then(() => refreshInfo()).catch(fail);
               }}
               onRowResize={
                 onSheetTab
                   ? (r, hpx, done) => {
-                      const rg = range();
-                      const [a, b] = rg.c0 === 1 && rg.c1 >= colCount() && r >= rg.r0 && r <= rg.r1 ? [rg.r0, rg.r1] : [r, r];
-                      for (let x = a; x <= b; x++) source.rows.set(x, hpx);
+                      const all = ranges();
+                      const rows = all.every((rg) => rg.c0 === 1 && rg.c1 >= colCount()) && all.some((rg) => r >= rg.r0 && r <= rg.r1) ? all : [{ r0: r, c0: 1, r1: r, c1: 1 }];
+                      for (const [a, b] of lineSpans(rows, true)) for (let x = a; x <= b; x++) source.rows.set(x, hpx);
                       force((v) => v + 1);
-                      if (done) void api.setRowHeight(sheetIndex, a, b, Math.round(hpx)).then(() => refreshInfo());
+                      if (done) void api.editLines(sheetIndex, true, rows, { size: Math.round(hpx) }).then(() => refreshInfo()).catch(fail);
                     }
                   : undefined
               }
               onAutoFitColumn={(c) => {
-                const rg = range();
-                if (rg.r0 === 1 && rg.r1 >= rowCount() && c >= rg.c0 && c <= rg.c1) void autofit(rg.c0, rg.c1);
+                if (wholeCols() && ranges().some((rg) => c >= rg.c0 && c <= rg.c1)) actions.autofitColumns();
                 else void autofit(c, c);
               }}
               onZoom={setZoom}
@@ -3666,10 +3672,8 @@ export default function App() {
             setDialog(null);
             focusGrid();
             if (!v) return;
-            const st =
-              v === "clear" || v.kind === "Any"
-                ? await onSheetOnly("유효성 검사", (s) => api.clearValidation(s, range()))
-                : await onSheetOnly("유효성 검사", (s) => api.setValidation(s, range(), v));
+            const rule = v === "clear" || v.kind === "Any" ? null : v;
+            const st = await onSheetOnly("유효성 검사", (s) => api.setValidation(s, ranges(), rule));
             if (st) await afterChange(st);
           }}
         />
@@ -3960,7 +3964,7 @@ export default function App() {
           selectionOnly={printState.selection}
           hasSelection={(() => {
             const rg = range();
-            return rg.r0 !== rg.r1 || rg.c0 !== rg.c1;
+            return ranges().length === 1 && !isOneCell(rg);
           })()}
           onScope={async (sel) => {
             const job = await buildPrintJob(sel);

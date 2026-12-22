@@ -1034,6 +1034,13 @@ impl Workbook {
         self.commit(start)
     }
 
+    /// Adds a rule in front of the others (its range is already cut out of theirs).
+    pub(crate) fn push_validation(&mut self, v: Validation) {
+        if v.kind != ValidationKind::Any {
+            self.validations.insert(0, v);
+        }
+    }
+
     pub fn clear_validation(&mut self, sheet: u32, range: CellRange) -> Result<RecalcStats> {
         let start = self.begin();
         self.cut_validations(sheet, range);
