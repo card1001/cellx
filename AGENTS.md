@@ -24,7 +24,7 @@ Claude Code, Codex 같은 코딩 에이전트가 이 저장소에서 일할 때 
 
 - 20줄이 넘는 출력에서 개수·합계·검색 결과를 얻을 때는 `ctx_execute`로 실행하고 답만 출력합니다(로그 분석, 큰 JSON, 테스트 결과 집계 등).
 - 큰 파일은 `ctx_execute`의 `file` 매개변수로 넘겨 필요한 부분만 출력하거나, 이미 색인된 내용은 `ctx_search`로 찾습니다.
-- Claude Code는 훅이 큰 출력을 자동으로 줄이지만, Codex에는 훅이 없으므로 위 규칙을 직접 지켜야 효과가 있습니다.
+- Claude Code와 Codex 모두 context-mode 훅을 쓸 수 있습니다. 다만 Codex 훅은 `Bash`, `apply_patch`, context-mode 도구에만 걸리고 훅이 설치되지 않은 환경도 있으므로, 훅에 기대지 말고 위 규칙을 직접 지킵니다.
 
 ## 큰 파일은 필요한 부분만 읽기
 
