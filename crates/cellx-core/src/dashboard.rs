@@ -395,7 +395,7 @@ impl Workbook {
                 let c = self.data().column(&t, &c).map_err(|_| bad(format!("열이 없습니다: {}", f.column)))?.name;
                 outer.push(OuterFilter { table: t, column: c, condition: OuterCondition::Values(f.values.clone()) });
             }
-            let cells = self.evaluate_program(&prog, &[], 0, false, &outer)?;
+            let cells = self.evaluate_program(&prog, &[], 0, false, &[], &outer)?;
             // Dashboard conditions precede the optional card condition. Count
             // actual survivors after all nested CALCULATE steps, before SQL grouping.
             for (field, uses) in applied.into_iter().zip(cells.outer_uses) {

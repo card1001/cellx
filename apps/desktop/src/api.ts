@@ -316,7 +316,7 @@ export type Aggregate = "Sum" | "Count" | "Average" | "Max" | "Min" | "CountDist
 export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; name: string } | { kind: "Model" };
 
 /** 값 표시 형식; `field` is the row or column field a running total runs along. */
-export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" } | { kind: "RunningTotal"; field: string };
+export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" | "PercentOfParentRow" | "PercentOfParentColumn" } | { kind: "RunningTotal"; field: string };
 
 /** A field with a formula over the sums of the source's fields; the formula has no leading `=`. */
 export interface PivotCalcField { name: string; formula: string }
@@ -338,6 +338,8 @@ export interface PivotDef {
   filters?: { field: string; values: string[] }[];
   /** Date fields grouped by year, quarter or month. */
   date_groups?: { field: string; group: DateGroup }[];
+  /** Row fields whose groups have a subtotal, above or below them (not the last row field). */
+  subtotals?: { field: string; top?: boolean }[];
   /** Rows ordered by a value's row total instead of by label. */
   sort?: { value: number; descending: boolean } | null;
   /** Keep only the first this many rows. */

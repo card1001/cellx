@@ -2190,6 +2190,12 @@ Object.assign(english, {"보통 (셀 스타일)": "Neutral", "계산 (셀 스타
 Object.assign(japanese, {"보통 (셀 스타일)": "どちらでもない", "계산 (셀 스타일)": "計算", "입력 (셀 스타일)": "入力"});
 Object.assign(simplifiedChinese, {"보통 (셀 스타일)": "适中", "계산 (셀 스타일)": "计算", "입력 (셀 스타일)": "输入"});
 Object.assign(traditionalChinese, {"보통 (셀 스타일)": "中等", "계산 (셀 스타일)": "計算方式", "입력 (셀 스타일)": "輸入"});
+// Pivot subtotals and percentages of the parent's total.
+Object.assign(english, {"소계": "Subtotal", "소계 표시 안 함": "No subtotals", "그룹 하단에 소계": "Subtotals at bottom of group", "그룹 상단에 소계": "Subtotals at top of group", "상위 행 합계 비율": "% of Parent Row Total", "상위 열 합계 비율": "% of Parent Column Total"});
+Object.assign(japanese, {"소계": "小計", "소계 표시 안 함": "小計を表示しない", "그룹 하단에 소계": "グループの末尾に小計", "그룹 상단에 소계": "グループの先頭に小計", "상위 행 합계 비율": "親行集計に対する比率", "상위 열 합계 비율": "親列集計に対する比率"});
+Object.assign(simplifiedChinese, {"소계": "分类汇总", "소계 표시 안 함": "不显示分类汇总", "그룹 하단에 소계": "在组的底部显示分类汇总", "그룹 상단에 소계": "在组的顶部显示分类汇总", "상위 행 합계 비율": "父行汇总的百分比", "상위 열 합계 비율": "父列汇总的百分比"});
+Object.assign(traditionalChinese, {"소계": "小計", "소계 표시 안 함": "不顯示小計", "그룹 하단에 소계": "在群組底部顯示小計", "그룹 상단에 소계": "在群組頂端顯示小計", "상위 행 합계 비율": "父項列總和百分比", "상위 열 합계 비율": "父項欄總和百分比"});
+
 // Command search (Alt+Q).
 Object.assign(english, {"명령 검색 (Alt+Q)": "Search commands (Alt+Q)", "명령 검색": "Search commands", "최근에 사용한 명령": "Recently used commands", "일치하는 명령이 없습니다": "No matching commands", "명령 이름이나 초성을 입력하세요": "Type a command name", "빠른 실행 도구 모음": "Quick Access Toolbar"});
 Object.assign(japanese, {"명령 검색 (Alt+Q)": "コマンド検索 (Alt+Q)", "명령 검색": "コマンド検索", "최근에 사용한 명령": "最近使ったコマンド", "일치하는 명령이 없습니다": "一致するコマンドはありません", "명령 이름이나 초성을 입력하세요": "コマンド名を入力してください", "빠른 실행 도구 모음": "クイック アクセス ツール バー"});

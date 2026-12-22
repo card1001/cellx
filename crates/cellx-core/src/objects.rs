@@ -117,7 +117,7 @@ pub(crate) fn value_input(v: &Scalar) -> String {
     }
 }
 
-fn compare_keys(a: &Scalar, b: &Scalar) -> Ordering {
+pub(crate) fn compare_keys(a: &Scalar, b: &Scalar) -> Ordering {
     let rank = |s: &Scalar| match s {
         Scalar::Number(_) => 0,
         Scalar::Text(_) => 1,
@@ -1193,6 +1193,9 @@ impl Workbook {
             for g in &mut def.date_groups {
                 canon(&mut g.field)?;
             }
+            for s in &mut def.subtotals {
+                canon(&mut s.field)?;
+            }
             for v in &mut def.values {
                 if let Some(m) = &v.measure {
                     let name = self.measure_name(m)?;
@@ -1202,6 +1205,7 @@ impl Workbook {
             }
         }
         def.calculated = self.check_pivot_calculated(&def)?;
+        def.tidy_subtotals();
         for k in 0..def.values.len() {
             // Excel always sums a calculated field.
             if def.calculated_of(&def.values[k]).is_some() {
@@ -1355,6 +1359,10 @@ impl Workbook {
                 self.um.update_range_style(&t.area(def.sheet), "fill.fg_color", "#DDEBF7")?;
                 self.um.update_range_style(&t.area(def.sheet), "font.b", "true")?;
             }
+            for r in &grid.subtotal_rows {
+                let t = CellRange { r0: def.row + r, c0: def.col, r1: def.row + r, c1: def.col + cols - 1 };
+                self.um.update_range_style(&t.area(def.sheet), "font.b", "true")?;
+            }
             let body = CellRange { r0: def.row + grid.header_rows, c0: def.col + grid.label_cols, r1: def.row + rows - 1, c1: def.col + cols - 1 };
             if body.r1 >= body.r0 && body.c1 >= body.c0 {
                 // Which value a column holds, and whether it is a percentage.
@@ -1383,7 +1391,7 @@ impl Workbook {
         def.excel_items = None;
         // Slicer buttons follow the data as of this refresh.
         self.pivot_slicer_items.clear();
-        let text = |r: i32, c: i32| key_text(grid.cells.get(r as usize).and_then(|row| row.get(c as usize)).unwrap_or(&Scalar::Empty));
+        let text = |r: i32, c: i32| crate::pivotxml::layout_text(grid.cells.get(r as usize).and_then(|row| row.get(c as usize)).unwrap_or(&Scalar::Empty));
         def.lookup = crate::pivotxml::cellx_layout(def, text).map(std::sync::Arc::new);
         Ok(())
     }
@@ -1761,7 +1769,7 @@ impl Workbook {
                 }
             }
         }
-        let m = self.evaluate_program(&prog, &slicers, def.rows.len(), def.columns.is_some(), &outer)?;
+        let m = self.evaluate_program(&prog, &slicers, def.rows.len(), def.columns.is_some(), &def.group_prefixes(), &outer)?;
         self.pivot_layout_grid(def, m.row_keys, m.col_keys, m.cells, m.row_totals, m.col_totals, m.grand)
     }
 
@@ -1803,6 +1811,9 @@ impl Workbook {
         let bit = |i: usize| 1u64 << (nf - 1 - i);
         let all_r: u64 = (0..nr).map(bit).sum();
         let c_bit = if has_c { bit(nr) } else { 0 };
+        // Groups of the outer row fields, for subtotals: their values are kept
+        // among the cells and row totals, by the group's items.
+        let prefixes = def.group_prefixes();
 
         let mut row_keys: Vec<Vec<Scalar>> = Vec::new();
         let mut col_keys: Vec<Scalar> = Vec::new();
@@ -1833,7 +1844,7 @@ impl Workbook {
                 }
                 (aggs, slots)
             };
-            let rows = self.pivot_rows(&q, nr, has_c, &aggs.join(", "), table)?;
+            let rows = self.pivot_rows(&q, nr, has_c, &prefixes, &aggs.join(", "), table)?;
             for row in rows {
                 let g = match &row[nf] {
                     Scalar::Number(n) => *n as u64,
@@ -1844,6 +1855,13 @@ impl Workbook {
                 let vals: Vec<Scalar> = row[nf + 1..].to_vec();
                 let r_grouped = g & all_r == 0;
                 let c_grouped = has_c && g & c_bit == 0;
+                if let Some(&n) = prefixes.iter().find(|&&n| g & all_r == (n..nr).map(bit).sum::<u64>()) {
+                    let key = id(&rk[..n]);
+                    let blank = || vec![Scalar::Empty; ns];
+                    let slot = if c_grouped { cells.entry((key, key_text(&ck))).or_insert_with(blank) } else { row_totals.entry(key).or_insert_with(blank) };
+                    place(slot, &slots, vals);
+                    continue;
+                }
                 match (nr > 0 && r_grouped, c_grouped) {
                     (true, true) => {
                         let slot = cells.entry((id(&rk), key_text(&ck))).or_insert_with(|| vec![Scalar::Empty; ns]);
@@ -1888,7 +1906,7 @@ impl Workbook {
     /// One pivot query: GROUPING SETS give the cells, row and column totals
     /// and the grand total. Each row is the fields, the grouping id, then the
     /// aggregates.
-    fn pivot_rows(&mut self, q: &[String], nr: usize, has_c: bool, aggs_sql: &str, table: &str) -> Result<Vec<Vec<Scalar>>> {
+    fn pivot_rows(&mut self, q: &[String], nr: usize, has_c: bool, prefixes: &[usize], aggs_sql: &str, table: &str) -> Result<Vec<Vec<Scalar>>> {
         let fields = q;
         let rset = q[..nr].join(", ");
         let mut sets = Vec::new();
@@ -1900,6 +1918,13 @@ impl Workbook {
             sets.push(format!("({})", q[nr]));
         } else if nr > 0 {
             sets.push(format!("({rset})"));
+        }
+        for &n in prefixes {
+            let group = q[..n].join(", ");
+            if has_c {
+                sets.push(format!("({group}, {})", q[nr]));
+            }
+            sets.push(format!("({group})"));
         }
         sets.push("()".into());
         let grouping = if fields.is_empty() { "0".to_string() } else { format!("GROUPING({})", q.join(", ")) };
@@ -1932,7 +1957,16 @@ impl Workbook {
         });
         col_keys.sort_by(compare_keys);
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
-        if let Some(sort) = def.sort.filter(|s| s.value < nv) {
+        if def.has_subtotals() {
+            let sort = def.sort.filter(|s| s.value < nv);
+            crate::pivot_subtotals::sort_groups(&mut row_keys, |group| {
+                let n = match row_totals.get(&id(group)).and_then(|v| v.get(sort?.value)) {
+                    Some(Scalar::Number(n)) => *n,
+                    _ => f64::NEG_INFINITY,
+                };
+                Some(if sort?.descending { -n } else { n })
+            });
+        } else if let Some(sort) = def.sort.filter(|s| s.value < nv) {
             let total = |k: &Vec<Scalar>| match row_totals.get(&id(k)).and_then(|v| v.get(sort.value)) {
                 Some(Scalar::Number(n)) => *n,
                 _ => f64::NEG_INFINITY,
@@ -1956,6 +1990,8 @@ impl Workbook {
         let label_cols = nr.max(1);
         let mut out: Vec<Vec<Scalar>> = Vec::new();
         let text = |s: &str| Scalar::Text(s.to_string());
+        let mut subtotal_rows = Vec::new();
+        let lines = crate::pivot_subtotals::lines(def, &row_keys);
         let header_rows;
         if has_c {
             // Caption row: value label and "열 레이블".
@@ -1976,8 +2012,12 @@ impl Workbook {
             out.push(head);
             header_rows = 2;
             if nr > 0 {
-                for rk in &row_keys {
-                    let mut line: Vec<Scalar> = rk.iter().map(|k| if matches!(k, Scalar::Empty) { text("(비어 있음)") } else { k.clone() }).collect();
+                for line in &lines {
+                    let rk = line.key;
+                    if line.subtotal {
+                        subtotal_rows.push(out.len() as i32);
+                    }
+                    let mut line = line.labels(nr);
                     for ck in &col_keys {
                         match cells.get(&(id(rk), key_text(ck))) {
                             Some(v) => line.extend(v.iter().cloned()),
@@ -2001,8 +2041,12 @@ impl Workbook {
             head.extend(labels.iter().map(|l| text(l)));
             out.push(head);
             header_rows = 1;
-            for rk in &row_keys {
-                let mut line: Vec<Scalar> = rk.iter().map(|k| if matches!(k, Scalar::Empty) { text("(비어 있음)") } else { k.clone() }).collect();
+            for line in &lines {
+                let rk = line.key;
+                if line.subtotal {
+                    subtotal_rows.push(out.len() as i32);
+                }
+                let mut line = line.labels(nr);
                 line.extend(row_totals.get(&id(rk)).cloned().unwrap_or_else(|| vec![Scalar::Empty; nv]));
                 out.push(line);
             }
@@ -2013,7 +2057,7 @@ impl Workbook {
             total.extend(grand.iter().cloned());
             out.push(total);
         }
-        Ok(PivotGrid { cells: out, header_rows, label_cols: if nr == 0 && !has_c { 0 } else { label_cols as i32 }, total_row: true })
+        Ok(PivotGrid { cells: out, header_rows, label_cols: if nr == 0 && !has_c { 0 } else { label_cols as i32 }, total_row: true, subtotal_rows })
     }
 }
 
@@ -2038,7 +2082,8 @@ pub(crate) fn date_group_sql(f: &str, group: DateGroup) -> String {
 /// over the rows and columns in the order they are laid out. Percentages are
 /// of the totals the pivot shows; an item without rows is 0%. A running total
 /// has no total along its own field (blank, as in Excel) and starts again for
-/// each combination of the other fields.
+/// each combination of the other fields. The groups of the outer row fields
+/// (`PivotDef::group_prefixes`) are rows like the others here.
 fn show_values_as(
     def: &PivotDef,
     row_keys: &[Vec<Scalar>],
@@ -2053,7 +2098,13 @@ fn show_values_as(
     }
     let nv = def.values.len();
     let join = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
-    let rows: Vec<String> = row_keys.iter().map(|k| join(k)).collect();
+    // The rows, then the groups of each prefix from the innermost out.
+    let mut levels: Vec<Vec<&[Scalar]>> = vec![row_keys.iter().map(Vec::as_slice).collect()];
+    for &n in def.group_prefixes().iter().rev() {
+        let mut seen = HashSet::new();
+        levels.push(row_keys.iter().map(|k| &k[..n]).filter(|k| seen.insert(join(k))).collect());
+    }
+    let rows: Vec<String> = levels.iter().flatten().map(|k| join(k)).collect();
     let cols: Vec<String> = col_keys.iter().map(key_text).collect();
     let blank = || vec![Scalar::Empty; nv];
     // Cells without rows also show something (0%, or the running total so far).
@@ -2084,16 +2135,24 @@ fn show_values_as(
                     *v = sum.clone();
                 };
                 if let Some(at) = def.rows.iter().position(|f| f.eq_ignore_ascii_case(field)) {
-                    // The row's other fields: each combination runs on its own.
-                    let others: Vec<String> = row_keys
+                    // The row's other fields: each combination runs on its own,
+                    // apart from the other levels (their keys are of other
+                    // lengths). A group of fields outside the running one has
+                    // no total, like the grand total.
+                    let others: Vec<String> = levels
                         .iter()
-                        .map(|key| join(&key.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, x)| x.clone()).collect::<Vec<_>>()))
+                        .flatten()
+                        .map(|key| format!("{}\u{1e}", key.len()) + &join(&key.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, x)| x.clone()).collect::<Vec<_>>()))
                         .collect();
                     for c in &cols {
                         let mut sums: HashMap<&str, Scalar> = HashMap::new();
-                        for (r, other) in rows.iter().zip(&others) {
+                        for ((r, other), key) in rows.iter().zip(&others).zip(levels.iter().flatten()) {
                             if let Some(slot) = cells.get_mut(&(r.clone(), c.clone())) {
-                                run(sums.entry(other).or_insert(Scalar::Empty), &mut slot[k]);
+                                if at < key.len() {
+                                    run(sums.entry(other).or_insert(Scalar::Empty), &mut slot[k]);
+                                } else {
+                                    slot[k] = Scalar::Empty;
+                                }
                             }
                         }
                         if let Some(slot) = col_totals.get_mut(c) {
@@ -2101,9 +2160,13 @@ fn show_values_as(
                         }
                     }
                     let mut sums: HashMap<&str, Scalar> = HashMap::new();
-                    for (r, other) in rows.iter().zip(&others) {
+                    for ((r, other), key) in rows.iter().zip(&others).zip(levels.iter().flatten()) {
                         if let Some(slot) = row_totals.get_mut(r) {
-                            run(sums.entry(other).or_insert(Scalar::Empty), &mut slot[k]);
+                            if at < key.len() {
+                                run(sums.entry(other).or_insert(Scalar::Empty), &mut slot[k]);
+                            } else {
+                                slot[k] = Scalar::Empty;
+                            }
                         }
                     }
                 } else if def.columns.as_ref().is_some_and(|f| f.eq_ignore_ascii_case(field)) {
@@ -2135,19 +2198,47 @@ fn show_values_as(
                 }
                 grand[k] = Scalar::Empty;
             }
+            Some(ShowAs::PercentOfParentRow) => {
+                // Rows before the groups they are in, whose own values they need.
+                for (r, key) in rows.iter().zip(levels.iter().flatten()) {
+                    let parent = (key.len() > 1).then(|| join(&key[..key.len() - 1]));
+                    for c in &cols {
+                        let of = match &parent {
+                            Some(p) => cells.get(&(p.clone(), c.clone())),
+                            None => col_totals.get(c),
+                        };
+                        let of = of.map_or(Scalar::Empty, |s| s[k].clone());
+                        if let Some(slot) = cells.get_mut(&(r.clone(), c.clone())) {
+                            slot[k] = ratio(&slot[k], &of);
+                        }
+                    }
+                    let of = match &parent {
+                        Some(p) => row_totals.get(p).map_or(Scalar::Empty, |s| s[k].clone()),
+                        None => grand[k].clone(),
+                    };
+                    if let Some(slot) = row_totals.get_mut(r) {
+                        slot[k] = ratio(&slot[k], &of);
+                    }
+                }
+                for slot in col_totals.values_mut().map(|s| &mut s[k]).chain([&mut grand[k]]) {
+                    *slot = ratio(slot, slot);
+                }
+            }
             Some(percent) => {
+                // With one column field, a column's parent is the row's total.
+                let of_row = matches!(percent, ShowAs::PercentOfRow | ShowAs::PercentOfParentColumn);
                 let all = grand[k].clone();
                 let total = |m: &HashMap<String, Vec<Scalar>>, key: &str| m.get(key).map_or(Scalar::Empty, |s| s[k].clone());
                 for ((r, c), slot) in cells.iter_mut() {
                     let of = match percent {
-                        ShowAs::PercentOfRow => total(row_totals, r),
+                        _ if of_row => total(row_totals, r),
                         ShowAs::PercentOfColumn => total(col_totals, c),
                         _ => all.clone(),
                     };
                     slot[k] = ratio(&slot[k], &of);
                 }
                 for slot in row_totals.values_mut() {
-                    let of = if *percent == ShowAs::PercentOfRow { slot[k].clone() } else { all.clone() };
+                    let of = if of_row { slot[k].clone() } else { all.clone() };
                     slot[k] = ratio(&slot[k], &of);
                 }
                 for slot in col_totals.values_mut() {
@@ -2183,6 +2274,8 @@ struct PivotGrid {
     header_rows: i32,
     label_cols: i32,
     total_row: bool,
+    /// Rows of subtotals, from the first one of `cells`.
+    subtotal_rows: Vec<i32>,
 }
 
 pub(crate) fn header_names_pub(wb: &Workbook, sheet: u32, row: i32, c0: i32, c1: i32) -> Vec<String> {
@@ -2347,6 +2440,7 @@ pub(crate) mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2403,6 +2497,7 @@ pub(crate) mod tests {
             date_groups: vec![],
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2466,6 +2561,7 @@ pub(crate) mod tests {
             date_groups: vec![],
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         }
@@ -2599,6 +2695,7 @@ pub(crate) mod tests {
             date_groups: vec![],
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2624,6 +2721,7 @@ pub(crate) mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2688,6 +2786,7 @@ pub(crate) mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: Some(PivotLayout {
                 data_fields: vec![vec!["Sum of Score".into(), "Score".into()]],
                 row_fields: vec!["Category".into()],
@@ -2741,6 +2840,7 @@ pub(crate) mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2814,6 +2914,7 @@ pub(crate) mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         }
