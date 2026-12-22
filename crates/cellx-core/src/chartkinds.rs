@@ -162,6 +162,9 @@ pub fn derive(chart: &Chart, mut data: ChartData) -> ChartData {
     if !chart.kind.derived() {
         return data;
     }
+    if chart.kind == ChartKind::BoxPlot {
+        return crate::bubblebox::derive_boxes(data, chart.quartile_inclusive);
+    }
     let first = (0..data.series.len()).find(|i| !data.hidden_series.contains(i));
     data.series = first.map(|i| data.series.swap_remove(i)).into_iter().collect();
     data.hidden_series.clear();
@@ -227,6 +230,8 @@ pub struct ChartSource {
     pub totals: Vec<usize>,
     #[serde(default)]
     pub waterfall_colors: WaterfallColors,
+    #[serde(default)]
+    pub quartile_inclusive: bool,
 }
 
 impl ChartSource {
@@ -239,6 +244,7 @@ impl ChartSource {
             bins: c.bins,
             totals: c.totals.clone(),
             waterfall_colors: c.waterfall_colors.clone(),
+            quartile_inclusive: c.quartile_inclusive,
         })
     }
 
@@ -257,7 +263,7 @@ impl ChartSource {
     }
 }
 
-fn num_lit(values: &[Option<f64>]) -> String {
+pub(crate) fn num_lit(values: &[Option<f64>]) -> String {
     let pts: String = values
         .iter()
         .enumerate()
@@ -266,14 +272,14 @@ fn num_lit(values: &[Option<f64>]) -> String {
     format!(r#"<c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="{}"/>{pts}</c:numLit></c:val>"#, values.len())
 }
 
-fn str_lit(values: &[String]) -> String {
+pub(crate) fn str_lit(values: &[String]) -> String {
     let pts: String = values.iter().enumerate().map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{}</c:v></c:pt>"#, esc(v))).collect();
     format!(r#"<c:cat><c:strLit><c:ptCount val="{}"/>{pts}</c:strLit></c:cat>"#, values.len())
 }
 
 /// The name cell of the data, so that a program that drops CellX's extension
 /// still leaves the chart tied to its sheet.
-fn name_xml(ch: &ChartXml, s: Option<&Series>) -> String {
+pub(crate) fn name_xml(ch: &ChartXml, s: Option<&Series>) -> String {
     match s.and_then(|s| s.name_ref.map(|cell| (s, cell))) {
         Some((s, cell)) => format!(
             r#"<c:tx><c:strRef><c:f>{}</c:f>{}</c:strRef></c:tx>"#,
@@ -284,20 +290,24 @@ fn name_xml(ch: &ChartXml, s: Option<&Series>) -> String {
     }
 }
 
-const SHOW: &str = r#"<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>"#;
-const AXES: &str = r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#;
+pub(crate) const SHOW: &str = r#"<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>"#;
+pub(crate) const AXES: &str = r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#;
 
 fn fill(color: &str) -> String {
     format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{}"/></a:solidFill></c:spPr>"#, color.trim_start_matches('#'))
 }
 
-/// The plot of a derived chart, and the legend entries to leave out.
-pub(crate) fn plot_xml(ch: &ChartXml, source: &ChartSource) -> (String, Vec<usize>) {
+/// The plot of a derived chart, the legend entries to leave out, and bounds of
+/// the value axis when they are not left to the program.
+pub(crate) fn plot_xml(ch: &ChartXml, source: &ChartSource) -> (String, Vec<usize>, Option<(f64, f64)>) {
     let s = ch.data.series.first();
-    if source.kind == ChartKind::Histogram {
-        (histogram_xml(ch, s, source.data_labels), Vec::new())
-    } else {
-        waterfall_xml(ch, s, source)
+    match source.kind {
+        ChartKind::BoxPlot => crate::bubblebox::box_xml(ch, source.data_labels),
+        ChartKind::Histogram => (histogram_xml(ch, s, source.data_labels), Vec::new(), None),
+        _ => {
+            let (plot, unlisted) = waterfall_xml(ch, s, source);
+            (plot, unlisted, None)
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { boxScale } from "./BubbleBox";
 import { ChartSvg, chartSettings, stackSpans, visibleChartData } from "./Chart";
 import type { Chart, ChartData } from "../api";
 
@@ -208,5 +209,45 @@ describe("radar, histogram and waterfall charts", () => {
     expect(html).toContain(">-30</text>");
     for (const name of ["증가", "감소", "총계"]) expect(html).toContain(`>${name}</text>`);
     expect(html).not.toContain("숨김");
+  });
+});
+
+describe("bubble and box charts", () => {
+  const draw = (d: ChartData, more: Partial<React.ComponentProps<typeof ChartSvg>> & { kind: Chart["kind"] }) =>
+    renderToStaticMarkup(<ChartSvg data={d} width={480} height={288} legend {...more} />);
+
+  it("sizes bubbles by area and leaves out negative and blank sizes", () => {
+    const d: ChartData = {
+      title: "", categories: ["1", "2", "3", "4"], x_values: [1, 2, 3, 4], sheet: 0,
+      series: [{ name: "A", values: [10, -20, 30, 15], sizes: [5, -3, null, 20] }],
+    };
+    const r = [...draw(d, { kind: "Bubble", dataLabels: true }).matchAll(/class="bubble"[^>]* r="([\d.]+)"/g)].map((m) => Number(m[1]));
+    expect(r).toHaveLength(2);
+    expect(r[1] / r[0]).toBeCloseTo(2, 6);
+  });
+
+  it("draws boxes, whiskers, medians, means and outliers, below zero too", () => {
+    const box = (q1: number, outliers: number[]) => ({ q1, median: q1 + 1, q3: q1 + 4, mean: q1 + 2, low: q1 - 2, high: q1 + 6, outliers });
+    const d: ChartData = {
+      title: "", categories: ["가", "나"], x_values: null, sheet: 0,
+      series: [{ name: "A", values: [1, -9] }, { name: "B", values: [3, null] }],
+      boxes: [[box(0, [20]), box(-10, [])], [box(2, [-15, 18]), null]],
+    };
+    const html = draw(d, { kind: "BoxPlot" });
+    expect(html.match(/box-body/g)).toHaveLength(3);
+    expect(html.match(/box-median/g)).toHaveLength(3);
+    expect(html.match(/box-mean/g)).toHaveLength(3);
+    expect(html.match(/box-outlier/g)).toHaveLength(3);
+    expect(html).toContain(">가</text>");
+    expect(html).not.toContain("NaN");
+    expect(html).not.toMatch(/height="-/);
+  });
+
+  it("names the boxes of one group by their series, on the file's axis", () => {
+    const one = { q1: 1, median: 2, q3: 3, mean: 2, low: 0, high: 4, outliers: [] };
+    const d: ChartData = { title: "", categories: [""], x_values: null, sheet: 0, series: [{ name: "국어", values: [2] }], boxes: [[one]] };
+    expect(draw(d, { kind: "BoxPlot", legend: false })).toContain(">국어</text>");
+    expect(boxScale(1000, 1010)).toEqual({ min: 1000, max: 1010, step: 2 });
+    expect(boxScale(-40, 30)).toEqual({ min: -40, max: 40, step: 20 });
   });
 });
