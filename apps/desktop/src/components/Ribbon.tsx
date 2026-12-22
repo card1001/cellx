@@ -9,6 +9,7 @@ import { COLOR_SCALES, DATA_BARS, HIGHLIGHT, type HighlightKind, ICON_SETS } fro
 import { CHART_KINDS } from "./Chart";
 import { FORMAT_CHOICES, formatLabel } from "../formats";
 import { ColorPicker } from "./ColorPicker";
+import { CellStyleMenu, type CellStyleActions } from "./CellStyles";
 
 /** The letter on the font buttons: 가 in Korean Excel, B / I / U / S / A elsewhere. */
 function glyph(kind: "a" | "b" | "i" | "u" | "s"): string {
@@ -140,6 +141,7 @@ export interface RibbonActions {
   printTitles(): void;
   printArea(set: boolean): void;
   headerFooter(): void;
+  cellStyles: CellStyleActions;
   pageBreak(kind: "insert" | "remove" | "reset"): void;
   togglePageBreaks(): void;
 }
@@ -555,6 +557,7 @@ export function Ribbon(props: Props) {
                   </div>
                 )}
               />
+              <CellStyleMenu actions={a.cellStyles} />
             </Group>
             <Group label={tr("셀")}>
               <Dropdown

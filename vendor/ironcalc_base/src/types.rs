@@ -545,6 +545,14 @@ pub struct Style {
     pub font: Font,
     pub border: Border,
     pub quote_prefix: bool,
+    /// CellX: the `cellStyleXfs` index of the named cell style the cell uses
+    /// (0 = Normal), so copying, undo and later formatting keep it.
+    #[serde(default, skip_serializing_if = "is_zero_style")]
+    pub named: i32,
+}
+
+fn is_zero_style(n: &i32) -> bool {
+    *n == 0
 }
 
 impl Default for Style {
@@ -556,6 +564,7 @@ impl Default for Style {
             font: Font::default(),
             border: Border::default(),
             quote_prefix: false,
+            named: 0,
         }
     }
 }

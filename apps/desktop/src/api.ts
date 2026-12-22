@@ -16,6 +16,31 @@ export interface BorderView {
   color: string;
 }
 
+export interface CellStyleInfo {
+  name: string;
+  /** Korean name of a built-in style; null for others. */
+  label: string | null;
+  section: string;
+  custom: boolean;
+  preview: {
+    fill: string | null;
+    color: string | null;
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    size: number;
+    border_top: string | null;
+    border_bottom: string | null;
+    border_left: string | null;
+  };
+}
+
+export interface CellStyleGallery {
+  styles: CellStyleInfo[];
+  /** The style of the active cell. */
+  active: string;
+}
+
 export interface CellStyle {
   bold?: boolean;
   italic?: boolean;
@@ -1227,6 +1252,12 @@ export const api = {
     invoke<RecalcStats>("fill_ranges", { sheet, ranges, row, col, input }),
   clearRanges: (sheet: number, ranges: Range[], what: "contents" | "formats" | "all") =>
     invoke<RecalcStats>("clear_ranges", { sheet, ranges, what }),
+  cellStyleGallery: (sheet: number, row: number, col: number) => invoke<CellStyleGallery>("cell_style_gallery", { sheet, row, col }),
+  applyCellStyle: (sheet: number, ranges: Range[], name: string) => invoke<RecalcStats>("apply_cell_style", { sheet, ranges, name }),
+  createCellStyle: (sheet: number, row: number, col: number, name: string) => invoke<RecalcStats>("create_cell_style", { sheet, row, col, name }),
+  updateCellStyle: (sheet: number, row: number, col: number, name: string) => invoke<RecalcStats>("update_cell_style", { sheet, row, col, name }),
+  renameCellStyle: (name: string, newName: string) => invoke<RecalcStats>("rename_cell_style", { name, newName }),
+  deleteCellStyle: (name: string) => invoke<RecalcStats>("delete_cell_style", { name }),
   /** Every format change of all ranges as one undo step. */
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>

@@ -87,6 +87,41 @@ fn get_border(
     Ok(Some(BorderItem { style, color }))
 }
 
+fn parse_alignment(alignment_node: &XmlNode) -> Alignment {
+    let wrap_text = get_bool_false(alignment_node, "wrapText");
+
+    let horizontal = match alignment_node.attribute("horizontal") {
+        Some("center") => HorizontalAlignment::Center,
+        Some("centerContinuous") => HorizontalAlignment::CenterContinuous,
+        Some("distributed") => HorizontalAlignment::Distributed,
+        Some("fill") => HorizontalAlignment::Fill,
+        Some("general") => HorizontalAlignment::General,
+        Some("justify") => HorizontalAlignment::Justify,
+        Some("left") => HorizontalAlignment::Left,
+        Some("right") => HorizontalAlignment::Right,
+        // TODO: Should we fail in this case or set the alignment to default?
+        Some(_) => HorizontalAlignment::default(),
+        None => HorizontalAlignment::default(),
+    };
+
+    let vertical = match alignment_node.attribute("vertical") {
+        Some("bottom") => VerticalAlignment::Bottom,
+        Some("center") => VerticalAlignment::Center,
+        Some("distributed") => VerticalAlignment::Distributed,
+        Some("justify") => VerticalAlignment::Justify,
+        Some("top") => VerticalAlignment::Top,
+        // TODO: Should we fail in this case or set the alignment to default?
+        Some(_) => VerticalAlignment::default(),
+        None => VerticalAlignment::default(),
+    };
+
+    Alignment {
+        horizontal,
+        vertical,
+        wrap_text,
+    }
+}
+
 pub(super) fn load_styles<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     theme: &Theme,
@@ -320,7 +355,11 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
             continue;
         };
         let xf_id = get_number(cell_style, "xfId");
-        let builtin_id = get_number(cell_style, "builtinId");
+        // CellX: a user style has no builtinId; 0 would make it "Normal".
+        let builtin_id = match cell_style.attribute("builtinId") {
+            Some(_) => get_number(cell_style, "builtinId"),
+            None => -1,
+        };
         // NB: A builtin style could be hidden (this is removed in the UI)
         // <cellStyle name="Linked Cell" xfId="8" builtinId="24" hidden="1"/>
         // NB: A builtin style could be modified
@@ -368,39 +407,7 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
             .filter(|n| n.has_tag_name("alignment"))
             .collect::<Vec<&XmlNode>>();
         let alignment = if alignment_nodes.len() == 1 {
-            let alignment_node = alignment_nodes[0];
-            let wrap_text = get_bool_false(alignment_node, "wrapText");
-
-            let horizontal = match alignment_node.attribute("horizontal") {
-                Some("center") => HorizontalAlignment::Center,
-                Some("centerContinuous") => HorizontalAlignment::CenterContinuous,
-                Some("distributed") => HorizontalAlignment::Distributed,
-                Some("fill") => HorizontalAlignment::Fill,
-                Some("general") => HorizontalAlignment::General,
-                Some("justify") => HorizontalAlignment::Justify,
-                Some("left") => HorizontalAlignment::Left,
-                Some("right") => HorizontalAlignment::Right,
-                // TODO: Should we fail in this case or set the alignment to default?
-                Some(_) => HorizontalAlignment::default(),
-                None => HorizontalAlignment::default(),
-            };
-
-            let vertical = match alignment_node.attribute("vertical") {
-                Some("bottom") => VerticalAlignment::Bottom,
-                Some("center") => VerticalAlignment::Center,
-                Some("distributed") => VerticalAlignment::Distributed,
-                Some("justify") => VerticalAlignment::Justify,
-                Some("top") => VerticalAlignment::Top,
-                // TODO: Should we fail in this case or set the alignment to default?
-                Some(_) => VerticalAlignment::default(),
-                None => VerticalAlignment::default(),
-            };
-
-            Some(Alignment {
-                horizontal,
-                vertical,
-                wrap_text,
-            })
+            Some(parse_alignment(alignment_nodes[0]))
         } else {
             None
         };
@@ -419,6 +426,37 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
             apply_fill,
             quote_prefix,
             alignment,
+        });
+    }
+
+    // CellX: the alignment of a named style lives on its plain cell xf; add one
+    // for a style that no cell uses yet, so saving does not lose it.
+    let style_nodes = cell_style_xfs_nodes.iter().flat_map(|n| n.children());
+    for (xf_id, node) in style_nodes.enumerate().skip(1) {
+        let Some(alignment) = node.children().find(|n| n.has_tag_name("alignment")) else {
+            continue;
+        };
+        let has_plain = cell_xfs.iter().any(|x: &CellXfs| {
+            x.xf_id == xf_id as i32
+                && !(x.apply_number_format
+                    || x.apply_font
+                    || x.apply_fill
+                    || x.apply_border
+                    || x.apply_alignment
+                    || x.apply_protection
+                    || x.quote_prefix)
+        });
+        let (false, Some(record)) = (has_plain, cell_style_xfs.get(xf_id)) else {
+            continue;
+        };
+        cell_xfs.push(CellXfs {
+            xf_id: xf_id as i32,
+            num_fmt_id: record.num_fmt_id,
+            font_id: record.font_id,
+            fill_id: record.fill_id,
+            border_id: record.border_id,
+            alignment: Some(parse_alignment(alignment)),
+            ..Default::default()
         });
     }
 
