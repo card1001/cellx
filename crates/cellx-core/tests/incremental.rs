@@ -348,7 +348,7 @@ fn sorting_moves_whole_cells() {
         other => panic!("{other:?}"),
     };
     let before = exact(&wb, 2, 3);
-    wb.sort_range(0, full, &[SortKey { col: 1, descending: false, color: None }], false).unwrap();
+    wb.sort_range(0, full, &[SortKey { col: 1, descending: false, color: None, list: None }], false).unwrap();
     let input = |wb: &Workbook, r, c| wb.input(0, r, c).unwrap();
     let shown = |wb: &Workbook, r, c| wb.model().get_formatted_cell_value(0, r, c).unwrap();
     assert_eq!((input(&wb, 1, 1), input(&wb, 2, 1), input(&wb, 3, 1), input(&wb, 4, 1)), ("1".into(), "2".into(), "2".into(), "3".into()));
@@ -387,7 +387,7 @@ fn sorting_with_an_array_formula_goes_the_text_way() {
     use cellx_core::workbook::CellRange;
     let mut wb = Workbook::new().unwrap();
     wb.set_inputs(0, &[(1, 1, "2".into()), (2, 1, "1".into()), (1, 2, "=SEQUENCE(2)".into())]).unwrap();
-    wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 2, c1: 1 }, &[SortKey { col: 1, descending: false, color: None }], false).unwrap();
+    wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 2, c1: 1 }, &[SortKey { col: 1, descending: false, color: None, list: None }], false).unwrap();
     assert_eq!(wb.input(0, 1, 1).unwrap(), "1");
     check(&mut wb, "sort next to a spill");
 }
