@@ -709,6 +709,21 @@ impl Workbook {
         self.recalc_changes(changes)
     }
 
+    /// Takes back what was written since `begin`, for an action that failed part way.
+    pub(crate) fn roll_back(&mut self, start: (usize, Side)) {
+        let steps = self.um.undo_depth().saturating_sub(start.0);
+        for _ in 0..steps {
+            let _ = self.um.undo();
+        }
+        self.restore_side(&start.1);
+        if steps > 0 {
+            // The engine dropped its own redo steps at the first write.
+            self.redo.clear();
+            self.untracked = true;
+            self.mark_bridges_dirty();
+        }
+    }
+
     pub(crate) fn record_dashboard_filters(&mut self, id: u32, previous: Vec<crate::dashboard::DashboardFilter>) {
         self.undo.push(HistoryEntry::DashboardFilters(id, previous));
         self.redo.clear();
@@ -1108,9 +1123,15 @@ impl Workbook {
     /// the small square at the corner of a selection. Ctrl+D / Ctrl+R use it too.
     pub fn auto_fill(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<RecalcStats> {
         self.guard(sheet, target, Guard::Content)?;
+        let start = self.begin();
+        self.auto_fill_cells(sheet, source, target)?;
+        self.commit(start)
+    }
+
+    /// [`Self::auto_fill`] without its own undo step or protection check.
+    pub(crate) fn auto_fill_cells(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<()> {
         let s = source.normalized();
         let t = target.normalized();
-        let start = self.begin();
         let src_area = s.area(sheet);
         let vertical = t.c0 == s.c0 && t.c1 == s.c1;
         if vertical {
@@ -1147,7 +1168,7 @@ impl Workbook {
                 }
             }
         }
-        self.commit(start)
+        Ok(())
     }
 
     // ------------------------------------------------------------ rows and columns

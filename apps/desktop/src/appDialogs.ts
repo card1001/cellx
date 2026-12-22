@@ -7,7 +7,7 @@ import type {
   SparkKind,
   SparklineGroup,
 } from "./api";
-import type { Range } from "./grid/model";
+import type { Pos, Range } from "./grid/model";
 import type { ImportChoice } from "./components/DataDialogs";
 
 export type Dialog =
@@ -39,6 +39,8 @@ export type Dialog =
   | { kind: "sparkStyle"; group: SparklineGroup }
   | { kind: "slicerInsert"; table: string; columns: string[]; pivot?: number }
   | { kind: "dataTable"; range: Range }
+  | { kind: "series"; range: Range; defaults: import("./api").SeriesDefaults }
+  | { kind: "consolidate"; dest: Pos; sheet: string }
   | { kind: "bookProtect" }
   | { kind: "bookUnprotect" }
   | { kind: "customViews" }

@@ -52,6 +52,7 @@ import { colorScaleRule, dataBarRule, highlightRule, ICON_SETS, iconSetRule, rat
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
+import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
@@ -2574,6 +2575,19 @@ export default function App() {
       await afterChange(r[1]);
       say(r[0] ? `빠른 채우기: ${formatCount(r[0])}개 셀을 채웠습니다` : "빠른 채우기: 채울 셀이 없습니다");
     },
+    fillSeries: async () => {
+      const sheet = sheetOrSay();
+      if (sheet === null) return;
+      const rg = range();
+      const defaults = await run("채우기", () => api.seriesDefaults(sheet, rg));
+      if (defaults) setDialog({ kind: "series", range: rg, defaults });
+    },
+    consolidate: () => {
+      const sheet = sheetOrSay();
+      if (sheet === null) return;
+      const rg = range();
+      setDialog({ kind: "consolidate", dest: { r: rg.r0, c: rg.c0 }, sheet: sheetName(sheet) });
+    },
     removeDuplicates: async () => {
       if (sheetOrSay() === null) return;
       const rg = await workRange();
@@ -3835,6 +3849,34 @@ export default function App() {
           onClose={() => {
             setDialog(null);
             focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "series" && (
+        <SeriesDialog
+          defaults={dialog.defaults}
+          onDone={async (o) => {
+            const rg = dialog.range;
+            setDialog(null);
+            focusGrid();
+            const r = o && (await onSheetOnly("채우기", (s) => api.fillSeries(s, rg, o)));
+            if (!r) return;
+            await afterChange(r.stats);
+            say(`${tr("채운 셀:")} ${formatCount(r.filled)}`);
+          }}
+        />
+      )}
+      {dialog?.kind === "consolidate" && (
+        <ConsolidateDialog
+          dest={`${dialog.sheet}!${addr(dialog.dest)}`}
+          onDone={async (o) => {
+            const at = dialog.dest;
+            setDialog(null);
+            focusGrid();
+            const r = o && (await onSheetOnly("통합", (s) => api.consolidate(s, at.r, at.c, o)));
+            if (!r) return;
+            await afterChange(r.stats);
+            say(consolidateMessage(r));
           }}
         />
       )}

@@ -487,6 +487,21 @@ pub async fn auto_fill(state: State<'_, AppState>, sheet: u32, source: CellRange
 }
 
 #[tauri::command]
+pub async fn series_defaults(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<cellx_core::fill_series::SeriesDefaults> {
+    read(&state, |wb| wb.series_defaults(sheet, range))
+}
+
+#[tauri::command]
+pub async fn fill_series(state: State<'_, AppState>, sheet: u32, range: CellRange, options: cellx_core::fill_series::SeriesOptions) -> CmdResult<cellx_core::fill_series::SeriesResult> {
+    edit(&state, |wb| wb.fill_series(sheet, range, &options))
+}
+
+#[tauri::command]
+pub async fn consolidate(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, options: cellx_core::consolidate::ConsolidateOptions) -> CmdResult<cellx_core::consolidate::ConsolidateResult> {
+    edit(&state, |wb| wb.consolidate(sheet, row, col, &options))
+}
+
+#[tauri::command]
 pub async fn undo(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.undo())
 }
