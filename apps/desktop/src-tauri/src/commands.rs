@@ -45,6 +45,7 @@ impl Book {
         if wb.bridge_formula_count() > 0 { items.push("Formulas"); }
         if !wb.dashboards().is_empty() { items.push("Dashboard"); }
         if !wb.data_model().is_empty() { items.push("Data Model"); }
+        if !wb.solver_models().is_empty() { items.push("Solver"); }
         if !self.connectors.is_empty() { items.push("Connections"); }
         if !self.pipelines.is_empty() || !self.transform_runs.is_empty() { items.push("Pipelines"); }
         if !self.reports.is_empty() { items.push("Reports"); }
@@ -426,6 +427,20 @@ pub async fn find(state: State<'_, AppState>, sheet: u32, query: String, row: i3
     read(&state, |wb| wb.find(sheet, &query, (row, col), match_case))
 }
 
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn find_all(
+    state: State<'_, AppState>,
+    sheet: Option<u32>,
+    query: String,
+    match_case: bool,
+    whole_cell: bool,
+    offset: usize,
+    limit: usize,
+) -> CmdResult<cellx_core::find_all::FindAllPage> {
+    read(&state, |wb| wb.find_all(sheet, &query, match_case, whole_cell, offset, limit))
+}
+
 // ---------------------------------------------------------------- editing
 
 #[tauri::command]
@@ -483,6 +498,21 @@ pub async fn paste(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, t
 #[tauri::command]
 pub async fn auto_fill(state: State<'_, AppState>, sheet: u32, source: CellRange, target: CellRange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.auto_fill(sheet, source, target))
+}
+
+#[tauri::command]
+pub async fn series_defaults(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<cellx_core::fill_series::SeriesDefaults> {
+    read(&state, |wb| wb.series_defaults(sheet, range))
+}
+
+#[tauri::command]
+pub async fn fill_series(state: State<'_, AppState>, sheet: u32, range: CellRange, options: cellx_core::fill_series::SeriesOptions) -> CmdResult<cellx_core::fill_series::SeriesResult> {
+    edit(&state, |wb| wb.fill_series(sheet, range, &options))
+}
+
+#[tauri::command]
+pub async fn consolidate(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, options: cellx_core::consolidate::ConsolidateOptions) -> CmdResult<cellx_core::consolidate::ConsolidateResult> {
+    edit(&state, |wb| wb.consolidate(sheet, row, col, &options))
 }
 
 #[tauri::command]
@@ -1001,6 +1031,12 @@ pub async fn save_pivot(state: State<'_, AppState>, def: PivotDef, new_sheet: bo
     edit(&state, |wb| wb.save_pivot(def, new_sheet))
 }
 
+/// The calculated fields of a pivot being edited, checked and tidied up.
+#[tauri::command]
+pub async fn check_pivot_calculated(state: State<'_, AppState>, def: PivotDef) -> CmdResult<Vec<cellx_core::calcfield::PivotCalcField>> {
+    read(&state, |wb| wb.check_pivot_calculated(&def))
+}
+
 #[tauri::command]
 pub async fn refresh_pivots(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.refresh_pivots())
@@ -1114,6 +1150,22 @@ pub async fn apply_filter(state: State<'_, AppState>, sheet: u32) -> CmdResult<R
 #[tauri::command]
 pub async fn filter_values(state: State<'_, AppState>, sheet: u32, col: i32) -> CmdResult<Vec<FilterValue>> {
     read(&state, |wb| wb.filter_values(sheet, col))
+}
+
+#[tauri::command]
+pub async fn filter_colors(state: State<'_, AppState>, sheet: u32, col: i32) -> CmdResult<cellx_core::color_filter::ColumnColors> {
+    read(&state, |wb| wb.filter_colors(sheet, col))
+}
+
+#[tauri::command]
+pub async fn range_colors(
+    state: State<'_, AppState>,
+    sheet: u32,
+    range: CellRange,
+    col: i32,
+    has_header: bool,
+) -> CmdResult<cellx_core::color_filter::ColumnColors> {
+    read(&state, |wb| wb.range_colors(sheet, range, col, has_header))
 }
 
 #[tauri::command]

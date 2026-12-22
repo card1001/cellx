@@ -7,7 +7,7 @@ import type {
   SparkKind,
   SparklineGroup,
 } from "./api";
-import type { Range } from "./grid/model";
+import type { Pos, Range } from "./grid/model";
 import type { ImportChoice } from "./components/DataDialogs";
 
 export type Dialog =
@@ -29,6 +29,9 @@ export type Dialog =
   | { kind: "measures" }
   | { kind: "hyperlink"; text: string; current: { target: string; internal: boolean } | null }
   | { kind: "goalSeek" }
+  | { kind: "goTo"; names: string[] }
+  | { kind: "goToSpecial" }
+  | { kind: "solver" }
   | { kind: "evaluate"; sheet: number; row: number; col: number }
   | { kind: "formulaGraph" }
   | { kind: "shapeFormat"; shape: Shape }
@@ -36,12 +39,15 @@ export type Dialog =
   | { kind: "sparkStyle"; group: SparklineGroup }
   | { kind: "slicerInsert"; table: string; columns: string[]; pivot?: number }
   | { kind: "dataTable"; range: Range }
+  | { kind: "series"; range: Range; defaults: import("./api").SeriesDefaults }
+  | { kind: "consolidate"; dest: Pos; sheet: string }
   | { kind: "bookProtect" }
   | { kind: "bookUnprotect" }
   | { kind: "customViews" }
   | { kind: "compare" }
   | { kind: "iteration" }
   | { kind: "scenarios"; selection: string }
+  | { kind: "forecast"; sheet: number; range: Range }
   | { kind: "slicerSettings"; slicer: Slicer }
   | { kind: "print" }
   | { kind: "subtotal"; range: Range }

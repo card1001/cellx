@@ -156,3 +156,57 @@ describe("labels and axis titles", () => {
     expect(chartSettings(c)).toMatchObject({ seriesKinds: [null, "Line"], secondaryAxisSeries: [1], grouping: "Percent", dataLabels: true, categoryAxisTitle: "x", valueAxisTitle: "y" });
   });
 });
+
+describe("radar, histogram and waterfall charts", () => {
+  const draw = (d: ChartData, more: Partial<React.ComponentProps<typeof ChartSvg>> & { kind: Chart["kind"] }) =>
+    renderToStaticMarkup(<ChartSvg data={d} width={480} height={288} legend {...more} />);
+  const radar: ChartData = {
+    title: "평가", categories: ["속도", "가격", "품질", "지원"], x_values: null, sheet: 0,
+    series: [{ name: "A", values: [4, 3, 5, 2] }, { name: "B", values: [2, null, 4, 3] }],
+  };
+
+  it("draws a radar with a closed line for each series and a ring for each tick", () => {
+    const html = draw(radar, { kind: "Radar", dataLabels: true });
+    const lines = [...html.matchAll(/class="radar-series" d="([^"]*)"/g)].map((m) => m[1]);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/Z$/);
+    expect(lines[0].match(/[ML]/g)).toHaveLength(4);
+    // A blank breaks the line, and the last point still joins the first.
+    expect(lines[1]).not.toMatch(/Z$/);
+    expect(lines[1].match(/M/g)).toHaveLength(2);
+    expect(html.match(/radar-ring/g)).toHaveLength(6);
+    expect(html.match(/chart-label/g)).toHaveLength(7);
+    // The first spoke points up: its label is centred above the middle.
+    expect(html).toMatch(/<text x="240" [^>]*text-anchor="middle"[^>]*>속도</);
+    expect(html).not.toContain("NaN");
+  });
+
+  it("draws the bins of a histogram without gaps", () => {
+    const d: ChartData = { title: "", categories: ["[0, 10]", "(10, 20]", "(20, 30]"], x_values: null, sheet: 0, series: [{ name: "점수", values: [2, 5, 1] }] };
+    const bars = [...draw(d, { kind: "Histogram", legend: false }).matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)"[^>]*stroke="#fff"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(bars).toHaveLength(3);
+    expect(bars[0][0] + bars[0][1]).toBeCloseTo(bars[1][0], 6);
+    expect(bars[1][0] + bars[1][1]).toBeCloseTo(bars[2][0], 6);
+  });
+
+  it("floats the bars of a waterfall and colors rises, falls and totals", () => {
+    const d: ChartData = {
+      title: "", categories: ["시작", "비용", "숨김", "끝"], x_values: null, sheet: 0, hidden_points: [2],
+      series: [{ name: "금액", values: [100, -30, 5, 70] }],
+      waterfall: [{ from: 0, to: 100, total: false }, { from: 100, to: 70, total: false }, { from: 70, to: 70, total: false }, { from: 0, to: 70, total: true }],
+    };
+    const html = draw(d, { kind: "Waterfall", waterfallColors: { up: "#00aa00", down: "#aa0000", total: "#0000aa" }, dataLabels: true });
+    const bar = (color: string) => {
+      const m = html.match(new RegExp(`<rect x="[\\d.]+" y="([\\d.]+)" width="[\\d.]+" height="([\\d.]+)" fill="${color}"`))!;
+      return { top: Number(m[1]), bottom: Number(m[1]) + Number(m[2]) };
+    };
+    const [up, down, total] = [bar("#00aa00"), bar("#aa0000"), bar("#0000aa")];
+    expect(down.top).toBeCloseTo(up.top, 6);
+    expect(down.bottom).toBeCloseTo(total.top, 6);
+    expect(total.bottom).toBeCloseTo(up.bottom, 6);
+    expect(html.match(/waterfall-link/g)).toHaveLength(2);
+    expect(html).toContain(">-30</text>");
+    for (const name of ["증가", "감소", "총계"]) expect(html).toContain(`>${name}</text>`);
+    expect(html).not.toContain("숨김");
+  });
+});

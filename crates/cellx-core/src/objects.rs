@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::quote_ident;
 use crate::error::{CellxError, Result};
+use crate::calcfield::PivotCalcField;
 use crate::extras::{
     chart_data, default_series_in_rows, model_field, parse_model_field, parse_range, Aggregate, Anchor, Chart,
     ChartData, ChartKind, DateGroup, PivotDef, PivotFilter, PivotSource, PivotValue, ShowAs,
@@ -184,6 +185,7 @@ impl Workbook {
     }
 
     pub(crate) fn objects_after_sheet_delete(&mut self, sheet: u32) {
+        self.watches_after_sheet_delete(sheet);
         self.pictures.retain(|p| p.sheet != sheet);
         for p in &mut self.pictures {
             if p.sheet > sheet {
@@ -198,6 +200,12 @@ impl Workbook {
         }
         self.scenarios.retain(|p| p.sheet != sheet);
         for p in &mut self.scenarios {
+            if p.sheet > sheet {
+                p.sheet -= 1;
+            }
+        }
+        self.solver_models.retain(|p| p.sheet != sheet);
+        for p in &mut self.solver_models {
             if p.sheet > sheet {
                 p.sheet -= 1;
             }
@@ -264,6 +272,8 @@ impl Workbook {
             }
         }
         self.shift_sparklines(sheet, axis, at, count);
+        self.shift_solver_models(sheet, axis, at, count);
+        self.shift_watches(sheet, axis, at, count);
         let mv = |v: i32| shift_index(v, at, count);
         let row_axis = axis == Axis::Row;
         self.data_tables.retain_mut(|t| {
@@ -309,7 +319,13 @@ impl Workbook {
             }
         }
         for c in &mut self.charts {
-            c.range = shift_range(&c.range, c.sheet);
+            let range = shift_range(&c.range, c.sheet);
+            let on = parse_range(&c.range).and_then(|(sheet, ..)| sheet).or_else(|| names.get(c.sheet as usize).cloned());
+            // The points of a series in a column are rows.
+            if c.series_in_rows == (axis == Axis::Column) && on.is_some_and(|n| n.eq_ignore_ascii_case(&target)) {
+                c.shift_totals(&range, |v| shift_index(v, at, count));
+            }
+            c.range = range;
             if c.sheet == sheet {
                 let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
@@ -428,19 +444,20 @@ impl Workbook {
         self.charts.iter().filter(|c| c.sheet == sheet).cloned().collect()
     }
 
-    /// Inserts a chart of `range` next to it (삽입 → 차트), 480×288 px like Excel's default.
-    pub fn add_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Result<Chart> {
+    /// A chart of a range with Excel's defaults, not yet in the workbook.
+    pub(crate) fn new_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Chart {
         let r = range.normalized();
         let id = self.next_object_id;
         self.next_object_id += 1;
-        let chart = Chart {
+        Chart {
             id,
             sheet,
             kind,
             title: String::new(),
             range: range_a1(r),
             series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
-            legend: true,
+            // One series named in the title needs no legend.
+            legend: kind != ChartKind::Histogram,
             trendline: false,
             series_kinds: Vec::new(),
             secondary_axis_series: Vec::new(),
@@ -451,9 +468,17 @@ impl Workbook {
             data_labels: false,
             category_axis_title: String::new(),
             value_axis_title: String::new(),
+            bins: Default::default(),
+            totals: Vec::new(),
+            waterfall_colors: Default::default(),
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
-        };
+        }
+    }
+
+    /// Inserts a chart of `range` next to it (삽입 → 차트), 480×288 px like Excel's default.
+    pub fn add_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Result<Chart> {
+        let chart = self.new_chart(sheet, kind, range);
         let start = self.begin();
         self.charts.push(chart.clone());
         self.commit(start)?;
@@ -472,6 +497,7 @@ impl Workbook {
         if chart.secondary_axis_series.iter().any(|i| *i >= resolved.series.len() || !seen.insert(*i)) {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
+        crate::chartkinds::check(&chart)?;
         let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
             let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
@@ -479,7 +505,7 @@ impl Workbook {
                 return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
             }
         }
-        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar) {
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall) {
             return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
         }
         if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
@@ -511,6 +537,11 @@ impl Workbook {
             .iter()
             .find(|c| c.id == id)
             .ok_or_else(|| CellxError::Calc("차트가 없습니다".into()))?;
+        self.drawn_chart(c)
+    }
+
+    /// The data of a chart with hidden cells marked, and bins or bars worked out.
+    fn drawn_chart(&self, c: &Chart) -> Result<ChartData> {
         let mut data = self.resolve_chart(c)?;
         if !c.show_hidden {
             let (m, sheet) = (self.model(), data.sheet);
@@ -520,7 +551,7 @@ impl Workbook {
                 |col| m.is_column_hidden(sheet, col).unwrap_or(false),
             );
         }
-        Ok(data)
+        Ok(crate::chartkinds::derive(c, data))
     }
 
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
@@ -661,7 +692,8 @@ impl Workbook {
             }
         }
         for c in &self.charts {
-            let Ok(data) = self.resolve_chart(c) else { continue };
+            let resolved = if c.kind.derived() { self.drawn_chart(c) } else { self.resolve_chart(c) };
+            let Ok(data) = resolved else { continue };
             let Some(p) = parts.get_mut(c.sheet as usize) else { continue };
             let (from, to) = self.to_marker(c.sheet, &c.anchor);
             let own = names.get(c.sheet as usize).cloned().unwrap_or_default();
@@ -678,6 +710,7 @@ impl Workbook {
                 data_labels: c.data_labels,
                 category_axis_title: c.category_axis_title.clone(),
                 value_axis_title: c.value_axis_title.clone(),
+                source: crate::chartkinds::ChartSource::of(c),
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
                 data,
@@ -761,6 +794,7 @@ impl Workbook {
             }
             self.validations.extend(validations.into_iter().filter(|v| v.kind != crate::datatools::ValidationKind::Any));
         }
+        self.resolve_color_filters(xlsx);
     }
 
     /// Charts read from an xlsx become CellX charts over the same cells.
@@ -782,12 +816,17 @@ impl Workbook {
                     Some((a, b, c, d)) => (a.min(r0), b.min(c0), c.max(r1), d.max(c1)),
                 });
             }
-            let Some((r0, c0, r1, c1)) = bounds else { continue };
+            let Some((r0, c0, r1, c1)) = bounds.or(ic.source.is_some().then_some((1, 1, 1, 1))) else { continue };
             let own = names.get(ic.sheet).cloned().unwrap_or_default();
             let a1 = range_a1(CellRange { r0, c0, r1, c1 });
             let range = match &sheet_name {
                 Some(n) if !n.eq_ignore_ascii_case(&own) => format!("{}!{a1}", quote_sheet(n)),
                 _ => a1,
+            };
+            // A histogram or waterfall CellX saved says itself what it is made from.
+            let (range, rows_wise, bins, totals, waterfall_colors) = match ic.source {
+                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors),
+                None => (range, rows_wise, Default::default(), Vec::new(), Default::default()),
             };
             let dx = ic.from.col_off as f64 / EMU_PER_PX;
             let dy = ic.from.row_off as f64 / EMU_PER_PX;
@@ -822,6 +861,9 @@ impl Workbook {
                 data_labels: ic.data_labels,
                 category_axis_title: ic.category_axis_title,
                 value_axis_title: ic.value_axis_title,
+                bins,
+                totals,
+                waterfall_colors,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
@@ -1063,6 +1105,35 @@ impl Workbook {
         }
     }
 
+    /// Checks the calculated fields of a pivot being edited and gives them as
+    /// they would be saved (fields spelled as in the source).
+    pub fn check_pivot_calculated(&mut self, def: &PivotDef) -> Result<Vec<PivotCalcField>> {
+        if def.calculated.is_empty() {
+            return Ok(Vec::new());
+        }
+        if matches!(def.source, PivotSource::Model) {
+            return Err(CellxError::Calc("데이터 모델 피벗에서는 계산 필드 대신 측정값을 쓰세요".into()));
+        }
+        let fields = self.pivot_fields(&def.source, def.sheet)?;
+        let before = self.pivots.iter().find(|p| p.id == def.id).map(|p| p.calculated.clone()).unwrap_or_default();
+        crate::calcfield::check(&def.calculated, &fields, &before).map_err(CellxError::Calc)
+    }
+
+    /// The program for the calculated fields among a pivot's values.
+    fn compile_calculated(&mut self, def: &PivotDef) -> Result<Option<crate::calcfield::Program>> {
+        let used: Vec<usize> = def.values.iter().filter_map(|v| def.calculated_of(v)).collect();
+        if used.is_empty() {
+            return Ok(None);
+        }
+        let fields = self.pivot_fields(&def.source, def.sheet)?;
+        let program = crate::calcfield::compile(&def.calculated, &fields, &used).map_err(CellxError::Calc)?;
+        // A date group replaces the dates, so there is nothing to sum.
+        if let Some(f) = program.sums.iter().find(|f| def.date_groups.iter().any(|g| g.field.eq_ignore_ascii_case(f))) {
+            return Err(CellxError::Calc(format!("날짜 그룹을 쓴 필드는 계산 필드의 수식에 쓸 수 없습니다: {f}")));
+        }
+        Ok(Some(program))
+    }
+
     pub fn pivots(&self) -> Vec<PivotDef> {
         self.pivots.clone()
     }
@@ -1128,6 +1199,13 @@ impl Workbook {
                     v.field = name.clone();
                     v.measure = Some(name);
                 }
+            }
+        }
+        def.calculated = self.check_pivot_calculated(&def)?;
+        for k in 0..def.values.len() {
+            // Excel always sums a calculated field.
+            if def.calculated_of(&def.values[k]).is_some() {
+                def.values[k].agg = Aggregate::Sum;
             }
         }
         for v in &def.values {
@@ -1718,6 +1796,10 @@ impl Workbook {
         let q: Vec<String> = fields.iter().map(|f| quote_ident(f)).collect();
         let nf = fields.len();
         let nv = def.values.len().max(1);
+        // Calculated fields: the sums they read come after the values, and are
+        // gone once every cell and total has its own result.
+        let calculated = self.compile_calculated(def)?;
+        let ns = nv + calculated.as_ref().map_or(0, |p| p.sums.len());
         let bit = |i: usize| 1u64 << (nf - 1 - i);
         let all_r: u64 = (0..nr).map(bit).sum();
         let c_bit = if has_c { bit(nr) } else { 0 };
@@ -1727,7 +1809,7 @@ impl Workbook {
         let mut cells: HashMap<(String, String), Vec<Scalar>> = HashMap::new();
         let mut row_totals: HashMap<String, Vec<Scalar>> = HashMap::new();
         let mut col_totals: HashMap<String, Vec<Scalar>> = HashMap::new();
-        let mut grand = vec![Scalar::Empty; nv];
+        let mut grand = vec![Scalar::Empty; ns];
         let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
         let place = |slot: &mut Vec<Scalar>, slots: &[usize], vals: Vec<Scalar>| {
             for (s, v) in slots.iter().zip(vals) {
@@ -1738,7 +1820,18 @@ impl Workbook {
             let (aggs, slots): (Vec<String>, Vec<usize>) = if def.values.is_empty() {
                 (vec!["COUNT(*)".to_string()], vec![0])
             } else {
-                (idx.iter().map(|&i| agg_sql(&def.values[i])).collect(), idx.clone())
+                let plain = idx.iter().copied().filter(|&i| calculated.is_none() || def.calculated_of(&def.values[i]).is_none());
+                let mut slots: Vec<usize> = plain.collect();
+                let mut aggs: Vec<String> = slots.iter().map(|&i| agg_sql(&def.values[i])).collect();
+                for (k, field) in calculated.iter().flat_map(|p| &p.sums).enumerate() {
+                    aggs.push(sum_sql(field));
+                    slots.push(nv + k);
+                }
+                if aggs.is_empty() {
+                    // Only formulas without fields; the query still gives the items.
+                    aggs.push("NULL".into());
+                }
+                (aggs, slots)
             };
             let rows = self.pivot_rows(&q, nr, has_c, &aggs.join(", "), table)?;
             for row in rows {
@@ -1753,24 +1846,39 @@ impl Workbook {
                 let c_grouped = has_c && g & c_bit == 0;
                 match (nr > 0 && r_grouped, c_grouped) {
                     (true, true) => {
-                        let slot = cells.entry((id(&rk), key_text(&ck))).or_insert_with(|| vec![Scalar::Empty; nv]);
+                        let slot = cells.entry((id(&rk), key_text(&ck))).or_insert_with(|| vec![Scalar::Empty; ns]);
                         place(slot, &slots, vals);
                     }
                     (true, false) => {
                         let slot = row_totals.entry(id(&rk)).or_insert_with(|| {
                             row_keys.push(rk.clone());
-                            vec![Scalar::Empty; nv]
+                            vec![Scalar::Empty; ns]
                         });
                         place(slot, &slots, vals);
                     }
                     (false, true) => {
                         let slot = col_totals.entry(key_text(&ck)).or_insert_with(|| {
                             col_keys.push(ck.clone());
-                            vec![Scalar::Empty; nv]
+                            vec![Scalar::Empty; ns]
                         });
                         place(slot, &slots, vals);
                     }
                     (false, false) => place(&mut grand, &slots, vals),
+                }
+            }
+        }
+        if let Some(program) = &calculated {
+            for slot in cells.values_mut().chain(row_totals.values_mut()).chain(col_totals.values_mut()).chain([&mut grand]) {
+                // A blank sum counts as 0, as in Excel.
+                let sums: Vec<f64> = slot.drain(nv..).map(|v| if let Scalar::Number(n) = v { n } else { 0.0 }).collect();
+                let results = program.evaluate(&sums);
+                for (cell, v) in slot.iter_mut().zip(&def.values) {
+                    if let Some(step) = def.calculated_of(v).and_then(|k| program.step(k)) {
+                        *cell = match results[step] {
+                            Ok(n) => Scalar::Number(n),
+                            Err(e) => Scalar::Error(e.into()),
+                        };
+                    }
                 }
             }
         }
@@ -2052,12 +2160,16 @@ fn show_values_as(
     }
 }
 
+fn sum_sql(field: &str) -> String {
+    format!("SUM(TRY_CAST({} AS DOUBLE))", quote_ident(field))
+}
+
 /// A pivot value's aggregate over its field's column in the pivot source.
 fn agg_sql(v: &PivotValue) -> String {
     let f = quote_ident(&v.field);
     match v.agg {
         Aggregate::Count => format!("COUNT({f})"),
-        Aggregate::Sum => format!("SUM(TRY_CAST({f} AS DOUBLE))"),
+        Aggregate::Sum => sum_sql(&v.field),
         Aggregate::Average => format!("AVG(TRY_CAST({f} AS DOUBLE))"),
         Aggregate::Max => format!("MAX(TRY_CAST({f} AS DOUBLE))"),
         Aggregate::Min => format!("MIN(TRY_CAST({f} AS DOUBLE))"),
@@ -2226,6 +2338,7 @@ pub(crate) mod tests {
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 6,
@@ -2281,6 +2394,7 @@ pub(crate) mod tests {
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
             values: vec![],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 8,
@@ -2336,6 +2450,135 @@ pub(crate) mod tests {
         assert!(json.contains(r#""show_as":{"kind":"RunningTotal","field":"지역"}"#));
     }
 
+    fn calculated_def(source: PivotSource, calculated: &[(&str, &str)], values: &[(&str, Option<ShowAs>)]) -> PivotDef {
+        PivotDef {
+            id: 0,
+            source,
+            rows: vec!["지역".into()],
+            columns: None,
+            values: values.iter().map(|(f, s)| PivotValue { field: f.to_string(), agg: Aggregate::Sum, measure: None, show_as: s.clone() }).collect(),
+            calculated: calculated.iter().map(|(n, f)| PivotCalcField { name: n.to_string(), formula: f.to_string() }).collect(),
+            sheet: 0,
+            row: 1,
+            col: 8,
+            extent: (0, 0),
+            filters: vec![],
+            date_groups: vec![],
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        }
+    }
+
+    /// 대구 sells only A and has no 매출 there.
+    fn sales_and_costs() -> Workbook {
+        let mut wb = Workbook::new().unwrap();
+        let rows = [
+            ["지역", "상품", "매출", "비용", "단위 가격"],
+            ["서울", "A", "100", "60", "2"],
+            ["서울", "B", "300", "140", "3"],
+            ["부산", "A", "50", "50", "1"],
+            ["서울", "A", "100", "100", "5"],
+            ["부산", "B", "50", "0", "4"],
+            ["대구", "A", "", "10", "0"],
+        ];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
+            .collect();
+        wb.set_inputs(0, &cells).unwrap();
+        wb
+    }
+
+    fn sales_range() -> PivotSource {
+        PivotSource::Range { range: "Sheet1!A1:E7".into() }
+    }
+
+    #[test]
+    fn calculated_fields_work_on_the_sums_of_every_cell_and_total() {
+        let mut wb = sales_and_costs();
+        let calc = [("이익", "=매출 - 비용"), ("이익 률", "이익 / 매출"), ("가격 합", "'단위 가격' * 2")];
+        let def = calculated_def(sales_range(), &calc, &[("매출", None), ("이익", None), ("이익 률", None), ("가격 합", None)]);
+        let p = wb.save_pivot(def, false).unwrap();
+        // The ratio of the sums, not a sum of ratios; a zero sum gives an error in its cell alone.
+        assert_eq!(
+            shown(&wb, &p),
+            [
+                "지역|합계 : 매출|합계 : 이익|합계 : 이익 률|합계 : 가격 합",
+                "대구|.|-10.00|#DIV/0!|0.00",
+                "부산|100.00|50.00|0.50|10.00",
+                "서울|500.00|200.00|0.40|20.00",
+                "총합계|600.00|240.00|0.40|30.00",
+            ]
+        );
+        assert_eq!(p.calculated[0].formula, "매출 - 비용");
+        assert_eq!(wb.value(0, 2, 11).unwrap(), Scalar::Error("#DIV/0!".into()));
+
+        // Column totals too; items without rows stay blank.
+        let columns = PivotDef { id: p.id, columns: Some("상품".into()), ..calculated_def(sales_range(), &calc[..1], &[("이익", None)]) };
+        let p = wb.save_pivot(columns, false).unwrap();
+        assert_eq!(shown(&wb, &p)[2..], ["대구|-10|.|-10", "부산|0|50|50", "서울|40|160|200", "총합계|30|210|240"]);
+        wb.set_input(0, 30, 1, r#"=GETPIVOTDATA("이익",H1,"지역","서울","상품","B")"#).unwrap();
+        assert_eq!(wb.value(0, 30, 1).unwrap(), Scalar::Number(160.0));
+
+        // A formula without fields, and 개수 is always the sum.
+        let mut five = PivotDef { id: p.id, ..calculated_def(sales_range(), &[("다섯", "5")], &[("다섯", None)]) };
+        five.values[0].agg = Aggregate::Count;
+        let p = wb.save_pivot(five, false).unwrap();
+        assert_eq!(shown(&wb, &p), ["지역|합계 : 다섯", "대구|5", "부산|5", "서울|5", "총합계|5"]);
+    }
+
+    #[test]
+    fn calculated_fields_show_as_percentages_and_sort_rows() {
+        let mut wb = sales_and_costs();
+        let mut def = calculated_def(
+            sales_range(),
+            &[("이익", "매출 - 비용")],
+            &[("이익", None), ("이익", Some(ShowAs::PercentOfTotal)), ("이익", Some(ShowAs::RunningTotal { field: "지역".into() }))],
+        );
+        def.sort = Some(crate::extras::PivotSort { value: 0, descending: true });
+        def.filters = vec![PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into()] }];
+        let p = wb.save_pivot(def, false).unwrap();
+        assert_eq!(
+            shown(&wb, &p),
+            ["지역|합계 : 이익|합계 : 이익2|합계 : 이익3", "서울|200|80.00%|200", "부산|50|20.00%|250", "총합계|250|100.00%|."]
+        );
+    }
+
+    #[test]
+    fn calculated_fields_of_a_data_sheet() {
+        let mut wb = Workbook::new().unwrap();
+        wb.data().create_table_from_sql("sales", r#"SELECT * FROM (VALUES ('서울', 100, 60), ('서울', 300, 140), ('부산', 0, 5)) t("지역", "Unit Sales", "비용")"#).unwrap();
+        let def = calculated_def(PivotSource::Table { name: "sales".into() }, &[("이익률", "('unit sales' - 비용) / 'unit sales'")], &[("이익률", None)]);
+        let p = wb.save_pivot(def, false).unwrap();
+        assert_eq!(p.calculated[0].formula, "('Unit Sales' - 비용) / 'Unit Sales'");
+        assert_eq!(shown(&wb, &p)[1..], ["부산|#DIV/0!", "서울|0.50", "총합계|0.49"]);
+    }
+
+    #[test]
+    fn wrong_calculated_fields_are_not_saved() {
+        let mut wb = sales_and_costs();
+        for (name, formula) in [("매출", "비용"), ("이익", "매출 - 없음"), ("이익", "이익 + 1"), ("이익", "")] {
+            let def = calculated_def(sales_range(), &[(name, formula)], &[("비용", None)]);
+            assert!(wb.check_pivot_calculated(&def).is_err());
+            assert!(wb.save_pivot(def, false).is_err(), "{name} = {formula}");
+        }
+        assert!(wb.pivots().is_empty());
+        let model = calculated_def(PivotSource::Model, &[("이익", "1")], &[]);
+        assert!(wb.check_pivot_calculated(&model).is_err());
+
+        // A date group leaves nothing to sum.
+        let mut grouped = calculated_def(sales_range(), &[("이익", "비용 + 매출")], &[("이익", None)]);
+        grouped.rows = vec!["비용".into()];
+        grouped.date_groups = vec![crate::extras::PivotDateGroup { field: "비용".into(), group: DateGroup::Year }];
+        assert!(wb.save_pivot(grouped, false).unwrap_err().to_string().contains("날짜 그룹"));
+
+        // Older projects have no calculated fields, and none are written then.
+        let json = serde_json::to_string(&calculated_def(sales_range(), &[], &[("매출", None)])).unwrap();
+        assert!(!json.contains("calculated"));
+        assert!(serde_json::from_str::<PivotDef>(&json).unwrap().calculated.is_empty());
+    }
+
     #[test]
     fn percentages_of_a_zero_total_are_div_errors() {
         let mut wb = Workbook::new().unwrap();
@@ -2347,6 +2590,7 @@ pub(crate) mod tests {
             rows: vec!["k".into()],
             columns: None,
             values: vec![PivotValue { field: "v".into(), agg: Aggregate::Sum, measure: None, show_as: Some(ShowAs::PercentOfTotal) }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 5,
@@ -2371,6 +2615,7 @@ pub(crate) mod tests {
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 6,
@@ -2434,6 +2679,7 @@ pub(crate) mod tests {
             rows: vec!["Category".into()],
             columns: None,
             values: vec![PivotValue { field: "Score".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 8,
             col: 1,
@@ -2486,6 +2732,7 @@ pub(crate) mod tests {
             rows,
             columns: None,
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col,
@@ -2558,6 +2805,7 @@ pub(crate) mod tests {
             rows: rows.iter().map(|r| r.to_string()).collect(),
             columns: columns.map(str::to_string),
             values: values.iter().map(|(f, agg)| PivotValue { field: f.to_string(), agg: *agg, measure: None, show_as: None }).collect(),
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col,
@@ -2975,7 +3223,7 @@ pub(crate) mod tests {
         wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 5, c1: 3 }).unwrap();
         wb.set_filter_column(
             0,
-            crate::datatools::ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true },
+            crate::datatools::ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true, color: None },
         )
         .unwrap();
         let v = crate::datatools::Validation {

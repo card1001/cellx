@@ -67,7 +67,13 @@ impl Workbook {
         for x in &mut self.data_tables {
             x.sheet = map(x.sheet);
         }
+        for x in &mut self.solver_models {
+            x.sheet = map(x.sheet);
+        }
         for x in &mut self.scenarios {
+            x.sheet = map(x.sheet);
+        }
+        for x in &mut self.watches {
             x.sheet = map(x.sheet);
         }
         for x in &mut self.pivots {
@@ -135,6 +141,9 @@ impl Workbook {
             self.next_object_id += 1;
             p.sheet = to;
             self.shapes.push(p);
+        }
+        if let Some(m) = self.solver_models.iter().find(|m| m.sheet == from).cloned() {
+            self.solver_models.push(crate::solver::SolverModel { sheet: to, ..m });
         }
         let filters: Vec<_> = self.filters.iter().filter(|f| f.sheet == from).cloned().collect();
         self.filters.extend(filters.into_iter().map(|mut f| {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addToSelection, copyLayout, extendSelection, isAddClick, isSelected, lineSpans, mainRange, rangesOf, type Selection, stepInSelection } from "./selection";
+import { addToSelection, copyLayout, extendSelection, isAddClick, isSelected, lineSpans, mainRange, rangesOf, type Selection, selectionOf, stepInSelection } from "./selection";
 
 const p = (r: number, c: number) => ({ r, c });
 const rg = (r0: number, c0: number, r1: number, c1: number) => ({ r0, c0, r1, c1 });
@@ -43,6 +43,14 @@ describe("several ranges", () => {
     }
     expect(seen).toEqual(["1,1", "2,1", "5,5", "1,1"]);
     expect(stepInSelection(cur, cur.focus, "up")!.focus).toEqual(p(5, 5));
+  });
+
+  it("starts at the first of the given ranges", () => {
+    const s = selectionOf([rg(2, 2, 4, 3), rg(9, 1, 9, 1)]);
+    expect(s.focus).toEqual(p(2, 2));
+    expect(rangesOf(s)).toEqual([rg(2, 2, 4, 3), rg(9, 1, 9, 1)]);
+    expect(mainRange(selectionOf([rg(2, 2, 4, 3)]))).toEqual(rg(2, 2, 4, 3));
+    expect(rangesOf(selectionOf([rg(5, 5, 5, 5)]))).toEqual([rg(5, 5, 5, 5)]);
   });
 
   it("copies ranges that line up", () => {

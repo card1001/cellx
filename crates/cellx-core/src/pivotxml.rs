@@ -2,6 +2,7 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
+use crate::calcfield::PivotCalcField;
 use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue, ShowAs};
 use crate::ooxml::esc;
 use crate::refs::column_name;
@@ -127,6 +128,10 @@ impl Workbook {
             // A connected group must use the same cache and field-item ordering.
             let peers: Vec<_> = self.pivots.iter().filter(|p| crate::slicers::compatible(def, p)).collect();
             let shared = self.slicers.iter().any(|s| !s.linked_pivots.is_empty() && peers.iter().any(|p| s.pivot == Some(p.id)));
+            // Calculated fields are cache fields, so a shared cache has those of
+            // every table on it.
+            let members: Vec<&PivotDef> = if shared { peers.clone() } else { vec![def] };
+            let Some(calculated) = shared_calculated(&members, def.id, &fields) else { continue };
             let mut cache_list = listed.clone();
             if shared {
                 for p in &peers {
@@ -218,6 +223,16 @@ impl Workbook {
                     cache_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0"><sharedItems/></cacheField>"#, esc(name)));
                 }
             }
+            // Calculated fields come last. Excel gives their formula in the
+            // cache and sums them like any field.
+            for f in &calculated {
+                extra_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0" formula="{}" databaseField="0"/>"#, esc(&f.name), esc(&f.formula)));
+            }
+            let field_count = fields.len() + year_fields.len() + calculated.len();
+            let value_index = |v: &PivotValue| match def.calculated_of(v) {
+                Some(k) => calculated.iter().position(|f| f.name.to_lowercase() == def.calculated[k].name.to_lowercase()).map(|k| fields.len() + year_fields.len() + k),
+                None => index(&v.field),
+            };
             let previous = out.iter().find(|x| shared && peers.iter().any(|p| p.id == x.id));
             let cache_id = previous.map(|x| x.cache_id).unwrap_or_else(|| {
                 cache_count += 1;
@@ -236,13 +251,13 @@ impl Workbook {
                 (r1 - r0).max(0),
                 a1(r0, c0, r1, c1),
                 esc(names.get(src as usize).map(String::as_str).unwrap_or("")),
-                fields.len() + year_fields.len()
+                field_count
             );
             // The table: its fields, axes and values.
             let col_field = def.columns.as_deref().and_then(index);
             let pivot_fields: String = (0..fields.len())
                 .map(|i| {
-                    let data = def.values.iter().any(|v| index(&v.field) == Some(i));
+                    let data = def.values.iter().any(|v| value_index(v) == Some(i));
                     let data = if data { r#" dataField="1""# } else { "" };
                     let axis_attr = if def.rows.iter().any(|f| index(f) == Some(i)) {
                         Some("axisRow")
@@ -290,6 +305,10 @@ impl Workbook {
                     let x: String = (0..its.len()).map(|x| format!(r#"<item x="{x}"/>"#)).collect();
                     format!(r#"<pivotField axis="axisRow" showAll="0" defaultSubtotal="0"><items count="{}">{x}</items></pivotField>"#, its.len())
                 }))
+                .chain((field_count - calculated.len()..field_count).map(|i| {
+                    let data = if def.values.iter().any(|v| value_index(v) == Some(i)) { r#" dataField="1""# } else { "" };
+                    format!(r#"<pivotField{data} dragToRow="0" dragToCol="0" dragToPage="0" showAll="0" defaultSubtotal="0"/>"#)
+                }))
                 .collect();
             // A field grouped within years has its years field just before it.
             let row_indices: Vec<usize> = def
@@ -309,7 +328,7 @@ impl Workbook {
                 .iter()
                 .zip(def.value_labels())
                 .filter_map(|(v, label)| {
-                    let i = index(&v.field)?;
+                    let i = value_index(v)?;
                     // 값 표시 형식; percentages with Excel's built-in 0.00% (10).
                     let (show, base, format) = match &v.show_as {
                         None => ("", 0, ""),
@@ -353,7 +372,7 @@ impl Workbook {
                 k + 1,
                 cache_id,
                 row_indices.len().max(1),
-                fields.len() + year_fields.len(),
+                field_count,
                 if row_fields.is_empty() { String::new() } else { format!(r#"<rowFields count="{}">{row_fields}</rowFields>"#, row_indices.len()) },
                 if col_fields.is_empty() { String::new() } else { format!(r#"<colFields count="{}">{col_fields}</colFields>"#, cols.len()) },
                 if data_fields.is_empty() { String::new() } else { format!(r#"<dataFields count="{}">{data_fields}</dataFields>"#, def.values.len()) },
@@ -362,6 +381,15 @@ impl Workbook {
             out.push(PivotXml { sheet: def.sheet, cache, table, id: def.id, name: format!("피벗 테이블{}", k + 1), cache_id, fields, items });
         }
         out
+    }
+
+    /// Whether a pivot is left out of xlsx files (its cells stay) because Excel
+    /// might not read its calculated fields.
+    pub(crate) fn has_unwritable_calculated_fields(&self) -> bool {
+        self.pivots.iter().any(|p| !p.calculated.is_empty()) && {
+            let written = self.pivot_parts();
+            self.pivots.iter().any(|p| !p.calculated.is_empty() && !written.iter().any(|x| x.id == p.id))
+        }
     }
 
     /// Pivot tables of an xlsx file over sheet ranges become CellX pivots.
@@ -401,6 +429,30 @@ impl Workbook {
     }
 }
 
+/// The calculated fields of a cache with these source fields that `members`
+/// share, for the table `id` on it. `None` when that table cannot be written
+/// as an Excel pivot table: a formula Excel might not read, or a calculated
+/// field that an earlier table defines differently.
+fn shared_calculated(members: &[&PivotDef], id: u32, fields: &[String]) -> Option<Vec<PivotCalcField>> {
+    let mut all: Vec<PivotCalcField> = Vec::new();
+    let mut found = false;
+    for def in members {
+        let Some(own) = crate::calcfield::for_xlsx(&def.calculated, fields) else { continue };
+        // The names CellX gives the years fields of date groups.
+        if own.iter().any(|f| def.date_groups.iter().any(|g| f.name.eq_ignore_ascii_case(&format!("{} 연", g.field)))) {
+            continue;
+        }
+        let same = |f: &PivotCalcField| all.iter().find(|a| a.name.to_lowercase() == f.name.to_lowercase());
+        if own.iter().any(|f| same(f).is_some_and(|a| a.formula != f.formula)) {
+            continue;
+        }
+        let new: Vec<PivotCalcField> = own.into_iter().filter(|f| same(f).is_none()).collect();
+        all.extend(new);
+        found |= def.id == id;
+    }
+    found.then_some(all)
+}
+
 fn table_lookup(def: &PivotDef) -> Option<PivotTableLookup> {
     let (height, width) = def.extent;
     if height <= 0 || width <= 0 {
@@ -438,6 +490,13 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
             // Cache fields Excel adds for grouping (years above months) are not source columns.
             let cache_nodes: Vec<roxmltree::Node> = c.descendants().filter(|n| n.has_tag_name("cacheField")).collect();
             let added: Vec<String> = cache_nodes.iter().filter(|n| n.attribute("databaseField") == Some("0")).map(|n| n.attribute("name").unwrap_or("").to_string()).collect();
+            // Those with a formula are calculated fields. The formula is read
+            // when the pivot is computed again, so any of Excel's opens here.
+            let calculated: Vec<PivotCalcField> = cache_nodes
+                .iter()
+                .filter(|n| n.attribute("databaseField") == Some("0"))
+                .filter_map(|n| Some(PivotCalcField { name: n.attribute("name")?.to_string(), formula: n.attribute("formula")?.to_string() }))
+                .collect();
             let rows: Vec<String> = t
                 .descendants()
                 .filter(|n| n.has_tag_name("rowFields"))
@@ -479,6 +538,11 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 .filter(|n| n.has_tag_name("dataField"))
                 .filter_map(|d| {
                     let f = d.attribute("fld")?.parse::<usize>().ok()?;
+                    // Excel always sums a calculated field.
+                    let agg = match cache_nodes.get(f)?.attribute("formula") {
+                        Some(_) => Aggregate::Sum,
+                        None => aggregate(d.attribute("subtotal").unwrap_or("sum")),
+                    };
                     let show_as = match d.attribute("showDataAs") {
                         Some("percentOfTotal") => Some(ShowAs::PercentOfTotal),
                         Some("percentOfCol") => Some(ShowAs::PercentOfColumn),
@@ -493,7 +557,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                             .map(|f| ShowAs::RunningTotal { field: f.clone() }),
                         _ => None,
                     };
-                    Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")), measure: None, show_as })
+                    Some(PivotValue { field: fields.get(f)?.clone(), agg, measure: None, show_as })
                 })
                 .collect();
             // Items of each cache field, as text, for the filters.
@@ -549,6 +613,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 rows,
                 columns,
                 values,
+                calculated,
                 sheet,
                 row: lr0,
                 col: lc0,
@@ -947,6 +1012,7 @@ mod tests {
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 6,
@@ -1008,6 +1074,7 @@ mod tests {
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
             values: values.clone(),
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 6,
@@ -1050,6 +1117,128 @@ mod tests {
         assert_eq!(text(&wb), text(&back));
     }
 
+    fn calc(name: &str, formula: &str) -> PivotCalcField {
+        PivotCalcField { name: name.into(), formula: formula.into() }
+    }
+
+    /// 날짜, 매출 and '단위 비용' with a pivot by 날짜 at F1.
+    fn calculated_book(calculated: Vec<PivotCalcField>, values: &[(&str, Option<ShowAs>)], group: Option<DateGroup>) -> (Workbook, PivotDef) {
+        let mut wb = Workbook::new().unwrap();
+        let rows = [["날짜", "매출", "단위 비용"], ["45000", "100", "60"], ["45100", "50", "50"], ["45400", "0", "10"]];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
+            .collect();
+        wb.set_inputs(0, &cells).unwrap();
+        let def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
+            rows: vec!["날짜".into()],
+            columns: None,
+            values: values.iter().map(|(f, s)| PivotValue { field: f.to_string(), agg: Aggregate::Sum, measure: None, show_as: s.clone() }).collect(),
+            calculated,
+            sheet: 0,
+            row: 1,
+            col: 6,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: group.map(|group| PivotDateGroup { field: "날짜".into(), group }).into_iter().collect(),
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        };
+        let def = wb.save_pivot(def, false).unwrap();
+        (wb, def)
+    }
+
+    fn cell_texts(wb: &Workbook, def: &PivotDef) -> Vec<String> {
+        (0..def.extent.0)
+            .flat_map(|r| (0..def.extent.1).map(move |c| (r, c)))
+            .map(|(r, c)| wb.model().get_formatted_cell_value(0, def.row + r, def.col + c).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn calculated_fields_are_written_and_read_back() {
+        let fields = vec![calc("이익", "매출 - '단위 비용'"), calc("이익 률", "IF(매출 > 0, 이익 / 매출, 1 / 매출)"), calc("안 씀", "매출 * 2")];
+        let values = [("매출", None), ("이익", None), ("이익", Some(ShowAs::PercentOfTotal)), ("이익 률", None)];
+        // Months within years add a cache field before the calculated ones.
+        for (group, first) in [(None, 3), (Some(DateGroup::YearMonth), 4)] {
+            let (wb, def) = calculated_book(fields.clone(), &values, group);
+            assert!(!wb.has_project_metadata());
+            let part = wb.pivot_parts().remove(0);
+            let cache = roxmltree::Document::parse(&part.cache).unwrap();
+            let table = roxmltree::Document::parse(&part.table).unwrap();
+            let cache_fields: Vec<_> = cache.descendants().filter(|n| n.has_tag_name("cacheField")).collect();
+            let pivot_fields: Vec<_> = table.descendants().filter(|n| n.has_tag_name("pivotField")).collect();
+            assert_eq!((cache_fields.len(), pivot_fields.len()), (first + 3, first + 3));
+            let count = |d: &roxmltree::Document, tag: &str| d.descendants().find(|n| n.has_tag_name(tag)).unwrap().attribute("count").unwrap().to_string();
+            assert_eq!(count(&cache, "cacheFields"), (first + 3).to_string());
+            assert_eq!(count(&table, "pivotFields"), (first + 3).to_string());
+            for (k, f) in fields.iter().enumerate() {
+                let n = cache_fields[first + k];
+                assert_eq!((n.attribute("name"), n.attribute("formula"), n.attribute("databaseField")), (Some(f.name.as_str()), Some(f.formula.as_str()), Some("0")));
+                assert_eq!(pivot_fields[first + k].attribute("dataField"), (k < 2).then_some("1"));
+            }
+            let data: Vec<_> = table.descendants().filter(|n| n.has_tag_name("dataField")).map(|n| n.attribute("fld").unwrap().to_string()).collect();
+            assert_eq!(data, [1, first, first, first + 1].map(|i| i.to_string()));
+
+            let path = crate::project::new_work_dir().unwrap().join("calculated.xlsx");
+            wb.save_xlsx(&path).unwrap();
+            let mut back = Workbook::open_xlsx(&path).unwrap();
+            let p = back.pivots()[0].clone();
+            assert_eq!((&p.calculated, &p.values, &p.rows), (&def.calculated, &def.values, &def.rows));
+            back.refresh_pivots().unwrap();
+            assert_eq!(cell_texts(&wb, &def), cell_texts(&back, &def));
+        }
+    }
+
+    #[test]
+    fn calculated_fields_cellx_cannot_read_do_not_break_the_file() {
+        let (mut wb, def) = calculated_book(vec![calc("이익", "매출 - '단위 비용'")], &[("매출", None), ("이익", None)], None);
+        let shown = cell_texts(&wb, &def);
+        // As if Excel had written a function CellX has not got.
+        let odd = calc("이익", "VALUE(TEXT(매출,\"0\"))-'단위 비용'");
+        wb.pivots[0].calculated = vec![odd.clone()];
+        let path = crate::project::new_work_dir().unwrap().join("odd.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let mut back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.pivots()[0].calculated, [odd.clone()]);
+        assert_eq!(cell_texts(&back, &def), shown);
+        // Refreshing says why it cannot, and leaves the cells.
+        assert!(back.refresh_pivots().unwrap_err().to_string().contains("VALUE"));
+        assert_eq!(cell_texts(&back, &def), shown);
+        // The formula goes back to the file as it was; the pivot can still change.
+        assert!(back.pivot_parts()[0].cache.contains(&format!(r#"formula="{}""#, esc(&odd.formula))));
+        let mut other = back.pivots()[0].clone();
+        other.values.truncate(1);
+        back.save_pivot(other, false).unwrap();
+        assert_eq!(back.pivots()[0].calculated, [odd]);
+
+        // A formula over a field that is gone is not written for Excel.
+        wb.pivots[0].calculated = vec![calc("이익", "매출 - 없음")];
+        assert!(wb.pivot_parts().is_empty());
+        assert!(wb.has_project_metadata());
+        let path = crate::project::new_work_dir().unwrap().join("gone.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        assert_eq!(cell_texts(&Workbook::open_xlsx(&path).unwrap(), &def), shown);
+    }
+
+    #[test]
+    fn pivots_on_one_cache_share_their_calculated_fields() {
+        let (mut wb, def) = calculated_book(vec![calc("이익", "매출 - '단위 비용'")], &[("이익", None)], None);
+        let fields: Vec<String> = ["날짜", "매출", "단위 비용"].map(String::from).to_vec();
+        let mut second = PivotDef { id: 0, col: 12, extent: (0, 0), calculated: vec![calc("두 배", "매출 * 2")], ..def.clone() };
+        second.values[0].field = "두 배".into();
+        let second = wb.save_pivot(second, false).unwrap();
+        let all = shared_calculated(&[&def, &second], second.id, &fields).unwrap();
+        assert_eq!(all.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["이익", "두 배"]);
+        // The same name with another formula cannot be on the same cache.
+        let clash = PivotDef { id: 99, calculated: vec![calc("이익", "매출")], ..second.clone() };
+        assert!(shared_calculated(&[&def, &clash], 99, &fields).is_none());
+        assert_eq!(shared_calculated(&[&def, &clash], def.id, &fields).unwrap().len(), 1);
+    }
+
     #[test]
     fn pivot_filters_sort_and_top_are_written_and_read_back() {
         let mut wb = Workbook::new().unwrap();
@@ -1067,6 +1256,7 @@ mod tests {
             rows: vec!["지역".into()],
             columns: None,
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 6,
@@ -1140,6 +1330,7 @@ mod tests {
                 rows: vec!["날짜".into()],
                 columns: None,
                 values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+                calculated: Vec::new(),
                 sheet: 0,
                 row: 1,
                 col: 5,
@@ -1219,6 +1410,7 @@ fn write_feature_sample() {
             rows: vec!["지역".into()],
             columns: None,
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 20,
             col: 1,

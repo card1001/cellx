@@ -251,6 +251,8 @@ button.primary:hover { background: #4338ca !important; }
 .pivot-value-name { display: flex; align-items: center; gap: 4px; }
 .pivot-value-name > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pivot-value-name button { border: 0; background: transparent; padding: 0 4px; cursor: pointer; }
+.pivot-calc-form { display: grid; gap: 4px; padding: 4px 0; }
+.pivot-calc-form label { display: grid; gap: 2px; }
 .pivot-value > select { width: 100%; font-size: 11px; color: var(--muted, inherit); }
 
 /* ---------------------------------------------------------------- filter menu, list dropdown, validation */
@@ -264,6 +266,22 @@ button.primary:hover { background: #4338ca !important; }
 .filter-custom select { height: 24px; width: 100px; }
 .filter-custom input { height: 24px; width: 120px; border: 1px solid var(--border); padding: 0 4px; }
 .and-or { display: flex; gap: 8px; width: 100%; }
+.color-list { padding: 4px 6px; }
+.color-row { display: flex; }
+.color-row > button:not(.menu-item) { border: 0; background: transparent; width: 24px; flex: none; }
+.color-row > button:not(.menu-item):hover { background: var(--accent-hover); }
+.color-row .menu-item.on, .sort-colors button.on { background: var(--accent-soft); outline: 1px solid var(--accent); outline-offset: -1px; }
+.color-chip { display: inline-block; width: 28px; height: 15px; flex: none; border: 1px solid var(--border); text-align: center; line-height: 14px; font-weight: 700; background: #fff; color: #000; }
+.color-chip.none { background: linear-gradient(to top left, transparent 46%, var(--danger) 48%, var(--danger) 52%, transparent 54%) #fff; }
+.sort-colors { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; max-width: 260px; max-height: 90px; overflow-y: auto; }
+.sort-colors button { border: 0; background: transparent; padding: 2px; }
+.find-all { display: flex; flex-direction: column; gap: 6px; }
+.find-all-list { max-height: 220px; overflow: auto; border: 1px solid var(--border-soft); }
+.find-all-list th { position: sticky; top: 0; }
+.find-all-list td { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-all-list tbody tr { cursor: pointer; }
+.find-all-list tbody tr:hover td { background: var(--accent-hover); }
+.find-all-list button { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .list-dropdown { position: fixed; z-index: 120; min-width: 120px; max-height: 240px; overflow-y: auto; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 1px 2px 6px rgba(0,0,0,.2); }
 .list-dropdown div { padding: 2px 8px; white-space: nowrap; cursor: default; }
 .list-dropdown div.on { background: var(--accent); color: #fff; }
@@ -422,6 +440,18 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .scenario-list .list-item.on { background: #dfe3ff; color: #1f1f1f; }
 .scenario-buttons { display: flex; flex-direction: column; gap: 6px; }
 .scenario-buttons button { min-width: 90px; }
+.solver-dialog { width: auto; }
+.solver-dialog .solver-row { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 6px 0; }
+.solver-row > span:first-child { flex: 0 0 90px; }
+.solver-row > input, .solver-row > select { flex: 1; min-width: 0; }
+.solver-dialog fieldset { min-width: 0; border: 1px solid var(--border); margin: 6px 0; padding: 6px 8px; }
+.solver-constraints { max-height: 180px; overflow: auto; }
+.solver-constraint { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.solver-constraint > input, .solver-kind { flex: 1; min-width: 0; }
+.solver-values { max-height: 260px; overflow: auto; margin: 8px 0; }
+.solver-values table { width: 100%; border-collapse: collapse; }
+.solver-values :is(th, td) { padding: 2px 6px; border-bottom: 1px solid var(--border-soft); text-align: right; }
+.solver-values th:first-child { text-align: left; font-weight: normal; }
 .scenario-values { max-height: 260px; overflow: auto; }
 
 
@@ -670,6 +700,15 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .cmp-legend { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
 .cmp-legend span { padding: 1px 6px; border: 1px solid var(--border-soft); }
 .float-panel { position: fixed; top: 120px; right: 16px; width: min(420px, 92vw); max-height: 70vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 0 10px 30px rgba(0,0,0,.25); z-index: 40; }
+.watch-panel { width: min(560px, 92vw); }
+.watch-table { border-collapse: collapse; width: 100%; font-size: 12px; table-layout: fixed; }
+.watch-table th, .watch-table td { border: 1px solid var(--border-soft); padding: 2px 6px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-table th:nth-child(2) { width: 64px; }
+.watch-table th:nth-child(5) { width: 32%; }
+.watch-table tbody tr { cursor: pointer; }
+.watch-table tbody tr:hover, .watch-table tbody tr.on { background: var(--accent-soft); }
+.forecast-form .shape-fmt-row > span:first-child { width: 130px; }
+.forecast-form .forecast-season { width: 64px; }
 .audit-body { padding: 8px 10px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .audit-head { background: none; border: none; padding: 2px 0; font-weight: 600; cursor: pointer; text-align: left; }
 .audit-group ul { list-style: none; margin: 0; padding: 0 0 0 14px; }

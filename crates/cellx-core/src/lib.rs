@@ -10,17 +10,24 @@
 //! * [`project`] — the `.cellx` project file.
 
 pub mod bridge;
+pub mod calcfield;
+pub mod color_filter;
 pub mod criteria;
 pub mod dashboard;
 pub mod data;
+pub mod consolidate;
 pub mod datatools;
 pub mod compare;
 pub mod compare_export;
 pub mod error;
 pub mod extras;
+pub mod fill_series;
+pub mod find_all;
 pub mod folder;
+pub mod forecast;
 pub mod format_paint;
 pub mod formula_audit;
+pub mod go_to_special;
 pub mod job;
 pub mod measure;
 pub mod model;
@@ -30,6 +37,7 @@ pub mod outline;
 pub mod ai;
 pub mod audit;
 pub mod book;
+pub mod chartkinds;
 pub mod pictures;
 pub mod pivotxml;
 pub mod powerquery;
@@ -44,11 +52,14 @@ pub mod sheetopts;
 pub mod shapes;
 pub mod sheets;
 pub mod slicers;
+pub mod solver;
+pub mod solver_math;
 pub mod sql_guard;
 pub mod strict;
 pub mod sparklines;
 pub mod transform;
 pub mod value;
+pub mod watch;
 pub mod whatif;
 pub mod workbook;
 

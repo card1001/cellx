@@ -29,6 +29,7 @@ import { type Dashboard,
   errorText,
   isTauri,
   type RecalcStats,
+  type GoToKind,
   type SelectionStats,
   type TableInfo,
   type TransformPipeline,
@@ -51,7 +52,9 @@ import { colorScaleRule, dataBarRule, highlightRule, ICON_SETS, iconSetRule, rat
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
+import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
+import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
@@ -93,6 +96,7 @@ import {
   ImportDataDialog,
   ExportEncodingDialog,
 } from "./components/DataDialogs";
+import { FIND_PAGE } from "./components/FindAll";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
@@ -102,10 +106,11 @@ import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
 import { canPointAt, completeFunctions, cycleAbsolute, functionPrefixAt, insertRef, quoteSheet, refSpans } from "./formula";
+import { GoToDialog, GoToSpecialDialog } from "./components/GoToDialogs";
 import { fontCss, Grid, type Hit, type RefBox } from "./grid/Grid";
 import {
   addToSelection, copyLayout, extendSelection, isAddClick, isOneCell, isSelected, lineSpans, mainRange, ONE_RANGE_ACTIONS,
-  rangesOf, type Selection, stepInSelection,
+  rangesOf, type Selection, selectionOf, stepInSelection,
 } from "./grid/selection";
 import { addr, colName, normalize, parseAddr, type Pos, type Range, rangeLabel, toTsv } from "./grid/model";
 import { DataSource, SheetSource } from "./grid/sources";
@@ -116,6 +121,8 @@ import { QualityPanel } from "./components/QualityPanel";
 import { RelationsDialog } from "./components/RelationsDialog";
 import { CompareDialog } from "./components/CompareDialog";
 import { AuditPanel } from "./components/AuditPanel";
+import { WatchPanel } from "./components/WatchPanel";
+import { ForecastDialog } from "./components/ForecastDialog";
 import { ReportsDialog } from "./components/ReportsDialog";
 import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
@@ -251,6 +258,9 @@ export default function App() {
   const [gridBusy, setGridBusy] = useState(false);
   // 검토 → 수식 감사 (a floating window, not a modal dialog).
   const [auditOpen, setAuditOpen] = useState(false);
+  const [watchOpen, setWatchOpen] = useState(false);
+  // The watch window reads its cells again after every change.
+  const watchVersion = useMemo(() => ({}), [info, chartVersion]);
   const projectPath = info?.path && /\.cellx$/i.test(info.path) ? info.path : null;
   useEffect(() => {
     setFailedReports([]);
@@ -1335,6 +1345,26 @@ export default function App() {
     setFindMsg("찾는 내용이 없습니다.");
   };
 
+  const findAll = async (o: FindOptions, offset: number) => {
+    const t = tabRef.current;
+    if (!o.workbook && t.kind !== "sheet") {
+      setFindMsg(tr("모두 찾기는 일반 시트에서 찾습니다."));
+      return null;
+    }
+    setFindMsg(null);
+    return api.findAll(!o.workbook && t.kind === "sheet" ? t.index : null, o.find, o.matchCase, o.wholeCell, offset, FIND_PAGE).catch((e) => {
+      fail(e);
+      return null;
+    });
+  };
+
+  const goToMatch = (m: import("./api").FindMatch) => {
+    const t = tabRef.current;
+    if (t.kind !== "sheet" || t.index !== m.sheet) switchTab({ kind: "sheet", index: m.sheet });
+    const at = { r: m.row, c: m.col };
+    setSelection({ anchor: at, focus: at });
+  };
+
   const replaceOne = async (o: FindOptions) => {
     const t = tabRef.current;
     if (t.kind !== "sheet" || !o.find) return;
@@ -1402,6 +1432,19 @@ export default function App() {
       return api.currentRegion(t.index, rg.r0, rg.c0);
     }
     return rg;
+  };
+
+  /** 이동 옵션: selects the cells of one kind. */
+  const goToSpecial = async (kind: GoToKind) => {
+    const sheet = sheetOrSay();
+    if (sheet === null) return;
+    const f = selectionRef.current.focus;
+    const found = await run("찾는 중", () => api.goToSpecial(sheet, ranges(), f.r, f.c, kind));
+    if (!found) return;
+    if (found.too_many) return setMsgBox(tr("떨어진 범위가 너무 많아(8,192개 초과) 선택하지 않았습니다. 찾을 범위를 먼저 좁게 선택하고 다시 시도하세요."));
+    if (found.ranges.length === 0) return setMsgBox(tr("해당하는 셀을 찾을 수 없습니다."));
+    setSelection(selectionOf(found.ranges));
+    say(`선택한 셀: ${formatCount(found.cells)}`);
   };
 
   const quickSort = async (descending: boolean) => {
@@ -1964,7 +2007,7 @@ export default function App() {
       void insertSheet();
     } else if (k === "F5") {
       handled();
-      nameBox.current?.focus();
+      actions.goToDialog();
     } else if (k === " " && e.shiftKey && !mod) {
       handled();
       setSelection({ anchor: { r: range().r0, c: colCount() }, focus: { r: f.r, c: 1 } });
@@ -2077,7 +2120,7 @@ export default function App() {
         setFindOpen(true);
       } else if (lower === "g") {
         handled();
-        nameBox.current?.focus();
+        actions.goToDialog();
       }
       // Ctrl+C / Ctrl+X / Ctrl+V reach the copy, cut and paste events.
     }
@@ -2499,6 +2542,11 @@ export default function App() {
       const one = rg.r0 === rg.r1 && rg.c0 === rg.c1;
       setDialog({ kind: "scenarios", selection: `$${colName(rg.c0)}$${rg.r0}${one ? "" : `:$${colName(rg.c1)}$${rg.r1}`}` });
     },
+    forecastSheet: async () => {
+      const t = tabRef.current;
+      if (t.kind !== "sheet") return say("예측 시트는 일반 시트의 범위로 만듭니다", true);
+      setDialog({ kind: "forecast", sheet: t.index, range: await dataRange() });
+    },
     insertPivot: () => void openPivotDialog(),
     refreshAll: async () => {
       const st = await run("새로 고침", api.refreshPivots);
@@ -2558,6 +2606,19 @@ export default function App() {
       await afterChange(r[1]);
       say(r[0] ? `빠른 채우기: ${formatCount(r[0])}개 셀을 채웠습니다` : "빠른 채우기: 채울 셀이 없습니다");
     },
+    fillSeries: async () => {
+      const sheet = sheetOrSay();
+      if (sheet === null) return;
+      const rg = range();
+      const defaults = await run("채우기", () => api.seriesDefaults(sheet, rg));
+      if (defaults) setDialog({ kind: "series", range: rg, defaults });
+    },
+    consolidate: () => {
+      const sheet = sheetOrSay();
+      if (sheet === null) return;
+      const rg = range();
+      setDialog({ kind: "consolidate", dest: { r: rg.r0, c: rg.c0 }, sheet: sheetName(sheet) });
+    },
     removeDuplicates: async () => {
       if (sheetOrSay() === null) return;
       const rg = await workRange();
@@ -2570,11 +2631,16 @@ export default function App() {
       setDialog({ kind: "validation", current: await api.validationAt(sheet, f.r, f.c).catch(() => null) });
     },
     goalSeek: () => sheetOrSay() !== null && setDialog({ kind: "goalSeek" }),
+    solver: () => sheetOrSay() !== null && setDialog({ kind: "solver" }),
     replace: () => {
       setFindTab("바꾸기");
       setFindOpen(true);
     },
-    goToDialog: () => nameBox.current?.focus(),
+    goToDialog: async () => {
+      const names = await api.names().catch(() => [] as NameView[]);
+      setDialog({ kind: "goTo", names: names.map((n) => n.name) });
+    },
+    goToSpecial: () => sheetOrSay() !== null && setDialog({ kind: "goToSpecial" }),
     hyperlink: async () => {
       const sheet = sheetOrSay();
       if (sheet === null) return;
@@ -2658,6 +2724,7 @@ export default function App() {
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
     auditFormulas: () => setAuditOpen(true),
+    watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
     date1904: () => {
       const on = !info?.date1904;
@@ -3245,6 +3312,9 @@ export default function App() {
               onFind={(o) => void find(o)}
               onReplace={(o) => void replaceOne(o)}
               onReplaceAll={(o) => void replaceAll(o)}
+              findAll={findAll}
+              sheets={info?.sheets ?? []}
+              onGoTo={goToMatch}
               onClose={() => {
                 setFindOpen(false);
                 setFindMsg(null);
@@ -3532,14 +3602,15 @@ export default function App() {
           col={filterMenu.col}
           values={filterMenu.values}
           numeric={filterMenu.numeric}
+          loadColors={() => onSheetOnly("필터", (s) => api.filterColors(s, filterMenu.col)).then((c) => c ?? null)}
           current={filter.columns.find((c) => c.col === filterMenu.col) ?? null}
           onClose={() => {
             setFilterMenu(null);
             focusGrid();
           }}
-          onSort={async (descending) => {
+          onSort={async (descending, color) => {
             setFilterMenu(null);
-            const st = await onSheetOnly("정렬", (s) => api.sortRange(s, filter.range, [{ col: filterMenu.col, descending }], true));
+            const st = await onSheetOnly("정렬", (s) => api.sortRange(s, filter.range, [{ col: filterMenu.col, descending, color }], true));
             if (st) await afterChange(st);
             focusGrid();
           }}
@@ -3619,6 +3690,7 @@ export default function App() {
           columns={columnChoices(dialog.range)}
           initialHeader={dialog.header}
           initialCol={selection.focus.c}
+          loadColors={(col, hasHeader) => onSheetOnly("정렬", (s) => api.rangeColors(s, dialog.range, col, hasHeader)).then((c) => c ?? null)}
           onDone={async (r) => {
             const rg = dialog.range;
             setDialog(null);
@@ -3798,6 +3870,47 @@ export default function App() {
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
       {auditOpen && <AuditPanel onGoTo={(ref) => void goTo(ref)} onClose={() => setAuditOpen(false)} />}
+      {watchOpen && (
+        <WatchPanel
+          version={watchVersion}
+          onAdd={async () => {
+            const t = tabRef.current;
+            if (t.kind !== "sheet") {
+              say("조사식은 일반 시트의 셀에만 추가할 수 있습니다", true);
+              return false;
+            }
+            const added = await run("조사식 추가", () => api.addWatches(t.index, range()));
+            if (!added) return false;
+            void refreshInfo();
+            return true;
+          }}
+          onChanged={() => void refreshInfo()}
+          onGoTo={(ref) => void goTo(ref)}
+          onClose={() => setWatchOpen(false)}
+        />
+      )}
+      {dialog?.kind === "forecast" && (
+        <ForecastDialog
+          sheet={dialog.sheet}
+          range={dialog.range}
+          onCreate={async (o) => {
+            try {
+              const s = await api.forecastSheet(dialog.sheet, o);
+              setDialog(null);
+              await refreshInfo();
+              await afterChange();
+              switchTab({ kind: "sheet", index: s });
+              return null;
+            } catch (e) {
+              return String(e);
+            }
+          }}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
       {dialog?.kind === "customViews" && (
         <CustomViewsDialog
           active={sheetIndex >= 0 ? sheetIndex : 0}
@@ -3814,6 +3927,34 @@ export default function App() {
           onClose={() => {
             setDialog(null);
             focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "series" && (
+        <SeriesDialog
+          defaults={dialog.defaults}
+          onDone={async (o) => {
+            const rg = dialog.range;
+            setDialog(null);
+            focusGrid();
+            const r = o && (await onSheetOnly("채우기", (s) => api.fillSeries(s, rg, o)));
+            if (!r) return;
+            await afterChange(r.stats);
+            say(`${tr("채운 셀:")} ${formatCount(r.filled)}`);
+          }}
+        />
+      )}
+      {dialog?.kind === "consolidate" && (
+        <ConsolidateDialog
+          dest={`${dialog.sheet}!${addr(dialog.dest)}`}
+          onDone={async (o) => {
+            const at = dialog.dest;
+            setDialog(null);
+            focusGrid();
+            const r = o && (await onSheetOnly("통합", (s) => api.consolidate(s, at.r, at.c, o)));
+            if (!r) return;
+            await afterChange(r.stats);
+            say(consolidateMessage(r));
           }}
         />
       )}
@@ -3932,6 +4073,44 @@ export default function App() {
             setSelection({ anchor: cell, focus: cell });
             setDialog(null);
             focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "goTo" && (
+        <GoToDialog
+          names={dialog.names}
+          onGo={goTo}
+          onSpecial={onSheetTab ? () => setDialog({ kind: "goToSpecial" }) : undefined}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "goToSpecial" && (
+        <GoToSpecialDialog
+          onDone={(kind) => {
+            setDialog(null);
+            focusGrid();
+            if (kind) void goToSpecial(kind);
+          }}
+        />
+      )}
+      {dialog?.kind === "solver" && tab.kind === "sheet" && (
+        <SolverDialog
+          sheet={tab.index}
+          cell={addr(selection.focus)}
+          runJob={runDataJob}
+          onKept={(st) => {
+            setDialog(null);
+            focusGrid();
+            void afterChange(st);
+          }}
+          onError={fail}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+            void refreshInfo();
           }}
         />
       )}

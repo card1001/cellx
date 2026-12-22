@@ -13,6 +13,8 @@ mod connector_commands;
 mod ai_commands;
 mod transform_jobs;
 mod data_jobs;
+mod solver_commands;
+mod watch_commands;
 
 use std::sync::{Arc, Mutex};
 
@@ -96,6 +98,7 @@ fn main() {
             commands::current_region,
             commands::autosum_formula,
             commands::find,
+            commands::find_all,
             commands::set_cell,
             commands::set_cells,
             commands::calculated_column_offer,
@@ -106,6 +109,9 @@ fn main() {
             commands::clear_clipboard,
             commands::paste,
             commands::auto_fill,
+            commands::series_defaults,
+            commands::fill_series,
+            commands::consolidate,
             commands::undo,
             commands::redo,
             commands::insert_rows,
@@ -219,11 +225,17 @@ fn main() {
             commands::delete_scenario,
             commands::show_scenario,
             commands::scenario_summary,
+            watch_commands::watches,
+            watch_commands::add_watches,
+            watch_commands::delete_watches,
+            watch_commands::forecast_info,
+            watch_commands::forecast_sheet,
             commands::protect_book,
             commands::set_date1904,
             commands::set_iteration,
             commands::relationships,
             selection_commands::clear_ranges,
+            selection_commands::go_to_special,
             selection_commands::format_ranges,
             selection_commands::fill_ranges,
             selection_commands::selection_stats_of,
@@ -276,6 +288,7 @@ fn main() {
             commands::set_quality_rules,
             commands::pivot_at,
             commands::save_pivot,
+            commands::check_pivot_calculated,
             commands::refresh_pivots,
             commands::delete_pivot,
             commands::sort_range,
@@ -285,6 +298,8 @@ fn main() {
             commands::clear_filters,
             commands::apply_filter,
             commands::filter_values,
+            commands::filter_colors,
+            commands::range_colors,
             commands::text_to_columns,
             commands::remove_duplicates,
             commands::validation_at,
@@ -304,6 +319,10 @@ fn main() {
             commands::set_link,
             commands::delete_link,
             commands::goal_seek,
+            solver_commands::solver_model,
+            solver_commands::set_solver_model,
+            solver_commands::solve_model,
+            solver_commands::keep_solution,
             commands::open_link,
             commands::print_page,
             commands::save_png,

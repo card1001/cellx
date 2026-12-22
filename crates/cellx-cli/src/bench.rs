@@ -477,7 +477,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
     report("수식 하나 입력", ms(t));
 
     let t = Instant::now();
-    wb.sort_range(0, all, &[SortKey { col: 2, descending: false }, SortKey { col: 6, descending: true }], true)?;
+    wb.sort_range(0, all, &[SortKey { col: 2, descending: false, color: None }, SortKey { col: 6, descending: true, color: None }], true)?;
     report("정렬 (지역 오름차순, 단가 내림차순)", ms(t));
     let t = Instant::now();
     wb.undo()?;
@@ -485,7 +485,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
 
     let t = Instant::now();
     wb.toggle_auto_filter(0, all)?;
-    wb.set_filter_column(0, ColumnFilter { col: 2, values: Some(vec!["서울".into()]), conditions: vec![], and: true })?;
+    wb.set_filter_column(0, ColumnFilter { col: 2, values: Some(vec!["서울".into()]), conditions: vec![], and: true, color: None })?;
     report("자동 필터 (지역 = 서울)", ms(t));
     wb.toggle_auto_filter(0, all)?;
 
@@ -789,6 +789,7 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
         rows: vec!["customers[region]".into(), "products[category]".into()],
         columns: Some("sales[status]".into()),
         values: vec![sum("sales[amount]"), sum("sales[quantity]")],
+        calculated: Vec::new(),
         sheet: 0,
         row: 1,
         col: 5,

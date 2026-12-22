@@ -45,7 +45,17 @@ export interface Memo {
   author: string;
 }
 
-export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter";
+export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall";
+
+/** Bins of a histogram: automatic (Scott's rule), or a chosen width or number. */
+export type HistogramBins = "Auto" | { Width: number } | { Count: number };
+
+/** `#RRGGBB` colors of a waterfall's bars. */
+export interface WaterfallColors {
+  up: string;
+  down: string;
+  total: string;
+}
 
 export interface ChartAnchor {
   row: number;
@@ -176,6 +186,40 @@ export interface SlicerView {
   filtered: boolean;
 }
 
+/** A watched cell (조사식): sheet index, 1-based row and column. */
+export interface Watch {
+  sheet: number;
+  row: number;
+  col: number;
+}
+
+export interface WatchView extends Watch {
+  sheet_name: string;
+  cell: string;
+  name: string;
+  value: string;
+  formula: string;
+}
+
+export interface ForecastInfo {
+  points: number;
+  filled: number;
+  is_date: boolean;
+  last: string;
+  end: string;
+  /** Season length found; 1: none. */
+  season: number;
+}
+
+export interface ForecastOptions {
+  timeline: string;
+  values: string;
+  end: string;
+  confidence: number;
+  /** `null`: found in the data; 0: no season. */
+  seasonality: number | null;
+}
+
 export interface Scenario {
   sheet: number;
   name: string;
@@ -220,6 +264,10 @@ export interface Chart {
   category_axis_title?: string;
   /** Title of the primary value axis; empty: none. */
   value_axis_title?: string;
+  bins?: HistogramBins;
+  /** Totals of a waterfall, as positions from the start of `range` (header included). */
+  totals?: number[];
+  waterfall_colors?: WaterfallColors;
   anchor: ChartAnchor;
 }
 
@@ -232,6 +280,10 @@ export interface ChartData {
   /** Series and points in hidden rows or columns, left out of the chart. */
   hidden_series?: number[];
   hidden_points?: number[];
+  /** Cells of the range before the first point. */
+  first_point?: number;
+  /** The bars of a waterfall, one for each category. */
+  waterfall?: { from: number; to: number; total: boolean }[] | null;
 }
 
 /** "CountDistinct" works only in data model pivots. */
@@ -241,6 +293,9 @@ export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; na
 /** 값 표시 형식; `field` is the row or column field a running total runs along. */
 export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" } | { kind: "RunningTotal"; field: string };
 
+/** A field with a formula over the sums of the source's fields; the formula has no leading `=`. */
+export interface PivotCalcField { name: string; formula: string }
+
 export interface PivotDef {
   id: number;
   source: PivotSource;
@@ -248,6 +303,8 @@ export interface PivotDef {
   columns: string | null;
   /** `measure` shows a data model measure; `field` is then its name. */
   values: { field: string; agg: Aggregate; measure?: string | null; show_as?: ShowAs | null }[];
+  /** 계산 필드, used as values by their name (not in data model pivots). */
+  calculated?: PivotCalcField[];
   sheet: number;
   row: number;
   col: number;
@@ -297,9 +354,37 @@ export interface PasteSpecial {
   transpose: boolean;
 }
 
+/** A fill or font colour. `null`: no fill, the automatic font colour. Missing: not picked yet. */
+export interface ColorKey {
+  font: boolean;
+  color?: string | null;
+}
+
+/** The colours a column shows, conditional formatting included. */
+export interface ColumnColors {
+  fills: (string | null)[];
+  fonts: (string | null)[];
+  more: boolean;
+}
+
 export interface SortKey {
   col: number;
   descending: boolean;
+  /** Sort by this colour: on top, or at the bottom with `descending`. */
+  color?: ColorKey;
+}
+
+export interface FindMatch {
+  sheet: number;
+  row: number;
+  col: number;
+  value: string;
+  formula: string | null;
+}
+
+export interface FindAllPage {
+  total: number;
+  items: FindMatch[];
 }
 
 export type FilterOp =
@@ -319,6 +404,7 @@ export interface SheetColumnFilter {
   values: string[] | null;
   conditions: { op: FilterOp; value: string }[];
   and: boolean;
+  color?: ColorKey;
 }
 
 export interface AutoFilter {
@@ -584,6 +670,54 @@ export interface FormatChange {
 
 /** What happens to the rows or columns of the selection; `size` in pixels. */
 export type LineEdit = "insert" | "delete" | "hide" | "unhide" | { size: number };
+
+/** 이동 옵션 (go_to_special.rs). */
+export type GoToKind =
+  | { kind: "constants" | "formulas"; values: { numbers: boolean; text: boolean; logicals: boolean; errors: boolean } }
+  | { kind: "conditional_formats" | "validation"; same: boolean }
+  | { kind: "comments" | "blanks" | "current_region" | "last_cell" | "visible_cells" | "precedents" | "dependents" };
+
+export interface GoToResult {
+  ranges: Range[];
+  cells: number;
+  too_many: boolean;
+}
+
+/** 홈 → 채우기 → 계열. */
+export interface SeriesOptions {
+  by_columns: boolean;
+  kind: "linear" | "growth" | "date" | "auto_fill";
+  unit: "day" | "weekday" | "month" | "year";
+  /** As typed; `stop` may be a date or empty. */
+  step: string;
+  stop: string;
+  trend: boolean;
+}
+
+export interface SeriesDefaults {
+  by_columns: boolean;
+  date: boolean;
+  step: number;
+}
+
+export type ConsolidateFunction =
+  | "sum" | "count" | "average" | "max" | "min" | "product" | "count_numbers"
+  | "std_dev_sample" | "std_dev" | "var_sample" | "var";
+
+/** 데이터 → 통합. */
+export interface ConsolidateOptions {
+  sources: string[];
+  function: ConsolidateFunction;
+  top_row: boolean;
+  left_column: boolean;
+}
+
+export interface ConsolidateResult {
+  range: Range;
+  overwritten: number;
+  unlabeled: number;
+  stats: RecalcStats;
+}
 
 export interface SelectionStats {
   count: number;
@@ -1049,6 +1183,11 @@ export const api = {
     invoke<RecalcStats>("add_data_table", { sheet, range, rowInput, colInput }),
   deleteDataTable: (sheet: number, row: number, col: number) => invoke<RecalcStats>("delete_data_table", { sheet, row, col }),
   dataTableAt: (sheet: number, row: number, col: number) => invoke<boolean>("data_table_at", { sheet, row, col }),
+  watches: () => invoke<WatchView[]>("watches"),
+  addWatches: (sheet: number, range: Range) => invoke<number>("add_watches", { sheet, range }),
+  deleteWatches: (watches: Watch[]) => invoke<void>("delete_watches", { watches }),
+  forecastInfo: (sheet: number, timeline: string, values: string) => invoke<ForecastInfo>("forecast_info", { sheet, timeline, values }),
+  forecastSheet: (sheet: number, options: ForecastOptions) => invoke<number>("forecast_sheet", { sheet, options }),
   scenarios: (sheet: number) => invoke<Scenario[]>("scenarios", { sheet }),
   setScenario: (scenario: Scenario) => invoke<void>("set_scenario", { scenario }),
   deleteScenario: (sheet: number, name: string) => invoke<void>("delete_scenario", { sheet, name }),
@@ -1073,6 +1212,8 @@ export const api = {
   autosumFormula: (sheet: number, row: number, col: number) => invoke<string>("autosum_formula", { sheet, row, col }),
   find: (sheet: number, query: string, row: number, col: number, matchCase: boolean) =>
     invoke<[number, number] | null>("find", { sheet, query, row, col, matchCase }),
+  findAll: (sheet: number | null, query: string, matchCase: boolean, wholeCell: boolean, offset: number, limit: number) =>
+    invoke<FindAllPage>("find_all", { sheet, query, matchCase, wholeCell, offset, limit }),
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
@@ -1090,12 +1231,17 @@ export const api = {
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>
     invoke<RecalcStats>("edit_lines", { sheet, rows, ranges, change }),
+  goToSpecial: (sheet: number, ranges: Range[], row: number, col: number, kind: GoToKind) =>
+    invoke<GoToResult>("go_to_special", { sheet, ranges, row, col, kind }),
   copyRanges: (sheet: number, ranges: Range[], cut: boolean) => invoke<string>("copy_ranges", { sheet, ranges, cut }),
   copy: (sheet: number, range: Range, cut: boolean) => invoke<string>("copy", { sheet, range, cut }),
   clearClipboard: () => invoke<void>("clear_clipboard"),
   paste: (sheet: number, row: number, col: number, text: string, internal: boolean) =>
     invoke<RecalcStats>("paste", { sheet, row, col, text, internal }),
   autoFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("auto_fill", { sheet, source, target }),
+  seriesDefaults: (sheet: number, range: Range) => invoke<SeriesDefaults>("series_defaults", { sheet, range }),
+  fillSeries: (sheet: number, range: Range, options: SeriesOptions) => invoke<{ filled: number; stats: RecalcStats }>("fill_series", { sheet, range, options }),
+  consolidate: (sheet: number, row: number, col: number, options: ConsolidateOptions) => invoke<ConsolidateResult>("consolidate", { sheet, row, col, options }),
   undo: () => invoke<RecalcStats>("undo"),
   memos: (sheet: number) => invoke<Memo[]>("memos", { sheet }),
   setMemo: (sheet: number, row: number, col: number, text: string | null) =>
@@ -1144,6 +1290,7 @@ export const api = {
   setQualityRules: (table: string, rules: QualityRule[]) => invoke<void>("set_quality_rules", { table, rules }),
   pivotAt: (sheet: number, row: number, col: number) => invoke<PivotDef | null>("pivot_at", { sheet, row, col }),
   savePivot: (def: PivotDef, newSheet: boolean) => invoke<PivotDef>("save_pivot", { def, newSheet }),
+  checkPivotCalculated: (def: PivotDef) => invoke<PivotCalcField[]>("check_pivot_calculated", { def }),
   refreshPivots: () => invoke<RecalcStats>("refresh_pivots"),
   deletePivot: (id: number) => invoke<RecalcStats>("delete_pivot", { id }),
   sortRange: (sheet: number, range: Range, keys: SortKey[], hasHeader: boolean) =>
@@ -1154,6 +1301,9 @@ export const api = {
   clearFilters: (sheet: number) => invoke<RecalcStats>("clear_filters", { sheet }),
   applyFilter: (sheet: number) => invoke<RecalcStats>("apply_filter", { sheet }),
   filterValues: (sheet: number, col: number) => invoke<FilterValue[]>("filter_values", { sheet, col }),
+  filterColors: (sheet: number, col: number) => invoke<ColumnColors>("filter_colors", { sheet, col }),
+  rangeColors: (sheet: number, range: Range, col: number, hasHeader: boolean) =>
+    invoke<ColumnColors>("range_colors", { sheet, range, col, hasHeader }),
   textToColumns: (sheet: number, range: Range, options: SplitOptions) => invoke<RecalcStats>("text_to_columns", { sheet, range, options }),
   removeDuplicates: (sheet: number, range: Range, cols: number[], hasHeader: boolean) =>
     invoke<{ removed: number; remaining: number }>("remove_duplicates", { sheet, range, cols, hasHeader }),
@@ -1351,7 +1501,7 @@ export const api = {
 /** A long data-sheet command (import, export, query) while it runs. */
 export interface DataJobStatus {
   /** `view`: a page of a sorted or filtered data sheet (saving its row order). */
-  kind: "import" | "export" | "query" | "view";
+  kind: "import" | "export" | "query" | "view" | "solve";
   label: string;
   elapsedMs: number;
   progress: {

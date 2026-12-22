@@ -6,8 +6,10 @@
 //! bridges.json    the original bridge formulas (the xlsx holds their results)
 //! pivots.json     pivot table definitions (the xlsx holds their output; memos and charts are in the xlsx)
 //! slicers.json    pivot table slicers (table slicers are in the xlsx)
+//! watches.json    조사식 창: the watched cells
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
+//! solver.json     해 찾기 models, one per sheet
 //! model.json      the data model: relationships between data sheets, measures
 //! pipelines.json  saved cleaning pipelines
 //! connectors.json saved data connections (no secrets)
@@ -302,11 +304,17 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("slicers.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivot_slicers()).map_err(json_err)?)?;
 
+        zip_err(zip.start_file("watches.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(wb.saved_watches()).map_err(json_err)?)?;
+
         zip_err(zip.start_file("dashboards.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.dashboards()).map_err(json_err)?)?;
 
         zip_err(zip.start_file("quality.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.all_quality_rules()).map_err(json_err)?)?;
+
+        zip_err(zip.start_file("solver.json", opts))?;
+        zip.write_all(&serde_json::to_vec_pretty(wb.solver_models()).map_err(json_err)?)?;
 
         zip_err(zip.start_file("model.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(wb.data_model()).map_err(json_err)?)?;
@@ -412,12 +420,20 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     let mut wb = Workbook::from_model(model, store, Some(data_path))?;
     wb.set_bridges(bridges);
     wb.import_extras(&xlsx);
+    // Projects before the watch window have no watches.json.
+    if let Ok(bytes) = read_entry(&mut zip, "watches.json") {
+        wb.set_watches(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
     // Dashboards and quality rules came later than the format; older projects lack them.
     if let Ok(bytes) = read_entry(&mut zip, "dashboards.json") {
         wb.set_dashboards(serde_json::from_slice(&bytes).map_err(json_err)?);
     }
     if let Ok(bytes) = read_entry(&mut zip, "quality.json") {
         wb.set_all_quality_rules(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
+    // Projects before 해 찾기 have no solver.json.
+    if let Ok(bytes) = read_entry(&mut zip, "solver.json") {
+        wb.set_solver_models(serde_json::from_slice(&bytes).map_err(json_err)?);
     }
     // Projects before the data model have no model.json: an empty model.
     if let Ok(bytes) = read_entry(&mut zip, "model.json") {

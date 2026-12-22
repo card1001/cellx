@@ -32,6 +32,12 @@ export function mainRange(s: Selection): Range {
 /** Ctrl+click: keeps what is selected and starts a new range. */
 export const addToSelection = (s: Selection, anchor: Pos, focus: Pos): Selection => ({ anchor, focus, extra: rangesOf(s) });
 
+/** Selects `ranges` with the active cell at the start of the first one. */
+export function selectionOf(ranges: Range[]): Selection {
+  const at = { r: ranges[0].r0, c: ranges[0].c0 };
+  return { anchor: at, focus: at, extra: ranges };
+}
+
 /** Moves the end of the active range (Shift+click, Shift+arrow, dragging). */
 export function extendSelection(s: Selection, focus: Pos, anchor: Pos = s.anchor): Selection {
   return rangesOf(s).length > 1 ? { anchor, focus, extra: s.extra } : { anchor, focus };
