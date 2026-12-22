@@ -178,9 +178,30 @@ export interface Slicer {
   /** The pivot table it filters, instead of a table. */
   pivot?: number | null;
   linked_pivots?: number[];
+  /** A 시간 표시 막대 instead of buttons. */
+  timeline?: Timeline;
+}
+
+export type TimeLevel = "Years" | "Quarters" | "Months" | "Days";
+
+export interface Timeline {
+  level: TimeLevel;
+  header: boolean;
+  selection_label: boolean;
+  level_picker: boolean;
+  scrollbar: boolean;
+}
+
+export interface TimelineView {
+  from: string | null;
+  to: string | null;
+  /** First and last date of the field's data. */
+  min: string | null;
+  max: string | null;
 }
 
 export interface SlicerView {
+  timeline?: TimelineView;
   slicer: Slicer;
   items: { text: string; selected: boolean; available: boolean }[];
   filtered: boolean;
@@ -357,6 +378,8 @@ export interface PivotDef {
   filters?: { field: string; values: string[] }[];
   /** Date fields grouped by year, quarter or month. */
   date_groups?: { field: string; group: DateGroup }[];
+  /** Date fields kept to a period (시간 표시 막대). */
+  periods?: { field: string; from: string; to: string }[];
   /** Row fields whose groups have a subtotal, above or below them (not the last row field). */
   subtotals?: { field: string; top?: boolean }[];
   /** Rows ordered by a value's row total instead of by label. */
@@ -1227,6 +1250,9 @@ export const api = {
   updateSlicer: (slicer: Slicer) => invoke<void>("update_slicer", { slicer }),
   deleteSlicer: (id: number) => invoke<void>("delete_slicer", { id }),
   slicerSelect: (id: number, values: string[] | null) => invoke<RecalcStats>("slicer_select", { id, values }),
+  pivotDateFields: (pivot: number) => invoke<string[]>("pivot_date_fields", { pivot }),
+  addTimeline: (pivot: number, field: string, sheet: number) => invoke<Slicer>("add_timeline", { pivot, field, sheet }),
+  timelineSelect: (id: number, period: [string, string] | null) => invoke<RecalcStats>("timeline_select", { id, period }),
   addDataTable: (sheet: number, range: Range, rowInput: string | null, colInput: string | null) =>
     invoke<RecalcStats>("add_data_table", { sheet, range, rowInput, colInput }),
   deleteDataTable: (sheet: number, row: number, col: number) => invoke<RecalcStats>("delete_data_table", { sheet, row, col }),

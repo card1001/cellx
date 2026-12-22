@@ -281,7 +281,7 @@ export function PivotDialog(props: {
                 const v = e.target.value;
                 const s: PivotSource = v === "model" ? { kind: "Model" } : v === "range" ? { kind: "Range", range: source.kind === "Range" ? source.range : "" } : { kind: "Table", name: v.slice(2) };
                 // Field names differ between sources, so field settings are dropped.
-                setDef({ ...def, source: s, rows: [], columns: null, values: [], calculated: [], filters: [], date_groups: [], sort: null });
+                setDef({ ...def, source: s, rows: [], columns: null, values: [], calculated: [], filters: [], date_groups: [], periods: [], sort: null });
               }}
             >
               <option value="range">{tr("시트 범위")}</option>
@@ -444,6 +444,12 @@ function PivotOptions(props: { def: PivotDef; fields: string[]; onChange(def: Pi
   return (
     <details className="pivot-options">
       <summary>{tr("필터·날짜 그룹·정렬")}</summary>
+      {(def.periods ?? []).map((p) => (
+        <div key={p.field} className="cf-row">
+          <span>{tr("기간 필터")}: {p.field} ({p.from} ~ {p.to})</span>
+          <button onClick={() => props.onChange({ ...def, periods: def.periods?.filter((x) => x !== p) })}>{tr("필터 해제")}</button>
+        </div>
+      ))}
       <div className="cf-row">
         <label>{tr("필터 필드")}
           <select value={filterField} onChange={(e) => { setFilterField(e.target.value); setChoices(null); }}>

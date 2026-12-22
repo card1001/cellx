@@ -6,6 +6,7 @@ import { api, type PivotDef, type Slicer, type SlicerView } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
 import { normalizeAnchor } from "./Chart";
 import { Modal } from "./Dialogs";
+import { TIME_LEVELS, TimelineBody } from "./Timeline";
 
 export function SlicerLayer(props: {
   slicers: SlicerView[];
@@ -14,6 +15,7 @@ export function SlicerLayer(props: {
   onSelect(id: number | null): void;
   onChange(s: Slicer): void;
   onPick(id: number, values: string[] | null): void;
+  onPeriod(id: number, period: [string, string] | null): void;
   onContextMenu(s: Slicer, x: number, y: number): void;
 }) {
   const [live, setLive] = useState<Slicer | null>(null);
@@ -98,19 +100,31 @@ export function SlicerLayer(props: {
               props.onContextMenu(s, e.clientX, e.clientY);
             }}
           >
-            <div className="slicer-head" onMouseDown={(e) => begin(s, "move", e)}>
-              <span>{s.caption}</span>
+            <div className={`slicer-head ${s.timeline?.header === false ? "bare" : ""}`} onMouseDown={(e) => begin(s, "move", e)}>
+              <span>{s.timeline?.header === false ? "" : s.caption}</span>
               <button
                 className="slicer-clear"
                 title={tr("필터 지우기 (Alt+C)")}
                 disabled={!v.filtered}
                 onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => props.onPick(s.id, null)}
+                onClick={() => (s.timeline ? props.onPeriod(s.id, null) : props.onPick(s.id, null))}
               >
                 ⊘
               </button>
             </div>
-            <div className="slicer-items" style={{ gridTemplateColumns: `repeat(${s.columns}, 1fr)` }}>
+            {s.timeline && v.timeline ? (
+              <TimelineBody
+                options={s.timeline}
+                view={v.timeline}
+                zoom={z}
+                width={w}
+                onPeriod={(p) => {
+                  props.onSelect(s.id);
+                  props.onPeriod(s.id, p);
+                }}
+                onLevel={(level) => props.onChange({ ...s, timeline: { ...s.timeline!, level } })}
+              />
+            ) : <div className="slicer-items" style={{ gridTemplateColumns: `repeat(${s.columns}, 1fr)` }}>
               {v.items.map((i) => (
                 <button
                   key={i.text}
@@ -121,7 +135,7 @@ export function SlicerLayer(props: {
                   {i.text || tr("(비어 있음)")}
                 </button>
               ))}
-            </div>
+            </div>}
             {sel && <span className="slicer-resize" onMouseDown={(e) => begin(s, "resize", e)} />}
           </div>
         );
@@ -131,10 +145,10 @@ export function SlicerLayer(props: {
 }
 
 /** 슬라이서 삽입: which columns of the table get a slicer. */
-export function SlicerInsertDialog(props: { table: string; columns: string[]; onDone(cols: string[] | null): void }) {
+export function SlicerInsertDialog(props: { title?: string; table: string; columns: string[]; onDone(cols: string[] | null): void }) {
   const [picked, setPicked] = useState<string[]>([]);
   return (
-    <Modal title={tr("슬라이서 삽입")} onClose={() => props.onDone(null)}>
+    <Modal title={props.title ?? tr("슬라이서 삽입")} onClose={() => props.onDone(null)}>
       <form
         className="modal-body"
         onSubmit={(e) => {
@@ -181,14 +195,15 @@ export function SlicerSettingsDialog(props: { slicer: Slicer; onDone(s: Slicer |
       if (!base) return;
       setPivots(all.filter((p) => {
         if (p.id === base.id || JSON.stringify(p.source) !== JSON.stringify(base.source)) return false;
+        if (props.slicer.timeline) return true;
         return p.source.kind !== "Range" || (!p.date_groups?.length && !base.date_groups?.length &&
           (p.sheet === base.sheet || p.source.range.includes("!")));
       }));
     }).catch(() => { if (active) setPivots([]); });
     return () => { active = false; };
-  }, [s.pivot]);
+  }, [s.pivot, props.slicer.timeline]);
   return (
-    <Modal title={tr("슬라이서 설정")} onClose={() => props.onDone(null)}>
+    <Modal title={tr(s.timeline ? "시간 표시 막대 설정" : "슬라이서 설정")} onClose={() => props.onDone(null)}>
       <form
         className="modal-body shape-fmt"
         onSubmit={(e) => {
@@ -201,10 +216,22 @@ export function SlicerSettingsDialog(props: { slicer: Slicer; onDone(s: Slicer |
           <span>{tr("머리글")}</span>
           <input autoFocus value={s.caption} onChange={(e) => setS({ ...s, caption: e.target.value })} />
         </label>
-        <label className="shape-fmt-row">
+        {s.timeline ? <>
+          <label className="shape-fmt-row">
+            <span>{tr("시간 수준")}</span>
+            <select value={s.timeline.level} onChange={(e) => setS({ ...s, timeline: { ...s.timeline!, level: e.target.value as typeof TIME_LEVELS[number][0] } })}>
+              {TIME_LEVELS.map(([v, label]) => <option key={v} value={v}>{tr(label)}</option>)}
+            </select>
+          </label>
+          {([["header", "머리글 표시"], ["selection_label", "선택 레이블"], ["level_picker", "시간 수준 선택"], ["scrollbar", "스크롤 막대"]] as const).map(([key, label]) =>
+            <label key={key} className="shape-fmt-row">
+              <input type="checkbox" checked={s.timeline![key]} onChange={(e) => setS({ ...s, timeline: { ...s.timeline!, [key]: e.target.checked } })} />
+              {tr(label)}
+            </label>)}
+        </> : <label className="shape-fmt-row">
           <span>{tr("열 개수")}</span>
           <input type="number" min={1} max={20} value={s.columns} onChange={(e) => setS({ ...s, columns: Number(e.target.value) || 1 })} />
-        </label>
+        </label>}
         {pivots.length > 0 && <fieldset>
           <legend>{tr("보고서 연결")}</legend>
           {pivots.map((p) => <label key={p.id} className="shape-fmt-row">
