@@ -3,6 +3,7 @@
 
 use crate::bubblebox::BoxStats;
 use crate::calcfield::PivotCalcField;
+use crate::errorbars::{DrawnErrorBars, ErrorBars};
 use serde::{Deserialize, Serialize};
 
 use crate::chartkinds::{HistogramBins, WaterfallColors};
@@ -124,6 +125,9 @@ pub struct Chart {
     /// off: excluded (QUARTILE.EXC), Excel's default.
     #[serde(default)]
     pub quartile_inclusive: bool,
+    /// 오차 막대 of the series that have them.
+    #[serde(default)]
+    pub error_bars: Vec<ErrorBars>,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
@@ -153,7 +157,7 @@ impl PartialEq for ChartOriginal {
 impl Chart {
     /// What decides how the chart looks in CellX, with the name of its sheet.
     pub(crate) fn signature(&self, sheet_name: &str) -> String {
-        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, self.grouping, self.data_labels, self.category_axis_title, self.value_axis_title, sheet_name)
+        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, self.grouping, self.data_labels, self.category_axis_title, self.value_axis_title, self.error_bars, sheet_name)
     }
 }
 
@@ -207,6 +211,9 @@ pub struct ChartData {
     /// The boxes of a box plot: for each series, one for each category.
     #[serde(default)]
     pub boxes: Option<Vec<Vec<Option<BoxStats>>>>,
+    /// Error bars, lengths worked out (indexes into `series` and `categories`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub error_bars: Vec<DrawnErrorBars>,
 }
 
 impl ChartData {
@@ -342,7 +349,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new() }
 }
 
 // ---------------------------------------------------------------- pivot tables

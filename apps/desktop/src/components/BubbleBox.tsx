@@ -1,6 +1,7 @@
 // Bubble and box-and-whisker charts: drawn here, on axes of their own.
 import type { ChartData } from "../api";
 import { niceScale, SERIES_COLORS } from "./Chart";
+import { errorBarNode, errorEnds } from "./ErrorBars";
 
 /** Largest bubble across, as a share of the smaller side of the plot (Excel's). */
 const BUBBLE_SHARE = 0.25;
@@ -127,6 +128,16 @@ export function bubbleNodes(p: Props): React.ReactNode[] {
     [y0, y1] = [Math.min(y0, q.y), Math.max(y1, q.y)];
     largest = Math.max(largest, q.size);
   }
+  const errors = (data.error_bars ?? []).flatMap((bar) =>
+    points.filter((q) => q.si === bar.series).map((q) => ({ bar, q, ...errorEnds(bar, q.i, bar.x ? q.x : q.y) })),
+  );
+  for (const e of errors) {
+    for (const end of [e.plus, e.minus]) {
+      if (end === null) continue;
+      if (e.bar.x) [x0, x1] = [Math.min(x0, end), Math.max(x1, end)];
+      else [y0, y1] = [Math.min(y0, end), Math.max(y1, end)];
+    }
+  }
   const reach = (BUBBLE_SHARE / 2) * Math.max(0, Math.min(p.box.w, p.box.h - 24 * z));
   const radius = (size: number) => reach * Math.sqrt(size / largest);
   // Room for the bubbles: a step more at an end that one would cross.
@@ -150,6 +161,11 @@ export function bubbleNodes(p: Props): React.ReactNode[] {
   for (const q of points) {
     out.push(<circle key={`u${q.si}-${q.i}`} className="bubble" cx={xPos(q.x)} cy={y(q.y)} r={radius(q.size)} fill={SERIES_COLORS[q.si % SERIES_COLORS.length]} fillOpacity={0.75} />);
     p.label(`dl${q.si}-${q.i}`, xPos(q.x), y(q.y) + fs * 0.35, q.y, "#262626");
+  }
+  for (const e of errors) {
+    const at = e.bar.x ? xPos : y;
+    const ends = [e.plus, e.minus].map((end) => (end === null ? null : at(end)));
+    out.push(errorBarNode(`e${e.q.si}-${e.bar.x}-${e.q.i}`, !e.bar.x, e.bar.x ? y(e.q.y) : xPos(e.q.x), at(e.c), ends, e.bar.cap, z));
   }
   return out;
 }

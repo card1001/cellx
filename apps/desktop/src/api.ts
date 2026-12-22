@@ -291,7 +291,36 @@ export interface Chart {
   waterfall_colors?: WaterfallColors;
   /** Box plot quartiles with the median included (off: excluded, Excel's default). */
   quartile_inclusive?: boolean;
+  error_bars?: ErrorBars[];
   anchor: ChartAnchor;
+}
+
+export type ErrorDirection = "Both" | "Plus" | "Minus";
+export type ErrorAmount = "Fixed" | "Percent" | "StdDev" | "StdError" | "Custom";
+
+/** 오차 막대 of one series; `x`: along the X axis (scatter and bubble). */
+export interface ErrorBars {
+  series: number;
+  x: boolean;
+  direction: ErrorDirection;
+  no_cap: boolean;
+  amount: ErrorAmount;
+  /** Fixed value, percentage or multiplier of the standard deviation. */
+  value: number;
+  /** Custom amounts: a range or `{1,2}`. */
+  plus: string;
+  minus: string;
+}
+
+/** Error bars as the core measured them. */
+export interface DrawnErrorBars {
+  series: number;
+  x: boolean;
+  cap: boolean;
+  /** Where every bar is centred; null: at its own point. */
+  center: number | null;
+  plus: (number | null)[];
+  minus: (number | null)[];
 }
 
 export interface ChartData {
@@ -309,6 +338,7 @@ export interface ChartData {
   waterfall?: { from: number; to: number; total: boolean }[] | null;
   /** The boxes of a box plot: for each series, one for each category. */
   boxes?: (BoxStats | null)[][] | null;
+  error_bars?: DrawnErrorBars[];
 }
 
 export interface BoxStats {
