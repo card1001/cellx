@@ -1365,7 +1365,7 @@ export const api = {
 /** A long data-sheet command (import, export, query) while it runs. */
 export interface DataJobStatus {
   /** `view`: a page of a sorted or filtered data sheet (saving its row order). */
-  kind: "import" | "export" | "query" | "view";
+  kind: "import" | "export" | "query" | "view" | "solve";
   label: string;
   elapsedMs: number;
   progress: {

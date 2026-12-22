@@ -31,6 +31,7 @@ export type Dialog =
   | { kind: "goalSeek" }
   | { kind: "goTo"; names: string[] }
   | { kind: "goToSpecial" }
+  | { kind: "solver" }
   | { kind: "evaluate"; sheet: number; row: number; col: number }
   | { kind: "formulaGraph" }
   | { kind: "shapeFormat"; shape: Shape }

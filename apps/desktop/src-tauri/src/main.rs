@@ -13,6 +13,7 @@ mod connector_commands;
 mod ai_commands;
 mod transform_jobs;
 mod data_jobs;
+mod solver_commands;
 
 use std::sync::{Arc, Mutex};
 
@@ -305,6 +306,10 @@ fn main() {
             commands::set_link,
             commands::delete_link,
             commands::goal_seek,
+            solver_commands::solver_model,
+            solver_commands::set_solver_model,
+            solver_commands::solve_model,
+            solver_commands::keep_solution,
             commands::open_link,
             commands::print_page,
             commands::save_png,

@@ -56,11 +56,15 @@ export function DataJobProgress(props: { active: boolean }) {
         ? tr("내보내는 중")
         : status.kind === "view"
           ? tr("정렬·필터 적용 중")
-          : tr("쿼리 실행 중");
+          : status.kind === "solve"
+            ? tr("해 찾는 중")
+            : tr("쿼리 실행 중");
   const phase =
     cancelling || p.cancelled
       ? tr("취소하는 중")
-      : p.phase === "converting"
+      : status.kind === "solve"
+        ? tr("값을 바꿔 가며 계산하는 중")
+        : p.phase === "converting"
         ? p.unit === "rows"
           ? tr("시트 읽는 중")
           : tr("텍스트 인코딩 변환 중")
@@ -83,6 +87,7 @@ export function DataJobProgress(props: { active: boolean }) {
         ? `${p.bytesDone.toLocaleString()} / ${p.bytesTotal.toLocaleString()} ${tr("행")}`
         : `${formatBytes(p.bytesDone)} / ${formatBytes(p.bytesTotal)}`,
     );
+  if (status.kind === "solve" && p.bytesDone > 0) detail.push(`${tr("반복 횟수")} ${p.bytesDone.toLocaleString()}`);
   if (p.phase === "querying" && p.rowsProcessed > 0) detail.push(`${p.rowsProcessed.toLocaleString()} ${tr("행 처리")}`);
   detail.push(`${tr("경과")} ${formatElapsed(status.elapsedMs)}`);
 
