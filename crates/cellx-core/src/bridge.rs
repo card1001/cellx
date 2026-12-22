@@ -1398,7 +1398,7 @@ mod tests {
         let call = find_calls("=SUM(sales[amount]*2)", &is_sales).remove(0).unwrap();
         assert!(matches!(&call.args[0].0[..], [Term::Calc(_)]));
         assert_eq!(num(run("=SUM(sales[amount]*2)")), 1400.0);
-        assert!(find_calls("=SUM(BESSELJ(sales[amount],1))", &is_sales)[0].is_err());
+        assert!(run_orders("=SUM(BESSELJ(orders[qty],1))").is_err());
     }
 
     #[test]
