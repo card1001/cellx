@@ -270,6 +270,29 @@ pub struct PivotValue {
     /// A data model measure shown instead of `agg` over `field`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measure: Option<String>,
+    /// 값 표시 형식: what the cells show instead of the value itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_as: Option<ShowAs>,
+}
+
+/// Excel's "Show Values As" of a pivot value.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind")]
+pub enum ShowAs {
+    /// 총합계 비율.
+    PercentOfTotal,
+    /// 열 합계 비율.
+    PercentOfColumn,
+    /// 행 합계 비율.
+    PercentOfRow,
+    /// 누계 along a row or column field.
+    RunningTotal { field: String },
+}
+
+impl ShowAs {
+    pub fn is_percent(&self) -> bool {
+        !matches!(self, ShowAs::RunningTotal { .. })
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -396,6 +419,23 @@ impl PivotDef {
             return m.clone();
         }
         format!("{} : {}", v.agg.label(), self.field_label(&v.field))
+    }
+
+    /// The headings of all values. The same value twice (as itself and as a
+    /// percentage, say) gets a number at the end, as in Excel: "합계 : 금액2".
+    pub fn value_labels(&self) -> Vec<String> {
+        let plain: Vec<String> = self.values.iter().map(|v| self.value_label(v)).collect();
+        let mut out: Vec<String> = Vec::new();
+        for (i, label) in plain.iter().enumerate() {
+            let mut name = label.clone();
+            let mut n = 2;
+            while out.contains(&name) || (n > 2 && plain[i + 1..].contains(&name)) {
+                name = format!("{label}{n}");
+                n += 1;
+            }
+            out.push(name);
+        }
+        out
     }
 }
 

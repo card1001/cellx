@@ -1658,7 +1658,7 @@ mod tests {
         let mut p = model_pivot(rows, columns, &[], 1);
         for v in values {
             p.values.push(if let Some(m) = v.strip_prefix('=') {
-                PivotValue { field: String::new(), agg: Aggregate::Sum, measure: Some(m.to_string()) }
+                PivotValue { field: String::new(), agg: Aggregate::Sum, measure: Some(m.to_string()), show_as: None }
             } else {
                 let (f, agg) = v.split_once(':').unwrap();
                 let agg = match agg {
@@ -1666,7 +1666,7 @@ mod tests {
                     "count" => Aggregate::Count,
                     _ => Aggregate::CountDistinct,
                 };
-                PivotValue { field: f.into(), agg, measure: None }
+                PivotValue { field: f.into(), agg, measure: None, show_as: None }
             });
         }
         p
