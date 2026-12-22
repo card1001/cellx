@@ -1883,6 +1883,11 @@ Object.assign(traditionalChinese, {
   "측정값을 만들려면 데이터 시트가 필요합니다.":"建立量值需要資料工作表。",
   "정의된 측정값이 없습니다.":"沒有定義任何量值。",
 });
+// Stacked charts, data labels and axis titles.
+Object.assign(english, { "데이터 레이블":"Data Labels","계열 묶기":"Series grouping","누적 안 함":"Not stacked","누적":"Stacked","100% 기준 누적":"100% Stacked","항목 축 제목":"Category axis title","값 축 제목":"Value axis title" });
+Object.assign(japanese, { "데이터 레이블":"データ ラベル","계열 묶기":"系列のグループ化","누적 안 함":"積み上げなし","누적":"積み上げ","100% 기준 누적":"100% 積み上げ","항목 축 제목":"項目軸のタイトル","값 축 제목":"数値軸のタイトル" });
+Object.assign(simplifiedChinese, { "데이터 레이블":"数据标签","계열 묶기":"系列分组","누적 안 함":"不堆积","누적":"堆积","100% 기준 누적":"百分比堆积","항목 축 제목":"类别轴标题","값 축 제목":"数值轴标题" });
+Object.assign(traditionalChinese, { "데이터 레이블":"資料標籤","계열 묶기":"數列群組","누적 안 함":"不堆疊","누적":"堆疊","100% 기준 누적":"100% 堆疊","항목 축 제목":"類別座標軸標題","값 축 제목":"數值座標軸標題" });
 // Pivot values shown as percentages or running totals.
 Object.assign(english, {"값 표시 형식": "Show Values As", "계산 없음": "No Calculation", "총합계 비율": "% of Grand Total", "열 합계 비율": "% of Column Total", "행 합계 비율": "% of Row Total", "누계": "Running Total In", "같은 값을 한 번 더 추가": "Add this value again", "값 제거": "Remove value"});
 Object.assign(japanese, {"값 표시 형식": "計算の種類", "계산 없음": "計算なし", "총합계 비율": "総計に対する比率", "열 합계 비율": "列集計に対する比率", "행 합계 비율": "行集計に対する比率", "누계": "累計", "같은 값을 한 번 더 추가": "同じ値をもう一度追加", "값 제거": "値を削除"});

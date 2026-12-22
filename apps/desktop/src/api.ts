@@ -193,6 +193,8 @@ export interface Picture {
   ratio: number;
 }
 
+export type ChartGrouping = "Clustered" | "Stacked" | "Percent";
+
 export interface Chart {
   id: number;
   sheet: number;
@@ -210,6 +212,14 @@ export interface Chart {
   secondary_axis_max?: number | null;
   /** 숨겨진 셀 데이터 표시 (xlsx plotVisOnly 0). */
   show_hidden?: boolean;
+  /** 묶은/누적/100% 누적: series of the chart's own kind only. */
+  grouping?: ChartGrouping;
+  /** 데이터 레이블: the value next to every point. */
+  data_labels?: boolean;
+  /** Title of the category (or X) axis; empty: none. */
+  category_axis_title?: string;
+  /** Title of the primary value axis; empty: none. */
+  value_axis_title?: string;
   anchor: ChartAnchor;
 }
 
