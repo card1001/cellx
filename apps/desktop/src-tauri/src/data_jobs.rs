@@ -27,7 +27,7 @@ pub struct DataJobState(Mutex<Option<Running>>);
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataJobStatus {
-    /// `import`, `export`, `query` or `view` (a sorted or filtered grid page).
+    /// `import`, `export`, `query`, `view` (a sorted or filtered grid page) or `solve` (해 찾기).
     kind: &'static str,
     /// File or data-sheet name, for the progress window.
     label: String,

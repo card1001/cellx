@@ -422,6 +422,18 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .scenario-list .list-item.on { background: #dfe3ff; color: #1f1f1f; }
 .scenario-buttons { display: flex; flex-direction: column; gap: 6px; }
 .scenario-buttons button { min-width: 90px; }
+.solver-dialog { width: auto; }
+.solver-dialog .solver-row { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 6px 0; }
+.solver-row > span:first-child { flex: 0 0 90px; }
+.solver-row > input, .solver-row > select { flex: 1; min-width: 0; }
+.solver-dialog fieldset { min-width: 0; border: 1px solid var(--border); margin: 6px 0; padding: 6px 8px; }
+.solver-constraints { max-height: 180px; overflow: auto; }
+.solver-constraint { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.solver-constraint > input, .solver-kind { flex: 1; min-width: 0; }
+.solver-values { max-height: 260px; overflow: auto; margin: 8px 0; }
+.solver-values table { width: 100%; border-collapse: collapse; }
+.solver-values :is(th, td) { padding: 2px 6px; border-bottom: 1px solid var(--border-soft); text-align: right; }
+.solver-values th:first-child { text-align: left; font-weight: normal; }
 .scenario-values { max-height: 260px; overflow: auto; }
 
 

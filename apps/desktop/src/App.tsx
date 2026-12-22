@@ -52,6 +52,7 @@ import { CHART_KINDS, ChartLayer } from "./components/Chart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
+import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
@@ -2569,6 +2570,7 @@ export default function App() {
       setDialog({ kind: "validation", current: await api.validationAt(sheet, f.r, f.c).catch(() => null) });
     },
     goalSeek: () => sheetOrSay() !== null && setDialog({ kind: "goalSeek" }),
+    solver: () => sheetOrSay() !== null && setDialog({ kind: "solver" }),
     replace: () => {
       setFindTab("바꾸기");
       setFindOpen(true);
@@ -3928,6 +3930,24 @@ export default function App() {
             setSelection({ anchor: cell, focus: cell });
             setDialog(null);
             focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "solver" && tab.kind === "sheet" && (
+        <SolverDialog
+          sheet={tab.index}
+          cell={addr(selection.focus)}
+          runJob={runDataJob}
+          onKept={(st) => {
+            setDialog(null);
+            focusGrid();
+            void afterChange(st);
+          }}
+          onError={fail}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+            void refreshInfo();
           }}
         />
       )}

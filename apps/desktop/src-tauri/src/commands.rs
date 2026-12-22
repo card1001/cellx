@@ -45,6 +45,7 @@ impl Book {
         if wb.bridge_formula_count() > 0 { items.push("Formulas"); }
         if !wb.dashboards().is_empty() { items.push("Dashboard"); }
         if !wb.data_model().is_empty() { items.push("Data Model"); }
+        if !wb.solver_models().is_empty() { items.push("Solver"); }
         if !self.connectors.is_empty() { items.push("Connections"); }
         if !self.pipelines.is_empty() || !self.transform_runs.is_empty() { items.push("Pipelines"); }
         if !self.reports.is_empty() { items.push("Reports"); }

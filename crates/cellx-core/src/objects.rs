@@ -202,6 +202,12 @@ impl Workbook {
                 p.sheet -= 1;
             }
         }
+        self.solver_models.retain(|p| p.sheet != sheet);
+        for p in &mut self.solver_models {
+            if p.sheet > sheet {
+                p.sheet -= 1;
+            }
+        }
         self.slicers.retain(|p| p.sheet != sheet);
         for p in &mut self.slicers {
             if p.sheet > sheet {
@@ -264,6 +270,7 @@ impl Workbook {
             }
         }
         self.shift_sparklines(sheet, axis, at, count);
+        self.shift_solver_models(sheet, axis, at, count);
         let mv = |v: i32| shift_index(v, at, count);
         let row_axis = axis == Axis::Row;
         self.data_tables.retain_mut(|t| {

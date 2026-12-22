@@ -93,6 +93,7 @@ export interface RibbonActions {
   removeDuplicates(): void;
   validation(): void;
   goalSeek(): void;
+  solver(): void;
   scenarios(): void;
   dataTable(): void;
   replace(): void;
@@ -969,6 +970,9 @@ export function Ribbon(props: Props) {
                   { label: tr("데이터 표..."), onClick: a.dataTable },
                 ]}
               />
+              <Btn big title={tr("목표 셀이 가장 좋아지는 변수 셀 값을 제한 조건 안에서 찾습니다")} onClick={a.solver}>
+                <span className="ic">🎯</span>{tr("해 찾기")}
+              </Btn>
             </Group>
             <Group label={tr("개요")}>
               <Dropdown

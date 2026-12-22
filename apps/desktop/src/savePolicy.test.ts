@@ -26,7 +26,7 @@ describe("save and save on close", () => {
     expect(needsProject(book)).toBe(false);
   });
   it("labels every feature the backend can report", () => {
-    for (const id of ["Data", "Formulas", "Dashboard", "Data Model", "Connections", "Pipelines", "Reports", "Project settings"]) {
+    for (const id of ["Data", "Formulas", "Dashboard", "Data Model", "Solver", "Connections", "Pipelines", "Reports", "Project settings"]) {
       expect(projectFeatureLabel(id)).not.toBe(id);
     }
   });
