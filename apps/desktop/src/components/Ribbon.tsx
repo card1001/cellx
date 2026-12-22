@@ -75,6 +75,7 @@ export interface RibbonActions {
   manageCf(): void;
   insertChart(kind: ChartKind): void;
   insertPicture(): void;
+  insertCheckbox(): void;
   insertShape(kind: import("../api").ShapeKind): void;
   insertSparklines(kind: import("../api").SparkKind): void;
   insertSlicer(): void;
@@ -688,6 +689,11 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("표 (Ctrl+T)")} onClick={() => a.formatAsTable("TableStyleMedium2")}>
                 <span className="ic">▤</span>{tr("표")}
+              </Btn>
+            </Group>
+            <Group label={tr("컨트롤")}>
+              <Btn big title={tr("확인란 삽입: 선택한 셀을 클릭으로 TRUE/FALSE를 바꾸는 확인란으로 만듭니다")} onClick={a.insertCheckbox}>
+                <span className="ic">☑</span>{tr("확인란")}
               </Btn>
             </Group>
             <Group label={tr("일러스트레이션")}>
