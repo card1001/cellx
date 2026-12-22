@@ -24,15 +24,15 @@ it("the number format list works in every language", () => {
   }) as RibbonActions;
   for (const locale of ["ko-KR", "en-US", "ja-JP", "zh-CN", "zh-TW"] as const) {
     withLocale(locale, () => {
-      const view = ribbonView({ actions, style: { num_fmt: "0%" } as never, functions: [] } as never, "홈");
+      const view = ribbonView({ actions, style: { num_fmt: "0.00%" } as never, functions: [] } as never, "홈");
       const select = find(view as ReactNode, "num-fmt")!;
       const options = (select.props.children as ReactNode[]).flat() as ReactElement<{ value: string; children: string }>[];
-      const percent = options.find((o) => o.key === "0%")!;
+      const percent = options.find((o) => o.key === "0.00%")!;
       // The current format is one of the choices, and choosing one applies it.
       expect(select.props.value).toBe(percent.props.value);
       calls.length = 0;
       (select.props.onChange as unknown as (e: unknown) => void)({ target: { value: percent.props.value } });
-      expect(calls).toEqual([["style", "num_fmt", "0%"]]);
+      expect(calls).toEqual([["style", "num_fmt", "0.00%"]]);
     });
   }
 });
