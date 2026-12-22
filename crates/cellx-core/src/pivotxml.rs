@@ -2,7 +2,7 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
-use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue};
+use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue, ShowAs};
 use crate::ooxml::esc;
 use crate::refs::column_name;
 use crate::value::Scalar;
@@ -307,11 +307,23 @@ impl Workbook {
             let data_fields: String = def
                 .values
                 .iter()
-                .filter_map(|v| {
+                .zip(def.value_labels())
+                .filter_map(|(v, label)| {
                     let i = index(&v.field)?;
+                    // 값 표시 형식; percentages with Excel's built-in 0.00% (10).
+                    let (show, base, format) = match &v.show_as {
+                        None => ("", 0, ""),
+                        Some(ShowAs::PercentOfTotal) => (r#" showDataAs="percentOfTotal""#, 0, r#" numFmtId="10""#),
+                        Some(ShowAs::PercentOfColumn) => (r#" showDataAs="percentOfCol""#, 0, r#" numFmtId="10""#),
+                        Some(ShowAs::PercentOfRow) => (r#" showDataAs="percentOfRow""#, 0, r#" numFmtId="10""#),
+                        Some(ShowAs::RunningTotal { field }) => match index(field) {
+                            Some(base) => (r#" showDataAs="runTotal""#, base, ""),
+                            None => ("", 0, ""),
+                        },
+                    };
                     Some(format!(
-                        r#"<dataField name="{}" fld="{i}" subtotal="{}" baseField="0" baseItem="0"/>"#,
-                        esc(&format!("{} : {}", v.agg.label(), v.field)),
+                        r#"<dataField name="{}" fld="{i}" subtotal="{}"{show} baseField="{base}" baseItem="0"{format}/>"#,
+                        esc(&label),
                         subtotal(v.agg)
                     ))
                 })
@@ -467,7 +479,21 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 .filter(|n| n.has_tag_name("dataField"))
                 .filter_map(|d| {
                     let f = d.attribute("fld")?.parse::<usize>().ok()?;
-                    Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")), measure: None })
+                    let show_as = match d.attribute("showDataAs") {
+                        Some("percentOfTotal") => Some(ShowAs::PercentOfTotal),
+                        Some("percentOfCol") => Some(ShowAs::PercentOfColumn),
+                        Some("percentOfRow") => Some(ShowAs::PercentOfRow),
+                        // A base that Excel added for grouping (years above
+                        // months) is no field of the CellX pivot.
+                        Some("runTotal") => d
+                            .attribute("baseField")
+                            .and_then(|x| x.parse::<usize>().ok())
+                            .and_then(|x| fields.get(x))
+                            .filter(|f| !added.contains(f))
+                            .map(|f| ShowAs::RunningTotal { field: f.clone() }),
+                        _ => None,
+                    };
+                    Some(PivotValue { field: fields.get(f)?.clone(), agg: aggregate(d.attribute("subtotal").unwrap_or("sum")), measure: None, show_as })
                 })
                 .collect();
             // Items of each cache field, as text, for the filters.
@@ -569,7 +595,7 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
     let labels: Vec<String> = if def.values.is_empty() {
         vec!["개수".into()]
     } else {
-        def.values.iter().map(|v| def.value_label(v)).collect()
+        def.value_labels()
     };
     let data_fields: Vec<Vec<String>> = if def.values.is_empty() {
         vec![vec!["개수".into(), "Count".into()]]
@@ -579,7 +605,9 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
             .zip(&labels)
             .map(|(v, l)| {
                 let f = def.field_label(&v.field);
-                vec![l.clone(), f.clone(), excel_caption(v, &f)]
+                // The number a repeated value has at the end of its heading.
+                let number = l.strip_prefix(&def.value_label(v)).unwrap_or("");
+                vec![l.clone(), f.clone(), format!("{}{number}", excel_caption(v, &f))]
             })
             .collect()
     };
@@ -918,7 +946,7 @@ mod tests {
             source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
             rows: vec!["지역".into()],
             columns: Some("상품".into()),
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -959,6 +987,70 @@ mod tests {
     }
 
     #[test]
+    fn show_values_as_is_written_and_read_back() {
+        let mut wb = Workbook::new().unwrap();
+        let rows = [["지역", "상품", "금액"], ["서울", "A", "100"], ["부산", "A", "50"], ["서울", "B", "50"]];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
+            .collect();
+        wb.set_inputs(0, &cells).unwrap();
+        let value = |show_as| PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as };
+        let values = vec![
+            value(None),
+            value(Some(ShowAs::PercentOfTotal)),
+            value(Some(ShowAs::PercentOfColumn)),
+            value(Some(ShowAs::PercentOfRow)),
+            value(Some(ShowAs::RunningTotal { field: "상품".into() })),
+        ];
+        let def = PivotDef {
+            id: 0,
+            source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
+            rows: vec!["지역".into()],
+            columns: Some("상품".into()),
+            values: values.clone(),
+            sheet: 0,
+            row: 1,
+            col: 6,
+            extent: (0, 0),
+            filters: Vec::new(),
+            date_groups: Vec::new(),
+            sort: None,
+            top: None,
+            excel_items: None,
+            lookup: None,
+        };
+        let def = wb.save_pivot(def, false).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("show-as.xlsx");
+        wb.save_xlsx(&path).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut table = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("xl/pivotTables/pivotTable1.xml").unwrap(), &mut table).unwrap();
+        roxmltree::Document::parse(&table).unwrap();
+        // Data field names differ (Excel refuses a table that repeats one).
+        for part in [
+            r#"<dataField name="합계 : 금액" fld="2" subtotal="sum" baseField="0" baseItem="0"/>"#,
+            r#"<dataField name="합계 : 금액2" fld="2" subtotal="sum" showDataAs="percentOfTotal" baseField="0" baseItem="0" numFmtId="10"/>"#,
+            r#"<dataField name="합계 : 금액3" fld="2" subtotal="sum" showDataAs="percentOfCol" baseField="0" baseItem="0" numFmtId="10"/>"#,
+            r#"<dataField name="합계 : 금액4" fld="2" subtotal="sum" showDataAs="percentOfRow" baseField="0" baseItem="0" numFmtId="10"/>"#,
+            r#"<dataField name="합계 : 금액5" fld="2" subtotal="sum" showDataAs="runTotal" baseField="1" baseItem="0"/>"#,
+        ] {
+            assert!(table.contains(part), "{part}\n{table}");
+        }
+        let mut back = Workbook::open_xlsx(&path).unwrap();
+        assert_eq!(back.pivots()[0].values, values);
+        // Refreshing gives the same cells again.
+        let text = |wb: &Workbook| -> Vec<String> {
+            (0..def.extent.0)
+                .flat_map(|r| (0..def.extent.1).map(move |c| (r, c)))
+                .map(|(r, c)| wb.model().get_formatted_cell_value(0, 1 + r, 6 + c).unwrap())
+                .collect()
+        };
+        back.refresh_pivots().unwrap();
+        assert_eq!(text(&wb), text(&back));
+    }
+
+    #[test]
     fn pivot_filters_sort_and_top_are_written_and_read_back() {
         let mut wb = Workbook::new().unwrap();
         let rows = [["지역", "상품", "금액"], ["서울", "A", "100"], ["부산", "A", "50"], ["서울", "B", "30"], ["대구", "B", "70"]];
@@ -974,7 +1066,7 @@ mod tests {
             source: PivotSource::Range { range: "Sheet1!A1:C5".into() },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 1,
             col: 6,
@@ -1047,7 +1139,7 @@ mod tests {
                 source: PivotSource::Range { range: "Sheet1!A1:B4".into() },
                 rows: vec!["날짜".into()],
                 columns: None,
-                values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+                values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
                 sheet: 0,
                 row: 1,
                 col: 5,
@@ -1126,7 +1218,7 @@ fn write_feature_sample() {
             source: PivotSource::Range { range: "Sheet1!A1:C4".into() },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 20,
             col: 1,

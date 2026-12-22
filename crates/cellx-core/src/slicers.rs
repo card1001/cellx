@@ -460,7 +460,7 @@ mod tests {
             source: PivotSource::Range { range: "A1:C5".into() },
             rows: vec!["지역".into()],
             columns: None,
-            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None }],
+            values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
             sheet: 0,
             row: 1,
             col: 6,
