@@ -2186,6 +2186,12 @@ Object.assign(english, {"거품형": "Bubble", "상자 수염": "Box and whisker
 Object.assign(japanese, {"거품형": "バブル", "상자 수염": "箱ひげ図", "사분위수 계산": "四分位数の計算", "중앙값 제외(Excel 기본)": "排他的な中央値 (Excel の既定)", "중앙값 포함": "包括的な中央値", "열(또는 행)을 x, y, 거품 크기 순서로 읽습니다. 크기가 음수이거나 빈 점은 그리지 않습니다.": "列 (または行) を x、y、バブルのサイズの順に読み取ります。サイズが負または空白の点は描画しません。"});
 Object.assign(simplifiedChinese, {"거품형": "气泡图", "상자 수염": "箱形图", "사분위수 계산": "四分位数计算", "중앙값 제외(Excel 기본)": "排除中值（Excel 默认）", "중앙값 포함": "包含中值", "열(또는 행)을 x, y, 거품 크기 순서로 읽습니다. 크기가 음수이거나 빈 점은 그리지 않습니다.": "按 x、y、气泡大小的顺序读取列（或行）。大小为负数或空白的点不绘制。"});
 Object.assign(traditionalChinese, {"거품형": "泡泡圖", "상자 수염": "盒鬚圖", "사분위수 계산": "四分位數計算", "중앙값 제외(Excel 기본)": "排除中位數（Excel 預設）", "중앙값 포함": "包含中位數", "열(또는 행)을 x, y, 거품 크기 순서로 읽습니다. 크기가 음수이거나 빈 점은 그리지 않습니다.": "依 x、y、泡泡大小的順序讀取欄（或列）。大小為負數或空白的點不繪製。"});
+// Pivot subtotals and percentages of the parent's total.
+Object.assign(english, {"소계": "Subtotal", "소계 표시 안 함": "No subtotals", "그룹 하단에 소계": "Subtotals at bottom of group", "그룹 상단에 소계": "Subtotals at top of group", "상위 행 합계 비율": "% of Parent Row Total", "상위 열 합계 비율": "% of Parent Column Total"});
+Object.assign(japanese, {"소계": "小計", "소계 표시 안 함": "小計を表示しない", "그룹 하단에 소계": "グループの末尾に小計", "그룹 상단에 소계": "グループの先頭に小計", "상위 행 합계 비율": "親行集計に対する比率", "상위 열 합계 비율": "親列集計に対する比率"});
+Object.assign(simplifiedChinese, {"소계": "分类汇总", "소계 표시 안 함": "不显示分类汇总", "그룹 하단에 소계": "在组的底部显示分类汇总", "그룹 상단에 소계": "在组的顶部显示分类汇总", "상위 행 합계 비율": "父行汇总的百分比", "상위 열 합계 비율": "父列汇总的百分比"});
+Object.assign(traditionalChinese, {"소계": "小計", "소계 표시 안 함": "不顯示小計", "그룹 하단에 소계": "在群組底部顯示小計", "그룹 상단에 소계": "在群組頂端顯示小計", "상위 행 합계 비율": "父項列總和百分比", "상위 열 합계 비율": "父項欄總和百分比"});
+
 // Command search (Alt+Q).
 Object.assign(english, {"명령 검색 (Alt+Q)": "Search commands (Alt+Q)", "명령 검색": "Search commands", "최근에 사용한 명령": "Recently used commands", "일치하는 명령이 없습니다": "No matching commands", "명령 이름이나 초성을 입력하세요": "Type a command name", "빠른 실행 도구 모음": "Quick Access Toolbar"});
 Object.assign(japanese, {"명령 검색 (Alt+Q)": "コマンド検索 (Alt+Q)", "명령 검색": "コマンド検索", "최근에 사용한 명령": "最近使ったコマンド", "일치하는 명령이 없습니다": "一致するコマンドはありません", "명령 이름이나 초성을 입력하세요": "コマンド名を入力してください", "빠른 실행 도구 모음": "クイック アクセス ツール バー"});

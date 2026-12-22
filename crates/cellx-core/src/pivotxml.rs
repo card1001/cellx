@@ -3,13 +3,18 @@
 //! and the pivot tables of xlsx files become CellX pivots again.
 
 use crate::calcfield::PivotCalcField;
-use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotValue, ShowAs};
+use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotSubtotal, PivotValue, ShowAs};
 use crate::ooxml::esc;
+use crate::pivot_subtotals::subtotal_item;
 use crate::refs::column_name;
 use crate::value::Scalar;
 use ironcalc_base::{PivotDateGroup as LookupDateGroup, PivotGroupBy, PivotLayout, PivotLine, PivotRange, PivotTableLookup};
+use std::collections::HashMap;
 use std::sync::Arc;
 use crate::workbook::Workbook;
+
+/// The label of an item without a value (`key_text`).
+const BLANK: &str = "(비어 있음)";
 
 /// One pivot table with its cache, ready to write.
 pub struct PivotXml {
@@ -255,6 +260,14 @@ impl Workbook {
             );
             // The table: its fields, axes and values.
             let col_field = def.columns.as_deref().and_then(index);
+            // With subtotals the axis fields have the form that looks like
+            // CellX's output: tabular, or outline when they are above.
+            let subtotaled = def.has_subtotals();
+            let form = |top: bool| match (subtotaled, top) {
+                (false, _) => "",
+                (true, false) => r#" compact="0" outline="0""#,
+                (true, true) => r#" compact="0""#,
+            };
             let pivot_fields: String = (0..fields.len())
                 .map(|i| {
                     let data = def.values.iter().any(|v| value_index(v) == Some(i));
@@ -283,7 +296,9 @@ impl Workbook {
                                 .collect();
                             let multiple = if filter.is_some() { r#" multipleItemSelectionAllowed="1""# } else { "" };
                             // Rows sorted by a value: the first row field, ordered by that data field.
-                            let sorted = def.sort.filter(|_| def.rows.first().and_then(|f| index(f)) == Some(i));
+                            // With subtotals CellX sorts the groups of every field.
+                            let depth = def.rows.iter().position(|f| index(f) == Some(i));
+                            let sorted = def.sort.filter(|_| depth == Some(0) || (subtotaled && depth.is_some()));
                             let sort_type = match sorted {
                                 Some(s) if s.descending => r#" sortType="descending""#,
                                 Some(_) => r#" sortType="ascending""#,
@@ -296,14 +311,25 @@ impl Workbook {
                                 ),
                                 None => String::new(),
                             };
-                            format!(r#"<pivotField{a}{data}{multiple} showAll="0"{sort_type}><items count="{}">{its}<item t="default"/></items>{scope}</pivotField>"#, items[i].len() + 1)
+                            // Excel shows subtotals unless told not to; the
+                            // default item is there only with them.
+                            let outer = depth.filter(|d| d + 1 < def.rows.len());
+                            let at = outer.map(|d| def.subtotal_at(d));
+                            let own_form = if depth.is_some() || col_field == Some(i) { form(at == Some(Some(true))) } else { "" };
+                            let (shown, default, count) = match at {
+                                None => ("", r#"<item t="default"/>"#, 1),
+                                Some(None) => (r#" defaultSubtotal="0""#, "", 0),
+                                Some(Some(true)) => (r#" defaultSubtotal="1" subtotalTop="1""#, r#"<item t="default"/>"#, 1),
+                                Some(Some(false)) => (r#" defaultSubtotal="1" subtotalTop="0""#, r#"<item t="default"/>"#, 1),
+                            };
+                            format!(r#"<pivotField{a}{data}{multiple}{own_form}{shown} showAll="0"{sort_type}><items count="{}">{its}{default}</items>{scope}</pivotField>"#, items[i].len() + count)
                         }
                         None => format!(r#"<pivotField{data} showAll="0"/>"#),
                     }
                 })
                 .chain(extra_items.iter().map(|its| {
                     let x: String = (0..its.len()).map(|x| format!(r#"<item x="{x}"/>"#)).collect();
-                    format!(r#"<pivotField axis="axisRow" showAll="0" defaultSubtotal="0"><items count="{}">{x}</items></pivotField>"#, its.len())
+                    format!(r#"<pivotField axis="axisRow"{} showAll="0" defaultSubtotal="0"><items count="{}">{x}</items></pivotField>"#, form(false), its.len())
                 }))
                 .chain((field_count - calculated.len()..field_count).map(|i| {
                     let data = if def.values.iter().any(|v| value_index(v) == Some(i)) { r#" dataField="1""# } else { "" };
@@ -330,8 +356,10 @@ impl Workbook {
                 .filter_map(|(v, label)| {
                     let i = value_index(v)?;
                     // 값 표시 형식; percentages with Excel's built-in 0.00% (10).
+                    let percent = r#" numFmtId="10""#;
                     let (show, base, format) = match &v.show_as {
                         None => ("", 0, ""),
+                        Some(ShowAs::PercentOfParentRow | ShowAs::PercentOfParentColumn) => ("", 0, percent),
                         Some(ShowAs::PercentOfTotal) => (r#" showDataAs="percentOfTotal""#, 0, r#" numFmtId="10""#),
                         Some(ShowAs::PercentOfColumn) => (r#" showDataAs="percentOfCol""#, 0, r#" numFmtId="10""#),
                         Some(ShowAs::PercentOfRow) => (r#" showDataAs="percentOfRow""#, 0, r#" numFmtId="10""#),
@@ -340,8 +368,21 @@ impl Workbook {
                             None => ("", 0, ""),
                         },
                     };
+                    // Excel 2010's kinds are in an extension of the data field
+                    // ([MS-XLSX] 2.2.4.5).
+                    let parent = match &v.show_as {
+                        Some(ShowAs::PercentOfParentRow) => Some("percentOfParentRow"),
+                        Some(ShowAs::PercentOfParentColumn) => Some("percentOfParentCol"),
+                        _ => None,
+                    };
+                    let end = match parent {
+                        Some(kind) => format!(
+                            r#"><extLst><ext uri="{{E15A36E0-9728-4e99-A89B-3F7291B0FE68}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:dataField pivotShowAs="{kind}"/></ext></extLst></dataField>"#
+                        ),
+                        None => "/>".to_string(),
+                    };
                     Some(format!(
-                        r#"<dataField name="{}" fld="{i}" subtotal="{}"{show} baseField="{base}" baseItem="0"{format}/>"#,
+                        r#"<dataField name="{}" fld="{i}" subtotal="{}"{show} baseField="{base}" baseItem="0"{format}{end}"#,
                         esc(&label),
                         subtotal(v.agg)
                     ))
@@ -367,8 +408,10 @@ impl Workbook {
                 ),
                 _ => String::new(),
             };
+            let (row_items, col_items) = self.pivot_items_xml(def, &items, index).unwrap_or_default();
+            let table_form = if subtotaled { r#" compact="0" compactData="0""# } else { "" };
             let table = format!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="피벗 테이블{}" cacheId="{}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="값" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1" multipleFieldFilters="0"><location ref="{location}" firstHeaderRow="1" firstDataRow="{header_rows}" firstDataCol="{}"{page_count}/><pivotFields count="{}">{pivot_fields}</pivotFields>{}{}{page_xml}{}<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>{top_xml}</pivotTableDefinition>"#,
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="피벗 테이블{}" cacheId="{}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="값" updatedVersion="6" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="6" indent="0" outline="1" outlineData="1"{table_form} multipleFieldFilters="0"><location ref="{location}" firstHeaderRow="1" firstDataRow="{header_rows}" firstDataCol="{}"{page_count}/><pivotFields count="{}">{pivot_fields}</pivotFields>{}{row_items}{}{col_items}{page_xml}{}<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>{top_xml}</pivotTableDefinition>"#,
                 k + 1,
                 cache_id,
                 row_indices.len().max(1),
@@ -381,6 +424,69 @@ impl Workbook {
             out.push(PivotXml { sheet: def.sheet, cache, table, id: def.id, name: format!("피벗 테이블{}", k + 1), cache_id, fields, items });
         }
         out
+    }
+
+    /// The `rowItems` and `colItems` of a pivot with subtotals: what each line
+    /// of its cells stands for. `None` when CellX's lines are not the ones Excel
+    /// would have (several values under a column field, date groups), or an
+    /// item is not found among its field's: Excel lays the table out by itself
+    /// when it opens the file. `items` are the texts of each field's items.
+    fn pivot_items_xml(&self, def: &PivotDef, items: &[Vec<String>], index: impl Fn(&str) -> Option<usize>) -> Option<(String, String)> {
+        let nv = def.values.len();
+        if !def.has_subtotals() || nv == 0 || (nv > 1 && def.columns.is_some()) || !def.date_groups.is_empty() {
+            return None;
+        }
+        let layout = match &def.excel_items {
+            None => def.lookup.clone()?,
+            // Cells read from a file and not refreshed: only if they are laid
+            // out as CellX does.
+            Some(read) => {
+                let own = cellx_layout(def, |r, c| layout_text(&self.value(def.sheet, def.row + r, def.col + c).unwrap_or(Scalar::Empty)))?;
+                if own.rows != read.rows || own.columns != read.columns {
+                    return None;
+                }
+                Arc::new(own)
+            }
+        };
+        let places = |field: &str| -> Option<HashMap<&str, usize>> { Some(items.get(index(field)?)?.iter().enumerate().map(|(k, t)| (t.as_str(), k)).collect()) };
+        let rows: Vec<HashMap<&str, usize>> = def.rows.iter().map(|f| places(f)).collect::<Option<_>>()?;
+        let find = |of: &HashMap<&str, usize>, text: &str| of.get(text).or_else(|| of.get("").filter(|_| text == BLANK)).copied();
+        let x = |v: usize| if v == 0 { "<x/>".to_string() } else { format!(r#"<x v="{v}"/>"#) };
+        const GRAND: &str = r#"<i t="grand"><x/></i>"#;
+        let mut row_xml = String::new();
+        let mut before: Vec<usize> = Vec::new();
+        for line in &layout.rows {
+            if line.items.is_empty() {
+                row_xml.push_str(GRAND);
+                continue;
+            }
+            let now: Vec<usize> = line.items.iter().zip(&rows).map(|((_, text), of)| find(of, text)).collect::<Option<_>>()?;
+            // A subtotal above its group is the group's own line in outline form.
+            let below = now.len() < rows.len() && def.subtotal_at(now.len() - 1) == Some(false);
+            // `r`: how many items are the previous line's.
+            let same = now.iter().zip(&before).take_while(|(a, b)| a == b).count().min(now.len() - 1);
+            let kind = if below { r#" t="default""# } else { "" };
+            let repeat = if same > 0 { format!(r#" r="{same}""#) } else { String::new() };
+            let xs: String = now[same..].iter().map(|v| x(*v)).collect();
+            row_xml.push_str(&format!("<i{kind}{repeat}>{xs}</i>"));
+            before = now;
+        }
+        let col_xml: String = match &def.columns {
+            Some(f) => {
+                let of = places(f)?;
+                let cols = layout.columns.iter().map(|line| match line.items.first() {
+                    Some((_, text)) => Some(format!("<i>{}</i>", x(find(&of, text)?))),
+                    None => Some(GRAND.to_string()),
+                });
+                cols.collect::<Option<_>>()?
+            }
+            None if nv == 1 => "<i/>".into(),
+            None => (0..nv).map(|k| if k == 0 { "<i><x/></i>".to_string() } else { format!(r#"<i i="{k}">{}</i>"#, x(k)) }).collect(),
+        };
+        Some((
+            format!(r#"<rowItems count="{}">{row_xml}</rowItems>"#, layout.rows.len()),
+            format!(r#"<colItems count="{}">{col_xml}</colItems>"#, layout.columns.len()),
+        ))
     }
 
     /// Whether a pivot is left out of xlsx files (its cells stay) because Excel
@@ -414,7 +520,7 @@ impl Workbook {
             return Some(items.clone());
         }
         cellx_layout(def, |r, c| {
-            crate::objects::key_text(&self.value(def.sheet, def.row + r, def.col + c).unwrap_or(Scalar::Empty))
+            layout_text(&self.value(def.sheet, def.row + r, def.col + c).unwrap_or(Scalar::Empty))
         })
     }
 
@@ -503,6 +609,25 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 .flat_map(|r| r.children().filter(|n| n.has_tag_name("field")).filter_map(field).collect::<Vec<_>>())
                 .filter(|name| !added.contains(name))
                 .collect();
+            let field_nodes = pivot_field_nodes(&t);
+            // Excel shows subtotals unless a field says not to. A file CellX
+            // wrote before it had them says nothing, so there they have to be
+            // asked for.
+            let ours = c.root_element().attribute("refreshedBy") == Some("CellX");
+            let subtotals: Vec<PivotSubtotal> = rows
+                .iter()
+                .take(rows.len().saturating_sub(1))
+                .filter_map(|name| {
+                    let node = field_nodes.get(fields.iter().position(|f| f == name)?)?;
+                    let on = |a: &str| node.attribute(a).map(|v| v == "1" || v == "true");
+                    if !on("defaultSubtotal").unwrap_or(!ours) {
+                        return None;
+                    }
+                    // Tabular form has them below whatever subtotalTop says.
+                    let top = on("subtotalTop").unwrap_or(true) && on("outline").unwrap_or(true);
+                    Some(PivotSubtotal { field: name.clone(), top })
+                })
+                .collect();
             let group_by_of = |n: &roxmltree::Node| {
                 n.children()
                     .find(|g| g.has_tag_name("fieldGroup"))
@@ -543,7 +668,11 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                         Some(_) => Aggregate::Sum,
                         None => aggregate(d.attribute("subtotal").unwrap_or("sum")),
                     };
-                    let show_as = match d.attribute("showDataAs") {
+                    // Excel 2010's kinds: `x14:dataField` in the field's extension.
+                    let extended = d.descendants().find_map(|n| n.attribute("pivotShowAs"));
+                    let show_as = match extended.or_else(|| d.attribute("showDataAs")) {
+                        Some("percentOfParentRow") => Some(ShowAs::PercentOfParentRow),
+                        Some("percentOfParentCol") => Some(ShowAs::PercentOfParentColumn),
                         Some("percentOfTotal") => Some(ShowAs::PercentOfTotal),
                         Some("percentOfCol") => Some(ShowAs::PercentOfColumn),
                         Some("percentOfRow") => Some(ShowAs::PercentOfRow),
@@ -573,7 +702,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 .collect();
             let mut filters = Vec::new();
             let mut sort = None;
-            for (i, pf) in t.descendants().filter(|n| n.has_tag_name("pivotField")).enumerate() {
+            for (i, pf) in field_nodes.iter().enumerate() {
                 let Some(name) = fields.get(i) else { continue };
                 let items: Vec<roxmltree::Node> = pf.descendants().filter(|n| n.has_tag_name("item") && n.attribute("t").is_none()).collect();
                 if items.iter().any(|n| n.attribute("h") == Some("1")) {
@@ -622,12 +751,26 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 date_groups,
                 sort,
                 top,
+                subtotals: subtotals,
                 excel_items: excel_items(&t, &c),
                 lookup: None,
             }, name));
         }
     }
     out
+}
+
+/// The table's fields, in the cache's order (without the `x14:pivotField` that
+/// may be in a field's extension).
+fn pivot_field_nodes<'a, 'i>(t: &'a roxmltree::Document<'i>) -> Vec<roxmltree::Node<'a, 'i>> {
+    let list = t.descendants().find(|n| n.has_tag_name("pivotFields"));
+    list.map(|l| l.children().filter(|n| n.has_tag_name("pivotField")).collect()).unwrap_or_default()
+}
+
+/// A cell's text for `cellx_layout`: a blank cell has none, unlike the label of
+/// an item without a value.
+pub(crate) fn layout_text(s: &Scalar) -> String {
+    if matches!(s, Scalar::Empty) { String::new() } else { crate::objects::key_text(s) }
 }
 
 /// Excel's caption of a value: "Sum of Score".
@@ -645,8 +788,8 @@ fn excel_caption(v: &PivotValue, field: &str) -> String {
 
 /// What each row and column of a pivot table's cells stands for, as CellX
 /// lays them out (`write_pivot`): a caption row when there is a column field,
-/// a heading row, a line per item (row fields side by side, no subtotals) and
-/// a grand total row; value columns per column item, then the totals. `cell`
+/// a heading row, a line per item (row fields side by side), subtotals above
+/// or below their groups, and a grand total row; value columns per column item, then the totals. `cell`
 /// gives the text of a cell from the table's first one. `None` when the cells
 /// are not laid out that way.
 pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) -> Option<PivotLayout> {
@@ -686,7 +829,14 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
     }
     let line = |offset: i32, items: Vec<(String, String)>, data: Option<usize>| PivotLine { offset, items, data };
     let mut rows: Vec<PivotLine> = (header_rows..h - 1)
-        .map(|i| line(i, row_fields.iter().enumerate().map(|(k, f)| (f.clone(), cell(i, k as i32))).collect(), None))
+        .map(|i| {
+            let mut labels: Vec<String> = (0..nr).map(|k| cell(i, k)).collect();
+            if let Some(d) = def.subtotal_depth(&labels) {
+                labels.truncate(d + 1);
+                labels[d] = subtotal_item(&labels[d]).to_string();
+            }
+            line(i, row_fields.iter().cloned().zip(labels).collect(), None)
+        })
         .collect();
     rows.push(line(h - 1, Vec::new(), None));
     let mut columns = Vec::new();
@@ -795,9 +945,8 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
         })
         .collect();
     // Items of each pivot field: indexes into the cache field's items.
-    let pivot_items: Vec<Vec<Option<usize>>> = t
-        .descendants()
-        .filter(|n| n.has_tag_name("pivotField"))
+    let pivot_items: Vec<Vec<Option<usize>>> = pivot_field_nodes(t)
+        .iter()
         .map(|pf| {
             pf.descendants()
                 .filter(|n| n.has_tag_name("item"))
@@ -851,7 +1000,8 @@ fn excel_items(t: &roxmltree::Document, c: &roxmltree::Document) -> Option<Pivot
     };
     let data_fields: Vec<Vec<String>> = t
         .descendants()
-        .filter(|n| n.has_tag_name("dataField"))
+        // Not the `x14:dataField` inside one.
+        .filter(|n| n.has_tag_name("dataField") && n.attribute("fld").is_some())
         .map(|d| {
             let mut v = Vec::new();
             v.extend(d.attribute("name").map(str::to_string));
@@ -1021,6 +1171,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1083,6 +1234,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1144,6 +1296,7 @@ mod tests {
             date_groups: group.map(|group| PivotDateGroup { field: "날짜".into(), group }).into_iter().collect(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1269,6 +1422,7 @@ mod tests {
             date_groups: Vec::new(),
             sort: Some(PivotSort { value: 0, descending: true }),
             top: Some(2),
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1339,6 +1493,7 @@ mod tests {
                 date_groups: vec![PivotDateGroup { field: "날짜".into(), group }],
                 sort: None,
                 top: None,
+                subtotals: Vec::new(),
                 excel_items: None,
                 lookup: None,
             };
@@ -1419,6 +1574,7 @@ fn write_feature_sample() {
             date_groups: Vec::new(),
             sort: None,
             top: None,
+            subtotals: Vec::new(),
             excel_items: None,
             lookup: None,
         },
