@@ -95,6 +95,7 @@ export interface RibbonActions {
   flashFill(): void;
   fillSeries(): void;
   consolidate(): void;
+  dataAnalysis(): void;
   removeDuplicates(): void;
   validation(): void;
   goalSeek(): void;
@@ -1013,6 +1014,11 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("날짜와 값으로 앞으로의 값을 예측하는 시트와 차트를 만듭니다")} onClick={a.forecastSheet}>
                 <span className="ic">📈</span>{tr("예측 시트")}
+              </Btn>
+            </Group>
+            <Group label={tr("분석")}>
+              <Btn big title={tr("기술 통계, 회귀, 분산 분석, t-검정 같은 통계 분석 도구")} onClick={a.dataAnalysis}>
+                <span className="ic">∑</span>{tr("데이터 분석")}
               </Btn>
             </Group>
             <Group label={tr("개요")}>

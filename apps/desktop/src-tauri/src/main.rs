@@ -111,6 +111,7 @@ fn main() {
             commands::auto_fill,
             commands::series_defaults,
             commands::fill_series,
+            commands::analyze,
             commands::consolidate,
             commands::undo,
             commands::redo,

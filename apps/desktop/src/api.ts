@@ -709,6 +709,34 @@ export type ConsolidateFunction =
   | "std_dev_sample" | "std_dev" | "var_sample" | "var";
 
 /** 데이터 → 통합. */
+export type AnalysisTool =
+  | { kind: "descriptive"; summary: boolean; confidence: number | null; largest: number | null; smallest: number | null }
+  | { kind: "regression"; constant_zero: boolean; confidence: number; residuals: boolean; standardized: boolean }
+  | { kind: "anova_single" | "anova_two" | "f_test"; alpha: number }
+  | { kind: "anova_replicated"; alpha: number; rows_per_sample: number }
+  | { kind: "t_paired" | "t_equal" | "t_unequal"; alpha: number; difference: number }
+  | { kind: "z_test"; alpha: number; difference: number; variance1: number; variance2: number }
+  | { kind: "correlation" | "covariance" | "rank_percentile" }
+  | { kind: "moving_average"; interval: number; standard_errors: boolean }
+  | { kind: "exp_smoothing"; damping: number; standard_errors: boolean };
+export interface AnalysisOptions {
+  tool: AnalysisTool;
+  input: string;
+  input2: string;
+  by_rows: boolean;
+  labels: boolean;
+  /** Top left cell of the result; a new sheet when null. */
+  output: string | null;
+  overwrite: boolean;
+}
+export interface AnalysisResult {
+  /** False: the result would cover `overwritten` cells and nothing changed. */
+  written: boolean;
+  overwritten: number;
+  sheet: number;
+  range: { r0: number; c0: number; r1: number; c1: number };
+  stats: RecalcStats | null;
+}
 export interface ConsolidateOptions {
   sources: string[];
   function: ConsolidateFunction;
@@ -1248,6 +1276,7 @@ export const api = {
   autoFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("auto_fill", { sheet, source, target }),
   seriesDefaults: (sheet: number, range: Range) => invoke<SeriesDefaults>("series_defaults", { sheet, range }),
   fillSeries: (sheet: number, range: Range, options: SeriesOptions) => invoke<{ filled: number; stats: RecalcStats }>("fill_series", { sheet, range, options }),
+  analyze: (sheet: number, options: AnalysisOptions) => invoke<AnalysisResult>("analyze", { sheet, options }),
   consolidate: (sheet: number, row: number, col: number, options: ConsolidateOptions) => invoke<ConsolidateResult>("consolidate", { sheet, row, col, options }),
   undo: () => invoke<RecalcStats>("undo"),
   memos: (sheet: number) => invoke<Memo[]>("memos", { sheet }),

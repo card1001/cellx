@@ -20,7 +20,7 @@ mod macros;
 pub mod pivot;
 mod math_and_trigonometry;
 mod spill_functions;
-mod statistical;
+pub(crate) mod statistical;
 mod aggregate;
 pub(crate) mod subtotal;
 mod text;
