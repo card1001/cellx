@@ -241,6 +241,9 @@ export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; na
 /** 값 표시 형식; `field` is the row or column field a running total runs along. */
 export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" } | { kind: "RunningTotal"; field: string };
 
+/** A field with a formula over the sums of the source's fields; the formula has no leading `=`. */
+export interface PivotCalcField { name: string; formula: string }
+
 export interface PivotDef {
   id: number;
   source: PivotSource;
@@ -248,6 +251,8 @@ export interface PivotDef {
   columns: string | null;
   /** `measure` shows a data model measure; `field` is then its name. */
   values: { field: string; agg: Aggregate; measure?: string | null; show_as?: ShowAs | null }[];
+  /** 계산 필드, used as values by their name (not in data model pivots). */
+  calculated?: PivotCalcField[];
   sheet: number;
   row: number;
   col: number;
@@ -1127,6 +1132,7 @@ export const api = {
   setQualityRules: (table: string, rules: QualityRule[]) => invoke<void>("set_quality_rules", { table, rules }),
   pivotAt: (sheet: number, row: number, col: number) => invoke<PivotDef | null>("pivot_at", { sheet, row, col }),
   savePivot: (def: PivotDef, newSheet: boolean) => invoke<PivotDef>("save_pivot", { def, newSheet }),
+  checkPivotCalculated: (def: PivotDef) => invoke<PivotCalcField[]>("check_pivot_calculated", { def }),
   refreshPivots: () => invoke<RecalcStats>("refresh_pivots"),
   deletePivot: (id: number) => invoke<RecalcStats>("delete_pivot", { id }),
   sortRange: (sheet: number, range: Range, keys: SortKey[], hasHeader: boolean) =>

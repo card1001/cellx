@@ -2076,6 +2076,7 @@ impl Workbook {
             || self.pivots.iter().any(|p| !matches!(p.source, crate::extras::PivotSource::Range { .. }))
             || !self.quality_rules.is_empty()
             || !self.data_model.is_empty()
+            || self.has_unwritable_calculated_fields()
     }
 }
 

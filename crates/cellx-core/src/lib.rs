@@ -10,6 +10,7 @@
 //! * [`project`] — the `.cellx` project file.
 
 pub mod bridge;
+pub mod calcfield;
 pub mod criteria;
 pub mod dashboard;
 pub mod data;

@@ -789,6 +789,7 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
         rows: vec!["customers[region]".into(), "products[category]".into()],
         columns: Some("sales[status]".into()),
         values: vec![sum("sales[amount]"), sum("sales[quantity]")],
+        calculated: Vec::new(),
         sheet: 0,
         row: 1,
         col: 5,

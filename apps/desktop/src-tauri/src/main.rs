@@ -267,6 +267,7 @@ fn main() {
             commands::set_quality_rules,
             commands::pivot_at,
             commands::save_pivot,
+            commands::check_pivot_calculated,
             commands::refresh_pivots,
             commands::delete_pivot,
             commands::sort_range,

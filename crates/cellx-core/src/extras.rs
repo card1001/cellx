@@ -1,6 +1,7 @@
 //! Objects that live beside the cells: charts and pivot tables.
 //! (Memos are stored in IronCalc's worksheet `comments`.)
 
+use crate::calcfield::PivotCalcField;
 use serde::{Deserialize, Serialize};
 
 use crate::refs;
@@ -388,6 +389,10 @@ pub struct PivotDef {
     pub rows: Vec<String>,
     pub columns: Option<String>,
     pub values: Vec<PivotValue>,
+    /// 계산 필드: fields with a formula over the source's fields, used as
+    /// values by their name (never in data model pivots, which have measures).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calculated: Vec<PivotCalcField>,
     /// Output position.
     pub sheet: u32,
     pub row: i32,
@@ -419,6 +424,12 @@ pub struct PivotDef {
 }
 
 impl PivotDef {
+    /// The calculated field a value shows, by its place in `calculated`.
+    pub fn calculated_of(&self, v: &PivotValue) -> Option<usize> {
+        let name = v.field.to_lowercase();
+        self.calculated.iter().position(|c| c.name.to_lowercase() == name)
+    }
+
     /// The name a field shows in the pivot's headings and that GETPIVOTDATA
     /// finds it by: the field itself, or for a data model pivot its column,
     /// unless another table's field in the pivot has a column of that name
