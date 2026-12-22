@@ -664,6 +664,8 @@ fn parse_call_args(inner: &str, is_table: &dyn Fn(&str) -> bool) -> Result<Vec<A
                 Ok(e) if !matches!(e, colexpr::ColExpr::Column { .. }) => {
                     args.push(Arg(vec![Term::Calc(Box::new(e))]))
                 }
+                // Both failed: the column expression says what it does not take.
+                Err(e) if strict.is_err() => return Err(e),
                 _ => args.push(strict?),
             },
         }
@@ -1392,11 +1394,11 @@ mod tests {
         // The bridge's own syntax stays as it was; a quoted sheet name keeps its comma.
         assert!(matches!(&call.args[6].0[..], [Term::Cell(CellRef { sheet: Some(s), .. })] if s == "Q1, Q2"));
         // An expression over a data-sheet column is a column expression
-        // (SUMPRODUCT and SUM); a function over a column is still refused.
+        // (SUMPRODUCT and SUM); functions it does not know are refused.
         let call = find_calls("=SUM(sales[amount]*2)", &is_sales).remove(0).unwrap();
         assert!(matches!(&call.args[0].0[..], [Term::Calc(_)]));
         assert_eq!(num(run("=SUM(sales[amount]*2)")), 1400.0);
-        assert!(find_calls("=SUM(sales[amount]^2)", &is_sales)[0].is_err());
+        assert!(run_orders("=SUM(BESSELJ(orders[qty],1))").is_err());
     }
 
     #[test]
@@ -1516,8 +1518,13 @@ mod tests {
         // Criteria and lookup ranges take plain columns only.
         let e = run_orders("=SUMIF(orders[qty]*2, 1)").unwrap_err().to_string();
         assert!(e.contains("SUMPRODUCT"), "{e}");
-        // A function applied to a column is not a column expression.
-        assert!(run_orders("=SUMPRODUCT(ABS(orders[qty]))").is_err());
+        // Functions that do not work row by row, and AND/OR with the way to write them.
+        assert!(run_orders("=SUMPRODUCT(RANK(orders[qty],orders[qty]))").is_err());
+        let e = run_orders("=SUMPRODUCT(AND(orders[qty]>1,orders[price]>1)*1)").unwrap_err().to_string();
+        assert!(e.contains("(조건1)*(조건2)"), "{e}");
+        assert!(run_orders("=SUMPRODUCT(LEFT(orders[region],1,2)*1)").is_err());
+        let e = run_orders("=SUMPRODUCT((TEXT(orders[id],\"mmm\")=\"Jan\")*1)").unwrap_err().to_string();
+        assert!(e.contains("yyyy-mm"), "{e}");
         // Ranges of a regular sheet cannot be lined up with the rows.
         assert!(run_orders("=SUMPRODUCT(orders[qty]*A1:A4)").is_err());
     }
