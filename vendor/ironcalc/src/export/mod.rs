@@ -31,6 +31,10 @@ use crate::error::XlsxError;
 #[cfg(test)]
 mod test;
 
+fn has_checkbox(workbook: &Workbook) -> bool {
+    workbook.styles.cell_xfs.iter().any(|xf| xf.checkbox)
+}
+
 fn get_content_types_xml(workbook: &Workbook) -> String {
     // A list of all files in the zip
     let mut content = vec![
@@ -55,8 +59,13 @@ fn get_content_types_xml(workbook: &Workbook) -> String {
         r#"<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>"#.to_string(),
         r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#.to_string(),
         r#"<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>"#.to_string(),
-        r#"</Types>"#.to_string(),
     ]);
+    if has_checkbox(workbook) {
+        content.push(
+            r#"<Override PartName="/xl/featurePropertyBag/featurePropertyBag.xml" ContentType="application/vnd.ms-excel.featurepropertybag+xml"/>"#.to_string(),
+        );
+    }
+    content.push("</Types>".to_string());
     format!("{XML_DECLARATION}\n{}", content.join(""))
 }
 
@@ -107,6 +116,10 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
     zip.write_all(shared_strings::get_shared_strings_xml(workbook).as_bytes())?;
     zip.start_file("xl/styles.xml", options)?;
     zip.write_all(styles::get_styles_xml(workbook).as_bytes())?;
+    if has_checkbox(workbook) {
+        zip.start_file("xl/featurePropertyBag/featurePropertyBag.xml", options)?;
+        zip.write_all(styles::CHECKBOX_PROPERTY_BAG.as_bytes())?;
+    }
     zip.start_file("xl/workbook.xml", options)?;
     zip.write_all(workbook::get_workbook_xml(workbook, selected_sheet).as_bytes())?;
     zip.start_file("xl/metadata.xml", options)?;

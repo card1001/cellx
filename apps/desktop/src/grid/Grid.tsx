@@ -12,6 +12,7 @@ import { MAX_SCROLL_PX, type Pos, type Range } from "./model";
 import { mainRange, rangesOf, type Selection } from "./selection";
 import type { CellData, GridSource, Merge } from "./sources";
 import { fitGeneral } from "./general";
+import { checkboxRect, drawCheckbox } from "./checkbox";
 
 /** Fitted General texts, by value, font and room. */
 const generalCache = new Map<string, string | null>();
@@ -27,6 +28,8 @@ export type Hit = {
   area: "corner" | "colHeader" | "rowHeader" | "cell";
   r: number;
   c: number;
+  /** The press was on a checkbox. */
+  box?: boolean;
 };
 
 export interface CellRect {
@@ -498,6 +501,11 @@ export function Grid(props: Props) {
         if (!cell?.text) continue;
         if ((cell.style?.bar && !cell.style.bar.show_value) || (cell.style?.icon && !cell.style.icon.show_value)) continue;
         const st = cell.style;
+        if (cell.checkbox !== undefined) {
+          const color = st?.color ?? (st?.fill ? "#000000" : textColor);
+          drawCheckbox(ctx, checkboxRect(it.rect, st, baseFont[1], z), cell.checkbox, color, st?.fill ?? bg);
+          continue;
+        }
         ctx.font = fontCss(st, baseFont, z);
         const fontPx = (((st?.size ?? baseFont[1]) * 4) / 3) * z;
         const pad = 3 * z;
@@ -1045,6 +1053,17 @@ export function Grid(props: Props) {
     return Math.abs(x - (sr.x + sr.w - 1)) <= 5 && Math.abs(y - (sr.y + sr.h - 1)) <= 5;
   };
 
+  /** The checkbox cell (its merge's first cell) whose box is at the point. */
+  const checkboxAt = (h: Hit & { x: number; y: number }): { r: number; c: number } | null => {
+    if (h.area !== "cell") return null;
+    const m = source.mergeAt(h.r, h.c);
+    const r = m?.r ?? h.r;
+    const c = m?.c ?? h.c;
+    const cell = source.cell(r, c);
+    if (cell?.checkbox === undefined) return null;
+    return inside(checkboxRect(cellRect(r, c, m), cell.style, source.font[1], z), h.x, h.y) ? { r, c } : null;
+  };
+
   /** Clicks on outline buttons; true when handled. */
   const outlineClick = (x: number, y: number): boolean => {
     if (!ol) return false;
@@ -1141,7 +1160,8 @@ export function Grid(props: Props) {
     }
     e.preventDefault(); // keep focus in the cell editor
     gesture.current = { kind: "select" };
-    props.onCellDown(h, e);
+    const box = checkboxAt(h);
+    props.onCellDown(box ? { ...h, ...box, box: true } : h, e);
   };
 
   const onMouseMove = (e: React.MouseEvent) => {
@@ -1244,7 +1264,8 @@ export function Grid(props: Props) {
         onContextMenu={(e) => e.preventDefault()}
         onDoubleClick={(e) => {
           const h = hit(e.clientX, e.clientY);
-          if (h.area === "cell" && !onFillHandle(h.x, h.y)) props.onDoubleClick(h);
+          // Two presses on a checkbox are two clicks of it, not an edit.
+          if (h.area === "cell" && !onFillHandle(h.x, h.y) && !checkboxAt(h)) props.onDoubleClick(h);
         }}
       >
         <div style={{ width: rowHeaderW + frozenW * z + scrollTotalW * z, height: HEADER_H + frozenH * z + scrollAreaH }} />

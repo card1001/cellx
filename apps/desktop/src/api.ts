@@ -589,6 +589,8 @@ export interface CellView {
   style?: CellStyle;
   /** The number, when shown in the General format: fitted to the column width. */
   general?: number;
+  /** The cell is drawn as a checkbox: checked or not. */
+  checkbox?: boolean;
 }
 
 export interface Viewport {
@@ -1227,6 +1229,9 @@ export const api = {
     invoke<RecalcStats>("fill_ranges", { sheet, ranges, row, col, input }),
   clearRanges: (sheet: number, ranges: Range[], what: "contents" | "formats" | "all") =>
     invoke<RecalcStats>("clear_ranges", { sheet, ranges, what }),
+  insertCheckboxes: (sheet: number, ranges: Range[]) => invoke<RecalcStats>("insert_checkboxes", { sheet, ranges }),
+  /** Sets all checkboxes of the ranges to the same value. */
+  toggleCheckboxes: (sheet: number, ranges: Range[]) => invoke<RecalcStats>("toggle_checkboxes", { sheet, ranges }),
   /** Every format change of all ranges as one undo step. */
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>

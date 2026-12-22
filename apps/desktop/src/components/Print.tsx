@@ -337,8 +337,8 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     const cell = job.cells.get(`${r}:${c}`);
                     const m = mergeAt.get(`${r}:${c}`);
                     return (
-                      <td key={c} rowSpan={m?.h} colSpan={m?.w} style={cellCss(cell?.style, !!cell?.numeric, job.font, setup.gridlines)}>
-                        {cell?.text ?? ""}
+                      <td key={c} rowSpan={m?.h} colSpan={m?.w} style={cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines)}>
+                        {cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}
                       </td>
                     );
                   })}
