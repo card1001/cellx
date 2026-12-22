@@ -173,15 +173,10 @@ impl Workbook {
         let filter = self.filters.iter().find(|f| f.sheet == ts);
         let own = filter.and_then(|f| f.columns.iter().find(|c| c.col == col));
         let mut items: Vec<(Scalar, SlicerItem)> = Vec::new();
+        let mut cells = crate::color_filter::CellColors::new(self, ts);
         for row in data.r0..=data.r1 {
             let text = self.model().get_formatted_cell_value(ts, row, col).unwrap_or_default().trim().to_string();
-            let available = filter.is_none_or(|f| {
-                f.columns.iter().filter(|c| c.col != col).all(|c| {
-                    let shown = self.model().get_formatted_cell_value(ts, row, c.col).unwrap_or_default();
-                    let value = self.value(ts, row, c.col).unwrap_or(Scalar::Empty);
-                    crate::datatools::column_passes(c, &shown, &value)
-                })
-            });
+            let available = filter.is_none_or(|f| cells.row_passes(row, f, Some(col)));
             match items.iter_mut().find(|(_, i)| i.text.eq_ignore_ascii_case(&text)) {
                 Some((_, i)) => i.available |= available,
                 None => {
@@ -263,7 +258,7 @@ impl Workbook {
             return self.set_pivot_filters(&ids, &s.column, values);
         }
         let (ts, _, col, _) = self.slicer_target(&s).ok_or_else(|| CellxError::Calc(format!("슬라이서의 표나 열이 없습니다: {}[{}]", s.table, s.column)))?;
-        self.set_filter_column(ts, ColumnFilter { col, values, conditions: Vec::new(), and: true })
+        self.set_filter_column(ts, ColumnFilter { col, values, conditions: Vec::new(), and: true, color: None })
     }
 
     /// The slicers as xlsx parts: table slicers, and the slicers of the pivots

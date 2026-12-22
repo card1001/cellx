@@ -264,6 +264,22 @@ button.primary:hover { background: #4338ca !important; }
 .filter-custom select { height: 24px; width: 100px; }
 .filter-custom input { height: 24px; width: 120px; border: 1px solid var(--border); padding: 0 4px; }
 .and-or { display: flex; gap: 8px; width: 100%; }
+.color-list { padding: 4px 6px; }
+.color-row { display: flex; }
+.color-row > button:not(.menu-item) { border: 0; background: transparent; width: 24px; flex: none; }
+.color-row > button:not(.menu-item):hover { background: var(--accent-hover); }
+.color-row .menu-item.on, .sort-colors button.on { background: var(--accent-soft); outline: 1px solid var(--accent); outline-offset: -1px; }
+.color-chip { display: inline-block; width: 28px; height: 15px; flex: none; border: 1px solid var(--border); text-align: center; line-height: 14px; font-weight: 700; background: #fff; color: #000; }
+.color-chip.none { background: linear-gradient(to top left, transparent 46%, var(--danger) 48%, var(--danger) 52%, transparent 54%) #fff; }
+.sort-colors { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; max-width: 260px; max-height: 90px; overflow-y: auto; }
+.sort-colors button { border: 0; background: transparent; padding: 2px; }
+.find-all { display: flex; flex-direction: column; gap: 6px; }
+.find-all-list { max-height: 220px; overflow: auto; border: 1px solid var(--border-soft); }
+.find-all-list th { position: sticky; top: 0; }
+.find-all-list td { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-all-list tbody tr { cursor: pointer; }
+.find-all-list tbody tr:hover td { background: var(--accent-hover); }
+.find-all-list button { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .list-dropdown { position: fixed; z-index: 120; min-width: 120px; max-height: 240px; overflow-y: auto; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 1px 2px 6px rgba(0,0,0,.2); }
 .list-dropdown div { padding: 2px 8px; white-space: nowrap; cursor: default; }
 .list-dropdown div.on { background: var(--accent); color: #fff; }

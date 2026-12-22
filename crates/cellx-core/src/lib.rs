@@ -10,6 +10,7 @@
 //! * [`project`] — the `.cellx` project file.
 
 pub mod bridge;
+pub mod color_filter;
 pub mod criteria;
 pub mod dashboard;
 pub mod data;
@@ -18,6 +19,7 @@ pub mod compare;
 pub mod compare_export;
 pub mod error;
 pub mod extras;
+pub mod find_all;
 pub mod folder;
 pub mod format_paint;
 pub mod formula_audit;

@@ -426,6 +426,20 @@ pub async fn find(state: State<'_, AppState>, sheet: u32, query: String, row: i3
     read(&state, |wb| wb.find(sheet, &query, (row, col), match_case))
 }
 
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn find_all(
+    state: State<'_, AppState>,
+    sheet: Option<u32>,
+    query: String,
+    match_case: bool,
+    whole_cell: bool,
+    offset: usize,
+    limit: usize,
+) -> CmdResult<cellx_core::find_all::FindAllPage> {
+    read(&state, |wb| wb.find_all(sheet, &query, match_case, whole_cell, offset, limit))
+}
+
 // ---------------------------------------------------------------- editing
 
 #[tauri::command]
@@ -1114,6 +1128,22 @@ pub async fn apply_filter(state: State<'_, AppState>, sheet: u32) -> CmdResult<R
 #[tauri::command]
 pub async fn filter_values(state: State<'_, AppState>, sheet: u32, col: i32) -> CmdResult<Vec<FilterValue>> {
     read(&state, |wb| wb.filter_values(sheet, col))
+}
+
+#[tauri::command]
+pub async fn filter_colors(state: State<'_, AppState>, sheet: u32, col: i32) -> CmdResult<cellx_core::color_filter::ColumnColors> {
+    read(&state, |wb| wb.filter_colors(sheet, col))
+}
+
+#[tauri::command]
+pub async fn range_colors(
+    state: State<'_, AppState>,
+    sheet: u32,
+    range: CellRange,
+    col: i32,
+    has_header: bool,
+) -> CmdResult<cellx_core::color_filter::ColumnColors> {
+    read(&state, |wb| wb.range_colors(sheet, range, col, has_header))
 }
 
 #[tauri::command]

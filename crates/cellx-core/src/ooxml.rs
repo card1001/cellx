@@ -497,7 +497,7 @@ pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
     out
 }
 
-fn table_xml(id: usize, t: &TableXml, qt: Option<&crate::powerquery::preserve::QueryTablePart>) -> String {
+fn table_xml(id: usize, t: &TableXml, dxfs: &crate::color_filter::ColorDxfs, qt: Option<&crate::powerquery::preserve::QueryTablePart>) -> String {
     let tb = &t.table;
     let filter_ref = crate::extras::parse_range(&tb.reference).map(|(_, r0, c0, r1, c1)| CellRange {
         r0,
@@ -509,7 +509,7 @@ fn table_xml(id: usize, t: &TableXml, qt: Option<&crate::powerquery::preserve::Q
         (Some(f), Some(r)) => {
             let mut f = f.clone();
             f.range = r;
-            auto_filter_xml(&f)
+            auto_filter_xml(&f, dxfs)
         }
         (None, Some(r)) if tb.has_filters => format!(r#"<autoFilter ref="{}"/>"#, a1(r)),
         _ => String::new(),
@@ -550,7 +550,7 @@ fn a1(r: CellRange) -> String {
     format!("{}{}:{}{}", column_name(r.c0), r.r0, column_name(r.c1), r.r1)
 }
 
-pub(crate) fn auto_filter_xml(f: &AutoFilter) -> String {
+pub(crate) fn auto_filter_xml(f: &AutoFilter, dxfs: &crate::color_filter::ColorDxfs) -> String {
     let mut cols = String::new();
     for cf in &f.columns {
         let id = cf.col - f.range.c0;
@@ -558,7 +558,9 @@ pub(crate) fn auto_filter_xml(f: &AutoFilter) -> String {
             continue;
         }
         let mut inner = String::new();
-        if let Some(vals) = &cf.values {
+        if let Some(key) = &cf.color {
+            inner.extend(dxfs.filter_xml(key));
+        } else if let Some(vals) = &cf.values {
             let blank = vals.iter().any(|v| v.trim().is_empty());
             let items: String = vals.iter().filter(|v| !v.trim().is_empty()).map(|v| format!(r#"<filter val="{}"/>"#, esc(v))).collect();
             inner.push_str(&format!("<filters{}>{items}</filters>", if blank { r#" blank="1""# } else { "" }));
@@ -704,6 +706,8 @@ fn abs_range(sheet: &str, (a, b): ((i32, i32), (i32, i32))) -> String {
 /// What the workbook part gets besides its sheets.
 #[derive(Default)]
 pub struct BookParts {
+    /// The formats the colour filters of the sheets and views name.
+    pub color_dxfs: crate::color_filter::ColorDxfs,
     /// `<workbookProtection>`.
     pub protection: String,
     /// `<customWorkbookViews>`.
@@ -851,6 +855,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         && book.pivot_caches.is_empty()
         && book.external_links.is_empty()
         && book.power_query.is_empty()
+        && book.color_dxfs.is_empty()
     {
         return Ok(xlsx.to_vec());
     }
@@ -874,6 +879,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         .collect();
     let wanted = |name: &str| {
         name == "[Content_Types].xml" || name == "xl/workbook.xml" || name == "xl/_rels/workbook.xml.rels" || sheets.contains(name)
+            || (name == "xl/styles.xml" && !book.color_dxfs.is_empty())
     };
     let mut map: HashMap<String, Vec<u8>> = HashMap::new();
     for name in order.iter().filter(|n| wanted(n)) {
@@ -1184,7 +1190,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             table_ids.insert(t.table.name.to_lowercase(), table_no);
             let cols: Vec<(u32, &str)> = t.table.columns.iter().map(|c| (c.id, c.name.as_str())).collect();
             let qt = book.power_query.query_table_for(&t.table.name, &cols);
-            put(&mut map, &mut order, format!("xl/tables/table{table_no}.xml"), table_xml(table_no, t, qt).into_bytes());
+            put(&mut map, &mut order, format!("xl/tables/table{table_no}.xml"), table_xml(table_no, t, &book.color_dxfs, qt).into_bytes());
             overrides.push_str(&format!(
                 r#"<Override PartName="/xl/tables/table{table_no}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>"#
             ));
@@ -1217,7 +1223,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         );
         // autoFilter comes right after sheetData (and its protection), dataValidations before hyperlinks.
         if let Some(f) = &p.filter {
-            let xml = auto_filter_xml(f);
+            let xml = auto_filter_xml(f, &book.color_dxfs);
             let at = sheet_xml
                 .find("<mergeCells")
                 .or_else(|| after_data(&sheet_xml).map(|i| {
@@ -1278,6 +1284,11 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             None => relationships(&rels),
         };
         put(&mut map, &mut order, rels_path, new_rels.into_bytes());
+    }
+
+    if !book.color_dxfs.is_empty() {
+        let styles = map.get("xl/styles.xml").map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+        put(&mut map, &mut order, "xl/styles.xml".into(), book.color_dxfs.add_to(&styles)?.into_bytes());
     }
 
     // Excel and LibreOffice keep the AutoFilter range in a hidden name as well.
@@ -1842,7 +1853,7 @@ pub struct ImportedChart {
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
 }
 
-fn read_part<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
+pub(crate) fn read_part<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
     let mut f = zip.by_name(name).ok()?;
     let mut s = String::new();
     f.read_to_string(&mut s).ok()?;
@@ -2609,7 +2620,7 @@ pub(crate) fn parse_auto_filter(af: roxmltree::Node, si: u32) -> Option<AutoFilt
                     if fs.attribute("blank") == Some("1") {
                         values.push(String::new());
                     }
-                    columns.push(ColumnFilter { col, values: Some(values), conditions: vec![], and: true });
+                    columns.push(ColumnFilter { col, values: Some(values), conditions: vec![], and: true, color: None });
                 } else if let Some(cfs) = fc.children().find(|n| n.has_tag_name("customFilters")) {
                     let conditions = cfs
                         .children()
@@ -2636,7 +2647,14 @@ pub(crate) fn parse_auto_filter(af: roxmltree::Node, si: u32) -> Option<AutoFilt
                             FilterCondition { op, value }
                         })
                         .collect();
-                    columns.push(ColumnFilter { col, values: None, conditions, and: cfs.attribute("and") == Some("1") });
+                    columns.push(ColumnFilter { col, values: None, conditions, and: cfs.attribute("and") == Some("1"), color: None });
+                } else if let Some(c) = fc.children().find(|n| n.has_tag_name("colorFilter")) {
+                    // The colour itself is looked up once the file's formats are known.
+                    if let Some(dxf) = c.attribute("dxfId").and_then(|v| v.parse().ok()) {
+                        let font = matches!(c.attribute("cellColor"), Some("0" | "false"));
+                        let color = Some(crate::color_filter::ColorKey { font, color: None, dxf: Some(dxf) });
+                        columns.push(ColumnFilter { col, values: None, conditions: vec![], and: true, color });
+                    }
                 }
             }
             Some(AutoFilter { sheet: si, range: CellRange { r0, c0, r1, c1 }, columns })
