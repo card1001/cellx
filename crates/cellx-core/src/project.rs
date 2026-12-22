@@ -153,12 +153,18 @@ pub struct SavedTransformRun {
 
 /// Version 2 added model pivots and measure cards. Version 3 prevents older
 /// readers from silently discarding dashboard filters when saving a project.
+/// Version 4 does the same for what came after 0.1.1: timelines, 값 표시 형식,
+/// calculated fields and subtotals of pivots, solver models and watches.
 pub const FORMAT_VERSION: u32 = 4;
 
 /// Write the oldest format that preserves every feature in the workbook.
 pub fn format_version_for(wb: &Workbook) -> u32 {
-    // An older CellX would drop the period filters of timelines.
-    if wb.has_timelines() {
+    // An older CellX would drop these, or fail on a value it does not know.
+    let new_in_pivots = wb
+        .pivots()
+        .iter()
+        .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
+    if wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
         return 4;
     }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {
@@ -792,6 +798,32 @@ mod tests {
         }
         let e = open_project(&newer).err().unwrap().to_string();
         assert!(e.contains("지원하지 않는 프로젝트 형식"), "{e}");
+    }
+
+    #[test]
+    fn what_an_older_version_would_drop_needs_format_version_4() {
+        use crate::extras::{Aggregate, PivotDef, PivotSource, PivotSubtotal, ShowAs};
+        let version = |edit: &dyn Fn(&mut PivotDef)| {
+            let mut wb = Workbook::new().unwrap();
+            for (r, row) in [["지역", "월", "매출"], ["서울", "1월", "10"], ["부산", "2월", "20"]].iter().enumerate() {
+                for (c, v) in row.iter().enumerate() {
+                    wb.set_input(0, r as i32 + 1, c as i32 + 1, v).unwrap();
+                }
+            }
+            let source = PivotSource::Range { range: "A1:C3".into() };
+            let mut p = PivotDef { source, ..crate::objects::tests::model_pivot(&["지역", "월"], None, &[("매출", Aggregate::Sum)], 10) };
+            edit(&mut p);
+            wb.save_pivot(p, false).unwrap();
+            format_version_for(&wb)
+        };
+        assert_eq!(version(&|_| ()), 1);
+        assert_eq!(version(&|p| p.values[0].show_as = Some(ShowAs::PercentOfParentRow)), 4);
+        assert_eq!(version(&|p| p.subtotals = vec![PivotSubtotal { field: "지역".into(), top: false }]), 4);
+
+        let mut wb = Workbook::new().unwrap();
+        assert_eq!(format_version_for(&wb), 1);
+        wb.add_watches(0, crate::workbook::CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }).unwrap();
+        assert_eq!(format_version_for(&wb), 4);
     }
 
     #[test]
