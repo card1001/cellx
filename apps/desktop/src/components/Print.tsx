@@ -3,10 +3,11 @@
 // The system print dialog also saves PDF.
 import { tr, formatLocaleDate, formatLocaleTime, getActiveLocale } from "../i18n";
 import { ShapeFigure, ShapeText } from "./Shape";
+import { TimelineBody } from "./Timeline";
 import { SparklineSvg } from "./Sparkline";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SparklineView } from "../api";
+import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SlicerView, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
 import type { Merge } from "../grid/sources";
 import { ChartSvg, chartSettings } from "./Chart";
@@ -30,6 +31,7 @@ export interface PrintJob {
   /** Pictures with their image data. */
   pictures: { picture: Picture; url: string }[];
   shapes?: Shape[];
+  timelines?: SlicerView[];
   sparklines?: SparklineView[];
 }
 
@@ -364,6 +366,20 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
             return (
               <div key={`k${sp.row}:${sp.col}`} className="print-sparkline" style={{ left: p.left, top: p.top, width: w, height: h }}>
                 <SparklineSvg s={sp} w={w} h={h} />
+              </div>
+            );
+          })}
+        {(job.timelines ?? [])
+          .filter(({ slicer: s }) => s.anchor.row >= ra && s.anchor.row <= rb && s.anchor.col >= ca && s.anchor.col <= cb)
+          .map((v) => {
+            const s = v.slicer;
+            const p = chartPos(s);
+            return (
+              <div key={`t${s.id}`} className="slicer" style={{ left: p.left, top: p.top, width: s.anchor.width, height: s.anchor.height, fontSize: 11 }}>
+                {s.timeline?.header !== false && <div className="slicer-head">{s.caption}</div>}
+                {s.timeline && v.timeline && (
+                  <TimelineBody options={{ ...s.timeline, scrollbar: false }} view={v.timeline} zoom={1} width={s.anchor.width} onPeriod={() => {}} onLevel={() => {}} />
+                )}
               </div>
             );
           })}

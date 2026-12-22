@@ -148,7 +148,7 @@ fn author_name() -> String {
 }
 
 impl Workbook {
-    fn sheet_index(&self, name: Option<&str>, default: u32) -> Result<u32> {
+    pub(crate) fn sheet_index(&self, name: Option<&str>, default: u32) -> Result<u32> {
         match name {
             None => Ok(default),
             Some(n) => self
@@ -1193,6 +1193,9 @@ impl Workbook {
             for g in &mut def.date_groups {
                 canon(&mut g.field)?;
             }
+            for p in &mut def.periods {
+                canon(&mut p.field)?;
+            }
             for s in &mut def.subtotals {
                 canon(&mut s.field)?;
             }
@@ -1272,22 +1275,30 @@ impl Workbook {
     /// A slicer's click: the values of `field` the pivot keeps (`None` for
     /// all), as the pivot's filter on that field, and the pivot refreshed.
     pub(crate) fn set_pivot_filters(&mut self, ids: &[u32], field: &str, values: Option<Vec<String>>) -> Result<RecalcStats> {
-        let mut updates = Vec::new();
-        let mut base = None;
-        // Prepare all queries before changing any worksheet.
-        for &id in ids {
-            let mut def = self.pivots.iter().find(|p| p.id == id).cloned().ok_or_else(|| CellxError::Calc("피벗 테이블이 없습니다".into()))?;
-            if let Some(first) = &base {
-                if !crate::slicers::compatible(first, &def) {
-                    return Err(CellxError::Calc("피벗 테이블의 원본이 변경되었습니다".into()));
-                }
-            } else { base = Some(def.clone()); }
+        self.change_pivot_filters(ids, crate::slicers::compatible, |def| {
             match (def.filters.iter().position(|f| f.field.eq_ignore_ascii_case(field)), values.clone().filter(|v| !v.is_empty())) {
                 (Some(k), Some(values)) => def.filters[k].values = values,
                 (None, Some(values)) => def.filters.push(PivotFilter { field: field.to_string(), values }),
                 (Some(k), None) => { def.filters.remove(k); }
                 (None, None) => {}
             }
+        })
+    }
+
+    /// Changes the filters of several connected pivot tables and refreshes
+    /// them, all or none, as one action.
+    pub(crate) fn change_pivot_filters(&mut self, ids: &[u32], compatible: impl Fn(&PivotDef, &PivotDef) -> bool, change: impl Fn(&mut PivotDef)) -> Result<RecalcStats> {
+        let mut updates = Vec::new();
+        let mut base = None;
+        // Prepare all queries before changing any worksheet.
+        for &id in ids {
+            let mut def = self.pivots.iter().find(|p| p.id == id).cloned().ok_or_else(|| CellxError::Calc("피벗 테이블이 없습니다".into()))?;
+            if let Some(first) = &base {
+                if !compatible(first, &def) {
+                    return Err(CellxError::Calc("피벗 테이블의 원본이 변경되었습니다".into()));
+                }
+            } else { base = Some(def.clone()); }
+            change(&mut def);
             let grid = self.compute_pivot(&def)?;
             updates.push((def, grid));
         }
@@ -1492,7 +1503,7 @@ impl Workbook {
     /// The rows a pivot reads: the source with its filters applied and its
     /// date fields replaced by their group (year, quarter, month).
     fn pivot_source(&mut self, def: &PivotDef, table: &str) -> Result<String> {
-        if def.filters.is_empty() && def.date_groups.is_empty() {
+        if def.filters.is_empty() && def.date_groups.is_empty() && def.periods.is_empty() {
             return Ok(table.to_string());
         }
         let text = |v: &str| format!("'{}'", v.replace('\'', "''"));
@@ -1509,6 +1520,9 @@ impl Workbook {
             let f = quote_ident(&filter.field);
             let list = filter.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
             conditions.push(format!("COALESCE(CAST({f} AS VARCHAR), '') IN ({list})"));
+        }
+        for period in &def.periods {
+            conditions.push(self.period_condition(&quote_ident(&period.field), table, period)?);
         }
         let replace = if replace.is_empty() { String::new() } else { format!(" REPLACE ({})", replace.join(", ")) };
         let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
@@ -1591,7 +1605,7 @@ impl Workbook {
         let result = (|| -> Result<Vec<(String, bool)>> {
             let (_, rows, _) = self.data().rows(&distinct(&table), &[], 1000)?;
             let all = texts(rows);
-            if others.filters.is_empty() {
+            if others.filters.is_empty() && others.periods.is_empty() {
                 return Ok(all.into_iter().map(|v| (v, true)).collect());
             }
             let source = self.pivot_source(&others, &table)?;
@@ -1639,6 +1653,7 @@ impl Workbook {
         let mut slicers: Vec<&String> = def.rows.iter().chain(def.columns.iter()).collect();
         slicers.extend(def.filters.iter().filter(|f| !f.values.is_empty()).map(|f| &f.field));
         slicers.extend(def.date_groups.iter().map(|g| &g.field));
+        slicers.extend(def.periods.iter().map(|p| &p.field));
         let mut columns: HashMap<String, (String, String)> = HashMap::new();
         for f in slicers.iter().copied().chain(def.values.iter().map(|v| &v.field)) {
             if !columns.contains_key(f) {
@@ -1728,6 +1743,9 @@ impl Workbook {
                 let list = filter.values.iter().map(|v| text(v)).collect::<Vec<_>>().join(", ");
                 conditions.push(format!("COALESCE(CAST({} AS VARCHAR), '') IN ({list})", col(&filter.field)));
             }
+            for period in &def.periods {
+                conditions.push(self.period_condition(&col(&period.field), &plan.from_sql(), period)?);
+            }
             let filtered = if conditions.is_empty() { String::new() } else { format!(" WHERE {}", conditions.join(" AND ")) };
             out.push((format!("(SELECT {} FROM {}{filtered}) AS _pivot_source", select.join(", "), plan.from_sql()), idx));
         }
@@ -1750,6 +1768,13 @@ impl Workbook {
         for f in def.filters.iter().filter(|f| !f.values.is_empty()) {
             let (table, column) = self.model_column(&f.field)?;
             outer.push(OuterFilter { table, column, condition: OuterCondition::Values(f.values.clone()) });
+        }
+        for period in &def.periods {
+            let (table, column) = self.model_column(&period.field)?;
+            let info = self.data().table_info(&table)?;
+            let sql_type = info.columns.into_iter().find(|c| c.name == column).map(|c| c.sql_type).unwrap_or_default();
+            let condition = OuterCondition::Period { days: crate::timeline::period_days(period)?, sql_type, date1904: self.date1904() };
+            outer.push(OuterFilter { table, column, condition });
         }
         let mut prog = Program::default();
         for v in &def.values {
@@ -2438,6 +2463,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2495,6 +2521,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: vec![],
             date_groups: vec![],
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2559,6 +2586,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: vec![],
             date_groups: vec![],
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2693,6 +2721,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: vec![],
             date_groups: vec![],
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2719,6 +2748,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2784,6 +2814,7 @@ pub(crate) mod tests {
             extent: (4, 2),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2838,6 +2869,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -2912,6 +2944,7 @@ pub(crate) mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),

@@ -36,6 +36,7 @@ const FEATURE_LABELS: Record<string, string> = {
   "Data": "데이터 시트",
   "Formulas": "데이터 시트 수식",
   "Dashboard": "대시보드",
+  "Timeline": "시간 표시 막대",
   "Data Model": "데이터 모델",
   "Solver": "해 찾기 모델",
   "Connections": "연결",
