@@ -164,6 +164,7 @@ impl Workbook {
 
     pub(crate) fn rename_in_objects(&mut self, old_prefix: &str, new_prefix: &str) {
         for c in &mut self.charts {
+            c.rename_error_ranges(old_prefix, new_prefix);
             if c.range.starts_with(old_prefix) {
                 c.range = c.range.replacen(old_prefix, new_prefix, 1);
             }
@@ -326,6 +327,8 @@ impl Workbook {
                 c.shift_totals(&range, |v| shift_index(v, at, count));
             }
             c.range = range;
+            let own = c.sheet;
+            c.shift_error_ranges(|r| shift_range(r, own));
             if c.sheet == sheet {
                 let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
@@ -472,6 +475,7 @@ impl Workbook {
             totals: Vec::new(),
             waterfall_colors: Default::default(),
             quartile_inclusive: false,
+            error_bars: Vec::new(),
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         }
@@ -486,7 +490,7 @@ impl Workbook {
         Ok(chart)
     }
 
-    pub fn update_chart(&mut self, chart: Chart) -> Result<()> {
+    pub fn update_chart(&mut self, mut chart: Chart) -> Result<()> {
         if parse_range(&chart.range).is_none() {
             return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
         }
@@ -499,6 +503,7 @@ impl Workbook {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
         crate::chartkinds::check(&chart)?;
+        self.check_error_bars(&mut chart, resolved.series.len())?;
         let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
             let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
@@ -552,7 +557,11 @@ impl Workbook {
                 |col| m.is_column_hidden(sheet, col).unwrap_or(false),
             );
         }
-        Ok(crate::chartkinds::derive(c, data))
+        let mut data = crate::chartkinds::derive(c, data);
+        if !c.kind.derived() {
+            data.error_bars = self.drawn_error_bars(c, &data);
+        }
+        Ok(data)
     }
 
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
@@ -711,6 +720,7 @@ impl Workbook {
                 data_labels: c.data_labels,
                 category_axis_title: c.category_axis_title.clone(),
                 value_axis_title: c.value_axis_title.clone(),
+                error_bars: if c.kind.derived() { Vec::new() } else { self.error_bar_parts(c, &data) },
                 source: crate::chartkinds::ChartSource::of(c),
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
@@ -866,6 +876,15 @@ impl Workbook {
                 totals,
                 waterfall_colors,
                 quartile_inclusive,
+                error_bars: if ic.kind.derived() {
+                    Vec::new()
+                } else {
+                    ic.error_bars.into_iter().map(|mut b| {
+                        b.plus = crate::errorbars::local_range(&b.plus, &own);
+                        b.minus = crate::errorbars::local_range(&b.minus, &own);
+                        b
+                    }).collect()
+                },
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,

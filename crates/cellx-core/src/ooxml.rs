@@ -50,6 +50,8 @@ pub struct ChartXml {
     pub data_labels: bool,
     pub category_axis_title: String,
     pub value_axis_title: String,
+    /// 오차 막대 of the series.
+    pub(crate) error_bars: Vec<crate::errorbars::ErrorBarsXml>,
     /// What a histogram or waterfall is made from; `data` is then what it draws.
     pub source: Option<ChartSource>,
     pub legend: bool,
@@ -1763,8 +1765,9 @@ fn chart_xml(ch: &ChartXml) -> String {
             let trend = if ch.trendline && !stacked && kind.trendline() {
                 format!(r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#)
             } else { String::new() };
+            let errors = crate::errorbars::xml(&ch.error_bars, i, *kind);
             series_xml.push_str(&format!(
-                r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{labels}{trend}{cat}{val}{smooth}</c:ser>"#
+                r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{labels}{trend}{errors}{cat}{val}{smooth}</c:ser>"#
             ));
         }
         let axis_ids = if matches!(kind, ChartKind::Pie | ChartKind::Doughnut) {
@@ -1892,6 +1895,8 @@ pub struct ImportedChart {
     pub value_axis_title: String,
     /// A histogram or waterfall CellX saved as an ordinary chart.
     pub source: Option<ChartSource>,
+    /// Error bars; `series` indexes the flattened series.
+    pub error_bars: Vec<crate::errorbars::ErrorBars>,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
@@ -2344,7 +2349,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         .collect();
     // Series of one chart are grouped by type and axis in the file, so put them
     // back in their c:order, which is the order of the data range.
-    struct Ser { order: usize, labels: bool, name: Option<String>, category: Option<String>, value: Option<String>, size: Option<String>, kind: ChartKind, secondary: bool }
+    struct Ser { order: usize, labels: bool, name: Option<String>, category: Option<String>, value: Option<String>, size: Option<String>, kind: ChartKind, secondary: bool, errors: Vec<crate::errorbars::ErrorBars> }
     let mut all = Vec::new();
     let mut secondary_axis_id: Option<String> = None;
     let grouping = match child_val(first, "grouping").as_deref() {
@@ -2385,6 +2390,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
                 size: formula(ser, "bubbleSize"),
                 kind: group_kind,
                 secondary,
+                errors: crate::errorbars::read(ser, group_kind),
             });
         }
     }
@@ -2397,6 +2403,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let mut sizes = Vec::new();
     let mut series_kinds = Vec::new();
     let mut secondary_axis_series = Vec::new();
+    let mut error_bars = Vec::new();
     for s in all {
         names.extend(s.name);
         sizes.extend(s.size);
@@ -2405,6 +2412,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         values.push(value);
         series_kinds.push(if s.kind == kind { None } else { Some(s.kind) });
         if s.secondary { secondary_axis_series.push(values.len() - 1); }
+        error_bars.extend(s.errors.into_iter().map(|b| crate::errorbars::ErrorBars { series: values.len() - 1, ..b }));
     }
     let chart_el = doc.descendants().find(|n| n.has_tag_name("chart"))?;
     let title = chart_el.children().find(|n| n.has_tag_name("title"))
@@ -2435,7 +2443,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         grouping, data_labels,
         category_axis_title: axis_titles.first().cloned().unwrap_or_default(),
         value_axis_title: axis_titles.get(1).cloned().unwrap_or_default(),
-        source, raw: None, parts: Vec::new(),
+        error_bars, source, raw: None, parts: Vec::new(),
     })
 }
 
