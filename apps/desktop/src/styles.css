@@ -768,3 +768,15 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .cmdsearch-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; }
 .cmdsearch-path { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
 .cmdsearch-head { padding: 4px 10px; color: var(--muted); font-size: 11px; }
+
+/* 빠른 분석 */
+.quick-button { position: absolute; width: 22px; height: 22px; padding: 0; pointer-events: auto; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 3px; cursor: pointer; line-height: 1; }
+.quick-panel { position: absolute; width: 372px; pointer-events: auto; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); padding: 4px; cursor: default; }
+.quick-panel button { background: none; border: 1px solid transparent; border-radius: 3px; color: inherit; padding: 3px 6px; cursor: pointer; }
+.quick-panel button:hover:not(:disabled), .quick-panel button:focus-visible { background: var(--accent-hover); border-color: var(--accent); }
+.quick-panel button:disabled { color: var(--muted); cursor: default; }
+.quick-tabs { display: flex; border-bottom: 1px solid var(--border-soft); margin-bottom: 4px; }
+.quick-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
+.quick-items { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-height: 28px; }
+.quick-items .ic { margin-right: 4px; }
+.quick-totals span { color: var(--muted); min-width: 44px; }
