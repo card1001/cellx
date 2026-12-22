@@ -45,7 +45,7 @@ export interface Memo {
   author: string;
 }
 
-export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall";
+export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall" | "Bubble" | "BoxPlot";
 
 /** Bins of a histogram: automatic (Scott's rule), or a chosen width or number. */
 export type HistogramBins = "Auto" | { Width: number } | { Count: number };
@@ -268,6 +268,8 @@ export interface Chart {
   /** Totals of a waterfall, as positions from the start of `range` (header included). */
   totals?: number[];
   waterfall_colors?: WaterfallColors;
+  /** Box plot quartiles with the median included (off: excluded, Excel's default). */
+  quartile_inclusive?: boolean;
   anchor: ChartAnchor;
 }
 
@@ -275,7 +277,7 @@ export interface ChartData {
   title: string;
   categories: string[];
   x_values: (number | null)[] | null;
-  series: { name: string; values: (number | null)[] }[];
+  series: { name: string; values: (number | null)[]; sizes?: (number | null)[] }[];
   sheet: number;
   /** Series and points in hidden rows or columns, left out of the chart. */
   hidden_series?: number[];
@@ -284,6 +286,18 @@ export interface ChartData {
   first_point?: number;
   /** The bars of a waterfall, one for each category. */
   waterfall?: { from: number; to: number; total: boolean }[] | null;
+  /** The boxes of a box plot: for each series, one for each category. */
+  boxes?: (BoxStats | null)[][] | null;
+}
+
+export interface BoxStats {
+  q1: number;
+  median: number;
+  q3: number;
+  mean: number;
+  low: number;
+  high: number;
+  outliers: number[];
 }
 
 /** "CountDistinct" works only in data model pivots. */

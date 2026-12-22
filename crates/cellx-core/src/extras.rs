@@ -1,6 +1,7 @@
 //! Objects that live beside the cells: charts and pivot tables.
 //! (Memos are stored in IronCalc's worksheet `comments`.)
 
+use crate::bubblebox::BoxStats;
 use crate::calcfield::PivotCalcField;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,10 @@ pub enum ChartKind {
     Histogram,
     /// 폭포: rises and falls from the sum so far.
     Waterfall,
+    /// 거품형: points of x and y, with an area proportional to a size.
+    Bubble,
+    /// 상자 수염: quartiles, mean and outliers of each group of values.
+    BoxPlot,
 }
 
 /// How the series of a chart share the value axis (묶은·누적·100% 기준 누적).
@@ -45,12 +50,12 @@ impl ChartKind {
 
     /// Draws numbers worked out from the cells (`chartkinds`).
     pub fn derived(self) -> bool {
-        matches!(self, ChartKind::Histogram | ChartKind::Waterfall)
+        matches!(self, ChartKind::Histogram | ChartKind::Waterfall | ChartKind::BoxPlot)
     }
 
     /// Kinds Excel has a linear trendline for, when not stacked.
     pub fn trendline(self) -> bool {
-        !self.derived() && !matches!(self, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Radar)
+        !self.derived() && !matches!(self, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Radar | ChartKind::Bubble)
     }
 }
 
@@ -115,6 +120,10 @@ pub struct Chart {
     pub totals: Vec<usize>,
     #[serde(default)]
     pub waterfall_colors: WaterfallColors,
+    /// Quartiles of a box plot with the median included (QUARTILE.INC);
+    /// off: excluded (QUARTILE.EXC), Excel's default.
+    #[serde(default)]
+    pub quartile_inclusive: bool,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
@@ -156,6 +165,11 @@ pub struct Series {
     pub values: Vec<Option<f64>>,
     /// Data cells (first, last).
     pub values_ref: ((i32, i32), (i32, i32)),
+    /// Bubble sizes and their cells (a bubble chart only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<Option<f64>>,
+    #[serde(default)]
+    pub sizes_ref: Option<((i32, i32), (i32, i32))>,
 }
 
 /// A bar of a waterfall on the value axis.
@@ -190,6 +204,9 @@ pub struct ChartData {
     /// The bars of a waterfall, one for each category.
     #[serde(default)]
     pub waterfall: Option<Vec<WaterfallBar>>,
+    /// The boxes of a box plot: for each series, one for each category.
+    #[serde(default)]
+    pub boxes: Option<Vec<Vec<Option<BoxStats>>>>,
 }
 
 impl ChartData {
@@ -201,7 +218,7 @@ impl ChartData {
         let line_of = |cell: (i32, i32)| if series_in_rows { cell.0 } else { cell.1 };
         let pos_of = |cell: (i32, i32)| if series_in_rows { cell.1 } else { cell.0 };
         self.hidden_series = self.series.iter().enumerate()
-            .filter(|(_, s)| line_hidden(line_of(s.values_ref.0)))
+            .filter(|(_, s)| line_hidden(line_of(s.values_ref.0)) || s.sizes_ref.is_some_and(|r| line_hidden(line_of(r.0))))
             .map(|(i, _)| i)
             .collect();
         let first = self.series.first().map(|s| s.values_ref.0)
@@ -255,12 +272,20 @@ pub fn chart_data(
         value(r, c)
     };
     let corner = get(lines0, pos0);
-    let names_present = (lines0..=lines1).any(|l| is_label(&get(l, pos0)));
+    // Bubble: an odd number of lines starts with x, then pairs of y and size.
+    let bubble = kind == ChartKind::Bubble;
+    let bubble_x = bubble && lines1 > lines0 && (lines1 - lines0) % 2 == 0;
+    // Text x values without a header must not make the first row one.
+    let names_from = if bubble_x { lines0 + 1 } else { lines0 };
+    let names_present = (names_from..=lines1).any(|l| is_label(&get(l, pos0)));
     let mut categories_present = (pos0..=pos1).skip(1).any(|p| is_label(&get(lines0, p)))
         || (matches!(corner, Scalar::Empty) && names_present && lines1 > lines0);
     if kind == ChartKind::Scatter && lines1 > lines0 {
         // Scatter: the first line holds the x values.
         categories_present = true;
+    }
+    if bubble {
+        categories_present = bubble_x;
     }
     if kind.derived() && lines1 == lines0 {
         // One line is the values, even with a text among them.
@@ -279,7 +304,9 @@ pub fn chart_data(
             let (r, c) = at(lines0, p);
             text(r, c)
         }).collect();
-        if kind == ChartKind::Scatter {
+        // Text among the x values of a bubble chart: they count 1, 2, 3…
+        let text_x = bubble && (first_pos..=pos1).any(|p| is_label(&get(lines0, p)));
+        if kind == ChartKind::Scatter || (bubble && !text_x) {
             x_values = Some((first_pos..=pos1).map(|p| number(&get(lines0, p))).collect());
         }
         categories_ref = Some((at(lines0, first_pos), at(lines0, pos1)));
@@ -288,7 +315,7 @@ pub fn chart_data(
     }
 
     let mut series = Vec::new();
-    for line in first_line..=lines1 {
+    for line in (first_line..=lines1).step_by(if bubble { 2 } else { 1 }) {
         let (name, name_ref) = if names_present {
             let (r, c) = at(line, pos0);
             (text(r, c), Some((r, c)))
@@ -300,6 +327,12 @@ pub fn chart_data(
             name_ref,
             values: (first_pos..=pos1).map(|p| number(&get(line, p))).collect(),
             values_ref: (at(line, first_pos), at(line, pos1)),
+            sizes: match bubble {
+                false => Vec::new(),
+                true if line < lines1 => (first_pos..=pos1).map(|p| number(&get(line + 1, p))).collect(),
+                true => vec![Some(1.0); (first_pos..=pos1).count()],
+            },
+            sizes_ref: (bubble && line < lines1).then(|| (at(line + 1, first_pos), at(line + 1, pos1))),
         });
     }
     let title = if !title.is_empty() {
@@ -309,7 +342,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None }
 }
 
 // ---------------------------------------------------------------- pivot tables
