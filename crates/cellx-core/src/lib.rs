@@ -38,6 +38,7 @@ pub mod outline;
 pub mod ai;
 pub mod audit;
 pub mod book;
+pub mod bubblebox;
 pub mod chartkinds;
 pub mod checkbox;
 pub mod pictures;

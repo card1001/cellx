@@ -48,7 +48,9 @@ import { type Dashboard,
   TEXT_ENCODINGS,
   type FormulaProblem,
 } from "./api";
-import { colorScaleRule, dataBarRule, highlightRule, ICON_SETS, iconSetRule, ratingRule } from "./cf";
+import { CF_STYLES, COLOR_SCALES, colorScaleRule, DATA_BARS, dataBarRule, highlightRule, ICON_SETS, iconSetRule, ratingRule } from "./cf";
+import { QuickAnalysis, type QuickFormat, type QuickTab } from "./components/QuickAnalysis";
+import { loadQuickButton, planTotals, sampleRange, saveQuickButton, shapeOf, type TotalDir, type TotalFn } from "./quickAnalysis";
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
@@ -167,6 +169,9 @@ export default function App() {
   /** A table cell whose formula can overwrite its column (Excel's AutoCorrect Options). */
   const [columnOffer, setColumnOffer] = useState<{ sheet: number; r: number; c: number } | null>(null);
   const [selStats, setSelStats] = useState<SelectionStats | null>(null);
+  /** The selection `selStats` was counted for. */
+  const selStatsFor = useRef<Selection | null>(null);
+  const [quickButton, setQuickButton] = useState(loadQuickButton);
   // Command feedback and data-job lifecycle are owned by useAppCommands.
   const [zoom, setZoom] = useState(1);
   const [showSql, setShowSql] = useState(false);
@@ -529,7 +534,13 @@ export default function App() {
       return;
     }
     const id = setTimeout(() => {
-      api.selectionStats(tab.index, all).then(setSelStats).catch(() => setSelStats(null));
+      api
+        .selectionStats(tab.index, all)
+        .then((st) => {
+          selStatsFor.current = selection;
+          setSelStats(st);
+        })
+        .catch(() => setSelStats(null));
     }, 120);
     return () => clearTimeout(id);
   }, [selection, tab, stats]);
@@ -1848,6 +1859,59 @@ export default function App() {
     focusGrid();
   };
 
+  // ---------------------------------------------------------------- 빠른 분석
+  /** The tabs that work on the selection now; none hides the button and Ctrl+Q. */
+  const quickTabs = (): QuickTab[] => {
+    const all = rangesOf(selection);
+    if (tab.kind !== "sheet" || session || dialog || painter || editMemo || all.length !== 1 || isOneCell(all[0])) return [];
+    if (selectedChart !== null || selectedPicture !== null || selectedShape !== null || selectedSlicer !== null) return [];
+    if (!selStats || selStats.count < 2 || selStatsFor.current !== selection) return [];
+    if (!protection?.protected) return ["format", "chart", "total", "table", "spark"];
+    // A protected sheet: formats if allowed, totals if some cells are unlocked.
+    return [...(protection.options.format_cells ? (["format"] as const) : []), ...(protection.unlocked.length ? (["total"] as const) : [])];
+  };
+
+  const quickFormat = (f: QuickFormat) => {
+    if (f === "greater") return actions.highlight("GreaterThan");
+    if (f === "dataBar") actions.dataBar(DATA_BARS[0].color, DATA_BARS[0].gradient);
+    else if (f === "colorScale") actions.colorScale(COLOR_SCALES[0].colors);
+    else if (f === "iconSet") actions.iconSet(0);
+    else if (f === "top10") void addCf({ ...highlightRule("Top10", "10", "", CF_STYLES[0]), percent: true } as Parameters<typeof addCf>[0]);
+    else actions.clearCf("selection");
+    focusGrid();
+  };
+
+  const quickTotal = async (fn: TotalFn, dir: TotalDir) => {
+    const t = tabRef.current;
+    const src = sourceRef.current;
+    if (t.kind !== "sheet" || !(src instanceof SheetSource)) return;
+    const label = { sum: "합계", average: "평균", count: "개수", percent: "총합계 비율", running: "누계" }[fn];
+    const plan = await run("합계", () =>
+      planTotals({ sheet: t.index, fn, dir, range: range(), lastRow: src.lastRow, lastCol: src.lastCol, label: tr(label), viewport: api.viewport }),
+    );
+    focusGrid();
+    if (!plan) return;
+    if (plan === "empty") return say("합계를 낼 데이터가 없습니다", true);
+    if (plan === "tooLarge") return say("수식이 100,000개를 넘어 합계를 넣지 않았습니다. 범위를 좁혀 주세요.", true);
+    if (plan === "noRoom") return say("합계를 넣을 빈 행이나 열을 찾지 못했습니다", true);
+    // Checked up front, so that a protected sheet is not left with half the totals.
+    if (plan.cells.some(([r, c]) => lockedCell({ r, c }))) return setMsgBox(PROTECTED_MSG);
+    const where = dir === "below" ? `${plan.at}` : colName(plan.at);
+    const ask = dir === "below" ? "바로 아래에 데이터가 있어 첫 번째 빈 행에 합계를 넣습니다:" : "바로 오른쪽에 데이터가 있어 첫 번째 빈 열에 합계를 넣습니다:";
+    if (!plan.adjacent && !window.confirm(`${tr(ask)} ${where}`)) return;
+    let st = await run("합계", () => api.setCells(t.index, plan.cells));
+    const formats = !protectionRef.current?.protected || protectionRef.current.options.format_cells;
+    if (st && fn === "percent" && formats) st = (await run("서식", () => api.formatRanges(t.index, [plan.target], { styles: [["num_fmt", "0.00%"]] }))) ?? st;
+    if (st) await afterChange(st);
+  };
+
+  const quickShape = async () => {
+    const t = tabRef.current;
+    const rg = range();
+    const s = sampleRange(rg);
+    return shapeOf(t.kind === "sheet" ? await api.viewport(t.index, s.r0, s.c0, s.r1, s.c1) : { cells: [] }, rg);
+  };
+
   // ---------------------------------------------------------------- keys on the grid (not editing)
   const gridKey = async (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
@@ -2778,6 +2842,10 @@ export default function App() {
     auditFormulas: () => setAuditOpen(true),
     watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
+    quickAnalysis: () => {
+      saveQuickButton(!quickButton);
+      setQuickButton(!quickButton);
+    },
     date1904: () => {
       const on = !info?.date1904;
       const msg = on
@@ -2952,6 +3020,7 @@ export default function App() {
         showFormulas={sheetIndex >= 0 && formulaSheets.has(sheetIndex)}
         protectedBook={!!info?.book_protected}
         date1904={!!info?.date1904}
+        quickAnalysis={quickButton}
         iterate={!!info?.iterate}
         painting={!!painter}
         hasArrows={arrows.length > 0}
@@ -3353,6 +3422,25 @@ export default function App() {
                         }}
                       />
                     )}
+                    <QuickAnalysis
+                      range={mainRange(selection)}
+                      geo={geo}
+                      tabs={quickTabs()}
+                      button={quickButton}
+                      selectionKey={selection}
+                      inTable={!!activeTable}
+                      shape={quickShape}
+                      onFormat={quickFormat}
+                      onChart={(k) => {
+                        void insertChart(k);
+                        focusGrid();
+                      }}
+                      onTotal={(fn, dir) => void quickTotal(fn, dir)}
+                      onTable={() => void actions.formatAsTable("TableStyleMedium2")}
+                      onPivot={() => void openPivotDialog()}
+                      onSpark={insertSparklines}
+                      onClose={focusGrid}
+                    />
                   </>
                 );
               }}

@@ -4,6 +4,7 @@ import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { api, type Chart, type ChartData, type ChartGrouping, type ChartKind, type WaterfallColors } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
+import { boxNodes, bubbleNodes } from "./BubbleBox";
 import { radarNodes, WATERFALL_COLORS, waterfallColor } from "./ChartKinds";
 
 /** Office theme accent colors, Excel's default series colors. */
@@ -20,6 +21,8 @@ export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
   { kind: "Radar", label: "방사형", icon: "⬠" },
   { kind: "Histogram", label: "히스토그램", icon: "▟▙" },
   { kind: "Waterfall", label: "폭포", icon: "▖▘" },
+  { kind: "Bubble", label: "거품형", icon: "∘○" },
+  { kind: "BoxPlot", label: "상자 수염", icon: "╂╂" },
 ];
 
 /** Kinds Excel can stack; the others ignore the grouping. */
@@ -63,7 +66,7 @@ export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | nul
       ...data,
       categories: data.categories.filter(keepPoint),
       x_values: data.x_values ? data.x_values.filter(keepPoint) : null,
-      series: kept.map((i) => ({ ...data.series[i], values: data.series[i].values.filter(keepPoint) })),
+      series: kept.map((i) => ({ ...data.series[i], values: data.series[i].values.filter(keepPoint), sizes: data.series[i].sizes?.filter(keepPoint) })),
       waterfall: data.waterfall?.filter(keepPoint),
       hidden_series: [],
       hidden_points: [],
@@ -197,6 +200,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     });
   } else if (kind === "Radar") {
     out.push(...radarNodes({ data, box: { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label }));
+  } else if (kind === "Bubble" || kind === "BoxPlot") {
+    const nodes = kind === "Bubble" ? bubbleNodes : boxNodes;
+    const box = { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) };
+    out.push(...nodes({ data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, xTitle: props.categoryAxisTitle ?? "", yTitle: props.valueAxisTitle ?? "" }));
   } else {
     const horizontal = kind === "Bar";
     // Series of the chart's own kind are stacked, separately on each axis.

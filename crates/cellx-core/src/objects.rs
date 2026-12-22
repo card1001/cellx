@@ -457,7 +457,7 @@ impl Workbook {
             range: range_a1(r),
             series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
             // One series named in the title needs no legend.
-            legend: kind != ChartKind::Histogram,
+            legend: !matches!(kind, ChartKind::Histogram | ChartKind::BoxPlot),
             trendline: false,
             series_kinds: Vec::new(),
             secondary_axis_series: Vec::new(),
@@ -471,6 +471,7 @@ impl Workbook {
             bins: Default::default(),
             totals: Vec::new(),
             waterfall_colors: Default::default(),
+            quartile_inclusive: false,
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         }
@@ -505,7 +506,7 @@ impl Workbook {
                 return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
             }
         }
-        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall) {
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall | ChartKind::Bubble | ChartKind::BoxPlot) {
             return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
         }
         if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
@@ -805,7 +806,7 @@ impl Workbook {
             let mut sheet_name: Option<String> = None;
             let mut bounds: Option<(i32, i32, i32, i32)> = None;
             let mut rows_wise = false;
-            for (i, f) in ic.values.iter().chain(ic.categories.iter()).chain(ic.names.iter()).enumerate() {
+            for (i, f) in ic.values.iter().chain(ic.categories.iter()).chain(ic.names.iter()).chain(ic.sizes.iter()).enumerate() {
                 let Some((sn, r0, c0, r1, c1)) = parse_range(f) else { continue };
                 if i == 0 {
                     rows_wise = r0 == r1 && c1 > c0;
@@ -824,9 +825,9 @@ impl Workbook {
                 _ => a1,
             };
             // A histogram or waterfall CellX saved says itself what it is made from.
-            let (range, rows_wise, bins, totals, waterfall_colors) = match ic.source {
-                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors),
-                None => (range, rows_wise, Default::default(), Vec::new(), Default::default()),
+            let (range, rows_wise, bins, totals, waterfall_colors, quartile_inclusive) = match ic.source {
+                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors, s.quartile_inclusive),
+                None => (range, rows_wise, Default::default(), Vec::new(), Default::default(), false),
             };
             let dx = ic.from.col_off as f64 / EMU_PER_PX;
             let dy = ic.from.row_off as f64 / EMU_PER_PX;
@@ -864,6 +865,7 @@ impl Workbook {
                 bins,
                 totals,
                 waterfall_colors,
+                quartile_inclusive,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
