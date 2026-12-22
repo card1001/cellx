@@ -22,6 +22,7 @@ pub mod error;
 pub mod extras;
 pub mod fill_series;
 pub mod folder;
+pub mod forecast;
 pub mod format_paint;
 pub mod formula_audit;
 pub mod go_to_special;
@@ -56,6 +57,7 @@ pub mod strict;
 pub mod sparklines;
 pub mod transform;
 pub mod value;
+pub mod watch;
 pub mod whatif;
 pub mod workbook;
 

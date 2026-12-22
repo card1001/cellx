@@ -185,6 +185,7 @@ impl Workbook {
     }
 
     pub(crate) fn objects_after_sheet_delete(&mut self, sheet: u32) {
+        self.watches_after_sheet_delete(sheet);
         self.pictures.retain(|p| p.sheet != sheet);
         for p in &mut self.pictures {
             if p.sheet > sheet {
@@ -272,6 +273,7 @@ impl Workbook {
         }
         self.shift_sparklines(sheet, axis, at, count);
         self.shift_solver_models(sheet, axis, at, count);
+        self.shift_watches(sheet, axis, at, count);
         let mv = |v: i32| shift_index(v, at, count);
         let row_axis = axis == Axis::Row;
         self.data_tables.retain_mut(|t| {
@@ -442,12 +444,12 @@ impl Workbook {
         self.charts.iter().filter(|c| c.sheet == sheet).cloned().collect()
     }
 
-    /// Inserts a chart of `range` next to it (삽입 → 차트), 480×288 px like Excel's default.
-    pub fn add_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Result<Chart> {
+    /// A chart of a range with Excel's defaults, not yet in the workbook.
+    pub(crate) fn new_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Chart {
         let r = range.normalized();
         let id = self.next_object_id;
         self.next_object_id += 1;
-        let chart = Chart {
+        Chart {
             id,
             sheet,
             kind,
@@ -471,7 +473,12 @@ impl Workbook {
             waterfall_colors: Default::default(),
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
-        };
+        }
+    }
+
+    /// Inserts a chart of `range` next to it (삽입 → 차트), 480×288 px like Excel's default.
+    pub fn add_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Result<Chart> {
+        let chart = self.new_chart(sheet, kind, range);
         let start = self.begin();
         self.charts.push(chart.clone());
         self.commit(start)?;

@@ -295,6 +295,7 @@ pub(crate) struct Side {
     data_tables: Vec<crate::whatif::DataTable>,
     scenarios: Vec<crate::whatif::Scenario>,
     solver_models: Vec<crate::solver::SolverModel>,
+    watches: Vec<crate::watch::Watch>,
     book_protection: Option<crate::book::BookProtection>,
     custom_views: Vec<crate::book::CustomView>,
     pivots: Vec<PivotDef>,
@@ -412,6 +413,8 @@ pub struct Workbook {
     pub(crate) scenarios: Vec<crate::whatif::Scenario>,
     /// 해 찾기 models, one per sheet (saved in the project as solver.json).
     pub(crate) solver_models: Vec<crate::solver::SolverModel>,
+    /// 조사식 (saved in the project as watches.json).
+    pub(crate) watches: Vec<crate::watch::Watch>,
     pub(crate) book_protection: Option<crate::book::BookProtection>,
     pub(crate) custom_views: Vec<crate::book::CustomView>,
     /// Links to other workbooks, kept from the opened file and written back.
@@ -498,6 +501,7 @@ impl Workbook {
             data_tables: Vec::new(),
             scenarios: Vec::new(),
             solver_models: Vec::new(),
+            watches: Vec::new(),
             book_protection: None,
             custom_views: Vec::new(),
             external_links: Vec::new(),
@@ -593,6 +597,7 @@ impl Workbook {
             data_tables: self.data_tables.clone(),
             scenarios: self.scenarios.clone(),
             solver_models: self.solver_models.clone(),
+            watches: self.watches.clone(),
             book_protection: self.book_protection.clone(),
             custom_views: self.custom_views.clone(),
             pivots: self.pivots.clone(),
@@ -628,6 +633,7 @@ impl Workbook {
         self.data_tables = side.data_tables.clone();
         self.scenarios = side.scenarios.clone();
         self.solver_models = side.solver_models.clone();
+        self.watches = side.watches.clone();
         self.book_protection = side.book_protection.clone();
         self.custom_views = side.custom_views.clone();
         self.pivots = side.pivots.clone();

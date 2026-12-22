@@ -600,6 +600,17 @@ fn args_signature_no_args(arg_count: usize) -> Vec<Signature> {
     }
 }
 
+/// CellX: the FORECAST.ETS functions take the values and the timeline at
+/// `first` and `first + 1`, and scalars everywhere else.
+fn ets_signature(arg_count: usize, allowed: std::ops::RangeInclusive<usize>, first: usize) -> Vec<Signature> {
+    if !allowed.contains(&arg_count) {
+        return vec![Signature::Error; arg_count];
+    }
+    (0..arg_count)
+        .map(|i| if i == first || i == first + 1 { Signature::Vector } else { Signature::Scalar })
+        .collect()
+}
+
 fn args_signature_scalars(
     arg_count: usize,
     required_count: usize,
@@ -1691,10 +1702,11 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Forecast | Function::ForecastLinear => {
             vec![Signature::Scalar, Signature::Vector, Signature::Vector]
         }
-        Function::ForecastEts
-        | Function::ForecastEtsConfint
-        | Function::ForecastEtsSeasonality
-        | Function::ForecastEtsStat => vec![Signature::Vector; arg_count],
+        // CellX: only the values and the timeline are ranges.
+        Function::ForecastEts => ets_signature(arg_count, 3..=6, 1),
+        Function::ForecastEtsConfint => ets_signature(arg_count, 3..=7, 1),
+        Function::ForecastEtsSeasonality => ets_signature(arg_count, 2..=4, 0),
+        Function::ForecastEtsStat => ets_signature(arg_count, 3..=6, 0),
         Function::Frequency => vec![Signature::Vector, Signature::Vector],
         Function::Growth | Function::Trend => match arg_count {
             1 => vec![Signature::Vector],

@@ -120,6 +120,8 @@ import { QualityPanel } from "./components/QualityPanel";
 import { RelationsDialog } from "./components/RelationsDialog";
 import { CompareDialog } from "./components/CompareDialog";
 import { AuditPanel } from "./components/AuditPanel";
+import { WatchPanel } from "./components/WatchPanel";
+import { ForecastDialog } from "./components/ForecastDialog";
 import { ReportsDialog } from "./components/ReportsDialog";
 import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
@@ -255,6 +257,9 @@ export default function App() {
   const [gridBusy, setGridBusy] = useState(false);
   // 검토 → 수식 감사 (a floating window, not a modal dialog).
   const [auditOpen, setAuditOpen] = useState(false);
+  const [watchOpen, setWatchOpen] = useState(false);
+  // The watch window reads its cells again after every change.
+  const watchVersion = useMemo(() => ({}), [info, chartVersion]);
   const projectPath = info?.path && /\.cellx$/i.test(info.path) ? info.path : null;
   useEffect(() => {
     setFailedReports([]);
@@ -2516,6 +2521,11 @@ export default function App() {
       const one = rg.r0 === rg.r1 && rg.c0 === rg.c1;
       setDialog({ kind: "scenarios", selection: `$${colName(rg.c0)}$${rg.r0}${one ? "" : `:$${colName(rg.c1)}$${rg.r1}`}` });
     },
+    forecastSheet: async () => {
+      const t = tabRef.current;
+      if (t.kind !== "sheet") return say("예측 시트는 일반 시트의 범위로 만듭니다", true);
+      setDialog({ kind: "forecast", sheet: t.index, range: await dataRange() });
+    },
     insertPivot: () => void openPivotDialog(),
     refreshAll: async () => {
       const st = await run("새로 고침", api.refreshPivots);
@@ -2693,6 +2703,7 @@ export default function App() {
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
     auditFormulas: () => setAuditOpen(true),
+    watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
     date1904: () => {
       const on = !info?.date1904;
@@ -3833,6 +3844,47 @@ export default function App() {
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
       {auditOpen && <AuditPanel onGoTo={(ref) => void goTo(ref)} onClose={() => setAuditOpen(false)} />}
+      {watchOpen && (
+        <WatchPanel
+          version={watchVersion}
+          onAdd={async () => {
+            const t = tabRef.current;
+            if (t.kind !== "sheet") {
+              say("조사식은 일반 시트의 셀에만 추가할 수 있습니다", true);
+              return false;
+            }
+            const added = await run("조사식 추가", () => api.addWatches(t.index, range()));
+            if (!added) return false;
+            void refreshInfo();
+            return true;
+          }}
+          onChanged={() => void refreshInfo()}
+          onGoTo={(ref) => void goTo(ref)}
+          onClose={() => setWatchOpen(false)}
+        />
+      )}
+      {dialog?.kind === "forecast" && (
+        <ForecastDialog
+          sheet={dialog.sheet}
+          range={dialog.range}
+          onCreate={async (o) => {
+            try {
+              const s = await api.forecastSheet(dialog.sheet, o);
+              setDialog(null);
+              await refreshInfo();
+              await afterChange();
+              switchTab({ kind: "sheet", index: s });
+              return null;
+            } catch (e) {
+              return String(e);
+            }
+          }}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
       {dialog?.kind === "customViews" && (
         <CustomViewsDialog
           active={sheetIndex >= 0 ? sheetIndex : 0}
