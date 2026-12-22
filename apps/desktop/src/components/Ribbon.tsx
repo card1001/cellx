@@ -97,6 +97,7 @@ export interface RibbonActions {
   dataTable(): void;
   replace(): void;
   goToDialog(): void;
+  goToSpecial(): void;
   hyperlink(): void;
   nameManager(): void;
   relationships(): void;
@@ -637,6 +638,7 @@ export function Ribbon(props: Props) {
                   { label: tr("찾기..."), shortcut: "Ctrl+F", onClick: a.find },
                   { label: tr("바꾸기..."), shortcut: "Ctrl+H", onClick: a.replace },
                   { label: tr("이동..."), shortcut: "Ctrl+G", onClick: a.goToDialog },
+                  { label: tr("이동 옵션..."), disabled: props.onDataSheet, onClick: a.goToSpecial },
                 ]}
               />
             </Group>

@@ -1,5 +1,6 @@
 //! Commands for selections of several ranges (Ctrl+click): each edit is one undo step.
 use cellx_core::datatools::Validation;
+use cellx_core::go_to_special::{GoToKind, GoToResult};
 use cellx_core::multi_range::{ClearWhat, FormatChange, LineEdit};
 use cellx_core::objects::CfRuleInput;
 use cellx_core::refs::Axis;
@@ -47,4 +48,10 @@ pub async fn add_conditional_format_to(state: State<'_, AppState>, sheet: u32, r
 #[tauri::command]
 pub async fn set_validation_of(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, rule: Option<Validation>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.set_validation_of(sheet, &ranges, rule))
+}
+
+/// 이동 옵션: the cells of one kind, looked for in `ranges` (or the sheet when that is one cell).
+#[tauri::command]
+pub async fn go_to_special(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, row: i32, col: i32, kind: GoToKind) -> CmdResult<GoToResult> {
+    read(&state, |wb| wb.go_to_special(sheet, &ranges, (row, col), kind))
 }

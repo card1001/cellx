@@ -21,6 +21,7 @@ pub mod extras;
 pub mod folder;
 pub mod format_paint;
 pub mod formula_audit;
+pub mod go_to_special;
 pub mod job;
 pub mod measure;
 pub mod model;

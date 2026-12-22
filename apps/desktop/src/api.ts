@@ -585,6 +585,18 @@ export interface FormatChange {
 /** What happens to the rows or columns of the selection; `size` in pixels. */
 export type LineEdit = "insert" | "delete" | "hide" | "unhide" | { size: number };
 
+/** 이동 옵션 (go_to_special.rs). */
+export type GoToKind =
+  | { kind: "constants" | "formulas"; values: { numbers: boolean; text: boolean; logicals: boolean; errors: boolean } }
+  | { kind: "conditional_formats" | "validation"; same: boolean }
+  | { kind: "comments" | "blanks" | "current_region" | "last_cell" | "visible_cells" | "precedents" | "dependents" };
+
+export interface GoToResult {
+  ranges: Range[];
+  cells: number;
+  too_many: boolean;
+}
+
 export interface SelectionStats {
   count: number;
   numeric_count: number;
@@ -1090,6 +1102,8 @@ export const api = {
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>
     invoke<RecalcStats>("edit_lines", { sheet, rows, ranges, change }),
+  goToSpecial: (sheet: number, ranges: Range[], row: number, col: number, kind: GoToKind) =>
+    invoke<GoToResult>("go_to_special", { sheet, ranges, row, col, kind }),
   copyRanges: (sheet: number, ranges: Range[], cut: boolean) => invoke<string>("copy_ranges", { sheet, ranges, cut }),
   copy: (sheet: number, range: Range, cut: boolean) => invoke<string>("copy", { sheet, range, cut }),
   clearClipboard: () => invoke<void>("clear_clipboard"),

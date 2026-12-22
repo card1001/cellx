@@ -13,6 +13,18 @@ use crate::value::Scalar;
 use crate::workbook::{CellRange, RecalcStats, SelectionStats, Workbook};
 use crate::{CellxError, Result};
 
+/// Inserting or deleting rows moves the whole sheet each time.
+const MAX_LINE_SPANS: usize = 1000;
+/// Parts of the `sqref` of one rule.
+const MAX_RULE_RANGES: usize = 1000;
+
+fn refuse_over(count: usize, max: usize) -> Result<()> {
+    if count > max {
+        return Err(CellxError::Calc(format!("선택한 범위가 너무 많습니다: {count} (최대 {max})")));
+    }
+    Ok(())
+}
+
 pub(crate) const MULTI_REFUSED: &str = "다중 선택 영역에는 이 작업을 할 수 없습니다";
 
 /// The cells of several ranges, each cell once however the ranges overlap:
@@ -54,6 +66,19 @@ impl RangeSet {
         }
         let k = spans.partition_point(|s| s.1 < col);
         spans.get(k).is_some_and(|s| s.0 <= col)
+    }
+
+    pub(crate) fn bands(&self) -> &[(i32, i32, Vec<(i32, i32)>)] {
+        &self.bands
+    }
+
+    /// The column intervals on a row, and the last row that has the same ones.
+    pub(crate) fn spans_at(&self, row: i32) -> (&[(i32, i32)], i32) {
+        match self.bands.get(self.bands.partition_point(|b| b.1 < row)) {
+            Some((a, b, spans)) if *a <= row => (spans, *b),
+            Some((a, _, _)) => (&[], a - 1),
+            None => (&[], i32::MAX),
+        }
     }
 
     /// Number of cells.
@@ -200,6 +225,9 @@ impl Workbook {
     pub fn edit_lines(&mut self, sheet: u32, axis: Axis, ranges: &[CellRange], edit: LineEdit) -> Result<RecalcStats> {
         // Rows picked one by one each get their own new row, as in Excel.
         let spans = axis_spans(ranges, axis, edit != LineEdit::Insert);
+        if matches!(edit, LineEdit::Insert | LineEdit::Delete) {
+            refuse_over(spans.len(), MAX_LINE_SPANS)?;
+        }
         self.as_one_step(|wb| {
             // From the end, so that earlier positions stay valid.
             for (a, b) in spans.iter().rev().copied() {
@@ -225,6 +253,7 @@ impl Workbook {
 
     /// One conditional formatting rule over every range (xlsx `sqref` with several parts).
     pub fn add_conditional_format_to(&mut self, sheet: u32, ranges: &[CellRange], rule: CfRuleInput) -> Result<RecalcStats> {
+        refuse_over(ranges.len(), MAX_RULE_RANGES)?;
         for r in ranges {
             self.guard(sheet, *r, Guard::FormatCells)?;
         }
@@ -234,6 +263,9 @@ impl Workbook {
 
     /// One validation rule over every range, or none (`None` clears them).
     pub fn set_validation_of(&mut self, sheet: u32, ranges: &[CellRange], rule: Option<Validation>) -> Result<RecalcStats> {
+        if rule.is_some() {
+            refuse_over(ranges.len(), MAX_RULE_RANGES)?;
+        }
         for r in ranges {
             self.guard(sheet, *r, Guard::FormatCells)?;
         }
@@ -526,5 +558,9 @@ mod tests {
         assert_eq!((list.len(), list[0].range.as_str()), (1, "A1:A2 C3"));
         wb.undo().unwrap();
         assert!(wb.conditional_formats(0).unwrap().is_empty());
+
+        // Too many separate rows to move the sheet that often.
+        let rows: Vec<CellRange> = (1..=1001).map(|k| r(k * 2, 1, k * 2, 1)).collect();
+        assert!(wb.edit_lines(0, Axis::Row, &rows, LineEdit::Delete).is_err());
     }
 }
