@@ -1516,8 +1516,13 @@ mod tests {
         // Criteria and lookup ranges take plain columns only.
         let e = run_orders("=SUMIF(orders[qty]*2, 1)").unwrap_err().to_string();
         assert!(e.contains("SUMPRODUCT"), "{e}");
-        // A function applied to a column is not a column expression.
-        assert!(run_orders("=SUMPRODUCT(ABS(orders[qty]))").is_err());
+        // Functions that do not work row by row, and AND/OR with the way to write them.
+        assert!(run_orders("=SUMPRODUCT(RANK(orders[qty],orders[qty]))").is_err());
+        let e = run_orders("=SUMPRODUCT(AND(orders[qty]>1,orders[price]>1)*1)").unwrap_err().to_string();
+        assert!(e.contains("(조건1)*(조건2)"), "{e}");
+        assert!(run_orders("=SUMPRODUCT(LEFT(orders[region],1,2)*1)").is_err());
+        let e = run_orders("=SUMPRODUCT((TEXT(orders[id],\"mmm\")=\"Jan\")*1)").unwrap_err().to_string();
+        assert!(e.contains("yyyy-mm"), "{e}");
         // Ranges of a regular sheet cannot be lined up with the rows.
         assert!(run_orders("=SUMPRODUCT(orders[qty]*A1:A4)").is_err());
     }

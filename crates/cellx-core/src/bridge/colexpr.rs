@@ -13,11 +13,16 @@
 //! - a comparison gives TRUE/FALSE, which SUMPRODUCT and SUM count as 0 until
 //!   it is multiplied or negated (`--`);
 //! - an error in any row is the result (the first one by argument, then row).
+//!
+//! `^`, `&`, `%` and the row-by-row functions in `functions.rs` (`YEAR`, `IF`,
+//! `ROUND`, `LEFT`, …) can be used on columns as well.
 
 use crate::criteria::numeric_expr;
 use crate::data::{quote_ident, ColumnKind, DataStore};
 use crate::error::{CellxError, Result};
 use crate::value::Scalar;
+
+mod functions;
 
 use super::{
     matching_paren, parse_a1, parse_one_arg, resolve_arg, Arg, CallKind, CellRef, CellResolver,
@@ -35,6 +40,8 @@ pub enum Op {
     Sub,
     Mul,
     Div,
+    Pow,
+    Concat,
     Eq,
     Ne,
     Lt,
@@ -50,6 +57,8 @@ impl Op {
             Op::Sub => "-",
             Op::Mul => "*",
             Op::Div => "/",
+            Op::Pow => "^",
+            Op::Concat => "||",
             Op::Eq => "=",
             Op::Ne => "<>",
             Op::Lt => "<",
@@ -60,7 +69,7 @@ impl Op {
     }
 
     fn is_comparison(self) -> bool {
-        !matches!(self, Op::Add | Op::Sub | Op::Mul | Op::Div)
+        !matches!(self, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Concat)
     }
 
     /// The comparison's result for two values ordered `a` vs `b`.
@@ -90,6 +99,8 @@ pub enum ColExpr {
     Plus(Box<ColExpr>),
     Paren(Box<ColExpr>),
     Bin(Op, Box<ColExpr>, Box<ColExpr>),
+    /// A row-by-row function (`YEAR(orders[date])`), its name in upper case.
+    Func(String, Vec<ColExpr>),
 }
 
 impl ColExpr {
@@ -110,6 +121,7 @@ impl ColExpr {
                 a.columns(out);
                 b.columns(out);
             }
+            ColExpr::Func(_, args) => args.iter().for_each(|a| a.columns(out)),
             ColExpr::Scalar(_) | ColExpr::Error(_) => {}
         }
     }
@@ -118,7 +130,7 @@ impl ColExpr {
 // ---------------------------------------------------------------- parsing
 
 /// Parses one argument as a column expression. Fails when it is not one
-/// (a function applied to a column, a range such as `A1:A10`, `&`, `^`).
+/// (a function CellX cannot apply row by row, a range such as `A1:A10`).
 pub fn parse(text: &str) -> Result<ColExpr> {
     let mut p = Parser { s: text, pos: 0 };
     let e = p.cmp_expr()?;
@@ -131,7 +143,7 @@ pub fn parse(text: &str) -> Result<ColExpr> {
 
 impl<'a> Parser<'a> {
     fn cmp_expr(&mut self) -> Result<ColExpr> {
-        let mut left = self.add_expr()?;
+        let mut left = self.concat_expr()?;
         loop {
             self.skip_ws();
             let rest = &self.s[self.pos..];
@@ -151,8 +163,21 @@ impl<'a> Parser<'a> {
                 return Ok(left);
             };
             self.pos += len;
-            let right = self.add_expr()?;
+            let right = self.concat_expr()?;
             left = ColExpr::Bin(op, Box::new(left), Box::new(right));
+        }
+    }
+
+    fn concat_expr(&mut self) -> Result<ColExpr> {
+        let mut left = self.add_expr()?;
+        loop {
+            self.skip_ws();
+            if self.peek() != Some('&') {
+                return Ok(left);
+            }
+            self.bump();
+            let right = self.add_expr()?;
+            left = ColExpr::Bin(Op::Concat, Box::new(left), Box::new(right));
         }
     }
 
@@ -172,7 +197,7 @@ impl<'a> Parser<'a> {
     }
 
     fn mul_expr(&mut self) -> Result<ColExpr> {
-        let mut left = self.unary_expr()?;
+        let mut left = self.pow_expr()?;
         loop {
             self.skip_ws();
             let op = match self.peek() {
@@ -181,8 +206,35 @@ impl<'a> Parser<'a> {
                 _ => return Ok(left),
             };
             self.bump();
-            let right = self.unary_expr()?;
+            let right = self.pow_expr()?;
             left = ColExpr::Bin(op, Box::new(left), Box::new(right));
+        }
+    }
+
+    /// `^`, left to right, below unary minus: `-2^2` is 4 in Excel.
+    fn pow_expr(&mut self) -> Result<ColExpr> {
+        let mut left = self.unary_expr()?;
+        loop {
+            self.skip_ws();
+            if self.peek() != Some('^') {
+                return Ok(left);
+            }
+            self.bump();
+            let right = self.unary_expr()?;
+            left = ColExpr::Bin(Op::Pow, Box::new(left), Box::new(right));
+        }
+    }
+
+    /// A value followed by any number of `%`.
+    fn percent_expr(&mut self) -> Result<ColExpr> {
+        let mut e = self.primary()?;
+        loop {
+            self.skip_ws();
+            if self.peek() != Some('%') {
+                return Ok(e);
+            }
+            self.bump();
+            e = ColExpr::Bin(Op::Div, Box::new(e), Box::new(ColExpr::Scalar(Term::Num(100.0))));
         }
     }
 
@@ -197,7 +249,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(ColExpr::Plus(Box::new(self.unary_expr()?)))
             }
-            _ => self.primary(),
+            _ => self.percent_expr(),
         }
     }
 
@@ -267,7 +319,7 @@ impl<'a> Parser<'a> {
                             .ok_or_else(|| CellxError::Bridge("함수 괄호가 닫히지 않았습니다".into()))?;
                         let text = &self.s[start..close];
                         if text.contains('[') {
-                            return self.err("열 식 안에서 표 열에 함수를 씌울 수 없습니다");
+                            return self.column_function(&w, close);
                         }
                         self.pos = close;
                         Ok(ColExpr::Scalar(Term::Expr {
@@ -293,6 +345,19 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A function that reads a column, at its `(`; `close` is after its `)`.
+    fn column_function(&mut self, name: &str, close: usize) -> Result<ColExpr> {
+        let name = functions::check_name(name)?;
+        let inner = &self.s[self.pos + 1..close - 1];
+        let args = super::split_top_level(inner)
+            .into_iter()
+            .map(|a| if a.trim().is_empty() { Ok(ColExpr::Scalar(Term::Num(0.0))) } else { parse(a) })
+            .collect::<Result<Vec<_>>>()?;
+        functions::check_count(&name, args.len())?;
+        self.pos = close;
+        Ok(ColExpr::Func(name, args))
+    }
+
     fn cell(&mut self, sheet: Option<String>, r: &str) -> Result<ColExpr> {
         if self.peek() == Some(':') {
             return self.err("열 식에서 범위는 쓸 수 없습니다");
@@ -305,8 +370,9 @@ impl<'a> Parser<'a> {
 
 // ---------------------------------------------------------------- SQL
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Kind {
+    #[default]
     Num,
     Text,
     Bool,
@@ -327,11 +393,38 @@ impl Kind {
 
 /// One expression as SQL: its value (NULL is a blank), its type and the
 /// error code of the row (NULL when the row has none).
+#[derive(Default)]
 struct Sql {
     val: String,
     kind: Kind,
     err: Option<String>,
+    /// Rows of a numeric expression whose value is really a text or a logical
+    /// value (`IF(orders[region]="서울",orders[amount])` is FALSE elsewhere).
+    other: Option<Other>,
+    /// The serials of a date column, which count from 1900 in any workbook.
+    serial1900: bool,
 }
+
+/// See [`Sql::other`]. `val` holds what arithmetic makes of those rows.
+struct Other {
+    /// SQL condition: this row is not a number, so SUM and AVERAGE skip it.
+    is: String,
+    /// The error arithmetic gives for the row (a text that is not a number).
+    arith: Option<String>,
+}
+
+impl Sql {
+    /// The value for functions that count only numbers: NULL when it is not one.
+    fn number_only(&self) -> String {
+        match &self.other {
+            Some(o) => format!("(CASE WHEN {} THEN NULL ELSE COALESCE({}, 0.0) END)", o.is, self.val),
+            None => format!("COALESCE({}, 0.0)", self.val),
+        }
+    }
+}
+
+/// The longest SQL one formula may become; nested functions repeat their argument.
+const MAX_SQL: usize = 200_000;
 
 fn error_code(e: &str) -> usize {
     ERRORS.iter().position(|x| x.eq_ignore_ascii_case(e)).unwrap_or(0)
@@ -365,34 +458,46 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn scalar(&mut self, v: Scalar) -> Sql {
         match v {
-            Scalar::Number(n) => Sql { val: number_literal(n), kind: Kind::Num, err: None },
-            Scalar::Text(s) => Sql { val: text_literal(&s), kind: Kind::Text, err: None },
-            Scalar::Bool(b) => Sql { val: (if b { "TRUE" } else { "FALSE" }).into(), kind: Kind::Bool, err: None },
-            Scalar::Empty => Sql { val: "NULL".into(), kind: Kind::Blank, err: None },
+            Scalar::Number(n) => Sql { val: number_literal(n), kind: Kind::Num, err: None, ..Sql::default() },
+            Scalar::Text(s) => Sql { val: text_literal(&s), kind: Kind::Text, err: None, ..Sql::default() },
+            Scalar::Bool(b) => Sql { val: (if b { "TRUE" } else { "FALSE" }).into(), kind: Kind::Bool, err: None, ..Sql::default() },
+            Scalar::Empty => Sql { val: "NULL".into(), kind: Kind::Blank, err: None, ..Sql::default() },
             Scalar::Error(e) => Sql {
                 val: "CAST(NULL AS DOUBLE)".into(),
                 kind: Kind::Num,
                 err: Some(error_code(&e).to_string()),
+                ..Sql::default()
             },
         }
     }
 
     fn sql(&mut self, e: &ColExpr) -> Result<Sql> {
+        let x = self.sql_inner(e)?;
+        if x.val.len() + x.err.as_ref().map_or(0, String::len) > MAX_SQL {
+            return Err(CellxError::Bridge("열 식이 너무 깁니다".into()));
+        }
+        Ok(x)
+    }
+
+    fn sql_inner(&mut self, e: &ColExpr) -> Result<Sql> {
         Ok(match e {
+            ColExpr::Func(name, args) => self.function(name, args)?,
             ColExpr::Column { table, column } => {
                 let col = self.store.column(&self.table, column).map_err(|_| {
                     CellxError::Bridge(format!("{table}[{column}] 열이 없습니다"))
                 })?;
                 match col.kind {
                     ColumnKind::Number | ColumnKind::Date | ColumnKind::Timestamp => {
-                        Sql { val: numeric_expr(&col), kind: Kind::Num, err: None }
+                        let serial1900 = col.kind != ColumnKind::Number;
+                        Sql { val: numeric_expr(&col), serial1900, ..Sql::default() }
                     }
-                    ColumnKind::Bool => Sql { val: quote_ident(&col.name), kind: Kind::Bool, err: None },
+                    ColumnKind::Bool => Sql { val: quote_ident(&col.name), kind: Kind::Bool, err: None, ..Sql::default() },
                     ColumnKind::Text | ColumnKind::Other => Sql {
                         // An empty text is a blank cell, as in the criteria (`""`).
                         val: format!("NULLIF(CAST({} AS VARCHAR), '')", quote_ident(&col.name)),
                         kind: Kind::Text,
                         err: None,
+                        ..Sql::default()
                     },
                 }
             }
@@ -405,13 +510,22 @@ impl Ctx<'_> {
             ColExpr::Neg(e) => {
                 let x = self.sql(e)?;
                 let (v, err) = to_number(x, self.date1904);
-                Sql { val: format!("(-{v})"), kind: Kind::Num, err }
+                Sql { val: format!("(-{v})"), kind: Kind::Num, err, ..Sql::default() }
             }
             ColExpr::Bin(op, a, b) => {
                 let a = self.sql(a)?;
                 let b = self.sql(b)?;
                 if op.is_comparison() {
+                    if a.other.is_some() || b.other.is_some() {
+                        return Err(CellxError::Bridge(
+                            "열 식에서 숫자와 텍스트·논리값이 섞인 IF 결과는 비교할 수 없습니다".into(),
+                        ));
+                    }
                     compare(*op, a, b)
+                } else if *op == Op::Concat {
+                    let (a, ae) = functions::to_text(a)?;
+                    let (b, be) = functions::to_text(b)?;
+                    Sql { val: format!("({a} || {b})"), kind: Kind::Text, err: coalesce([ae, be]), ..Sql::default() }
                 } else {
                     arithmetic(*op, a, b, self.date1904)
                 }
@@ -424,7 +538,7 @@ impl Ctx<'_> {
 /// workbook's date system, so ISO date text becomes the serial a cell would hold.
 fn to_number(x: Sql, date1904: bool) -> (String, Option<String>) {
     match x.kind {
-        Kind::Num => (format!("COALESCE({}, 0.0)", x.val), x.err),
+        Kind::Num => (format!("COALESCE({}, 0.0)", x.val), coalesce([x.err, x.other.and_then(|o| o.arith)])),
         Kind::Bool => (format!("(CASE WHEN {} THEN 1.0 ELSE 0.0 END)", x.val), x.err),
         Kind::Blank => ("0.0".into(), x.err),
         Kind::Text => {
@@ -465,9 +579,24 @@ fn arithmetic(op: Op, a: Sql, b: Sql, date1904: bool) -> Sql {
             val: format!("(CASE WHEN {bv} = 0 THEN NULL ELSE {av} / {bv} END)"),
             kind: Kind::Num,
             err: coalesce([ae, be, Some(div0)]),
+            ..Sql::default()
         };
     }
-    Sql { val: format!("({av} {} {bv})", op.sql()), kind: Kind::Num, err: coalesce([ae, be]) }
+    if op == Op::Pow {
+        // Excel: 0^0 is #NUM!, 0 to a negative power #DIV/0!.
+        let err = format!(
+            "(CASE WHEN {av} = 0 AND {bv} < 0 THEN {} WHEN ({av} = 0 AND {bv} = 0) OR ({av} < 0 AND {bv} <> floor({bv})) THEN {num}
+                WHEN NOT isfinite(pow({av}, {bv})) THEN {num} END)",
+            error_code("#DIV/0!"),
+            num = error_code("#NUM!"),
+        );
+        return Sql {
+            val: format!("(CASE WHEN {av} = 0 AND {bv} <= 0 THEN NULL ELSE pow({av}, {bv}) END)"),
+            err: coalesce([ae, be, Some(err)]),
+            ..Sql::default()
+        };
+    }
+    Sql { val: format!("({av} {} {bv})", op.sql()), kind: Kind::Num, err: coalesce([ae, be]), ..Sql::default() }
 }
 
 /// `x` compared as a value of `kind`, a blank becoming that type's empty value.
@@ -495,17 +624,17 @@ fn compare(op: Op, a: Sql, b: Sql) -> Sql {
             let by_type = op.holds(ka.rank().cmp(&kb.rank()));
             format!(
                 "(CASE WHEN {av} IS NULL THEN {} {o} {} WHEN {bv} IS NULL THEN {} {o} {} ELSE {} END)",
-                comparable(&Sql { val: "NULL".into(), kind: kb, err: None }, kb),
+                comparable(&Sql { val: "NULL".into(), kind: kb, err: None, ..Sql::default() }, kb),
                 comparable(&b, kb),
                 comparable(&a, ka),
-                comparable(&Sql { val: "NULL".into(), kind: ka, err: None }, ka),
+                comparable(&Sql { val: "NULL".into(), kind: ka, err: None, ..Sql::default() }, ka),
                 if by_type { "TRUE" } else { "FALSE" },
                 av = a.val,
                 bv = b.val,
             )
         }
     };
-    Sql { val, kind: Kind::Bool, err }
+    Sql { val, kind: Kind::Bool, err, ..Sql::default() }
 }
 
 /// One argument of SUMPRODUCT or SUM.
@@ -568,7 +697,7 @@ pub fn compile_statistic(
     let is_range = expr.as_column().is_some();
     let mut value = match x.kind {
         Kind::Num if is_range => x.val,
-        Kind::Num => format!("COALESCE({}, 0.0)", x.val),
+        Kind::Num => x.number_only(),
         _ => "CAST(NULL AS DOUBLE)".into(),
     };
     let mut err = "CAST(NULL AS INTEGER)".to_string();
@@ -580,7 +709,7 @@ pub fn compile_statistic(
     }
     let (select, if_empty) = super::statistic_sql(function, &value, k);
     let sql = format!("SELECT {select}, {err} FROM {}", quote_ident(&table));
-    if sql.len() > 200_000 {
+    if sql.len() > MAX_SQL {
         return Err(CellxError::Bridge(format!("{function}: 열 식이 너무 깁니다")));
     }
     Ok(CompiledCall { sql, params: vec![], tables: vec![table], kind: CallKind::Checked, if_empty })
@@ -617,7 +746,7 @@ pub fn compile_sum(
         // numbers; text, TRUE/FALSE and blanks are 0.
         let is_range = e.as_column().is_some();
         let factor = match x.kind {
-            Kind::Num => format!("COALESCE({}, 0.0)", x.val),
+            Kind::Num => format!("COALESCE({}, 0.0)", x.number_only()),
             _ => "0.0".into(),
         };
         factors.push(factor);
@@ -637,7 +766,7 @@ pub fn compile_sum(
         factors.join(" * "),
         quote_ident(&table)
     );
-    if sql.len() > 200_000 {
+    if sql.len() > MAX_SQL {
         return Err(CellxError::Bridge(format!("{function}: 열 식이 너무 깁니다")));
     }
     Ok(CompiledCall {
