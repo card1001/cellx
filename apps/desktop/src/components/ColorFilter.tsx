@@ -1,6 +1,7 @@
 // 색 기준 필터·정렬: the colour part of the filter button's menu and of the sort dialog.
 import { useEffect, useRef, useState } from "react";
 import type { ColorKey, ColumnColors, SortKey } from "../api";
+import { customLists, listLabel } from "../customLists";
 import { tr } from "../i18n";
 
 export type LoadColors = () => Promise<ColumnColors | null>;
@@ -123,8 +124,24 @@ export function SortByCells(props: { value: SortKey; loadId: string; load: LoadC
           <option value="a">{tr(value.color ? "위에 표시" : "오름차순")}</option>
           <option value="d">{tr(value.color ? "아래쪽에 표시" : "내림차순")}</option>
         </select>
+        {!value.color && <SortList value={value.list} onPick={(list) => props.onChange({ ...value, list })} />}
       </td>
     </>
+  );
+}
+
+/** 사용자 지정 목록 순서. */
+function SortList({ value, onPick }: { value?: string[]; onPick(list?: string[]): void }) {
+  const { built_in, user } = customLists();
+  const lists = [...built_in, ...user];
+  const at = lists.findIndex((l) => l === value);
+  return (
+    <select aria-label={tr("사용자 지정 목록")} value={at} onChange={(e) => onPick(lists[Number(e.target.value)])}>
+      <option value={-1}>{tr("일반 순서")}</option>
+      {lists.map((l, i) => (
+        <option key={i} value={i}>{listLabel(l)}</option>
+      ))}
+    </select>
   );
 }
 

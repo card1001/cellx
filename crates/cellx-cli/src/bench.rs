@@ -477,7 +477,7 @@ pub fn bench_sheet(rows: i32, dir: &Path) -> Result<()> {
     report("수식 하나 입력", ms(t));
 
     let t = Instant::now();
-    wb.sort_range(0, all, &[SortKey { col: 2, descending: false, color: None }, SortKey { col: 6, descending: true, color: None }], true)?;
+    wb.sort_range(0, all, &[SortKey { col: 2, descending: false, color: None, list: None }, SortKey { col: 6, descending: true, color: None, list: None }], true)?;
     report("정렬 (지역 오름차순, 단가 내림차순)", ms(t));
     let t = Instant::now();
     wb.undo()?;

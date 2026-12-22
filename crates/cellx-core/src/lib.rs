@@ -19,6 +19,7 @@ pub mod consolidate;
 pub mod datatools;
 pub mod compare;
 pub mod compare_export;
+pub mod custom_lists;
 pub mod error;
 pub mod extras;
 pub mod fill_series;
