@@ -405,7 +405,8 @@ mod tests {
         let r = wb.consolidate(0, 10, 6, &options(&sources, ConsolidateFunction::Sum, true, false)).unwrap();
         assert_eq!(grid(&wb, 0, r.range), [["1월", "2월", "3월"], ["10", "27", "8"], ["5", "1", "2"]]);
         // By position, text is left out of a sum but counted by 개수.
-        let sources = ["A1:C3", "'2 지점'!A1:C3"];
+        let first = format!("{}!A1:C3", wb.sheet_names()[0]);
+        let sources = [first.as_str(), "'2 지점'!A1:C3"];
         let r = wb.consolidate(2, 1, 1, &options(&sources, ConsolidateFunction::Sum, false, false)).unwrap();
         assert_eq!(grid(&wb, 2, r.range), [["", "", ""], ["", "17", "28"], ["", "6", "2"]]);
         let r = wb.consolidate(2, 1, 1, &options(&sources, ConsolidateFunction::Count, false, false)).unwrap();
