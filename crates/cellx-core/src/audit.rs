@@ -134,6 +134,7 @@ impl Workbook {
                 cell.numeric = false;
                 cell.error = false;
                 cell.general = None;
+                cell.checkbox = None;
             }
         }
         Ok(view)

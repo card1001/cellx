@@ -545,6 +545,9 @@ pub struct Style {
     pub font: Font,
     pub border: Border,
     pub quote_prefix: bool,
+    /// CellX: a boolean in this cell is shown as a checkbox (Excel's cell control).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub checkbox: bool,
 }
 
 impl Default for Style {
@@ -556,6 +559,7 @@ impl Default for Style {
             font: Font::default(),
             border: Border::default(),
             quote_prefix: false,
+            checkbox: false,
         }
     }
 }
@@ -807,6 +811,8 @@ pub struct CellXfs {
     pub apply_fill: bool,
     pub quote_prefix: bool,
     pub alignment: Option<Alignment>,
+    /// CellX: see [`Style::checkbox`].
+    pub checkbox: bool,
 }
 
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]

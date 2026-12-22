@@ -118,6 +118,7 @@ impl Styles {
             // it is not a named-style category in Excel and is normalized out.
             quote_prefix: false,
             alignment: style.alignment.clone(),
+            checkbox: false,
         });
         xf_id
     }
@@ -138,6 +139,7 @@ impl Styles {
             apply_fill: false,
             quote_prefix: style.quote_prefix,
             alignment: style.alignment.clone(),
+            checkbox: style.checkbox,
         });
         self.cell_xfs.len() as i32 - 1
     }
@@ -163,6 +165,7 @@ impl Styles {
                     font: self.fonts[font_id].clone(),
                     border: self.borders[border_id].clone(),
                     quote_prefix,
+                    checkbox: cell_xf.checkbox,
                 })
             {
                 return Some(index as i32);
@@ -237,6 +240,7 @@ impl Styles {
             // A quote prefix is a cell's own apostrophe-escaped state, never
             // part of a named style, so such an xf is not a plain representative.
             || cell_xf.quote_prefix
+            || cell_xf.checkbox
     }
 
     // Same as `get_style_index_by_name` but creates the plain representative if
@@ -267,6 +271,7 @@ impl Styles {
             apply_fill: false,
             quote_prefix: false,
             alignment: None,
+            checkbox: false,
         });
         Ok(self.cell_xfs.len() as i32 - 1)
     }
@@ -336,6 +341,7 @@ impl Styles {
             apply_alignment: !record.apply_alignment,
             apply_protection: !record.apply_protection,
             quote_prefix: current.quote_prefix,
+            checkbox: current.checkbox,
         };
         if let Some(index) = self.cell_xfs.iter().position(|xf| xf == &new_xf) {
             return Ok(index as i32);
@@ -381,6 +387,7 @@ impl Styles {
             font: self.fonts[style_xf.font_id as usize].clone(),
             border: self.borders[style_xf.border_id as usize].clone(),
             quote_prefix: false,
+            checkbox: false,
         })
     }
 
@@ -498,6 +505,7 @@ impl Styles {
             font: self.fonts[font_id].clone(),
             border: self.borders[border_id].clone(),
             quote_prefix,
+            checkbox: cell_xf.checkbox,
         })
     }
 }

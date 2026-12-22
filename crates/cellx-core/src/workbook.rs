@@ -196,6 +196,9 @@ pub struct CellView {
     /// scientific notation) instead of cutting it to 11 characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub general: Option<f64>,
+    /// The cell is a checkbox, checked or not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkbox: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -999,8 +1002,13 @@ impl Workbook {
         self.commit(start)
     }
 
-    /// Delete key: clears contents, keeps formatting.
+    /// Delete key: clears contents, keeps formatting (checkboxes are unchecked
+    /// first and removed by the next press, see `clear_contents_ranges`).
     pub fn clear_contents(&mut self, sheet: u32, range: CellRange) -> Result<RecalcStats> {
+        self.clear_contents_ranges(sheet, &[range])
+    }
+
+    pub(crate) fn clear_cells(&mut self, sheet: u32, range: CellRange) -> Result<RecalcStats> {
         self.guard(sheet, range, Guard::Content)?;
         // A data table goes only as a whole.
         let r = range.normalized();
@@ -1888,7 +1896,12 @@ impl Workbook {
                     }
                     _ => None,
                 };
+                let checkbox = match scalar {
+                    Scalar::Bool(b) if exists && self.has_checkbox_format(sheet, row, col) => Some(b),
+                    _ => None,
+                };
                 cells.push(CellView {
+                    checkbox,
                     row,
                     col,
                     text,

@@ -457,6 +457,9 @@ pub struct PivotDef {
     /// Row or column fields holding dates, grouped by year, quarter or month.
     #[serde(default)]
     pub date_groups: Vec<PivotDateGroup>,
+    /// Date fields kept to a period (시간 표시 막대).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub periods: Vec<crate::timeline::PivotPeriod>,
     /// Row order by a value's row total instead of by label.
     #[serde(default)]
     pub sort: Option<PivotSort>,

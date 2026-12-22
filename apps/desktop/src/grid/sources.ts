@@ -24,6 +24,8 @@ export interface CellData {
   style?: CellStyle;
   /** The number, when shown in the General format: fitted to the column width. */
   general?: number;
+  /** Drawn as a checkbox instead of the text. */
+  checkbox?: boolean;
 }
 
 export interface Merge {
