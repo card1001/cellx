@@ -317,7 +317,13 @@ impl Workbook {
             }
         }
         for c in &mut self.charts {
-            c.range = shift_range(&c.range, c.sheet);
+            let range = shift_range(&c.range, c.sheet);
+            let on = parse_range(&c.range).and_then(|(sheet, ..)| sheet).or_else(|| names.get(c.sheet as usize).cloned());
+            // The points of a series in a column are rows.
+            if c.series_in_rows == (axis == Axis::Column) && on.is_some_and(|n| n.eq_ignore_ascii_case(&target)) {
+                c.shift_totals(&range, |v| shift_index(v, at, count));
+            }
+            c.range = range;
             if c.sheet == sheet {
                 let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
@@ -448,7 +454,8 @@ impl Workbook {
             title: String::new(),
             range: range_a1(r),
             series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
-            legend: true,
+            // One series named in the title needs no legend.
+            legend: kind != ChartKind::Histogram,
             trendline: false,
             series_kinds: Vec::new(),
             secondary_axis_series: Vec::new(),
@@ -459,6 +466,9 @@ impl Workbook {
             data_labels: false,
             category_axis_title: String::new(),
             value_axis_title: String::new(),
+            bins: Default::default(),
+            totals: Vec::new(),
+            waterfall_colors: Default::default(),
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         };
@@ -480,6 +490,7 @@ impl Workbook {
         if chart.secondary_axis_series.iter().any(|i| *i >= resolved.series.len() || !seen.insert(*i)) {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
+        crate::chartkinds::check(&chart)?;
         let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
             let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
@@ -487,7 +498,7 @@ impl Workbook {
                 return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
             }
         }
-        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar) {
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall) {
             return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
         }
         if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
@@ -519,6 +530,11 @@ impl Workbook {
             .iter()
             .find(|c| c.id == id)
             .ok_or_else(|| CellxError::Calc("차트가 없습니다".into()))?;
+        self.drawn_chart(c)
+    }
+
+    /// The data of a chart with hidden cells marked, and bins or bars worked out.
+    fn drawn_chart(&self, c: &Chart) -> Result<ChartData> {
         let mut data = self.resolve_chart(c)?;
         if !c.show_hidden {
             let (m, sheet) = (self.model(), data.sheet);
@@ -528,7 +544,7 @@ impl Workbook {
                 |col| m.is_column_hidden(sheet, col).unwrap_or(false),
             );
         }
-        Ok(data)
+        Ok(crate::chartkinds::derive(c, data))
     }
 
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
@@ -669,7 +685,8 @@ impl Workbook {
             }
         }
         for c in &self.charts {
-            let Ok(data) = self.resolve_chart(c) else { continue };
+            let resolved = if c.kind.derived() { self.drawn_chart(c) } else { self.resolve_chart(c) };
+            let Ok(data) = resolved else { continue };
             let Some(p) = parts.get_mut(c.sheet as usize) else { continue };
             let (from, to) = self.to_marker(c.sheet, &c.anchor);
             let own = names.get(c.sheet as usize).cloned().unwrap_or_default();
@@ -686,6 +703,7 @@ impl Workbook {
                 data_labels: c.data_labels,
                 category_axis_title: c.category_axis_title.clone(),
                 value_axis_title: c.value_axis_title.clone(),
+                source: crate::chartkinds::ChartSource::of(c),
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
                 data,
@@ -790,12 +808,17 @@ impl Workbook {
                     Some((a, b, c, d)) => (a.min(r0), b.min(c0), c.max(r1), d.max(c1)),
                 });
             }
-            let Some((r0, c0, r1, c1)) = bounds else { continue };
+            let Some((r0, c0, r1, c1)) = bounds.or(ic.source.is_some().then_some((1, 1, 1, 1))) else { continue };
             let own = names.get(ic.sheet).cloned().unwrap_or_default();
             let a1 = range_a1(CellRange { r0, c0, r1, c1 });
             let range = match &sheet_name {
                 Some(n) if !n.eq_ignore_ascii_case(&own) => format!("{}!{a1}", quote_sheet(n)),
                 _ => a1,
+            };
+            // A histogram or waterfall CellX saved says itself what it is made from.
+            let (range, rows_wise, bins, totals, waterfall_colors) = match ic.source {
+                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors),
+                None => (range, rows_wise, Default::default(), Vec::new(), Default::default()),
             };
             let dx = ic.from.col_off as f64 / EMU_PER_PX;
             let dy = ic.from.row_off as f64 / EMU_PER_PX;
@@ -830,6 +853,9 @@ impl Workbook {
                 data_labels: ic.data_labels,
                 category_axis_title: ic.category_axis_title,
                 value_axis_title: ic.value_axis_title,
+                bins,
+                totals,
+                waterfall_colors,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,

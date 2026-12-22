@@ -3,11 +3,12 @@ import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { groupModelFields, parseModelField } from "../pivotModel";
 import { groupMeasures, toggleMeasure } from "../measures";
-import { type Aggregate, api, type CfView, type Chart, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
+import { type Aggregate, api, type CfView, type Chart, type ChartData, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { SHOW_AS, baseFields, dropLostBases, duplicateValue, removeValue, setShowAs, showAsKey } from "../pivotValues";
 import { isCalculated } from "../pivotCalc";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
-import { CHART_KINDS, STACKABLE_KINDS } from "./Chart";
+import { CHART_KINDS, STACKABLE_KINDS, TRENDLINE_KINDS } from "./Chart";
+import { ChartKindFields } from "./ChartKinds";
 import { Modal } from "./Dialogs";
 import { PivotCalcFields } from "./PivotCalcFields";
 
@@ -503,13 +504,14 @@ function PivotOptions(props: { def: PivotDef; fields: string[]; onChange(def: Pi
 
 export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void }) {
   const [c, setC] = useState<Chart>(props.chart);
-  const [seriesNames, setSeriesNames] = useState<string[]>([]);
+  const [data, setData] = useState<ChartData | null>(null);
+  const seriesNames = data?.series.map((series) => series.name) ?? [];
   useEffect(() => {
     let alive = true;
     api.chartData(props.chart.id).then((data) => {
-      if (alive) setSeriesNames(data.series.map((series) => series.name));
+      if (alive) setData(data);
     }).catch(() => {
-      if (alive) setSeriesNames([]);
+      if (alive) setData(null);
     });
     return () => { alive = false; };
   }, [props.chart.id]);
@@ -527,7 +529,7 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
     setC({ ...c, secondary_axis_series: [...indexes].sort((a, b) => a - b) });
   };
   const stackable = STACKABLE_KINDS.includes(c.kind);
-  const hasAxes = c.kind !== "Pie" && c.kind !== "Doughnut";
+  const hasAxes = c.kind !== "Pie" && c.kind !== "Doughnut" && c.kind !== "Radar";
   const isCombo = seriesNames.length > 1 && comboKinds.includes(c.kind);
   return (
     <Modal title={tr("차트 편집")} onClose={() => props.onDone(null)}>
@@ -565,6 +567,7 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
             </select>
           </label>
         )}
+        <ChartKindFields chart={c} saved={props.chart} data={data} onChange={setC} />
         <label>
           {tr("차트 제목 (비우면 자동)")}
           <input value={c.title} onChange={(e) => setC({ ...c, title: e.target.value })} />
@@ -575,16 +578,16 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
         </label>
         <div className="cf-row">
           <label className="check">
-            <input type="radio" checked={!c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: false })} /> {tr("열 방향 계열")}
+            <input type="radio" checked={!c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: false, totals: [] })} /> {tr("열 방향 계열")}
           </label>
           <label className="check">
-            <input type="radio" checked={c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: true })} /> {tr("행 방향 계열")}
+            <input type="radio" checked={c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: true, totals: [] })} /> {tr("행 방향 계열")}
           </label>
           <label className="check">
             <input type="checkbox" checked={c.legend} onChange={(e) => setC({ ...c, legend: e.target.checked })} /> {tr("범례")}
           </label>
           <label className="check">
-            <input type="checkbox" checked={!!c.trendline} disabled={c.kind === "Pie" || c.kind === "Doughnut" || (stackable && (c.grouping ?? "Clustered") !== "Clustered")} onChange={(e) => setC({ ...c, trendline: e.target.checked })} /> {tr("추세선(선형)")}
+            <input type="checkbox" checked={!!c.trendline} disabled={!TRENDLINE_KINDS.includes(c.kind) || (stackable && (c.grouping ?? "Clustered") !== "Clustered")} onChange={(e) => setC({ ...c, trendline: e.target.checked })} /> {tr("추세선(선형)")}
           </label>
           <label className="check">
             <input type="checkbox" checked={!!c.data_labels} onChange={(e) => setC({ ...c, data_labels: e.target.checked })} /> {tr("데이터 레이블")}
