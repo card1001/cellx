@@ -670,6 +670,15 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .cmp-legend { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
 .cmp-legend span { padding: 1px 6px; border: 1px solid var(--border-soft); }
 .float-panel { position: fixed; top: 120px; right: 16px; width: min(420px, 92vw); max-height: 70vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 0 10px 30px rgba(0,0,0,.25); z-index: 40; }
+.watch-panel { width: min(560px, 92vw); }
+.watch-table { border-collapse: collapse; width: 100%; font-size: 12px; table-layout: fixed; }
+.watch-table th, .watch-table td { border: 1px solid var(--border-soft); padding: 2px 6px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-table th:nth-child(2) { width: 64px; }
+.watch-table th:nth-child(5) { width: 32%; }
+.watch-table tbody tr { cursor: pointer; }
+.watch-table tbody tr:hover, .watch-table tbody tr.on { background: var(--accent-soft); }
+.forecast-form .shape-fmt-row > span:first-child { width: 130px; }
+.forecast-form .forecast-season { width: 64px; }
 .audit-body { padding: 8px 10px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .audit-head { background: none; border: none; padding: 2px 0; font-weight: 600; cursor: pointer; text-align: left; }
 .audit-group ul { list-style: none; margin: 0; padding: 0 0 0 14px; }

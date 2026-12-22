@@ -293,6 +293,7 @@ pub(crate) struct Side {
     slicers: Vec<crate::slicers::Slicer>,
     data_tables: Vec<crate::whatif::DataTable>,
     scenarios: Vec<crate::whatif::Scenario>,
+    watches: Vec<crate::watch::Watch>,
     book_protection: Option<crate::book::BookProtection>,
     custom_views: Vec<crate::book::CustomView>,
     pivots: Vec<PivotDef>,
@@ -404,6 +405,8 @@ pub struct Workbook {
     pub(crate) pivot_slicer_items: HashMap<String, Vec<(String, bool)>>,
     pub(crate) data_tables: Vec<crate::whatif::DataTable>,
     pub(crate) scenarios: Vec<crate::whatif::Scenario>,
+    /// 조사식 (saved in the project as watches.json).
+    pub(crate) watches: Vec<crate::watch::Watch>,
     pub(crate) book_protection: Option<crate::book::BookProtection>,
     pub(crate) custom_views: Vec<crate::book::CustomView>,
     /// Links to other workbooks, kept from the opened file and written back.
@@ -487,6 +490,7 @@ impl Workbook {
             pivot_slicer_items: HashMap::new(),
             data_tables: Vec::new(),
             scenarios: Vec::new(),
+            watches: Vec::new(),
             book_protection: None,
             custom_views: Vec::new(),
             external_links: Vec::new(),
@@ -581,6 +585,7 @@ impl Workbook {
             slicers: self.slicers.clone(),
             data_tables: self.data_tables.clone(),
             scenarios: self.scenarios.clone(),
+            watches: self.watches.clone(),
             book_protection: self.book_protection.clone(),
             custom_views: self.custom_views.clone(),
             pivots: self.pivots.clone(),
@@ -615,6 +620,7 @@ impl Workbook {
         }
         self.data_tables = side.data_tables.clone();
         self.scenarios = side.scenarios.clone();
+        self.watches = side.watches.clone();
         self.book_protection = side.book_protection.clone();
         self.custom_views = side.custom_views.clone();
         self.pivots = side.pivots.clone();

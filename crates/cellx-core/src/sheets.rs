@@ -70,6 +70,9 @@ impl Workbook {
         for x in &mut self.scenarios {
             x.sheet = map(x.sheet);
         }
+        for x in &mut self.watches {
+            x.sheet = map(x.sheet);
+        }
         for x in &mut self.pivots {
             x.sheet = map(x.sheet);
         }

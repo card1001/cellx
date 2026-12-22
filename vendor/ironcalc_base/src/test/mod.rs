@@ -169,6 +169,7 @@ mod test_types;
 mod text_functions;
 pub(crate) mod user_model;
 mod test_cellx_regression_precision;
+mod test_cellx_forecast_ets;
 mod test_cellx_linest_excel;
 mod test_fn_xlookup;
 mod test_cellx_parse_errors;

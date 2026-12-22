@@ -42,6 +42,7 @@ export type Dialog =
   | { kind: "compare" }
   | { kind: "iteration" }
   | { kind: "scenarios"; selection: string }
+  | { kind: "forecast"; sheet: number; range: Range }
   | { kind: "slicerSettings"; slicer: Slicer }
   | { kind: "print" }
   | { kind: "subtotal"; range: Range }

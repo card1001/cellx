@@ -12,6 +12,7 @@ mod connector_commands;
 mod ai_commands;
 mod transform_jobs;
 mod data_jobs;
+mod watch_commands;
 
 use std::sync::{Arc, Mutex};
 
@@ -218,6 +219,11 @@ fn main() {
             commands::delete_scenario,
             commands::show_scenario,
             commands::scenario_summary,
+            watch_commands::watches,
+            watch_commands::add_watches,
+            watch_commands::delete_watches,
+            watch_commands::forecast_info,
+            watch_commands::forecast_sheet,
             commands::protect_book,
             commands::set_date1904,
             commands::set_iteration,

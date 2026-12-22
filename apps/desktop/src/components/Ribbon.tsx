@@ -94,6 +94,7 @@ export interface RibbonActions {
   validation(): void;
   goalSeek(): void;
   scenarios(): void;
+  forecastSheet(): void;
   dataTable(): void;
   replace(): void;
   goToDialog(): void;
@@ -108,6 +109,7 @@ export interface RibbonActions {
   removeArrows(): void;
   toggleShowFormulas(): void;
   evaluateFormula(): void;
+  watchWindow(): void;
   formulaGraph(): void;
   defineName(): void;
   print(): void;
@@ -893,6 +895,9 @@ export function Ribbon(props: Props) {
               <Btn big title={tr("수식을 단계별로 계산합니다")} onClick={a.evaluateFormula}>
                 <span className="ic">ⓕ</span>{tr("수식 계산")}
               </Btn>
+              <Btn big title={tr("고른 셀의 값과 수식을 시트를 옮겨도 계속 보여 줍니다")} onClick={a.watchWindow}>
+                <span className="ic">👁</span>{tr("조사식 창")}
+              </Btn>
               <Btn big title={tr("통합 문서의 수식 간 참조 관계를 그래프로 확인합니다")} onClick={a.formulaGraph}>
                 <span className="ic">▤</span>{tr("수식 관계도")}
               </Btn>
@@ -969,6 +974,9 @@ export function Ribbon(props: Props) {
                   { label: tr("데이터 표..."), onClick: a.dataTable },
                 ]}
               />
+              <Btn big title={tr("날짜와 값으로 앞으로의 값을 예측하는 시트와 차트를 만듭니다")} onClick={a.forecastSheet}>
+                <span className="ic">📈</span>{tr("예측 시트")}
+              </Btn>
             </Group>
             <Group label={tr("개요")}>
               <Dropdown

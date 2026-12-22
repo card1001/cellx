@@ -50,6 +50,7 @@ pub use crate::constants::ROW_HEIGHT_FACTOR;
 mod actions;
 pub mod arg_count;
 pub mod audit;
+pub mod ets;
 mod structured;
 mod parallel;
 mod arithmetic;

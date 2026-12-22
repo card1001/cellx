@@ -176,6 +176,40 @@ export interface SlicerView {
   filtered: boolean;
 }
 
+/** A watched cell (조사식): sheet index, 1-based row and column. */
+export interface Watch {
+  sheet: number;
+  row: number;
+  col: number;
+}
+
+export interface WatchView extends Watch {
+  sheet_name: string;
+  cell: string;
+  name: string;
+  value: string;
+  formula: string;
+}
+
+export interface ForecastInfo {
+  points: number;
+  filled: number;
+  is_date: boolean;
+  last: string;
+  end: string;
+  /** Season length found; 1: none. */
+  season: number;
+}
+
+export interface ForecastOptions {
+  timeline: string;
+  values: string;
+  end: string;
+  confidence: number;
+  /** `null`: found in the data; 0: no season. */
+  seasonality: number | null;
+}
+
 export interface Scenario {
   sheet: number;
   name: string;
@@ -1039,6 +1073,11 @@ export const api = {
     invoke<RecalcStats>("add_data_table", { sheet, range, rowInput, colInput }),
   deleteDataTable: (sheet: number, row: number, col: number) => invoke<RecalcStats>("delete_data_table", { sheet, row, col }),
   dataTableAt: (sheet: number, row: number, col: number) => invoke<boolean>("data_table_at", { sheet, row, col }),
+  watches: () => invoke<WatchView[]>("watches"),
+  addWatches: (sheet: number, range: Range) => invoke<number>("add_watches", { sheet, range }),
+  deleteWatches: (watches: Watch[]) => invoke<void>("delete_watches", { watches }),
+  forecastInfo: (sheet: number, timeline: string, values: string) => invoke<ForecastInfo>("forecast_info", { sheet, timeline, values }),
+  forecastSheet: (sheet: number, options: ForecastOptions) => invoke<number>("forecast_sheet", { sheet, options }),
   scenarios: (sheet: number) => invoke<Scenario[]>("scenarios", { sheet }),
   setScenario: (scenario: Scenario) => invoke<void>("set_scenario", { scenario }),
   deleteScenario: (sheet: number, name: string) => invoke<void>("delete_scenario", { sheet, name }),
