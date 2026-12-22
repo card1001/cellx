@@ -4,7 +4,11 @@ import { tr } from "../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TEXT_ENCODINGS } from "../api";
 import type {
+  ColorKey,
+  ColumnColors,
   FilePreview,
+  FindAllPage,
+  FindMatch,
   FormulaProblem,
   ProtectOptions,
   ErrorStyle,
@@ -19,7 +23,9 @@ import type {
   ValidationKind,
   ValidationOp,
 } from "../api";
+import { ColorMenu, SortByCells, type LoadColors } from "./ColorFilter";
 import { Modal } from "./Dialogs";
+import { addPage, FindAllList } from "./FindAll";
 
 export interface ColumnChoice {
   col: number;
@@ -32,6 +38,7 @@ export function SortDialog(props: {
   columns: (hasHeader: boolean) => ColumnChoice[];
   initialHeader: boolean;
   initialCol: number;
+  loadColors(col: number, hasHeader: boolean): Promise<ColumnColors | null>;
   onDone(r: { keys: SortKey[]; hasHeader: boolean } | null): void;
 }) {
   const [hasHeader, setHasHeader] = useState(props.initialHeader);
@@ -66,7 +73,7 @@ export function SortDialog(props: {
               <tr key={i}>
                 <td>{tr(i === 0 ? "정렬 기준" : "다음 기준")}</td>
                 <td>
-                  <select value={k.col} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, col: Number(e.target.value) } : x)))}>
+                  <select value={k.col} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, col: Number(e.target.value), color: x.color && { font: x.color.font } } : x)))}>
                     {cols.map((c) => (
                       <option key={c.col} value={c.col}>
                         {c.label}
@@ -74,19 +81,18 @@ export function SortDialog(props: {
                     ))}
                   </select>
                 </td>
-                <td>{tr("셀 값")}</td>
-                <td>
-                  <select value={k.descending ? "d" : "a"} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, descending: e.target.value === "d" } : x)))}>
-                    <option value="a">{tr("오름차순")}</option>
-                    <option value="d">{tr("내림차순")}</option>
-                  </select>
-                </td>
+                <SortByCells
+                  value={k}
+                  loadId={`${k.col}:${hasHeader}`}
+                  load={() => props.loadColors(k.col, hasHeader)}
+                  onChange={(next) => setKeys((all) => all.map((x, j) => (j === i ? next : x)))}
+                />
               </tr>
             ))}
           </tbody>
         </table>
         <div className="actions">
-          <button className="primary" onClick={() => props.onDone({ keys, hasHeader })}>
+          <button className="primary" disabled={keys.some((k) => k.color && k.color.color === undefined)} onClick={() => props.onDone({ keys, hasHeader })}>
             {tr("확인")}
           </button>
           <button onClick={() => props.onDone(null)}>{tr("취소")}</button>
@@ -122,13 +128,15 @@ export function FilterMenu(props: {
   values: FilterValue[];
   current: SheetColumnFilter | null;
   numeric: boolean;
-  onSort(descending: boolean): void;
+  loadColors: LoadColors;
+  onSort(descending: boolean, color?: ColorKey): void;
   onApply(f: SheetColumnFilter | null): void;
   onClose(): void;
 }) {
   const [checked, setChecked] = useState(() => new Set(props.values.filter((v) => v.checked).map((v) => v.text)));
   const [search, setSearch] = useState("");
   const [custom, setCustom] = useState(!!props.current?.conditions.length);
+  const [byColor, setByColor] = useState(!!props.current?.color);
   const ops = props.numeric ? NUM_OPS : TEXT_OPS;
   const [c1, setC1] = useState(props.current?.conditions[0] ?? { op: ops[props.numeric ? 2 : 4][0], value: "" });
   const [c2, setC2] = useState(props.current?.conditions[1] ?? { op: ops[0][0], value: "" });
@@ -147,7 +155,7 @@ export function FilterMenu(props: {
   const label = (t: string) => (t === "" ? tr("(필드 값 없음)") : t);
   const all = shown.every((v) => checked.has(v.text));
   const left = Math.min(props.x, window.innerWidth - 270);
-  const top = Math.min(props.y, window.innerHeight - 440);
+  const top = Math.min(props.y, window.innerHeight - 470);
   return (
     <div className="filter-menu" ref={ref} style={{ left, top }}>
       <button className="menu-item" onClick={() => props.onSort(false)}>
@@ -163,11 +171,35 @@ export function FilterMenu(props: {
         <span className="menu-icon">⊘</span>
         {tr("필터 해제")}
       </button>
-      <button className="menu-item" onClick={() => setCustom((v) => !v)}>
+      <button
+        className="menu-item"
+        aria-expanded={byColor}
+        onClick={() => {
+          setByColor(!byColor);
+          setCustom(false);
+        }}
+      >
+        <span className="menu-icon">{byColor ? "▾" : "▸"}</span>
+        {tr("색 기준 필터 및 정렬")}
+      </button>
+      <button
+        className="menu-item"
+        onClick={() => {
+          setCustom(!custom);
+          setByColor(false);
+        }}
+      >
         <span className="menu-icon">{custom ? "▾" : "▸"}</span>
         {tr(props.numeric ? "숫자 필터" : "텍스트 필터")}
       </button>
-      {custom ? (
+      {byColor ? (
+        <ColorMenu
+          load={props.loadColors}
+          current={props.current?.color ?? null}
+          onFilter={(color) => props.onApply({ col: props.col, values: null, conditions: [], and: true, color })}
+          onSort={(color, bottom) => props.onSort(bottom, color)}
+        />
+      ) : custom ? (
         <div className="filter-custom">
           {[c1, c2].map((c, i) => (
             <div className="cf-row" key={i}>
@@ -233,6 +265,7 @@ export function FilterMenu(props: {
       <div className="actions">
         <button
           className="primary"
+          disabled={byColor}
           onClick={() => {
             if (custom) {
               const conds = [c1, c2].filter((c) => c.value.trim() !== "");
@@ -772,11 +805,24 @@ export function FindReplaceDialog(props: {
   onFind(o: FindOptions): void;
   onReplace(o: FindOptions): void;
   onReplaceAll(o: FindOptions): void;
+  /** Matches from `offset`, or null when it could not search. */
+  findAll(o: FindOptions, offset: number): Promise<FindAllPage | null>;
+  sheets: string[];
+  onGoTo(m: FindMatch): void;
   onClose(): void;
 }) {
   const [tab, setTab] = useState(props.initialTab);
   const [o, setO] = useState<FindOptions>({ find: "", replace: "", matchCase: false, wholeCell: false, workbook: false });
   useEffect(() => setTab(props.initialTab), [props.initialTab]);
+  // The list belongs to the search it was made with, not to what is typed since.
+  const [all, setAll] = useState<{ options: FindOptions; found: FindAllPage } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const findAll = async (options: FindOptions, before: FindAllPage | null) => {
+    setBusy(true);
+    const page = await props.findAll(options, before?.items.length ?? 0);
+    setBusy(false);
+    if (page) setAll({ options, found: before ? addPage(before, page) : page });
+  };
   return (
     <div className="find-box wide" onMouseDown={(e) => e.stopPropagation()}>
       <div className="modal-title">
@@ -833,6 +879,9 @@ export function FindReplaceDialog(props: {
               </button>
             </>
           )}
+          <button type="button" disabled={busy || !o.find} onClick={() => void findAll(o, null)}>
+            {tr("모두 찾기")}
+          </button>
           <button type="submit" className="primary">
             {tr("다음 찾기")}
           </button>
@@ -840,6 +889,7 @@ export function FindReplaceDialog(props: {
             {tr("닫기")}
           </button>
         </div>
+        {all && <FindAllList found={all.found} sheets={props.sheets} busy={busy} onGoTo={props.onGoTo} onMore={() => void findAll(all.options, all.found)} />}
       </form>
     </div>
   );

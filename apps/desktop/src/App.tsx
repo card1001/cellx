@@ -96,6 +96,7 @@ import {
   ImportDataDialog,
   ExportEncodingDialog,
 } from "./components/DataDialogs";
+import { FIND_PAGE } from "./components/FindAll";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
@@ -1342,6 +1343,26 @@ export default function App() {
       }
     }
     setFindMsg("찾는 내용이 없습니다.");
+  };
+
+  const findAll = async (o: FindOptions, offset: number) => {
+    const t = tabRef.current;
+    if (!o.workbook && t.kind !== "sheet") {
+      setFindMsg(tr("모두 찾기는 일반 시트에서 찾습니다."));
+      return null;
+    }
+    setFindMsg(null);
+    return api.findAll(!o.workbook && t.kind === "sheet" ? t.index : null, o.find, o.matchCase, o.wholeCell, offset, FIND_PAGE).catch((e) => {
+      fail(e);
+      return null;
+    });
+  };
+
+  const goToMatch = (m: import("./api").FindMatch) => {
+    const t = tabRef.current;
+    if (t.kind !== "sheet" || t.index !== m.sheet) switchTab({ kind: "sheet", index: m.sheet });
+    const at = { r: m.row, c: m.col };
+    setSelection({ anchor: at, focus: at });
   };
 
   const replaceOne = async (o: FindOptions) => {
@@ -3291,6 +3312,9 @@ export default function App() {
               onFind={(o) => void find(o)}
               onReplace={(o) => void replaceOne(o)}
               onReplaceAll={(o) => void replaceAll(o)}
+              findAll={findAll}
+              sheets={info?.sheets ?? []}
+              onGoTo={goToMatch}
               onClose={() => {
                 setFindOpen(false);
                 setFindMsg(null);
@@ -3578,14 +3602,15 @@ export default function App() {
           col={filterMenu.col}
           values={filterMenu.values}
           numeric={filterMenu.numeric}
+          loadColors={() => onSheetOnly("필터", (s) => api.filterColors(s, filterMenu.col)).then((c) => c ?? null)}
           current={filter.columns.find((c) => c.col === filterMenu.col) ?? null}
           onClose={() => {
             setFilterMenu(null);
             focusGrid();
           }}
-          onSort={async (descending) => {
+          onSort={async (descending, color) => {
             setFilterMenu(null);
-            const st = await onSheetOnly("정렬", (s) => api.sortRange(s, filter.range, [{ col: filterMenu.col, descending }], true));
+            const st = await onSheetOnly("정렬", (s) => api.sortRange(s, filter.range, [{ col: filterMenu.col, descending, color }], true));
             if (st) await afterChange(st);
             focusGrid();
           }}
@@ -3665,6 +3690,7 @@ export default function App() {
           columns={columnChoices(dialog.range)}
           initialHeader={dialog.header}
           initialCol={selection.focus.c}
+          loadColors={(col, hasHeader) => onSheetOnly("정렬", (s) => api.rangeColors(s, dialog.range, col, hasHeader)).then((c) => c ?? null)}
           onDone={async (r) => {
             const rg = dialog.range;
             setDialog(null);

@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use ironcalc_base::types::{Link, Style};
 use serde::{Deserialize, Serialize};
 
+use crate::color_filter::{CellColors, ColorKey};
 use crate::error::{CellxError, Result};
 use crate::extras::parse_range;
 use crate::objects::range_a1;
@@ -17,11 +18,15 @@ use crate::workbook::{CellRange, RecalcStats, Workbook};
 
 // ---------------------------------------------------------------- types
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SortKey {
     /// Absolute column on the sheet.
     pub col: i32,
     pub descending: bool,
+    /// Sorts by this colour instead of the value: its cells go on top, or to
+    /// the bottom with `descending`; the others keep their order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorKey>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +58,9 @@ pub struct ColumnFilter {
     /// Two conditions: both (`true`) or either (`false`).
     #[serde(default = "yes")]
     pub and: bool,
+    /// Keeps the cells of this colour; `values` and `conditions` are then unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorKey>,
 }
 
 fn yes() -> bool {
@@ -764,13 +772,22 @@ impl Workbook {
             return Ok(RecalcStats::default());
         }
         let start = self.begin();
+        let mut colors = CellColors::new(self, sheet);
+        // A colour key holds whether the cell has the colour.
         let mut rows: Vec<(i32, Vec<Scalar>)> = (r.r0..=r.r1)
-            .map(|row| (row, keys.iter().map(|k| self.value(sheet, row, k.col).unwrap_or(Scalar::Empty)).collect()))
+            .map(|row| {
+                let of = |k: &SortKey| match &k.color {
+                    Some(c) => Scalar::Bool(colors.matches(row, k.col, c)),
+                    None => self.value(sheet, row, k.col).unwrap_or(Scalar::Empty),
+                };
+                (row, keys.iter().map(of).collect())
+            })
             .collect();
         // Stable: rows that compare equal keep their order, as in Excel.
         rows.sort_by(|a, b| {
             for (i, k) in keys.iter().enumerate() {
-                let o = compare_values(&a.1[i], &b.1[i], k.descending);
+                // TRUE sorts after FALSE, and the colour comes first unless descending.
+                let o = compare_values(&a.1[i], &b.1[i], k.descending != k.color.is_some());
                 if o != Ordering::Equal {
                     return o;
                 }
@@ -816,7 +833,7 @@ impl Workbook {
     }
 
     /// The filter range grown to rows typed below it since it was made (Excel's "다시 적용").
-    fn grow_filter(&mut self, sheet: u32) -> Result<()> {
+    pub(crate) fn grow_filter(&mut self, sheet: u32) -> Result<()> {
         let Some(i) = self.filters.iter().position(|f| f.sheet == sheet) else { return Ok(()) };
         let r = self.filters[i].range;
         let mut r1 = r.r1;
@@ -840,7 +857,7 @@ impl Workbook {
             .find(|f| f.sheet == sheet)
             .ok_or_else(|| CellxError::Calc("필터가 없습니다".into()))?;
         f.columns.retain(|c| c.col != filter.col);
-        if filter.values.is_some() || !filter.conditions.is_empty() {
+        if filter.values.is_some() || !filter.conditions.is_empty() || filter.color.is_some() {
             f.columns.push(filter);
         }
         self.grow_filter(sheet)?;
@@ -869,18 +886,14 @@ impl Workbook {
     fn apply_filter_rows(&mut self, sheet: u32) -> Result<()> {
         let Some(f) = self.auto_filter(sheet) else { return Ok(()) };
         let r = f.range;
+        let mut cells = CellColors::new(self, sheet);
+        let hide: Vec<bool> = (r.r0 + 1..=r.r1).map(|row| !cells.row_passes(row, &f, None)).collect();
         let mut run: Option<(i32, i32, bool)> = None;
         let flush = |wb: &mut Workbook, run: (i32, i32, bool)| -> Result<()> {
             wb.um.set_rows_hidden(sheet, run.0, run.1, run.2)?;
             Ok(())
         };
-        for row in (r.r0 + 1)..=r.r1 {
-            let visible = f.columns.iter().all(|cf| {
-                let shown = self.shown(sheet, row, cf.col);
-                let value = self.value(sheet, row, cf.col).unwrap_or(Scalar::Empty);
-                column_passes(cf, &shown, &value)
-            });
-            let hidden = !visible;
+        for (row, hidden) in (r.r0 + 1..).zip(hide) {
             let was = self.model().workbook.worksheet(sheet)?.is_row_hidden(row)?;
             if was == hidden {
                 if let Some(x) = run.take() {
@@ -910,13 +923,9 @@ impl Workbook {
         let own = f.columns.iter().find(|c| c.col == col).cloned();
         let mut seen = HashSet::new();
         let mut items: Vec<(Scalar, String)> = Vec::new();
+        let mut cells = CellColors::new(self, sheet);
         for row in (f.range.r0 + 1)..=f.range.r1 {
-            let others_ok = f.columns.iter().filter(|c| c.col != col).all(|cf| {
-                let shown = self.shown(sheet, row, cf.col);
-                let value = self.value(sheet, row, cf.col).unwrap_or(Scalar::Empty);
-                column_passes(cf, &shown, &value)
-            });
-            if !others_ok {
+            if !cells.row_passes(row, &f, Some(col)) {
                 continue;
             }
             let shown = self.shown(sheet, row, col).trim().to_string();
@@ -1490,7 +1499,7 @@ mod tests {
         wb.set_inputs(0, &cells).unwrap();
         // Only the row holding 1 is bold: its format has to travel with it.
         wb.set_style(0, CellRange { r0: 2, c0: 1, r1: 2, c1: 1 }, "font.b", "true").unwrap();
-        wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }, &[SortKey { col: 1, descending: false }], false).unwrap();
+        wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }, &[SortKey { col: 1, descending: false, color: None }], false).unwrap();
         let shown = |wb: &Workbook, r, c| wb.model().get_formatted_cell_value(0, r, c).unwrap();
         assert_eq!((shown(&wb, 1, 1), shown(&wb, 2, 1), shown(&wb, 3, 1)), ("1".into(), "2".into(), "3".into()));
         assert_eq!((shown(&wb, 1, 2), shown(&wb, 3, 2)), ("10".into(), "30".into()));
@@ -1526,11 +1535,11 @@ mod tests {
     fn sort_moves_rows_and_formulas() {
         let mut wb = book(&[&["이름", "점수", "두배"], &["가", "30", "=B2*2"], &["나", "10", "=B3*2"], &["다", "", "=B4*2"], &["라", "20", "=B5*2"]]);
         let r = CellRange { r0: 1, c0: 1, r1: 5, c1: 3 };
-        wb.sort_range(0, r, &[SortKey { col: 2, descending: false }], true).unwrap();
+        wb.sort_range(0, r, &[SortKey { col: 2, descending: false, color: None }], true).unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["나", "라", "가", "다"]); // blanks last
         assert_eq!(wb.input(0, 2, 3).unwrap(), "=B2*2");
         assert_eq!(col(&wb, 3, 2..=3), ["20", "40"]);
-        wb.sort_range(0, r, &[SortKey { col: 2, descending: true }], true).unwrap();
+        wb.sort_range(0, r, &[SortKey { col: 2, descending: true, color: None }], true).unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["가", "라", "나", "다"]);
         wb.undo().unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["나", "라", "가", "다"]);
@@ -1541,7 +1550,7 @@ mod tests {
         let mut wb = book(&[&["지역", "금액"], &["서울", "100"], &["부산", "50"], &["서울", "30"], &["대구", "70"]]);
         let f = wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }).unwrap().unwrap();
         assert_eq!(f.range, CellRange { r0: 1, c0: 1, r1: 5, c1: 2 });
-        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true }).unwrap();
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true, color: None }).unwrap();
         let hidden = |wb: &Workbook| -> Vec<i32> { (2..=5).filter(|r| wb.model().workbook.worksheet(0).unwrap().is_row_hidden(*r).unwrap()).collect() };
         assert_eq!(hidden(&wb), vec![3, 5]);
         // Amount list only offers values of 서울 rows.
@@ -1549,7 +1558,7 @@ mod tests {
         assert_eq!(vals.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["30", "100"]);
         wb.set_filter_column(
             0,
-            ColumnFilter { col: 2, values: None, conditions: vec![FilterCondition { op: FilterOp::GreaterThan, value: "50".into() }], and: true },
+            ColumnFilter { col: 2, values: None, conditions: vec![FilterCondition { op: FilterOp::GreaterThan, value: "50".into() }], and: true, color: None },
         )
         .unwrap();
         assert_eq!(hidden(&wb), vec![3, 4, 5]);
@@ -1557,7 +1566,7 @@ mod tests {
         assert!(hidden(&wb).is_empty());
         // Rows typed below join the filter range.
         wb.set_input(0, 6, 1, "부산").unwrap();
-        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true }).unwrap();
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true, color: None }).unwrap();
         assert_eq!(wb.auto_filter(0).unwrap().range.r1, 6);
         assert!(wb.model().workbook.worksheet(0).unwrap().is_row_hidden(6).unwrap());
         wb.toggle_auto_filter(0, f.range).unwrap();
@@ -1663,10 +1672,10 @@ mod tests {
     fn filters_and_validations_survive_xlsx() {
         let mut wb = book(&[&["지역", "금액"], &["서울", "100"], &["부산", "50"]]);
         wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }).unwrap();
-        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true }).unwrap();
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true, color: None }).unwrap();
         wb.set_filter_column(
             0,
-            ColumnFilter { col: 2, values: None, conditions: vec![FilterCondition { op: FilterOp::Contains, value: "0".into() }], and: true },
+            ColumnFilter { col: 2, values: None, conditions: vec![FilterCondition { op: FilterOp::Contains, value: "0".into() }], and: true, color: None },
         )
         .unwrap();
         let v = Validation {

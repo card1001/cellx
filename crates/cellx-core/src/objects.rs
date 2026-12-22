@@ -794,6 +794,7 @@ impl Workbook {
             }
             self.validations.extend(validations.into_iter().filter(|v| v.kind != crate::datatools::ValidationKind::Any));
         }
+        self.resolve_color_filters(xlsx);
     }
 
     /// Charts read from an xlsx become CellX charts over the same cells.
@@ -3222,7 +3223,7 @@ pub(crate) mod tests {
         wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 5, c1: 3 }).unwrap();
         wb.set_filter_column(
             0,
-            crate::datatools::ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true },
+            crate::datatools::ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: vec![], and: true, color: None },
         )
         .unwrap();
         let v = crate::datatools::Validation {

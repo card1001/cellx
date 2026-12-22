@@ -354,9 +354,37 @@ export interface PasteSpecial {
   transpose: boolean;
 }
 
+/** A fill or font colour. `null`: no fill, the automatic font colour. Missing: not picked yet. */
+export interface ColorKey {
+  font: boolean;
+  color?: string | null;
+}
+
+/** The colours a column shows, conditional formatting included. */
+export interface ColumnColors {
+  fills: (string | null)[];
+  fonts: (string | null)[];
+  more: boolean;
+}
+
 export interface SortKey {
   col: number;
   descending: boolean;
+  /** Sort by this colour: on top, or at the bottom with `descending`. */
+  color?: ColorKey;
+}
+
+export interface FindMatch {
+  sheet: number;
+  row: number;
+  col: number;
+  value: string;
+  formula: string | null;
+}
+
+export interface FindAllPage {
+  total: number;
+  items: FindMatch[];
 }
 
 export type FilterOp =
@@ -376,6 +404,7 @@ export interface SheetColumnFilter {
   values: string[] | null;
   conditions: { op: FilterOp; value: string }[];
   and: boolean;
+  color?: ColorKey;
 }
 
 export interface AutoFilter {
@@ -1183,6 +1212,8 @@ export const api = {
   autosumFormula: (sheet: number, row: number, col: number) => invoke<string>("autosum_formula", { sheet, row, col }),
   find: (sheet: number, query: string, row: number, col: number, matchCase: boolean) =>
     invoke<[number, number] | null>("find", { sheet, query, row, col, matchCase }),
+  findAll: (sheet: number | null, query: string, matchCase: boolean, wholeCell: boolean, offset: number, limit: number) =>
+    invoke<FindAllPage>("find_all", { sheet, query, matchCase, wholeCell, offset, limit }),
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
@@ -1270,6 +1301,9 @@ export const api = {
   clearFilters: (sheet: number) => invoke<RecalcStats>("clear_filters", { sheet }),
   applyFilter: (sheet: number) => invoke<RecalcStats>("apply_filter", { sheet }),
   filterValues: (sheet: number, col: number) => invoke<FilterValue[]>("filter_values", { sheet, col }),
+  filterColors: (sheet: number, col: number) => invoke<ColumnColors>("filter_colors", { sheet, col }),
+  rangeColors: (sheet: number, range: Range, col: number, hasHeader: boolean) =>
+    invoke<ColumnColors>("range_colors", { sheet, range, col, hasHeader }),
   textToColumns: (sheet: number, range: Range, options: SplitOptions) => invoke<RecalcStats>("text_to_columns", { sheet, range, options }),
   removeDuplicates: (sheet: number, range: Range, cols: number[], hasHeader: boolean) =>
     invoke<{ removed: number; remaining: number }>("remove_duplicates", { sheet, range, cols, hasHeader }),

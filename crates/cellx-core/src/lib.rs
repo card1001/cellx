@@ -11,6 +11,7 @@
 
 pub mod bridge;
 pub mod calcfield;
+pub mod color_filter;
 pub mod criteria;
 pub mod dashboard;
 pub mod data;
@@ -21,6 +22,7 @@ pub mod compare_export;
 pub mod error;
 pub mod extras;
 pub mod fill_series;
+pub mod find_all;
 pub mod folder;
 pub mod forecast;
 pub mod format_paint;

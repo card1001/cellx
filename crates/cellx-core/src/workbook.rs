@@ -2119,6 +2119,7 @@ impl Workbook {
             pivot_caches: self.pivot_parts().into_iter().map(|p| (p.cache_id, p.cache)).collect::<std::collections::BTreeMap<_, _>>().into_values().collect(),
             external_links: self.external_links.clone(),
             power_query: self.power_query_parts.clone(),
+            color_dxfs: self.color_dxfs(),
         };
         crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
     }

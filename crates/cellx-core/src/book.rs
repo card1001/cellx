@@ -271,6 +271,7 @@ impl Workbook {
     /// `<customSheetViews>` of a sheet, or nothing. Hidden rows and columns go in
     /// a CellX extension Excel leaves alone.
     pub(crate) fn custom_sheet_views_xml(&self, sheet: u32) -> String {
+        let dxfs = self.color_dxfs();
         let views: Vec<(&CustomView, &SheetViewState)> = self.custom_views.iter().filter_map(|v| v.sheets.iter().find(|s| s.sheet == sheet).map(|s| (v, s))).collect();
         if views.is_empty() {
             return String::new();
@@ -299,7 +300,7 @@ impl Workbook {
                     (Some(cols), Some(f)) => {
                         let mut f = f.clone();
                         f.columns = cols.clone();
-                        crate::ooxml::auto_filter_xml(&f)
+                        crate::ooxml::auto_filter_xml(&f, &dxfs)
                     }
                     _ => String::new(),
                 };
@@ -533,7 +534,7 @@ mod tests {
         wb.set_inputs(0, &cells).unwrap();
         wb.add_custom_view("전체", 0).unwrap();
         wb.toggle_auto_filter(0, CellRange { r0: 1, c0: 1, r1: 4, c1: 2 }).unwrap();
-        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: Vec::new(), and: true }).unwrap();
+        wb.set_filter_column(0, ColumnFilter { col: 1, values: Some(vec!["서울".into()]), conditions: Vec::new(), and: true, color: None }).unwrap();
         wb.set_hidden(0, crate::refs::Axis::Column, 2, 2, true).unwrap();
         wb.add_custom_view("서울만", 0).unwrap();
         wb.show_custom_view("전체").unwrap();
