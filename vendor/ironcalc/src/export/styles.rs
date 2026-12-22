@@ -112,10 +112,23 @@ fn get_cell_number_formats_xml(styles: &Styles) -> String {
     )
 }
 
+// CellX: the `cellStyleXfs` records that a cell style still names (plus
+// Normal). Deleted or undone styles leave orphans that are not written.
+fn kept_style_xfs(styles: &Styles) -> Vec<usize> {
+    (0..styles.cell_style_xfs.len())
+        .filter(|&i| i == 0 || styles.cell_styles.iter().any(|s| s.xf_id == i as i32))
+        .collect()
+}
+
+fn written_xf_id(kept: &[usize], xf_id: i32) -> usize {
+    kept.binary_search(&(xf_id.max(0) as usize)).unwrap_or(0)
+}
+
 fn get_cell_style_xfs_xml(styles: &Styles) -> String {
-    let cell_style_xfs = &styles.cell_style_xfs;
+    let kept = kept_style_xfs(styles);
     let mut cell_style_str: Vec<String> = vec![];
-    for cell_style_xf in cell_style_xfs {
+    for &index in &kept {
+        let cell_style_xf = &styles.cell_style_xfs[index];
         let border_id = cell_style_xf.border_id;
         let fill_id = cell_style_xf.fill_id;
         let font_id = cell_style_xf.font_id;
@@ -145,9 +158,8 @@ fn get_cell_style_xfs_xml(styles: &Styles) -> String {
         } else {
             ""
         };
-        cell_style_str.push(format!(
-            "<xf \
-              borderId=\"{border_id}\" \
+        let properties = format!(
+            "borderId=\"{border_id}\" \
               fillId=\"{fill_id}\" \
               fontId=\"{font_id}\" \
               numFmtId=\"{num_fmt_id}\"\
@@ -155,10 +167,17 @@ fn get_cell_style_xfs_xml(styles: &Styles) -> String {
               {apply_font_str}\
               {apply_fill_str}\
               {apply_number_format_str}\
-              {apply_border_str}/>"
-        ));
+              {apply_border_str}"
+        );
+        match styles.named_alignment(index as i32) {
+            Some(alignment) if index > 0 => cell_style_str.push(format!(
+                "<xf {properties}>{}</xf>",
+                get_alignment(&alignment)
+            )),
+            _ => cell_style_str.push(format!("<xf {properties}/>")),
+        }
     }
-    let style_count = cell_style_xfs.len();
+    let style_count = cell_style_str.len();
     format!(
         "<cellStyleXfs count=\"{style_count}\">{}</cellStyleXfs>",
         cell_style_str.join("")
@@ -187,8 +206,9 @@ pub(crate) const CHECKBOX_PROPERTY_BAG: &str = concat!(
 fn get_cell_xfs_xml(styles: &Styles) -> String {
     let cell_xfs = &styles.cell_xfs;
     let mut cell_xfs_str: Vec<String> = vec![];
+    let kept = kept_style_xfs(styles);
     for cell_xf in cell_xfs {
-        let xf_id = cell_xf.xf_id;
+        let xf_id = written_xf_id(&kept, cell_xf.xf_id);
         let border_id = cell_xf.border_id;
         let fill_id = cell_xf.fill_id;
         let font_id = cell_xf.font_id;
@@ -257,13 +277,17 @@ fn get_cell_xfs_xml(styles: &Styles) -> String {
 fn get_cell_styles_xml(styles: &Styles) -> String {
     let cell_styles = &styles.cell_styles;
     let mut cell_styles_str: Vec<String> = vec![];
+    let kept = kept_style_xfs(styles);
     for cell_style in cell_styles {
-        let xf_id = cell_style.xf_id;
+        let xf_id = written_xf_id(&kept, cell_style.xf_id);
         let name = &cell_style.name;
         let name = escape_xml(name);
-        let builtin_id = cell_style.builtin_id;
+        let builtin_id = match cell_style.builtin_id {
+            id if id < 0 => String::new(),
+            id => format!(" builtinId=\"{id}\""),
+        };
         cell_styles_str.push(format!(
-            "<cellStyle xfId=\"{xf_id}\" name=\"{name}\" builtinId=\"{builtin_id}\"/>"
+            "<cellStyle xfId=\"{xf_id}\" name=\"{name}\"{builtin_id}/>"
         ));
     }
     let style_count = cell_styles.len();

@@ -125,6 +125,10 @@ impl Styles {
 
     pub fn create_new_style(&mut self, style: &Style) -> i32 {
         let (num_fmt_id, font_id, fill_id, border_id) = self.get_or_create_component_ids(style);
+        if let Some(xf) = self.named_xf(style, (num_fmt_id, font_id, fill_id, border_id)) {
+            self.cell_xfs.push(xf);
+            return self.cell_xfs.len() as i32 - 1;
+        }
         self.cell_xfs.push(CellXfs {
             xf_id: 0,
             num_fmt_id,
@@ -144,7 +148,66 @@ impl Styles {
         self.cell_xfs.len() as i32 - 1
     }
 
+    // CellX: whether a cell style entry still names this `cellStyleXfs` record.
+    pub(crate) fn is_named(&self, xf_id: i32) -> bool {
+        xf_id > 0
+            && (xf_id as usize) < self.cell_style_xfs.len()
+            && self.cell_styles.iter().any(|s| s.xf_id == xf_id)
+    }
+
+    // CellX: the cell xf of a style that uses a named cell style: the parts
+    // that differ from the style (or that it leaves out) are the cell's own.
+    fn named_xf(&self, style: &Style, ids: (i32, i32, i32, i32)) -> Option<CellXfs> {
+        if !self.is_named(style.named) {
+            return None;
+        }
+        let record = self.cell_style_xfs.get(style.named as usize)?;
+        let alignment = self.named_alignment(style.named);
+        let (num_fmt_id, font_id, fill_id, border_id) = ids;
+        Some(CellXfs {
+            xf_id: style.named,
+            num_fmt_id,
+            font_id,
+            fill_id,
+            border_id,
+            apply_number_format: !record.apply_number_format || num_fmt_id != record.num_fmt_id,
+            apply_font: !record.apply_font || font_id != record.font_id,
+            apply_fill: !record.apply_fill || fill_id != record.fill_id,
+            apply_border: !record.apply_border || border_id != record.border_id,
+            apply_alignment: !record.apply_alignment || style.alignment != alignment,
+            apply_protection: !record.apply_protection,
+            quote_prefix: style.quote_prefix,
+            alignment: style.alignment.clone(),
+            checkbox: style.checkbox,
+        })
+    }
+
+    /// CellX: the alignment of a named style, kept on its plain cell xf.
+    pub fn named_alignment(&self, xf_id: i32) -> Option<crate::types::Alignment> {
+        self.cell_xfs
+            .iter()
+            .find(|xf| xf.xf_id == xf_id && !Self::cell_xf_has_overrides(xf))
+            .and_then(|xf| xf.alignment.clone())
+    }
+
     pub fn get_style_index(&self, style: &Style) -> Option<i32> {
+        if self.is_named(style.named) {
+            let same_components = |xf: &CellXfs| {
+                xf.xf_id == style.named
+                    && xf.quote_prefix == style.quote_prefix
+                    && xf.checkbox == style.checkbox
+                    && xf.alignment == style.alignment
+                    && self.fills.get(xf.fill_id as usize) == Some(&style.fill)
+                    && self.fonts.get(xf.font_id as usize) == Some(&style.font)
+                    && self.borders.get(xf.border_id as usize) == Some(&style.border)
+                    && get_num_fmt(xf.num_fmt_id, &self.num_fmts) == style.num_fmt
+            };
+            return self.cell_xfs.iter().enumerate().find_map(|(index, xf)| {
+                let ids = (xf.num_fmt_id, xf.font_id, xf.fill_id, xf.border_id);
+                (same_components(xf) && self.named_xf(style, ids).as_ref() == Some(xf))
+                    .then_some(index as i32)
+            });
+        }
         for (index, cell_xf) in self.cell_xfs.iter().enumerate() {
             // Only anonymous formats qualify: an xf parented to a named style
             // (xf_id != 0) changes when the style is updated, so visually equal
@@ -165,6 +228,7 @@ impl Styles {
                     font: self.fonts[font_id].clone(),
                     border: self.borders[border_id].clone(),
                     quote_prefix,
+                    named: 0,
                     checkbox: cell_xf.checkbox,
                 })
             {
@@ -199,7 +263,8 @@ impl Styles {
         let cell_style = CellStyles {
             name: style_name.to_string(),
             xf_id,
-            builtin_id: 0,
+            // CellX: -1 = user style (no builtinId in the file).
+            builtin_id: -1,
         };
         self.cell_styles.push(cell_style);
         Ok(())
@@ -350,6 +415,13 @@ impl Styles {
         Ok(self.cell_xfs.len() as i32 - 1)
     }
 
+    /// CellX: `current` with the named style applied on top of it.
+    pub fn with_named_style(&mut self, name: &str, current: &Style) -> Result<Style, String> {
+        let index = self.get_style_index_or_create(current);
+        let index = self.get_style_index_for_applied_style(name, index)?;
+        self.get_style(index)
+    }
+
     /// Returns which formatting categories the named style includes
     /// (the `apply*` flags of its `cellStyleXfs` record).
     pub fn get_style_includes(&self, style_name: &str) -> Result<StyleIncludes, String> {
@@ -373,7 +445,7 @@ impl Styles {
     // style is reconstructed from its `cell_style_xfs` record.
     pub(crate) fn get_style_by_name(&self, style_name: &str) -> Result<Style, String> {
         if let Ok(index) = self.get_style_index_by_name(style_name) {
-            return self.get_style(index);
+            return self.get_style(index).map(|s| Style { named: 0, ..s });
         }
         let xf_id = self.get_xf_id_by_name(style_name)?;
         let style_xf = self
@@ -387,6 +459,7 @@ impl Styles {
             font: self.fonts[style_xf.font_id as usize].clone(),
             border: self.borders[style_xf.border_id as usize].clone(),
             quote_prefix: false,
+            named: 0,
             checkbox: false,
         })
     }
@@ -505,6 +578,11 @@ impl Styles {
             font: self.fonts[font_id].clone(),
             border: self.borders[border_id].clone(),
             quote_prefix,
+            named: if self.is_named(cell_xf.xf_id) {
+                cell_xf.xf_id
+            } else {
+                0
+            },
             checkbox: cell_xf.checkbox,
         })
     }
@@ -672,6 +750,9 @@ impl<'a> Model<'a> {
 
         let (num_fmt_id, font_id, fill_id, border_id) = styles.get_or_create_component_ids(style);
 
+        let old = styles.cell_style_xfs[xf_id as usize].clone();
+        let old_alignment = styles.named_alignment(xf_id);
+
         let record = &mut styles.cell_style_xfs[xf_id as usize];
         record.num_fmt_id = num_fmt_id;
         record.font_id = font_id;
@@ -685,21 +766,34 @@ impl<'a> Model<'a> {
         record.apply_protection = includes.protection;
 
         for cell_xf in styles.cell_xfs.iter_mut().filter(|xf| xf.xf_id == xf_id) {
-            if !cell_xf.apply_number_format {
+            if !cell_xf.apply_number_format && cell_xf.num_fmt_id == old.num_fmt_id {
                 cell_xf.num_fmt_id = num_fmt_id;
             }
-            if !cell_xf.apply_font {
+            if !cell_xf.apply_font && cell_xf.font_id == old.font_id {
                 cell_xf.font_id = font_id;
             }
-            if !cell_xf.apply_fill {
+            if !cell_xf.apply_fill && cell_xf.fill_id == old.fill_id {
                 cell_xf.fill_id = fill_id;
             }
-            if !cell_xf.apply_border {
+            if !cell_xf.apply_border && cell_xf.border_id == old.border_id {
                 cell_xf.border_id = border_id;
             }
-            if !cell_xf.apply_alignment {
+            if !cell_xf.apply_alignment && cell_xf.alignment == old_alignment {
                 cell_xf.alignment = style.alignment.clone();
             }
+        }
+
+        // CellX: the style's alignment needs a plain cell xf to live on.
+        if styles.named_alignment(xf_id) != style.alignment {
+            styles.cell_xfs.push(CellXfs {
+                xf_id,
+                num_fmt_id,
+                font_id,
+                fill_id,
+                border_id,
+                alignment: style.alignment.clone(),
+                ..Default::default()
+            });
         }
 
         if name != new_name {

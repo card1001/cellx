@@ -134,6 +134,7 @@ import { CustomListsDialog } from "./components/CustomListsDialog";
 import { AiPanel } from "./components/AiPanel";
 import { SqlEditor } from "./components/SqlEditor";
 import { useDialogController } from "./hooks/useDialogController";
+import { cellStyleActions } from "./cellStyleActions";
 
 const ARROWS: Record<string, Direction> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
 const DELTA: Record<Direction, [number, number]> = { Up: [-1, 0], Down: [1, 0], Left: [0, -1], Right: [0, 1] };
@@ -2548,6 +2549,20 @@ export default function App() {
       const next = d > 0 ? FONT_SIZES.find((s) => s > cur) ?? cur : [...FONT_SIZES].reverse().find((s) => s < cur) ?? cur;
       void applyStyle("font.size", String(next));
     },
+    cellStyles: cellStyleActions({
+      sheet: () => (tabRef.current.kind === "sheet" ? tabRef.current.index : null),
+      cell: () => selectionRef.current.focus,
+      ranges,
+      ask,
+      confirm: (message) => window.confirm(tr(message)),
+      run: async (label, fn) => {
+        const st = await run(label, fn);
+        if (st) await afterChange(st);
+        focusGrid();
+      },
+      query: (label, fn) => run(label, fn),
+      say,
+    }),
     border: async (kind) => {
       const thick = kind === "OuterThick";
       const st = await onSheetOnly("테두리", (s) => api.formatRanges(s, ranges(), { border: { kind: thick ? "Outer" : kind, style: thick ? "thick" : "thin", color: "#000000" } }));

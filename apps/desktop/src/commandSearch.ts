@@ -1,6 +1,7 @@
 // 명령 검색(Alt+Q)의 명령 목록과 검색. 목록은 따로 적지 않고 리본이 그리는 요소 트리에서
 // 뽑으므로, 리본에 단추나 메뉴 항목을 더하면 검색에도 그대로 나온다.
 import { Fragment, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
+import { CellStyleMenu } from "./components/CellStyles";
 import { ColorPicker } from "./components/ColorPicker";
 import { TableStyleSwatch } from "./components/DataDialogs";
 import { Dropdown, type MenuItem } from "./components/Menu";
@@ -147,6 +148,10 @@ export function collectCommands(view: (tab: string) => ReactNode, tabs: readonly
           walk(p.panel(() => {}), inner, into);
           controls[tab] = drawn;
         }
+      } else if (type === CellStyleMenu) {
+        // 갤러리는 열 때 읽으므로 메뉴를 여는 명령만 둔다.
+        count();
+        into.push({ name: tr("셀 스타일"), path, icon: "▣", disabled: false, reveal: { tab, kind: "menu", index: menus++ } });
       } else if (type === ColorPicker || type === TableStyleSwatch) {
         // 색 고르기는 위의 메뉴 열기 명령으로 찾는다.
       } else if (typeof type === "function") {

@@ -1,3 +1,4 @@
+use crate::types::{CellStyleXfs, CellStyles, CellXfs};
 use std::collections::HashMap;
 
 use bitcode::{Decode, Encode};
@@ -19,6 +20,15 @@ pub(crate) struct RowData {
 pub(crate) struct ColumnData {
     pub(crate) column: Option<Col>,
     pub(crate) data: HashMap<i32, Cell>,
+}
+
+/// CellX: the parts of the style sheet a cell style change rewrites. Fonts,
+/// fills and the like are only appended to, so they need no record.
+#[derive(Clone, Encode, Decode)]
+pub(crate) struct StyleTable {
+    pub(crate) cell_styles: Vec<CellStyles>,
+    pub(crate) style_xfs: Vec<(u32, CellStyleXfs)>,
+    pub(crate) cell_xfs: Vec<(u32, CellXfs)>,
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -258,6 +268,11 @@ pub(crate) enum Diff {
         new_value: String,
     },
     // Named style diffs
+    // CellX: cell style changes, as the style records before and after.
+    SetStyleTable {
+        old: Box<StyleTable>,
+        new: Box<StyleTable>,
+    },
     CreateNamedStyle {
         name: String,
         style: Box<Style>,
@@ -403,6 +418,7 @@ pub(crate) fn content_changes(lists: &[DiffList], out: &mut Vec<(u32, i32, i32)>
                 | Diff::DeleteConditionalFormatting { .. }
                 | Diff::UpdateConditionalFormatting { .. }
                 | Diff::SwapConditionalFormattingPriority { .. }
+                | Diff::SetStyleTable { .. }
                 | Diff::CreateNamedStyle { .. }
                 | Diff::DeleteNamedStyle { .. }
                 | Diff::UpdateNamedStyle { .. } => {}
