@@ -322,8 +322,7 @@ impl Ctx<'_> {
             }
             "INT" => {
                 let (v, err) = self.number(a)?;
-                // 4.1*100 is 409.99999999999994 and INT gives 410.
-                num(format!("floor({v} + {})", slack(&format!("abs({v})"))), err)
+                num(format!("floor({v})"), err)
             }
             "EXP" => {
                 let (v, err) = self.number(a)?;
@@ -500,7 +499,7 @@ impl Ctx<'_> {
                     let bad = error_when(&format!("abs({v}) >= 1e30"), "#VALUE!");
                     let digits = digits.replace(&v, &format!("(CASE WHEN abs({v}) < 1e30 THEN {v} ELSE 0 END)"));
                     return Ok(text(
-                        format!("((CASE WHEN {v} <= -0.5 THEN '-' ELSE '' END) || lpad({digits}, greatest({n}, length({digits})), '0'))"),
+                        format!("((CASE WHEN {v} <= -0.5 THEN '-' ELSE '' END) || lpad({digits}, CAST(greatest({n}, length({digits})) AS INTEGER), '0'))"),
                         coalesce([err, bad]),
                     ));
                 }

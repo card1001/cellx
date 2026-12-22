@@ -29,10 +29,10 @@ const EXPRESSIONS: &[&str] = &[
     "LEN(SUBSTITUTE(s,\"a\",\"xyz\"))", "ISNUMBER(SEARCH(\"a\",s))*1", "ISNUMBER(FIND(\"a\",s))*1",
     "ISNUMBER(SEARCH(\"a~*b\",s))*1", "ISNUMBER(SEARCH(\"a*0\",s))*1", "IFERROR(SEARCH(\"b?\",s),0)", "IFERROR(FIND(\"b\",s),0)",
     "SEARCH(\"a\",s)", "IFERROR(VALUE(s),0)", "VALUE(s)", "LEFT(s,-1)*1", "(s&\"-\"&n=\"abc-200-7\")*1", "LEN(n&\"원\")", "LEN(b&\"\")",
-    "IF(n>0,n)", "IF(n>0,n,0)", "IF(n>0,n,\"\")", "IF(b,n,-n)", "IF(n,1,2)", "IF(s=\"Busan\",\"x\",\"y\")", "IF(n>0,n)*1", "IF(n>0,n,\"\")*1",
+    "IF(n>0,n)", "IF(n>0,n,0)", "IF(n>0,n,\"\")", "IF(n,1,2)", "IF(s=\"Busan\",\"x\",\"y\")", "IF(n>0,n)*1", "IF(n>0,n,\"\")*1",
     "IF(n>0,IF(n<10,n),\"\")", "IF(ISNUMBER(n),n,s)", "IFERROR(1/n,-1)", "IFERROR(IF(n>0,SQRT(n),1/0),0)", "NOT(b)*1", "(NOT(n>0))*n",
     "ISNUMBER(n)*1", "ISNUMBER(s)*1", "ISTEXT(s)*1", "ISBLANK(s)*1", "ISBLANK(n)*1", "ISERROR(1/n)*1", "ISERROR(n)*1",
-    "(TEXT(ABS(n),\"000\")=\"007\")*1", "LEN(TEXT(n,\"0\"))", "IF(s<>\"\",LEN(s),#N/A)", "IF(TRUE,,n)",
+    "(TEXT(ABS(n),\"000\")=\"007\")*1", "LEN(TEXT(n,\"0\"))", "IF(s<>\"\",LEN(s),#N/A)",
 ];
 
 fn close(a: &Scalar, b: &Scalar) -> bool {
@@ -97,6 +97,18 @@ fn column_functions_agree_with_the_calculation_engine() {
                 differences.push(format!("{data}: {got:?}, engine {want:?}"));
             }
         }
+    }
+    // Excel's IF gives 0 for an empty cell and for an omitted argument, so they
+    // count (`AVERAGE(IF(x,range))` with blanks). The engine skips them here.
+    for (formula, want) in [
+        ("=COUNT(IF(t[b],t[n],-t[n]))", 8.0),
+        ("=SUM(IF(t[b],t[n],-t[n]))", 1234153.846),
+        ("=COUNT(IF(TRUE,,t[n]))", 8.0),
+        ("=AVERAGE(IF(TRUE,,t[n]))", 0.0),
+    ] {
+        wb.set_input(0, 1, 8, formula).unwrap();
+        let got = wb.value(0, 1, 8).unwrap();
+        assert!(close(&Scalar::Number(want), &got), "{formula}: {got:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(differences.is_empty(), "{} differ:\n{}", differences.len(), differences.join("\n"));
