@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Chart, ChartData, DashboardFilter, DashboardItem, DashboardItemView } from "./api";
 import { tr } from "./i18n";
-import { ChartSvg } from "./components/Chart";
+import { ChartSvg, chartSettings } from "./components/Chart";
 
 export type ExportItem = { span: number } & (
   | { view: Extract<DashboardItemView, { type: "card" }> }
@@ -92,16 +92,10 @@ function itemSvg(item: ExportItem, x: number, y: number, w: number, h: number, f
   if (!c || !it.data) return out;
   const svg = renderToStaticMarkup(
     <ChartSvg
-      kind={c.kind}
+      {...chartSettings(c)}
       data={it.data}
       width={inner}
       height={CHART_H}
-      legend={c.legend}
-      trendline={c.trendline}
-      seriesKinds={c.series_kinds}
-      secondaryAxisSeries={c.secondary_axis_series}
-      secondaryAxisMin={c.secondary_axis_min}
-      secondaryAxisMax={c.secondary_axis_max}
     />,
   );
   return out + svg.replace(/^<svg /, `<svg x="${x + 12}" y="${y + 36}" `);

@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
 import type { Merge } from "../grid/sources";
-import { ChartSvg } from "./Chart";
+import { ChartSvg, chartSettings } from "./Chart";
 import { Modal } from "./Dialogs";
 
 export interface PrintJob {
@@ -380,7 +380,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
           const p = chartPos(chart);
           return (
             <div key={chart.id} className="print-chart" style={{ left: p.left, top: p.top, width: chart.anchor.width, height: chart.anchor.height }}>
-              <ChartSvg kind={chart.kind} data={data} width={chart.anchor.width} height={chart.anchor.height} legend={chart.legend} trendline={chart.trendline} />
+              <ChartSvg {...chartSettings(chart)} data={data} width={chart.anchor.width} height={chart.anchor.height} />
             </div>
           );
         })}

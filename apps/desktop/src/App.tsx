@@ -3187,6 +3187,7 @@ export default function App() {
                             ...CHART_KINDS.map((k) => ({ label: k.label, checked: c.kind === k.kind, onClick: () => void updateChart({ ...c, kind: k.kind }) })),
                             { separator: true },
                             { label: "범례", checked: c.legend, onClick: () => void updateChart({ ...c, legend: !c.legend }) },
+                            { label: "데이터 레이블", checked: !!c.data_labels, onClick: () => void updateChart({ ...c, data_labels: !c.data_labels }) },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deleteChart(c.id) },
                           ],
                         })

@@ -2,7 +2,7 @@
 // moves and resizes them over the grid.
 import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
-import { api, type Chart, type ChartData, type ChartKind } from "../api";
+import { api, type Chart, type ChartData, type ChartGrouping, type ChartKind } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
 
 /** Office theme accent colors, Excel's default series colors. */
@@ -17,6 +17,9 @@ export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
   { kind: "Area", label: "영역형", icon: "◭" },
   { kind: "Scatter", label: "분산형", icon: "⁘" },
 ];
+
+/** Kinds Excel can stack; the others ignore the grouping. */
+export const STACKABLE_KINDS: ChartKind[] = ["Column", "Bar", "Line", "Area"];
 
 /** Round axis bounds and a step like Excel's automatic scale. */
 export function niceScale(min: number, max: number, ticks = 5): { min: number; max: number; step: number } {
@@ -62,7 +65,70 @@ export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | nul
   };
 }
 
-export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: number; height: number; legend: boolean; trendline?: boolean; zoom?: number; seriesKinds?: (ChartKind | null)[]; secondaryAxisSeries?: number[]; secondaryAxisMin?: number | null; secondaryAxisMax?: number | null }) {
+export interface ChartSettings {
+  kind: ChartKind;
+  legend: boolean;
+  trendline?: boolean;
+  seriesKinds?: (ChartKind | null)[];
+  secondaryAxisSeries?: number[];
+  secondaryAxisMin?: number | null;
+  secondaryAxisMax?: number | null;
+  grouping?: ChartGrouping;
+  dataLabels?: boolean;
+  categoryAxisTitle?: string;
+  valueAxisTitle?: string;
+}
+
+/** Everything about a chart that `ChartSvg` draws, for the sheet, printing and dashboards alike. */
+export function chartSettings(c: Chart): ChartSettings {
+  return {
+    kind: c.kind,
+    legend: c.legend,
+    trendline: c.trendline,
+    seriesKinds: c.series_kinds,
+    secondaryAxisSeries: c.secondary_axis_series,
+    secondaryAxisMin: c.secondary_axis_min,
+    secondaryAxisMax: c.secondary_axis_max,
+    grouping: c.grouping,
+    dataLabels: c.data_labels,
+    categoryAxisTitle: c.category_axis_title,
+    valueAxisTitle: c.value_axis_title,
+  };
+}
+
+/** Where each point of a series starts and ends on the value axis. */
+export type Span = { from: number; to: number } | null;
+
+/** Spans of series stacked on each other. Bars pile positive and negative
+ *  values apart, lines and areas add everything up. A 100% stack divides by
+ *  the sum of the absolute values, as Excel does. */
+export function stackSpans(series: (number | null)[][], percent: boolean, split: boolean): Span[][] {
+  const n = Math.max(0, ...series.map((s) => s.length));
+  const total = Array.from({ length: n }, (_, i) => series.reduce((a, s) => a + Math.abs(s[i] ?? 0), 0));
+  const up = new Array<number>(n).fill(0);
+  const down = new Array<number>(n).fill(0);
+  // Rounded so that shares adding up to 1.0000000000000002 do not stretch the axis.
+  const share = (v: number, i: number) => (percent ? (total[i] ? Math.round((v / total[i]) * 1e12) / 1e12 : 0) : v);
+  return series.map((s) =>
+    s.map((v, i) => {
+      if (v === null) return null;
+      const pile = split && v < 0 ? down : up;
+      const from = pile[i];
+      pile[i] += v;
+      return { from: share(from, i), to: share(pile[i], i) };
+    }),
+  );
+}
+
+/** A label color that can be read on a series color. */
+function onColor(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#262626" : "#fff";
+}
+
+const labelText = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+
+export function ChartSvg(props: ChartSettings & { data: ChartData; width: number; height: number; zoom?: number }) {
   const { kind, width: W, height: H } = props;
   const visible = visibleChartData(props.data, props.seriesKinds, props.secondaryAxisSeries);
   const data = visible.data;
@@ -77,6 +143,16 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
     ? data.categories.map((c, i) => ({ name: c, color: SERIES_COLORS[i % SERIES_COLORS.length] }))
     : data.series.map((s, i) => ({ name: s.name, color: SERIES_COLORS[i % SERIES_COLORS.length] }));
   const out: React.ReactNode[] = [];
+  // Drawn last, so that no later series covers them.
+  const labels: React.ReactNode[] = [];
+  const label = (key: string, x: number, y: number, v: number, fill = "#404040", anchor: "start" | "middle" | "end" = "middle") => {
+    if (!props.dataLabels) return;
+    labels.push(
+      <text key={key} className="chart-label" x={x} y={y} textAnchor={anchor} fontSize={fs} fill={fill} fontFamily={FONT}>
+        {labelText(v)}
+      </text>,
+    );
+  };
 
   if (pie) {
     const s = data.series[0];
@@ -99,12 +175,30 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
             ? `M${p(a0, r)}A${r},${r} 0 ${large} 1 ${p(a1, r)}L${p(a1, inner)}A${inner},${inner} 0 ${large} 0 ${p(a0, inner)}Z`
             : `M${cx},${cy}L${p(a0, r)}A${r},${r} 0 ${large} 1 ${p(a1, r)}Z`;
       out.push(<path key={`p${i}`} d={d} fill={SERIES_COLORS[i % SERIES_COLORS.length]} stroke="#fff" strokeWidth={1.5 * z} fillRule="evenodd" />);
+      if (s?.values[i] != null) {
+        const mid = (a0 + a1) / 2;
+        const lr = inner ? (r + inner) / 2 : r * 0.78;
+        label(`pl${i}`, cx + lr * Math.cos(mid), cy + lr * Math.sin(mid) + fs * 0.35, s.values[i]!, onColor(SERIES_COLORS[i % SERIES_COLORS.length]));
+      }
       a0 = a1;
     });
   } else {
     const horizontal = kind === "Bar";
-    const primaryValues = data.series.flatMap((series, i) => secondary.has(i) ? [] : series.values.filter((v): v is number => v !== null));
-    const secondaryValues = data.series.flatMap((series, i) => secondary.has(i) ? series.values.filter((v): v is number => v !== null) : []);
+    // Series of the chart's own kind are stacked, separately on each axis.
+    const grouping = STACKABLE_KINDS.includes(kind) ? (props.grouping ?? "Clustered") : "Clustered";
+    const isStacked = (si: number) => grouping !== "Clustered" && kindFor(si) === kind;
+    const spans: Span[][] = data.series.map((s) => s.values.map((v) => (v === null ? null : { from: 0, to: v })));
+    for (const onSecondary of [false, true]) {
+      const members = data.series.map((_, i) => i).filter((i) => isStacked(i) && secondary.has(i) === onSecondary);
+      const stacked = stackSpans(members.map((i) => data.series[i].values), grouping === "Percent", kind === "Column" || kind === "Bar");
+      members.forEach((i, j) => (spans[i] = stacked[j]));
+    }
+    const percentAxis = (onSecondary: boolean) => grouping === "Percent" && data.series.some((_, i) => isStacked(i) && secondary.has(i) === onSecondary);
+    const axisText = (v: number, onSecondary = false) => (percentAxis(onSecondary) ? `${+(v * 100).toFixed(1)}%` : fmt(v));
+    const axisValues = (onSecondary: boolean) =>
+      spans.flatMap((s, i) => (secondary.has(i) === onSecondary ? s.flatMap((p) => (p ? [p.from, p.to] : [])) : []));
+    const primaryValues = axisValues(false);
+    const secondaryValues = axisValues(true);
     const sc = niceScale(Math.min(0, ...primaryValues), Math.max(0, ...primaryValues));
     const autoSecondary = niceScale(Math.min(0, ...secondaryValues), Math.max(0, ...secondaryValues));
     const secondaryMin = props.secondaryAxisMin ?? autoSecondary.min;
@@ -114,11 +208,33 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
     const secondaryScale = secondaryValues.length && secondaryMax > secondaryMin
       ? { min: secondaryMin, max: secondaryMax, step: niceScale(0, secondaryMax - secondaryMin).step }
       : null;
-    const labelW = Math.max(...[sc.min, sc.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
-    const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z : 0;
+    const catTitle = props.categoryAxisTitle ?? "";
+    const valTitle = props.valueAxisTitle ?? "";
+    const [bottomTitle, leftTitle] = horizontal ? [valTitle, catTitle] : [catTitle, valTitle];
+    const leftTitleW = leftTitle ? fs * 1.6 : 0;
+    const bottomTitleH = bottomTitle ? fs * 1.6 : 0;
+    const labelW = Math.max(...[sc.min, sc.max].map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
+    const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => axisText(v, true).length)) * fs * 0.62 + 10 * z : 0;
     const catLabelW = horizontal ? Math.min(W * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
-    const left = horizontal ? catLabelW : labelW;
-    const plot = { x: left, y: titleH, w: Math.max(10, W - left - rightLabelW - 14 * z), h: Math.max(10, H - titleH - legendH - 24 * z) };
+    const left = (horizontal ? catLabelW : labelW) + leftTitleW;
+    // Half of the last value label hangs over the end of a horizontal value axis.
+    const rightPad = horizontal ? Math.max(14 * z, axisText(sc.max).length * fs * 0.35) : 14 * z;
+    const plot = { x: left, y: titleH, w: Math.max(10, W - left - rightLabelW - rightPad), h: Math.max(10, H - titleH - legendH - bottomTitleH - 24 * z) };
+    if (bottomTitle) {
+      out.push(
+        <text key="bt" x={plot.x + plot.w / 2} y={plot.y + plot.h + 20 * z + fs * 1.1} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+          {bottomTitle}
+        </text>,
+      );
+    }
+    if (leftTitle) {
+      const [tx, ty] = [fs * 1.2, plot.y + plot.h / 2];
+      out.push(
+        <text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+          {leftTitle}
+        </text>,
+      );
+    }
     const n = Math.max(1, data.categories.length);
     const ticks: number[] = [];
     for (let v = sc.min; v <= sc.max + sc.step / 2; v += sc.step) ticks.push(v);
@@ -137,14 +253,14 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
           <g key={`t${i}`}>
             <line x1={p} x2={p} y1={plot.y} y2={plot.y + plot.h} stroke="#D9D9D9" strokeWidth={z} />
             <text x={p} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
-              {fmt(t)}
+              {axisText(t)}
             </text>
           </g>
         ) : (
           <g key={`t${i}`}>
             <line x1={plot.x} x2={plot.x + plot.w} y1={p} y2={p} stroke="#D9D9D9" strokeWidth={z} />
             <text x={plot.x - 5 * z} y={p + fs * 0.35} textAnchor="end" fontSize={fs} fill="#595959" fontFamily={FONT}>
-              {fmt(t)}
+              {axisText(t)}
             </text>
           </g>
         ),
@@ -188,28 +304,44 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
         <line key="axis" x1={plot.x} x2={plot.x + plot.w} y1={zero} y2={zero} stroke="#BFBFBF" strokeWidth={z} />
       ),
     );
-    const ns = Math.max(1, data.series.length);
+    // Bars next to each other share the category's band; a stack takes one place.
+    const slots = new Map<string, number>();
+    const slotKey = (si: number) => (isStacked(si) ? `stack${secondary.has(si)}` : `s${si}`);
+    data.series.forEach((_, si) => {
+      const k = kindFor(si);
+      if ((k === "Column" || k === "Bar") && !slots.has(slotKey(si))) slots.set(slotKey(si), slots.size);
+    });
+    const ns = Math.max(1, slots.size);
     if (secondaryScale && !horizontal) {
       const rightTicks: number[] = [];
       for (let v = secondaryScale.min; v <= secondaryScale.max + secondaryScale.step / 2; v += secondaryScale.step) rightTicks.push(v);
       rightTicks.forEach((tick, i) => {
         const p = valuePos(tick, true);
-        out.push(<g key={`rt${i}`}><line x1={plot.x + plot.w} x2={plot.x + plot.w + 3 * z} y1={p} y2={p} stroke="#808080"/><text x={plot.x + plot.w + 5 * z} y={p + fs * 0.35} textAnchor="start" fontSize={fs} fill="#595959" fontFamily={FONT}>{fmt(tick)}</text></g>);
+        out.push(<g key={`rt${i}`}><line x1={plot.x + plot.w} x2={plot.x + plot.w + 3 * z} y1={p} y2={p} stroke="#808080"/><text x={plot.x + plot.w + 5 * z} y={p + fs * 0.35} textAnchor="start" fontSize={fs} fill="#595959" fontFamily={FONT}>{axisText(tick, true)}</text></g>);
       });
     }
     data.series.forEach((s, si) => {
       const color = SERIES_COLORS[si % SERIES_COLORS.length];
       const seriesKind = kindFor(si);
       const useSecondary = secondary.has(si);
+      const stacked = isStacked(si);
       const seriesValuePos = (v: number) => valuePos(v, useSecondary);
       if (seriesKind === "Column" || seriesKind === "Bar") {
         const inner = band * 0.62;
         const bw = inner / ns;
         s.values.forEach((v, i) => {
           if (v === null) return;
-          const start = catPos(i) - inner / 2 + bw * si;
-          const p = seriesValuePos(v);
-          const seriesZero = seriesValuePos(0);
+          const start = catPos(i) - inner / 2 + bw * slots.get(slotKey(si))!;
+          const span = spans[si][i]!;
+          const p = seriesValuePos(span.to);
+          const seriesZero = seriesValuePos(span.from);
+          const mid = start + (bw * 0.92) / 2;
+          if (stacked) {
+            const c = (p + seriesZero) / 2;
+            if (horizontal) label(`dl${si}-${i}`, c, mid + fs * 0.35, v, onColor(color));
+            else label(`dl${si}-${i}`, mid, c + fs * 0.35, v, onColor(color));
+          } else if (horizontal) label(`dl${si}-${i}`, p + (v < 0 ? -3 : 3) * z, mid + fs * 0.35, v, undefined, v < 0 ? "end" : "start");
+          else label(`dl${si}-${i}`, mid, v < 0 ? p + fs : p - 3 * z, v);
           out.push(
             horizontal ? (
               <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={bw * 0.92} fill={color} />
@@ -219,7 +351,13 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
           );
         });
       } else if (seriesKind === "Line" || seriesKind === "Area") {
-        const pts = s.values.map((v, i) => (v === null ? null : [catPos(i), seriesValuePos(v)] as const));
+        const pts = spans[si].map((p, i) => (p === null ? null : [catPos(i), seriesValuePos(p.to)] as const));
+        s.values.forEach((v, i) => {
+          const span = spans[si][i];
+          if (v === null || !span) return;
+          if (seriesKind === "Line") label(`dl${si}-${i}`, catPos(i), seriesValuePos(span.to) - 5 * z, v);
+          else label(`dl${si}-${i}`, catPos(i), (seriesValuePos(span.from) + seriesValuePos(span.to)) / 2 + fs * 0.35, v);
+        });
         const segs: string[] = [];
         let cur = "";
         pts.forEach((p) => {
@@ -232,8 +370,9 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
         if (seriesKind === "Area") {
           const valid = pts.filter((p): p is readonly [number, number] => !!p);
           if (valid.length) {
-            const seriesZero = seriesValuePos(0);
-            const d = `M${valid[0][0]},${seriesZero}` + valid.map((p) => `L${p[0]},${p[1]}`).join("") + `L${valid[valid.length - 1][0]},${seriesZero}Z`;
+            // Back along the zero line, or along the top of the area below.
+            const base = spans[si].flatMap((p, i) => (p ? [[catPos(i), seriesValuePos(p.from)] as const] : [])).reverse();
+            const d = `M${valid.map((p) => `${p[0]},${p[1]}`).join("L")}` + base.map((p) => `L${p[0]},${p[1]}`).join("") + "Z";
             out.push(<path key={`a${si}`} d={d} fill={color} opacity={0.85} />);
           }
         } else {
@@ -243,10 +382,12 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
         s.values.forEach((v, i) => {
           if (v === null) return;
           out.push(<circle key={`s${si}-${i}`} cx={xPos(xs[i] ?? 0)} cy={valuePos(v)} r={3.5 * z} fill={color} />);
+          label(`dl${si}-${i}`, xPos(xs[i] ?? 0), valuePos(v) - 6 * z, v);
         });
       }
       // 추세선 (선형): least squares over the points, as Excel draws it.
-      if (props.trendline) {
+      // Excel has none for stacked series.
+      if (props.trendline && !stacked) {
         const pts = s.values.map((v, i) => (v === null ? null : ([scatter ? (xs[i] ?? 0) : i + 1, v] as const))).filter((p): p is readonly [number, number] => !!p);
         if (pts.length >= 2) {
           const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
@@ -263,6 +404,8 @@ export function ChartSvg(props: { kind: ChartKind; data: ChartData; width: numbe
       }
     });
   }
+
+  out.push(...labels);
 
   // Legend.
   if (props.legend && items.length) {
@@ -409,7 +552,7 @@ export function ChartLayer(props: {
             }}
           >
             {d ? (
-              <ChartSvg kind={c.kind} data={d} width={w} height={h} legend={c.legend} trendline={c.trendline} zoom={z} seriesKinds={c.series_kinds} secondaryAxisSeries={c.secondary_axis_series} secondaryAxisMin={c.secondary_axis_min} secondaryAxisMax={c.secondary_axis_max} />
+              <ChartSvg {...chartSettings(c)} data={d} width={w} height={h} zoom={z} />
             ) : (
               <div className="chart-empty">{tr("데이터 없음")}</div>
             )}

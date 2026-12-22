@@ -447,6 +447,10 @@ impl Workbook {
             secondary_axis_min: None,
             secondary_axis_max: None,
             show_hidden: false,
+            grouping: Default::default(),
+            data_labels: false,
+            category_axis_title: String::new(),
+            value_axis_title: String::new(),
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         };
@@ -670,6 +674,10 @@ impl Workbook {
                 secondary_axis_min: c.secondary_axis_min,
                 secondary_axis_max: c.secondary_axis_max,
                 show_hidden: c.show_hidden,
+                grouping: c.grouping,
+                data_labels: c.data_labels,
+                category_axis_title: c.category_axis_title.clone(),
+                value_axis_title: c.value_axis_title.clone(),
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
                 data,
@@ -810,6 +818,10 @@ impl Workbook {
                 secondary_axis_min: ic.secondary_axis_min,
                 secondary_axis_max: ic.secondary_axis_max,
                 show_hidden: ic.show_hidden,
+                grouping: ic.grouping,
+                data_labels: ic.data_labels,
+                category_axis_title: ic.category_axis_title,
+                value_axis_title: ic.value_axis_title,
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
@@ -2790,6 +2802,94 @@ pub(crate) mod tests {
         let charts = reopened.charts(0);
         assert_eq!(charts[0].series_kinds, vec![None, Some(ChartKind::Line), None]);
         assert_eq!(charts[0].secondary_axis_series, vec![1]);
+    }
+
+    #[test]
+    fn stacked_charts_labels_and_axis_titles_round_trip_through_xlsx() {
+        use crate::extras::ChartGrouping;
+        let mut wb = Workbook::new().unwrap();
+        let rows = [["", "x", "y"], ["a", "1", "2"], ["b", "3", "4"], ["c", "5", "6"]];
+        let cells: Vec<_> = rows.iter().enumerate()
+            .flat_map(|(i, r)| r.iter().enumerate().map(move |(j, v)| (i as i32 + 1, j as i32 + 1, v.to_string())))
+            .collect();
+        wb.set_inputs(0, &cells).unwrap();
+        let mut chart = wb.add_chart(0, ChartKind::Column, CellRange { r0: 1, c0: 1, r1: 4, c1: 3 }).unwrap();
+        assert_eq!((chart.grouping, chart.data_labels), (ChartGrouping::Clustered, false));
+        let dir = crate::project::new_work_dir().unwrap();
+        let path = dir.join("stacked.xlsx");
+
+        use ChartKind::*;
+        // (kind, grouping, in the file, label position)
+        let cases = [
+            (Column, ChartGrouping::Clustered, Some("clustered"), Some("outEnd")),
+            (Column, ChartGrouping::Stacked, Some("stacked"), Some("ctr")),
+            (Bar, ChartGrouping::Percent, Some("percentStacked"), Some("ctr")),
+            (Line, ChartGrouping::Stacked, Some("stacked"), Some("t")),
+            (Line, ChartGrouping::Clustered, Some("standard"), Some("t")),
+            (Area, ChartGrouping::Percent, Some("percentStacked"), None),
+            (Scatter, ChartGrouping::Clustered, None, Some("t")),
+            (Pie, ChartGrouping::Clustered, None, Some("inEnd")),
+            (Doughnut, ChartGrouping::Clustered, None, None),
+        ];
+        for (kind, grouping, in_file, label_pos) in cases {
+            chart.kind = kind;
+            chart.grouping = grouping;
+            chart.data_labels = true;
+            chart.trendline = true;
+            chart.category_axis_title = "분기 <1>".into();
+            chart.value_axis_title = "매출 & 비용".into();
+            wb.update_chart(chart.clone()).unwrap();
+            wb.save_xlsx(&path).unwrap();
+            let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0].raw.clone().unwrap();
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let vals = |tag: &str| doc.descendants().filter(|n| n.has_tag_name(tag)).filter_map(|n| n.attribute("val")).collect::<Vec<_>>();
+            assert_eq!(vals("grouping").first().copied(), in_file, "{kind:?}");
+            assert_eq!(vals("dLblPos").first().copied(), label_pos, "{kind:?}");
+            // Schema order: labels before the trendline and the data, titles before the number format.
+            for ser in doc.descendants().filter(|n| n.has_tag_name("ser")) {
+                let names: Vec<_> = ser.children().map(|n| n.tag_name().name()).collect();
+                let at = |t: &str| names.iter().position(|n| *n == t);
+                assert!(at("dLbls") < at("trendline").or(at("cat")).or(at("xVal")), "{names:?}");
+                let trend = grouping == ChartGrouping::Clustered && !matches!(kind, Pie | Doughnut);
+                assert_eq!(at("trendline").is_some(), trend, "{kind:?}");
+            }
+            for axis in doc.descendants().filter(|n| n.tag_name().name().ends_with("Ax") && n.children().any(|c| c.has_tag_name("title"))) {
+                let names: Vec<_> = axis.children().map(|n| n.tag_name().name()).collect();
+                let at = |t: &str| names.iter().position(|n| *n == t).unwrap();
+                assert!(at("axPos") < at("title") && at("title") < at("numFmt"), "{names:?}");
+            }
+
+            let back = Workbook::open_xlsx(&path).unwrap().charts(0).remove(0);
+            let axes = !matches!(kind, Pie | Doughnut);
+            assert_eq!((back.kind, back.grouping, back.data_labels), (kind, grouping, true));
+            assert_eq!(back.category_axis_title, if axes { "분기 <1>" } else { "" });
+            assert_eq!(back.value_axis_title, if axes { "매출 & 비용" } else { "" });
+        }
+
+        // A stacked chart with a line on the secondary axis: only its own kind is stacked.
+        chart.kind = Column;
+        chart.grouping = ChartGrouping::Stacked;
+        chart.trendline = false;
+        chart.series_kinds = vec![None, Some(Line)];
+        chart.secondary_axis_series = vec![1];
+        wb.update_chart(chart.clone()).unwrap();
+        wb.save_xlsx(&path).unwrap();
+        let xml = crate::ooxml::read_charts(&std::fs::read(&path).unwrap())[0].raw.clone().unwrap();
+        assert!(xml.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
+        assert!(xml.contains(r#"<c:overlap val="100"/>"#));
+        let back = Workbook::open_xlsx(&path).unwrap().charts(0).remove(0);
+        assert_eq!((back.grouping, back.series_kinds, back.secondary_axis_series), (ChartGrouping::Stacked, vec![None, Some(Line)], vec![1]));
+        assert_eq!((back.category_axis_title.as_str(), back.value_axis_title.as_str()), ("분기 <1>", "매출 & 비용"));
+    }
+
+    /// Projects saved before these settings existed open as before.
+    #[test]
+    fn a_chart_without_the_newer_settings_is_read() {
+        let old = r#"{"id":1,"sheet":0,"kind":"Column","title":"","range":"A1:B2","series_in_rows":false,"legend":true,
+            "anchor":{"row":1,"col":1,"dx":0.0,"dy":0.0,"width":1.0,"height":1.0}}"#;
+        let chart: Chart = serde_json::from_str(old).unwrap();
+        assert_eq!((chart.grouping, chart.data_labels), (Default::default(), false));
+        assert!(chart.category_axis_title.is_empty() && chart.value_axis_title.is_empty());
     }
 
     #[test]
