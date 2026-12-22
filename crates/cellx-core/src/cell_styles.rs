@@ -256,7 +256,7 @@ impl Workbook {
     fn style_of_cell(&self, sheet: u32, row: i32, col: i32) -> Result<Style> {
         let index = self.model().get_cell_style_index(sheet, row, col).map_err(CellxError::Calc)?;
         let style = self.model().workbook.styles.get_style(index).map_err(CellxError::Calc)?;
-        Ok(Style { named: 0, quote_prefix: false, ..style })
+        Ok(Style { named: 0, quote_prefix: false, checkbox: false, ..style })
     }
 
     fn check_style_name(&self, name: &str) -> Result<()> {

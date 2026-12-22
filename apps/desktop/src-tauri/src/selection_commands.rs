@@ -46,6 +46,16 @@ pub async fn clear_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<Ce
 }
 
 #[tauri::command]
+pub async fn insert_checkboxes(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.insert_checkboxes(sheet, &ranges))
+}
+
+#[tauri::command]
+pub async fn toggle_checkboxes(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.toggle_checkboxes(sheet, &ranges))
+}
+
+#[tauri::command]
 pub async fn format_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, change: FormatChange) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.format_ranges(sheet, &ranges, &change))
 }

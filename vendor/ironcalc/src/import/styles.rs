@@ -122,6 +122,53 @@ fn parse_alignment(alignment_node: &XmlNode) -> Alignment {
     }
 }
 
+/// CellX: for each `xfComplement` index of `styles.xml`, whether the feature
+/// property bag it maps to is a checkbox. The chain is XFComplements (the
+/// index) -> XFComplement -> XFControls -> a `Checkbox` bag; bags are numbered
+/// in document order. Anything that does not follow it is not a checkbox.
+fn load_checkbox_complements<R: Read + std::io::Seek>(
+    archive: &mut zip::read::ZipArchive<R>,
+) -> Result<Vec<bool>, XlsxError> {
+    let file = match archive.by_name("xl/featurePropertyBag/featurePropertyBag.xml") {
+        Ok(file) => file,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(checkbox_complements(&XmlNode::parse(BufReader::new(file))?))
+}
+
+fn checkbox_complements(root: &XmlNode) -> Vec<bool> {
+    let bags: Vec<&XmlNode> = root.children().filter(|n| n.has_tag_name("bag")).collect();
+    let id = |n: &XmlNode| n.text().and_then(|t| t.trim().parse::<usize>().ok());
+    // The bag a `<bagId k="key">` child of `bag` points at.
+    let follow = |bag: &XmlNode, key: &str| {
+        let child = bag
+            .children()
+            .find(|n| n.has_tag_name("bagId") && n.attribute("k") == Some(key))?;
+        bags.get(id(child)?).copied()
+    };
+    let Some(map) = bags
+        .iter()
+        .find(|b| b.attribute("type") == Some("XFComplements"))
+        .and_then(|b| {
+            b.children()
+                .find(|n| n.attribute("k") == Some("MappedFeaturePropertyBags"))
+        })
+    else {
+        return Vec::new();
+    };
+    map.children()
+        .filter(|n| n.has_tag_name("bagId"))
+        .map(|n| {
+            id(n)
+                .and_then(|i| bags.get(i))
+                .and_then(|complement| follow(complement, "XFControls"))
+                .and_then(|controls| follow(controls, "CellControl"))
+                .is_some_and(|control| control.attribute("type") == Some("Checkbox"))
+        })
+        .collect()
+}
+
 pub(super) fn load_styles<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     theme: &Theme,
@@ -376,6 +423,7 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
 
     let mut cell_xfs = Vec::new();
     // A file may leave this section out; the defaults below fill it in.
+    let checkbox_complements = load_checkbox_complements(archive)?;
     let cell_xfs_nodes = style_sheet
         .children()
         .find(|n| n.has_tag_name("cellXfs"));
@@ -426,6 +474,12 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
             apply_fill,
             quote_prefix,
             alignment,
+            checkbox: xfs
+                .descendants()
+                .find(|n| n.has_tag_name("xfComplement"))
+                .and_then(|n| n.attribute("i"))
+                .and_then(|i| i.parse::<usize>().ok())
+                .is_some_and(|i| checkbox_complements.get(i) == Some(&true)),
         });
     }
 

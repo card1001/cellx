@@ -1089,6 +1089,15 @@ export default function App() {
     if (st) await afterChange(st);
   };
 
+  const insertCheckboxes = async () => {
+    const st = await onSheetOnly("확인란", (s) => api.insertCheckboxes(s, ranges()));
+    if (st) await afterChange(st);
+  };
+  const toggleCheckboxes = async (rs: Range[]) => {
+    const st = await onSheetOnly("확인란", (s) => api.toggleCheckboxes(s, rs));
+    if (st) await afterChange(st);
+  };
+
   const autosum = async (fn = "SUM") => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return;
@@ -1517,7 +1526,7 @@ export default function App() {
     let rg = selectionOnly ? range() : area ?? { r0: 1, c0: 1, r1: Math.max(1, src.lastRow), c1: Math.max(1, src.lastCol) };
     if (!selectionOnly && !area) {
       // Charts and pictures outside the cells widen the printed area, as in Excel.
-      for (const c of [...charts, ...pictures, ...shapes]) {
+      for (const c of [...charts, ...pictures, ...shapes, ...slicers.filter((v) => v.timeline).map((v) => v.slicer)]) {
         let w = c.anchor.dx + c.anchor.width;
         let col = c.anchor.col;
         while (w > 0 && col < 16384) w -= src.cols.size(col++);
@@ -1549,6 +1558,7 @@ export default function App() {
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
       pictures: pics.filter((x): x is NonNullable<typeof x> => !!x),
       shapes: selectionOnly ? [] : shapes,
+      timelines: selectionOnly ? [] : slicers.filter((v) => v.timeline),
       sparklines,
     };
   };
@@ -1656,6 +1666,23 @@ export default function App() {
     const fields = await run("슬라이서 삽입", () => api.pivotFields(pivot.source, pivot.sheet));
     if (!fields) return;
     setDialog({ kind: "slicerInsert", table: tr("피벗 테이블"), columns: fields, pivot: pivot.id });
+  };
+
+  /** 삽입 → 시간 표시 막대: the date fields of the pivot table at the selected cell. */
+  const insertTimeline = async () => {
+    const t = tabRef.current;
+    const at = selectionRef.current.focus;
+    const pivot = t.kind === "sheet" ? await api.pivotAt(t.index, at.r, at.c).catch(() => null) : null;
+    if (!pivot) return say("시간 표시 막대를 만들 피벗 테이블 안의 셀을 선택하세요", true);
+    const fields = await run("시간 표시 막대 삽입", () => api.pivotDateFields(pivot.id));
+    if (!fields) return;
+    if (!fields.length) return say("이 피벗 테이블의 원본에는 날짜 필드가 없습니다", true);
+    setDialog({ kind: "slicerInsert", table: tr("피벗 테이블"), columns: fields, pivot: pivot.id, timeline: true });
+  };
+
+  const pickPeriod = async (id: number, period: [string, string] | null) => {
+    const st = await run("시간 표시 막대", () => api.timelineSelect(id, period));
+    if (st) await afterChange(st);
   };
 
   const pickSlicer = async (id: number, values: string[] | null) => {
@@ -2009,6 +2036,9 @@ export default function App() {
     } else if (k === "F5") {
       handled();
       actions.goToDialog();
+    } else if (k === " " && !mod && !e.shiftKey && !e.altKey && sourceRef.current?.cell(f.r, f.c)?.checkbox !== undefined) {
+      handled();
+      void toggleCheckboxes(ranges());
     } else if (k === " " && e.shiftKey && !mod) {
       handled();
       setSelection({ anchor: { r: range().r0, c: colCount() }, focus: { r: f.r, c: 1 } });
@@ -2264,6 +2294,11 @@ export default function App() {
       drag.current = "cell";
       const at = clamp({ r: h.r, c: h.c });
       select(e.shiftKey ? selectionRef.current.anchor : at, at);
+      // A click on a checkbox toggles it (not while an entry is being typed).
+      if (h.box && !sessionRef.current && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        if (lockedCell(at)) setMsgBox(PROTECTED_MSG);
+        else void toggleCheckboxes([{ r0: at.r, c0: at.c, r1: at.r, c1: at.c }]);
+      }
       // A click on a hyperlink follows it; holding the button selects the cell (Excel).
       linkClick.current = sourceRef.current?.cell(h.r, h.c)?.link && !e.shiftKey && !e.ctrlKey && !e.metaKey ? { r: h.r, c: h.c, t: Date.now() } : null;
     }
@@ -2544,9 +2579,11 @@ export default function App() {
     manageCf: () => tabRef.current.kind === "sheet" && setDialog({ kind: "cfManager" }),
     insertChart: (k) => void insertChart(k),
     insertPicture: () => void insertPicture(),
+    insertCheckbox: () => void insertCheckboxes(),
     insertShape: (k) => void insertShape(k),
     insertSparklines: (k) => insertSparklines(k),
     insertSlicer: () => void insertSlicer(),
+    insertTimeline: () => void insertTimeline(),
     dataTable: () => {
       const rg = range();
       if (rg.r1 <= rg.r0 || rg.c1 <= rg.c0) return say("입력 값과 수식이 들어 있는 범위 전체를 선택한 뒤 데이터 표를 만드세요", true);
@@ -3173,13 +3210,14 @@ export default function App() {
                         if ((await run("슬라이서", () => api.updateSlicer(s))) !== null) await afterChange();
                       }}
                       onPick={(id, v) => void pickSlicer(id, v)}
+                      onPeriod={(id, p) => void pickPeriod(id, p)}
                       onContextMenu={(s, x, y) =>
                         setMenu({
                           x,
                           y,
                           items: [
-                            { label: `"${s.caption}"에서 필터 해제`, onClick: () => void pickSlicer(s.id, null) },
-                            { label: "슬라이서 설정...", onClick: () => setDialog({ kind: "slicerSettings", slicer: s }) },
+                            { label: `"${s.caption}"에서 필터 해제`, onClick: () => void (s.timeline ? pickPeriod(s.id, null) : pickSlicer(s.id, null)) },
+                            { label: s.timeline ? "시간 표시 막대 설정..." : "슬라이서 설정...", onClick: () => setDialog({ kind: "slicerSettings", slicer: s }) },
                             { separator: true },
                             {
                               label: `"${s.caption}" 제거`,
@@ -4030,16 +4068,19 @@ export default function App() {
       )}
       {dialog?.kind === "slicerInsert" && (
         <SlicerInsertDialog
+          title={dialog.timeline ? tr("시간 표시 막대 삽입") : undefined}
           table={dialog.table}
           columns={dialog.columns}
           onDone={async (cols) => {
-            const { table, pivot } = dialog;
+            const { table, pivot, timeline } = dialog;
             setDialog(null);
             focusGrid();
             const t = tabRef.current;
             if (!cols || t.kind !== "sheet") return;
             for (const c of cols)
-              await run("슬라이서 삽입", () => (pivot !== undefined ? api.addPivotSlicer(pivot, c, t.index) : api.addSlicer(table, c, t.index)));
+              await run("슬라이서 삽입", () =>
+                pivot === undefined ? api.addSlicer(table, c, t.index) : timeline ? api.addTimeline(pivot, c, t.index) : api.addPivotSlicer(pivot, c, t.index),
+              );
             await afterChange();
           }}
         />

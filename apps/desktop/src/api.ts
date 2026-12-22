@@ -203,9 +203,30 @@ export interface Slicer {
   /** The pivot table it filters, instead of a table. */
   pivot?: number | null;
   linked_pivots?: number[];
+  /** A 시간 표시 막대 instead of buttons. */
+  timeline?: Timeline;
+}
+
+export type TimeLevel = "Years" | "Quarters" | "Months" | "Days";
+
+export interface Timeline {
+  level: TimeLevel;
+  header: boolean;
+  selection_label: boolean;
+  level_picker: boolean;
+  scrollbar: boolean;
+}
+
+export interface TimelineView {
+  from: string | null;
+  to: string | null;
+  /** First and last date of the field's data. */
+  min: string | null;
+  max: string | null;
 }
 
 export interface SlicerView {
+  timeline?: TimelineView;
   slicer: Slicer;
   items: { text: string; selected: boolean; available: boolean }[];
   filtered: boolean;
@@ -338,6 +359,8 @@ export interface PivotDef {
   filters?: { field: string; values: string[] }[];
   /** Date fields grouped by year, quarter or month. */
   date_groups?: { field: string; group: DateGroup }[];
+  /** Date fields kept to a period (시간 표시 막대). */
+  periods?: { field: string; from: string; to: string }[];
   /** Row fields whose groups have a subtotal, above or below them (not the last row field). */
   subtotals?: { field: string; top?: boolean }[];
   /** Rows ordered by a value's row total instead of by label. */
@@ -616,6 +639,8 @@ export interface CellView {
   style?: CellStyle;
   /** The number, when shown in the General format: fitted to the column width. */
   general?: number;
+  /** The cell is drawn as a checkbox: checked or not. */
+  checkbox?: boolean;
 }
 
 export interface Viewport {
@@ -1206,6 +1231,9 @@ export const api = {
   updateSlicer: (slicer: Slicer) => invoke<void>("update_slicer", { slicer }),
   deleteSlicer: (id: number) => invoke<void>("delete_slicer", { id }),
   slicerSelect: (id: number, values: string[] | null) => invoke<RecalcStats>("slicer_select", { id, values }),
+  pivotDateFields: (pivot: number) => invoke<string[]>("pivot_date_fields", { pivot }),
+  addTimeline: (pivot: number, field: string, sheet: number) => invoke<Slicer>("add_timeline", { pivot, field, sheet }),
+  timelineSelect: (id: number, period: [string, string] | null) => invoke<RecalcStats>("timeline_select", { id, period }),
   addDataTable: (sheet: number, range: Range, rowInput: string | null, colInput: string | null) =>
     invoke<RecalcStats>("add_data_table", { sheet, range, rowInput, colInput }),
   deleteDataTable: (sheet: number, row: number, col: number) => invoke<RecalcStats>("delete_data_table", { sheet, row, col }),
@@ -1260,6 +1288,9 @@ export const api = {
   updateCellStyle: (sheet: number, row: number, col: number, name: string) => invoke<RecalcStats>("update_cell_style", { sheet, row, col, name }),
   renameCellStyle: (name: string, newName: string) => invoke<RecalcStats>("rename_cell_style", { name, newName }),
   deleteCellStyle: (name: string) => invoke<RecalcStats>("delete_cell_style", { name }),
+  insertCheckboxes: (sheet: number, ranges: Range[]) => invoke<RecalcStats>("insert_checkboxes", { sheet, ranges }),
+  /** Sets all checkboxes of the ranges to the same value. */
+  toggleCheckboxes: (sheet: number, ranges: Range[]) => invoke<RecalcStats>("toggle_checkboxes", { sheet, ranges }),
   /** Every format change of all ranges as one undo step. */
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>

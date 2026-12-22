@@ -76,9 +76,11 @@ export interface RibbonActions {
   manageCf(): void;
   insertChart(kind: ChartKind): void;
   insertPicture(): void;
+  insertCheckbox(): void;
   insertShape(kind: import("../api").ShapeKind): void;
   insertSparklines(kind: import("../api").SparkKind): void;
   insertSlicer(): void;
+  insertTimeline(): void;
   insertPivot(): void;
   refreshAll(): void;
   newMemo(): void;
@@ -693,6 +695,11 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                 <span className="ic">▤</span>{tr("표")}
               </Btn>
             </Group>
+            <Group label={tr("컨트롤")}>
+              <Btn big title={tr("확인란 삽입: 선택한 셀을 클릭으로 TRUE/FALSE를 바꾸는 확인란으로 만듭니다")} onClick={a.insertCheckbox}>
+                <span className="ic">☑</span>{tr("확인란")}
+              </Btn>
+            </Group>
             <Group label={tr("일러스트레이션")}>
               <Btn big title={tr("그림 삽입 (PNG, JPEG, GIF, BMP). 스크린샷은 Ctrl+V로 붙여넣을 수 있습니다.")} onClick={a.insertPicture}>
                 <span className="ic">🖼</span>{tr("그림")}
@@ -743,8 +750,11 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               ))}
             </Group>
             <Group label={tr("필터")}>
-              <Btn big title={tr("표의 열로 필터링하는 슬라이서를 삽입합니다")} disabled={!props.table} onClick={a.insertSlicer}>
+              <Btn big title={tr("표의 열로 필터링하는 슬라이서를 삽입합니다")} onClick={a.insertSlicer}>
                 <span className="ic">▦</span>{tr("슬라이서")}
+              </Btn>
+              <Btn big title={tr("피벗 테이블의 날짜 필드를 기간으로 필터링합니다")} onClick={a.insertTimeline}>
+                <span className="ic">⏱</span>{tr("시간 표시 막대")}
               </Btn>
             </Group>
             <Group label={tr("링크")}>

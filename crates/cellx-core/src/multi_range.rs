@@ -161,10 +161,14 @@ pub(crate) struct MultiClipboard {
 
 impl Workbook {
     pub fn clear_ranges(&mut self, sheet: u32, ranges: &[CellRange], what: ClearWhat) -> Result<RecalcStats> {
+        if what == ClearWhat::Contents {
+            // Together, so one checked box keeps every box of the selection.
+            return self.clear_contents_ranges(sheet, ranges);
+        }
         self.as_one_step(|wb| {
             for r in ranges {
                 match what {
-                    ClearWhat::Contents => wb.clear_contents(sheet, *r)?,
+                    ClearWhat::Contents => unreachable!("handled above"),
                     ClearWhat::Formats => wb.clear_formatting(sheet, *r)?,
                     ClearWhat::All => wb.clear_all(sheet, *r)?,
                 };

@@ -438,6 +438,20 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .slicer-item.on { background: #dfe3ff; border-color: #8f99e8; }
 .slicer-item.empty { color: #aaa; }
 .slicer-item.empty.on { background: #eef0fb; }
+.slicer-head.bare { justify-content: flex-end; border-bottom: none; padding: 2px 8px 0; }
+.timeline-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 2px 6px 4px; }
+.timeline-info { display: flex; justify-content: space-between; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
+.timeline-info select { font-size: inherit; }
+.timeline-bar { flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
+.timeline-bar.no-scrollbar { scrollbar-width: none; }
+.timeline-bar.no-scrollbar::-webkit-scrollbar { display: none; }
+.timeline-slot { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.timeline-group { white-space: nowrap; height: 1.4em; font-weight: 600; }
+.timeline-tile { border: none; border-right: 1px solid var(--panel); background: #dfe3ff; padding: 5px 0; cursor: pointer; font-size: inherit; overflow: hidden; }
+.timeline-tile.all { background: #eef0fb; }
+.timeline-tile.on { background: #8f99e8; color: #fff; }
+.timeline-tile.part { background: linear-gradient(to bottom, #8f99e8 30%, #dfe3ff 30%); }
+.timeline-tile:not(.all):not(.on):not(.part) { background: #ececec; }
 .slicer-resize { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, #8a8a8a 50%); }
 .slicer-pick { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; margin: 8px 0; }
 .slicer-pick .check { display: flex; align-items: center; gap: 6px; }
