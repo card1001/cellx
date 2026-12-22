@@ -6,6 +6,7 @@ import { groupMeasures, toggleMeasure } from "../measures";
 import { type Aggregate, api, type CfView, type Chart, type ChartData, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { SHOW_AS, baseFields, dropLostBases, duplicateValue, removeValue, setShowAs, showAsKey } from "../pivotValues";
 import { isCalculated } from "../pivotCalc";
+import { SUBTOTALS, type SubtotalAt, hasGroups, setSubtotal, subtotalAt } from "../pivotSubtotals";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS, STACKABLE_KINDS, TRENDLINE_KINDS } from "./Chart";
 import { ChartKindFields } from "./ChartKinds";
@@ -347,8 +348,13 @@ export function PivotDialog(props: {
             <div className="pivot-area">
               <div className="pivot-head">{tr("행")}</div>
               {def.rows.map((r) => (
-                <div key={r} className="pivot-chip">
+                <div key={r} className={hasGroups(def, r) ? "pivot-chip pivot-value" : "pivot-chip"}>
                   {r}
+                  {hasGroups(def, r) && (
+                    <select aria-label={`${r} ${tr("소계")}`} title={tr("소계")} value={subtotalAt(def, r)} onChange={(e) => setDef(setSubtotal(def, r, e.target.value as SubtotalAt))}>
+                      {SUBTOTALS.map(([at, label]) => <option key={at} value={at}>{tr(label)}</option>)}
+                    </select>
+                  )}
                 </div>
               ))}
             </div>

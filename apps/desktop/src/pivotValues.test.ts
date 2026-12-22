@@ -10,7 +10,7 @@ const def: PivotDef = {
 
 describe("pivot values shown as something else", () => {
   it("keeps each setting through the select's value", () => {
-    for (const s of [null, { kind: "PercentOfTotal" }, { kind: "PercentOfColumn" }, { kind: "PercentOfRow" }, { kind: "RunningTotal", field: "a:b" }] as const) {
+    for (const s of [null, { kind: "PercentOfTotal" }, { kind: "PercentOfColumn" }, { kind: "PercentOfRow" }, { kind: "PercentOfParentRow" }, { kind: "PercentOfParentColumn" }, { kind: "RunningTotal", field: "a:b" }] as const) {
       expect(showAsFromKey(showAsKey(s))).toEqual(s);
     }
     expect(showAsKey(undefined)).toBe("");
