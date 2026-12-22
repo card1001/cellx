@@ -345,7 +345,7 @@ pub(crate) fn subtract_range(a: CellRange, b: CellRange) -> Vec<CellRange> {
     out
 }
 
-fn sqref_parts(sqref: &str) -> Vec<CellRange> {
+pub(crate) fn sqref_parts(sqref: &str) -> Vec<CellRange> {
     sqref
         .split_whitespace()
         .filter_map(parse_range)

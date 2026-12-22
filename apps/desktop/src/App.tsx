@@ -29,6 +29,7 @@ import { type Dashboard,
   errorText,
   isTauri,
   type RecalcStats,
+  type GoToKind,
   type SelectionStats,
   type TableInfo,
   type TransformPipeline,
@@ -102,10 +103,11 @@ import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
 import { canPointAt, completeFunctions, cycleAbsolute, functionPrefixAt, insertRef, quoteSheet, refSpans } from "./formula";
+import { GoToDialog, GoToSpecialDialog } from "./components/GoToDialogs";
 import { fontCss, Grid, type Hit, type RefBox } from "./grid/Grid";
 import {
   addToSelection, copyLayout, extendSelection, isAddClick, isOneCell, isSelected, lineSpans, mainRange, ONE_RANGE_ACTIONS,
-  rangesOf, type Selection, stepInSelection,
+  rangesOf, type Selection, selectionOf, stepInSelection,
 } from "./grid/selection";
 import { addr, colName, normalize, parseAddr, type Pos, type Range, rangeLabel, toTsv } from "./grid/model";
 import { DataSource, SheetSource } from "./grid/sources";
@@ -1404,6 +1406,19 @@ export default function App() {
     return rg;
   };
 
+  /** 이동 옵션: selects the cells of one kind. */
+  const goToSpecial = async (kind: GoToKind) => {
+    const sheet = sheetOrSay();
+    if (sheet === null) return;
+    const f = selectionRef.current.focus;
+    const found = await run("찾는 중", () => api.goToSpecial(sheet, ranges(), f.r, f.c, kind));
+    if (!found) return;
+    if (found.too_many) return setMsgBox(tr("떨어진 범위가 너무 많아(8,192개 초과) 선택하지 않았습니다. 찾을 범위를 먼저 좁게 선택하고 다시 시도하세요."));
+    if (found.ranges.length === 0) return setMsgBox(tr("해당하는 셀을 찾을 수 없습니다."));
+    setSelection(selectionOf(found.ranges));
+    say(`선택한 셀: ${formatCount(found.cells)}`);
+  };
+
   const quickSort = async (descending: boolean) => {
     const sheet = sheetOrSay();
     if (sheet === null) return;
@@ -1964,7 +1979,7 @@ export default function App() {
       void insertSheet();
     } else if (k === "F5") {
       handled();
-      nameBox.current?.focus();
+      actions.goToDialog();
     } else if (k === " " && e.shiftKey && !mod) {
       handled();
       setSelection({ anchor: { r: range().r0, c: colCount() }, focus: { r: f.r, c: 1 } });
@@ -2077,7 +2092,7 @@ export default function App() {
         setFindOpen(true);
       } else if (lower === "g") {
         handled();
-        nameBox.current?.focus();
+        actions.goToDialog();
       }
       // Ctrl+C / Ctrl+X / Ctrl+V reach the copy, cut and paste events.
     }
@@ -2574,7 +2589,11 @@ export default function App() {
       setFindTab("바꾸기");
       setFindOpen(true);
     },
-    goToDialog: () => nameBox.current?.focus(),
+    goToDialog: async () => {
+      const names = await api.names().catch(() => [] as NameView[]);
+      setDialog({ kind: "goTo", names: names.map((n) => n.name) });
+    },
+    goToSpecial: () => sheetOrSay() !== null && setDialog({ kind: "goToSpecial" }),
     hyperlink: async () => {
       const sheet = sheetOrSay();
       if (sheet === null) return;
@@ -3932,6 +3951,26 @@ export default function App() {
             setSelection({ anchor: cell, focus: cell });
             setDialog(null);
             focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "goTo" && (
+        <GoToDialog
+          names={dialog.names}
+          onGo={goTo}
+          onSpecial={onSheetTab ? () => setDialog({ kind: "goToSpecial" }) : undefined}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "goToSpecial" && (
+        <GoToSpecialDialog
+          onDone={(kind) => {
+            setDialog(null);
+            focusGrid();
+            if (kind) void goToSpecial(kind);
           }}
         />
       )}
