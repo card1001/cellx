@@ -3,9 +3,9 @@ import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { groupModelFields, parseModelField } from "../pivotModel";
 import { groupMeasures, toggleMeasure } from "../measures";
-import { type Aggregate, api, type CfView, type Chart, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
+import { type Aggregate, api, type CfView, type Chart, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
-import { CHART_KINDS } from "./Chart";
+import { CHART_KINDS, STACKABLE_KINDS } from "./Chart";
 import { Modal } from "./Dialogs";
 
 // ---------------------------------------------------------------- 선택하여 붙여넣기
@@ -508,6 +508,8 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
     if (checked) indexes.add(index); else indexes.delete(index);
     setC({ ...c, secondary_axis_series: [...indexes].sort((a, b) => a - b) });
   };
+  const stackable = STACKABLE_KINDS.includes(c.kind);
+  const hasAxes = c.kind !== "Pie" && c.kind !== "Doughnut";
   const isCombo = seriesNames.length > 1 && comboKinds.includes(c.kind);
   return (
     <Modal title={tr("차트 편집")} onClose={() => props.onDone(null)}>
@@ -535,6 +537,16 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
             ))}
           </select>
         </label>
+        {stackable && (
+          <label>
+            {tr("계열 묶기")}
+            <select value={c.grouping ?? "Clustered"} onChange={(e) => setC({ ...c, grouping: e.target.value as ChartGrouping })}>
+              <option value="Clustered">{tr("누적 안 함")}</option>
+              <option value="Stacked">{tr("누적")}</option>
+              <option value="Percent">{tr("100% 기준 누적")}</option>
+            </select>
+          </label>
+        )}
         <label>
           {tr("차트 제목 (비우면 자동)")}
           <input value={c.title} onChange={(e) => setC({ ...c, title: e.target.value })} />
@@ -554,12 +566,27 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
             <input type="checkbox" checked={c.legend} onChange={(e) => setC({ ...c, legend: e.target.checked })} /> {tr("범례")}
           </label>
           <label className="check">
-            <input type="checkbox" checked={!!c.trendline} disabled={c.kind === "Pie" || c.kind === "Doughnut"} onChange={(e) => setC({ ...c, trendline: e.target.checked })} /> {tr("추세선(선형)")}
+            <input type="checkbox" checked={!!c.trendline} disabled={c.kind === "Pie" || c.kind === "Doughnut" || (stackable && (c.grouping ?? "Clustered") !== "Clustered")} onChange={(e) => setC({ ...c, trendline: e.target.checked })} /> {tr("추세선(선형)")}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={!!c.data_labels} onChange={(e) => setC({ ...c, data_labels: e.target.checked })} /> {tr("데이터 레이블")}
           </label>
           <label className="check">
             <input type="checkbox" checked={!!c.show_hidden} onChange={(e) => setC({ ...c, show_hidden: e.target.checked })} /> {tr("숨겨진 셀 데이터 표시")}
           </label>
         </div>
+        {hasAxes && (
+          <>
+            <label>
+              {tr("항목 축 제목")}
+              <input value={c.category_axis_title ?? ""} onChange={(e) => setC({ ...c, category_axis_title: e.target.value })} />
+            </label>
+            <label>
+              {tr("값 축 제목")}
+              <input value={c.value_axis_title ?? ""} onChange={(e) => setC({ ...c, value_axis_title: e.target.value })} />
+            </label>
+          </>
+        )}
         {isCombo && (
           <section className="chart-series-editor">
             <strong>{tr("계열별 차트 및 축 설정")}</strong>

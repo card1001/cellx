@@ -1883,6 +1883,11 @@ Object.assign(traditionalChinese, {
   "측정값을 만들려면 데이터 시트가 필요합니다.":"建立量值需要資料工作表。",
   "정의된 측정값이 없습니다.":"沒有定義任何量值。",
 });
+// Stacked charts, data labels and axis titles.
+Object.assign(english, { "데이터 레이블":"Data Labels","계열 묶기":"Series grouping","누적 안 함":"Not stacked","누적":"Stacked","100% 기준 누적":"100% Stacked","항목 축 제목":"Category axis title","값 축 제목":"Value axis title" });
+Object.assign(japanese, { "데이터 레이블":"データ ラベル","계열 묶기":"系列のグループ化","누적 안 함":"積み上げなし","누적":"積み上げ","100% 기준 누적":"100% 積み上げ","항목 축 제목":"項目軸のタイトル","값 축 제목":"数値軸のタイトル" });
+Object.assign(simplifiedChinese, { "데이터 레이블":"数据标签","계열 묶기":"系列分组","누적 안 함":"不堆积","누적":"堆积","100% 기준 누적":"百分比堆积","항목 축 제목":"类别轴标题","값 축 제목":"数值轴标题" });
+Object.assign(traditionalChinese, { "데이터 레이블":"資料標籤","계열 묶기":"數列群組","누적 안 함":"不堆疊","누적":"堆疊","100% 기준 누적":"100% 堆疊","항목 축 제목":"類別座標軸標題","값 축 제목":"數值座標軸標題" });
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });

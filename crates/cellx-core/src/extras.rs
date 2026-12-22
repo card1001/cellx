@@ -19,6 +19,23 @@ pub enum ChartKind {
     Scatter,
 }
 
+/// How the series of a chart share the value axis (묶은·누적·100% 기준 누적).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartGrouping {
+    #[default]
+    Clustered,
+    Stacked,
+    /// Each category adds up to 100%.
+    Percent,
+}
+
+impl ChartKind {
+    /// Excel stacks bars, lines and areas only.
+    pub fn stackable(self) -> bool {
+        matches!(self, ChartKind::Column | ChartKind::Bar | ChartKind::Line | ChartKind::Area)
+    }
+}
+
 /// Where a chart sits: its top-left cell (1-based), an offset inside it, and its size, in pixels.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Anchor {
@@ -58,6 +75,19 @@ pub struct Chart {
     /// `plotVisOnly` 0). Off by default, as in Excel.
     #[serde(default)]
     pub show_hidden: bool,
+    /// Applies to the series of the chart's own kind; series with a kind of
+    /// their own are not stacked. Ignored by kinds that cannot be stacked.
+    #[serde(default)]
+    pub grouping: ChartGrouping,
+    /// 데이터 레이블: the value next to every point.
+    #[serde(default)]
+    pub data_labels: bool,
+    /// Title of the category axis (the X axis of a scatter chart); empty: none.
+    #[serde(default)]
+    pub category_axis_title: String,
+    /// Title of the primary value axis; empty: none.
+    #[serde(default)]
+    pub value_axis_title: String,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
@@ -87,7 +117,7 @@ impl PartialEq for ChartOriginal {
 impl Chart {
     /// What decides how the chart looks in CellX, with the name of its sheet.
     pub(crate) fn signature(&self, sheet_name: &str) -> String {
-        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, sheet_name)
+        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, self.grouping, self.data_labels, self.category_axis_title, self.value_axis_title, sheet_name)
     }
 }
 

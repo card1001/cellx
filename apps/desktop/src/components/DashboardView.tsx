@@ -16,7 +16,7 @@ import {
 } from "../api";
 import { cardFilterNotice, dashboardSvg, exportItem, isActiveFilter, PAGE_HEIGHT, svgToPng, type SvgPage } from "../dashboardExport";
 import { tr } from "../i18n";
-import { ChartSvg } from "./Chart";
+import { ChartSvg, chartSettings } from "./Chart";
 import { DashboardFilters } from "./DashboardFilters";
 import { DashboardEdits } from "../dashboardEdits";
 
@@ -49,16 +49,10 @@ function DashboardChart(props: { chart: Chart | undefined; refresh: unknown; wid
   const c = props.chart;
   return (
     <ChartSvg
-      kind={c.kind}
+      {...chartSettings(c)}
       data={data}
       width={props.width}
       height={240}
-      legend={c.legend}
-      trendline={c.trendline}
-      seriesKinds={c.series_kinds}
-      secondaryAxisSeries={c.secondary_axis_series}
-      secondaryAxisMin={c.secondary_axis_min}
-      secondaryAxisMax={c.secondary_axis_max}
     />
   );
 }
