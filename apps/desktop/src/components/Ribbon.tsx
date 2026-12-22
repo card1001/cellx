@@ -79,6 +79,7 @@ export interface RibbonActions {
   insertShape(kind: import("../api").ShapeKind): void;
   insertSparklines(kind: import("../api").SparkKind): void;
   insertSlicer(): void;
+  insertTimeline(): void;
   insertPivot(): void;
   refreshAll(): void;
   newMemo(): void;
@@ -746,8 +747,11 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               ))}
             </Group>
             <Group label={tr("필터")}>
-              <Btn big title={tr("표의 열로 필터링하는 슬라이서를 삽입합니다")} disabled={!props.table} onClick={a.insertSlicer}>
+              <Btn big title={tr("표의 열로 필터링하는 슬라이서를 삽입합니다")} onClick={a.insertSlicer}>
                 <span className="ic">▦</span>{tr("슬라이서")}
+              </Btn>
+              <Btn big title={tr("피벗 테이블의 날짜 필드를 기간으로 필터링합니다")} onClick={a.insertTimeline}>
+                <span className="ic">⏱</span>{tr("시간 표시 막대")}
               </Btn>
             </Group>
             <Group label={tr("링크")}>

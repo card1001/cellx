@@ -732,6 +732,8 @@ pub(crate) struct OuterFilter {
 
 pub(crate) enum OuterCondition {
     Values(Vec<String>),
+    /// A timeline's period: the serial numbers of its first and last day.
+    Period { days: (i64, i64), sql_type: String, date1904: bool },
     Range {
         from: Option<String>,
         to: Option<String>,
@@ -814,6 +816,7 @@ impl OuterCondition {
                 let list = values.iter().map(|v| literal(v)).collect::<Vec<_>>().join(", ");
                 format!("COALESCE(CAST({column} AS VARCHAR), '') IN ({list})")
             }
+            Self::Period { days, sql_type, date1904 } => crate::timeline::period_sql(column, sql_type, *days, *date1904),
             Self::Range {
                 from,
                 to,

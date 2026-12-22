@@ -796,6 +796,7 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
         extent: (0, 0),
         filters: Vec::new(),
         date_groups: Vec::new(),
+        periods: Vec::new(),
         sort: None,
         top: None,
         subtotals: Vec::new(),
