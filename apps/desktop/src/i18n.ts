@@ -2181,6 +2181,11 @@ Object.assign(english, { "셀 색": "Cell Color", "이 열에는 고를 색이 �
 Object.assign(japanese, { "셀 색": "セルの色", "이 열에는 고를 색이 없습니다.": "この列には選択できる色がありません。", "이 색만 표시": "この色だけを表示", "이 색을 위로 정렬": "この色を上に並べ替え", "이 색을 아래로 정렬": "この色を下に並べ替え", "색이 많아 처음 100개만 표시합니다.": "色が多いため、最初の 100 色だけを表示します。", "색을 읽는 중…": "色を読み込んでいます…", "위에 표시": "上", "아래쪽에 표시": "下", "색 기준 필터 및 정렬": "色フィルターと並べ替え", "모두 찾기": "すべて検索", "찾은 셀": "見つかったセル", "더 보기": "さらに表示", "모두 찾기는 일반 시트에서 찾습니다.": "「すべて検索」は通常のシートを検索します。" });
 Object.assign(simplifiedChinese, { "셀 색": "单元格颜色", "이 열에는 고를 색이 없습니다.": "此列没有可选择的颜色。", "이 색만 표시": "仅显示此颜色", "이 색을 위로 정렬": "将此颜色排在顶端", "이 색을 아래로 정렬": "将此颜色排在底端", "색이 많아 처음 100개만 표시합니다.": "颜色过多，仅显示前 100 种。", "색을 읽는 중…": "正在读取颜色…", "위에 표시": "在顶端", "아래쪽에 표시": "在底端", "색 기준 필터 및 정렬": "按颜色筛选和排序", "모두 찾기": "查找全部", "찾은 셀": "找到的单元格", "더 보기": "显示更多", "모두 찾기는 일반 시트에서 찾습니다.": "“查找全部”仅搜索普通工作表。" });
 Object.assign(traditionalChinese, { "셀 색": "儲存格色彩", "이 열에는 고를 색이 없습니다.": "此欄沒有可選擇的色彩。", "이 색만 표시": "僅顯示此色彩", "이 색을 위로 정렬": "將此色彩排在頂端", "이 색을 아래로 정렬": "將此色彩排在底端", "색이 많아 처음 100개만 표시합니다.": "色彩過多，僅顯示前 100 種。", "색을 읽는 중…": "正在讀取色彩…", "위에 표시": "在頂端", "아래쪽에 표시": "在底端", "색 기준 필터 및 정렬": "依色彩篩選與排序", "모두 찾기": "全部尋找", "찾은 셀": "找到的儲存格", "더 보기": "顯示更多", "모두 찾기는 일반 시트에서 찾습니다.": "「全部尋找」僅搜尋一般工作表。" });
+// Command search (Alt+Q).
+Object.assign(english, {"명령 검색 (Alt+Q)": "Search commands (Alt+Q)", "명령 검색": "Search commands", "최근에 사용한 명령": "Recently used commands", "일치하는 명령이 없습니다": "No matching commands", "명령 이름이나 초성을 입력하세요": "Type a command name", "빠른 실행 도구 모음": "Quick Access Toolbar"});
+Object.assign(japanese, {"명령 검색 (Alt+Q)": "コマンド検索 (Alt+Q)", "명령 검색": "コマンド検索", "최근에 사용한 명령": "最近使ったコマンド", "일치하는 명령이 없습니다": "一致するコマンドはありません", "명령 이름이나 초성을 입력하세요": "コマンド名を入力してください", "빠른 실행 도구 모음": "クイック アクセス ツール バー"});
+Object.assign(simplifiedChinese, {"명령 검색 (Alt+Q)": "搜索命令 (Alt+Q)", "명령 검색": "搜索命令", "최근에 사용한 명령": "最近使用的命令", "일치하는 명령이 없습니다": "没有匹配的命令", "명령 이름이나 초성을 입력하세요": "请输入命令名称", "빠른 실행 도구 모음": "快速访问工具栏"});
+Object.assign(traditionalChinese, {"명령 검색 (Alt+Q)": "搜尋命令 (Alt+Q)", "명령 검색": "搜尋命令", "최근에 사용한 명령": "最近使用的命令", "일치하는 명령이 없습니다": "沒有相符的命令", "명령 이름이나 초성을 입력하세요": "請輸入命令名稱", "빠른 실행 도구 모음": "快速存取工具列"});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
@@ -4463,6 +4468,17 @@ export function hasOwnTranslation(locale: Locale, source: string): boolean {
   if (locale === "ko-KR") return true;
   const own = dictionary[locale];
   return own[source] !== undefined || Object.keys(own).some((key) => key.endsWith(":") && source.startsWith(key));
+}
+
+/** `fn`을 실행하는 동안만 `tr`의 언어를 바꾼다(명령 검색이 한국어·영어 이름을 읽는다). */
+export function withLocale<T>(locale: Locale, fn: () => T): T {
+  const previous = activeLocale;
+  activeLocale = locale;
+  try {
+    return fn();
+  } finally {
+    activeLocale = previous;
+  }
 }
 
 export function getActiveLocale(): Locale {
