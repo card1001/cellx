@@ -94,7 +94,7 @@ pub(crate) fn range_a1(r: CellRange) -> String {
 }
 
 /// How a value is typed back so that it stays the same value.
-fn value_input(v: &Scalar) -> String {
+pub(crate) fn value_input(v: &Scalar) -> String {
     match v {
         Scalar::Empty => String::new(),
         Scalar::Number(n) => format!("{n}"),
@@ -885,6 +885,9 @@ impl Workbook {
 
     /// 선택하여 붙여넣기 of what was last copied in CellX.
     pub fn paste_special(&mut self, sheet: u32, at_row: i32, at_col: i32, opts: PasteSpecial) -> Result<RecalcStats> {
+        if self.multi_clipboard.is_some() {
+            return self.paste_multi(sheet, at_row, at_col, opts);
+        }
         let stored = self
             .clipboard
             .take()

@@ -8,17 +8,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CellStyle } from "../api";
 import { REF_COLORS } from "../formula";
-import { MAX_SCROLL_PX, normalize, type Pos, type Range } from "./model";
+import { MAX_SCROLL_PX, type Pos, type Range } from "./model";
+import { mainRange, rangesOf, type Selection } from "./selection";
 import type { CellData, GridSource, Merge } from "./sources";
 import { fitGeneral } from "./general";
 
 /** Fitted General texts, by value, font and room. */
 const generalCache = new Map<string, string | null>();
 
-export interface Selection {
-  anchor: Pos;
-  focus: Pos;
-}
+export type { Selection } from "./selection";
 
 export interface RefBox {
   range: Range;
@@ -45,7 +43,7 @@ interface Props {
   /** Cell to keep in view (active cell or the moving point-mode reference). */
   scrollTarget: Pos;
   refBoxes?: RefBox[];
-  copyRange?: Range | null;
+  copyRange?: Range | Range[] | null;
   /** 서식 복사 is on: the cells show the brush pointer. */
   painting?: boolean;
   /** Renders the cell editor / key catcher over this cell. */
@@ -366,7 +364,10 @@ export function Grid(props: Props) {
     const headerSel = dark ? "#35436a" : "#e1e1e9";
     const headerText = dark ? "#e3e8f2" : "#444444";
     const textColor = dark ? "#f1f5f9" : "#000000";
-    const sel = expandForMerges(normalize(selection.anchor, selection.focus));
+    const allRanges = rangesOf(selection);
+    const multi = allRanges.length > 1;
+    const sel = expandForMerges(mainRange(selection));
+    const selectedRanges = multi ? [...allRanges, sel] : [sel];
     const baseFont = source.font;
 
     ctx.fillStyle = bg;
@@ -678,17 +679,38 @@ export function Grid(props: Props) {
     const sr = rangeRect(sel);
     const activeMerge = source.mergeAt(selection.focus.r, selection.focus.c);
     const ar = cellRect(selection.focus.r, selection.focus.c, activeMerge);
-    if (sel.r0 !== sel.r1 || sel.c0 !== sel.c1) {
+    if (multi) {
+      // Several ranges (Ctrl+click): one tint however they overlap, thin outlines, no fill handle.
+      const shown = allRanges
+        .filter((r) => (r.r1 >= firstRow || r.r0 <= fr) && r.r0 <= lastRow && (r.c1 >= firstCol || r.c0 <= fc) && r.c0 <= lastCol)
+        .map((r) => rangeRect(expandForMerges(r)));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, size.w, size.h);
+      ctx.rect(ar.x, ar.y, ar.w, ar.h);
+      ctx.clip("evenodd");
       ctx.fillStyle = "rgba(79, 70, 229, 0.12)";
       ctx.beginPath();
-      ctx.rect(sr.x, sr.y, sr.w, sr.h);
-      ctx.rect(ar.x, ar.y, ar.w, ar.h);
-      ctx.fill("evenodd");
+      for (const b of shown) ctx.rect(b.x, b.y, b.w, b.h);
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = ACCENT;
+      ctx.lineWidth = 1;
+      for (const b of shown) ctx.strokeRect(b.x - 0.5, b.y - 0.5, b.w, b.h);
+      ctx.strokeRect(ar.x + 0.5, ar.y + 0.5, ar.w - 2, ar.h - 2);
+    } else {
+      if (sel.r0 !== sel.r1 || sel.c0 !== sel.c1) {
+        ctx.fillStyle = "rgba(79, 70, 229, 0.12)";
+        ctx.beginPath();
+        ctx.rect(sr.x, sr.y, sr.w, sr.h);
+        ctx.rect(ar.x, ar.y, ar.w, ar.h);
+        ctx.fill("evenodd");
+      }
+      ctx.strokeStyle = ACCENT;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sr.x, sr.y, sr.w - 1, sr.h - 1);
     }
-    ctx.strokeStyle = ACCENT;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(sr.x, sr.y, sr.w - 1, sr.h - 1);
-    if (props.onAutoFill) {
+    if (props.onAutoFill && !multi) {
       const hx = sr.x + sr.w - 1;
       const hy = sr.y + sr.h - 1;
       ctx.fillStyle = "#ffffff";
@@ -706,8 +728,8 @@ export function Grid(props: Props) {
       ctx.setLineDash([]);
     }
 
-    if (props.copyRange) {
-      const cr = rangeRect(props.copyRange);
+    for (const range of props.copyRange ? [props.copyRange].flat() : []) {
+      const cr = rangeRect(range);
       ctx.strokeStyle = ACCENT;
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 3]);
@@ -800,7 +822,7 @@ export function Grid(props: Props) {
       if (cols.size(c) === 0) continue;
       const x = colX(c);
       const w = cols.size(c) * z;
-      const inSel = c >= sel.c0 && c <= sel.c1;
+      const inSel = selectedRanges.some((s) => c >= s.c0 && c <= s.c1);
       ctx.save();
       ctx.beginPath();
       const clipX = c <= fc ? rowHeaderW : bodyX0;
@@ -836,7 +858,7 @@ export function Grid(props: Props) {
       if (rows.size(r) === 0) continue;
       const y = rowY(r);
       const h = rows.size(r) * z;
-      const inSel = r >= sel.r0 && r <= sel.r1;
+      const inSel = selectedRanges.some((s) => r >= s.r0 && r <= s.r1);
       ctx.save();
       ctx.beginPath();
       const clipY = r <= fr ? HEADER_H : bodyY0;
@@ -1018,8 +1040,8 @@ export function Grid(props: Props) {
   };
 
   const onFillHandle = (x: number, y: number) => {
-    if (!props.onAutoFill) return false;
-    const sr = rangeRect(expandForMerges(normalize(selection.anchor, selection.focus)));
+    if (!props.onAutoFill || rangesOf(selection).length > 1) return false;
+    const sr = rangeRect(expandForMerges(mainRange(selection)));
     return Math.abs(x - (sr.x + sr.w - 1)) <= 5 && Math.abs(y - (sr.y + sr.h - 1)) <= 5;
   };
 
@@ -1114,7 +1136,7 @@ export function Grid(props: Props) {
     }
     if (h.area === "cell" && !props.painting && onFillHandle(h.x, h.y)) {
       e.preventDefault();
-      gesture.current = { kind: "fill", source: expandForMerges(normalize(selection.anchor, selection.focus)) };
+      gesture.current = { kind: "fill", source: expandForMerges(mainRange(selection)) };
       return;
     }
     e.preventDefault(); // keep focus in the cell editor

@@ -575,6 +575,16 @@ export interface RecalcStats {
   not_converged?: boolean;
 }
 
+export interface FormatChange {
+  /** Style paths and values (`font.b`, `num_fmt`, …). */
+  styles?: [string, string][];
+  border?: { kind: string; style: string; color: string };
+  locked?: boolean;
+}
+
+/** What happens to the rows or columns of the selection; `size` in pixels. */
+export type LineEdit = "insert" | "delete" | "hide" | "unhide" | { size: number };
+
 export interface SelectionStats {
   count: number;
   numeric_count: number;
@@ -1056,7 +1066,7 @@ export const api = {
   formulaSteps: (sheet: number, row: number, col: number) => invoke<EvalStep[]>("formula_steps", { sheet, row, col }),
   formulaDependencyGraph: () => invoke<FormulaDependencyGraph>("formula_dependency_graph"),
   cellDetail: (sheet: number, row: number, col: number) => invoke<CellDetail>("cell_detail", { sheet, row, col }),
-  selectionStats: (sheet: number, range: Range) => invoke<SelectionStats>("selection_stats", { sheet, range }),
+  selectionStats: (sheet: number, ranges: Range[]) => invoke<SelectionStats>("selection_stats_of", { sheet, ranges }),
   navigateEdge: (sheet: number, row: number, col: number, dir: Direction) =>
     invoke<[number, number]>("navigate_edge", { sheet, row, col, dir }),
   currentRegion: (sheet: number, row: number, col: number) => invoke<Range>("current_region", { sheet, row, col }),
@@ -1071,9 +1081,16 @@ export const api = {
   overwriteCalculatedColumn: (sheet: number, row: number, col: number) =>
     invoke<RecalcStats>("overwrite_calculated_column", { sheet, row, col }),
   setCells: (sheet: number, cells: [number, number, string][]) => invoke<RecalcStats>("set_cells", { sheet, cells }),
-  fillRange: (sheet: number, range: Range, input: string) => invoke<RecalcStats>("fill_range", { sheet, range, input }),
-  clear: (sheet: number, range: Range, what: "contents" | "formats" | "all") =>
-    invoke<RecalcStats>("clear", { sheet, range, what }),
+  /** Ctrl+Enter: `input` was typed at (row, col); relative references move from there. */
+  fillRanges: (sheet: number, ranges: Range[], row: number, col: number, input: string) =>
+    invoke<RecalcStats>("fill_ranges", { sheet, ranges, row, col, input }),
+  clearRanges: (sheet: number, ranges: Range[], what: "contents" | "formats" | "all") =>
+    invoke<RecalcStats>("clear_ranges", { sheet, ranges, what }),
+  /** Every format change of all ranges as one undo step. */
+  formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
+  editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>
+    invoke<RecalcStats>("edit_lines", { sheet, rows, ranges, change }),
+  copyRanges: (sheet: number, ranges: Range[], cut: boolean) => invoke<string>("copy_ranges", { sheet, ranges, cut }),
   copy: (sheet: number, range: Range, cut: boolean) => invoke<string>("copy", { sheet, range, cut }),
   clearClipboard: () => invoke<void>("clear_clipboard"),
   paste: (sheet: number, row: number, col: number, text: string, internal: boolean) =>
@@ -1104,8 +1121,8 @@ export const api = {
   deleteChart: (id: number) => invoke<void>("delete_chart", { id }),
   chartData: (id: number) => invoke<ChartData>("chart_data", { id }),
   conditionalFormats: (sheet: number) => invoke<CfView[]>("conditional_formats", { sheet }),
-  addConditionalFormat: (sheet: number, range: Range, rule: CfRule) =>
-    invoke<RecalcStats>("add_conditional_format", { sheet, range, rule }),
+  addConditionalFormat: (sheet: number, ranges: Range[], rule: CfRule) =>
+    invoke<RecalcStats>("add_conditional_format_to", { sheet, ranges, rule }),
   deleteConditionalFormat: (sheet: number, index: number) => invoke<RecalcStats>("delete_conditional_format", { sheet, index }),
   clearConditionalFormats: (sheet: number, range: Range | null) =>
     invoke<RecalcStats>("clear_conditional_formats", { sheet, range }),
@@ -1141,8 +1158,8 @@ export const api = {
   removeDuplicates: (sheet: number, range: Range, cols: number[], hasHeader: boolean) =>
     invoke<{ removed: number; remaining: number }>("remove_duplicates", { sheet, range, cols, hasHeader }),
   validationAt: (sheet: number, row: number, col: number) => invoke<Validation | null>("validation_at", { sheet, row, col }),
-  setValidation: (sheet: number, range: Range, validation: Validation) => invoke<RecalcStats>("set_validation", { sheet, range, validation }),
-  clearValidation: (sheet: number, range: Range) => invoke<RecalcStats>("clear_validation", { sheet, range }),
+  /** One rule over all the ranges; null takes the rules there away. */
+  setValidation: (sheet: number, ranges: Range[], rule: Validation | null) => invoke<RecalcStats>("set_validation_of", { sheet, ranges, rule }),
   formulaProblem: (sheet: number, row: number, col: number, input: string) =>
     invoke<FormulaProblem | null>("formula_problem", { sheet, row, col, input }),
   validateInput: (sheet: number, row: number, col: number, input: string) =>
