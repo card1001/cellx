@@ -502,6 +502,22 @@ pub async fn auto_fill(state: State<'_, AppState>, sheet: u32, source: CellRange
 }
 
 #[tauri::command]
+pub async fn copy_fill(state: State<'_, AppState>, sheet: u32, source: CellRange, target: CellRange) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.copy_fill(sheet, source, target))
+}
+
+/// 사용자 지정 목록: the user's lists as the app keeps them, applied to every workbook.
+#[tauri::command]
+pub async fn set_custom_lists(lists: Vec<Vec<String>>) -> CmdResult<cellx_core::custom_lists::CustomLists> {
+    Ok(cellx_core::custom_lists::set_user(lists))
+}
+
+#[tauri::command]
+pub async fn custom_list_from_range(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<Vec<String>> {
+    lock(&state)?.wb.custom_list_from_range(sheet, range).map_err(err)
+}
+
+#[tauri::command]
 pub async fn series_defaults(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<cellx_core::fill_series::SeriesDefaults> {
     read(&state, |wb| wb.series_defaults(sheet, range))
 }

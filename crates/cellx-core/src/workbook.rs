@@ -1134,7 +1134,7 @@ impl Workbook {
     }
 
     /// The fill handle: extends `source` to `target` (which contains it), like dragging
-    /// the small square at the corner of a selection. Ctrl+D / Ctrl+R use it too.
+    /// the small square at the corner of a selection.
     pub fn auto_fill(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<RecalcStats> {
         self.guard(sheet, target, Guard::Content)?;
         let start = self.begin();
@@ -1142,8 +1142,22 @@ impl Workbook {
         self.commit(start)
     }
 
+    /// Ctrl+D / Ctrl+R: like [`Self::auto_fill`], but a single entry of a list
+    /// ("월요일") is copied, not continued.
+    pub fn copy_fill(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<RecalcStats> {
+        self.guard(sheet, target, Guard::Content)?;
+        let start = self.begin();
+        self.fill_cells(sheet, source, target, Vec::new())?;
+        self.commit(start)
+    }
+
     /// [`Self::auto_fill`] without its own undo step or protection check.
     pub(crate) fn auto_fill_cells(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<()> {
+        self.fill_cells(sheet, source, target, crate::custom_lists::all())
+    }
+
+    fn fill_cells(&mut self, sheet: u32, source: CellRange, target: CellRange, lists: Vec<Vec<String>>) -> Result<()> {
+        self.um.set_fill_lists(lists);
         let s = source.normalized();
         let t = target.normalized();
         let src_area = s.area(sheet);

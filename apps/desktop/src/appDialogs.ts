@@ -47,6 +47,7 @@ export type Dialog =
   | { kind: "customViews" }
   | { kind: "compare" }
   | { kind: "iteration" }
+  | { kind: "customLists" }
   | { kind: "scenarios"; selection: string }
   | { kind: "forecast"; sheet: number; range: Range }
   | { kind: "slicerSettings"; slicer: Slicer }

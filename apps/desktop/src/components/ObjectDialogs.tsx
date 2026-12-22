@@ -1,4 +1,5 @@
 // Dialogs for paste special, conditional formatting, pivot tables, charts and memos.
+import { ErrorBarFields } from "./ErrorBars";
 import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { groupModelFields, parseModelField } from "../pivotModel";
@@ -620,6 +621,7 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
             </label>
           </>
         )}
+        <ErrorBarFields chart={c} data={data} onChange={setC} />
         {isCombo && (
           <section className="chart-series-editor">
             <strong>{tr("계열별 차트 및 축 설정")}</strong>

@@ -4,6 +4,8 @@ import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { api, type Chart, type ChartData, type ChartGrouping, type ChartKind, type WaterfallColors } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
+import { boxNodes, bubbleNodes } from "./BubbleBox";
+import { errorBarNode, errorEnds } from "./ErrorBars";
 import { radarNodes, WATERFALL_COLORS, waterfallColor } from "./ChartKinds";
 
 /** Office theme accent colors, Excel's default series colors. */
@@ -20,6 +22,8 @@ export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
   { kind: "Radar", label: "방사형", icon: "⬠" },
   { kind: "Histogram", label: "히스토그램", icon: "▟▙" },
   { kind: "Waterfall", label: "폭포", icon: "▖▘" },
+  { kind: "Bubble", label: "거품형", icon: "∘○" },
+  { kind: "BoxPlot", label: "상자 수염", icon: "╂╂" },
 ];
 
 /** Kinds Excel can stack; the others ignore the grouping. */
@@ -40,6 +44,9 @@ export function niceScale(min: number, max: number, ticks = 5): { min: number; m
   const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
   return { min: Math.floor(min / step) * step, max: Math.ceil(max / step) * step, step };
 }
+
+const lowest = (values: number[], start: number) => values.reduce((a, v) => Math.min(a, v), start);
+const highest = (values: number[], start: number) => values.reduce((a, v) => Math.max(a, v), start);
 
 function fmt(n: number): string {
   const a = Math.abs(n);
@@ -63,8 +70,12 @@ export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | nul
       ...data,
       categories: data.categories.filter(keepPoint),
       x_values: data.x_values ? data.x_values.filter(keepPoint) : null,
-      series: kept.map((i) => ({ ...data.series[i], values: data.series[i].values.filter(keepPoint) })),
+      series: kept.map((i) => ({ ...data.series[i], values: data.series[i].values.filter(keepPoint), sizes: data.series[i].sizes?.filter(keepPoint) })),
       waterfall: data.waterfall?.filter(keepPoint),
+      error_bars: data.error_bars?.flatMap((b) => {
+        const series = kept.indexOf(b.series);
+        return series < 0 ? [] : [{ ...b, series, plus: b.plus.filter(keepPoint), minus: b.minus.filter(keepPoint) }];
+      }),
       hidden_series: [],
       hidden_points: [],
     },
@@ -197,6 +208,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     });
   } else if (kind === "Radar") {
     out.push(...radarNodes({ data, box: { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label }));
+  } else if (kind === "Bubble" || kind === "BoxPlot") {
+    const nodes = kind === "Bubble" ? bubbleNodes : boxNodes;
+    const box = { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) };
+    out.push(...nodes({ data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, xTitle: props.categoryAxisTitle ?? "", yTitle: props.valueAxisTitle ?? "" }));
   } else {
     const horizontal = kind === "Bar";
     // Series of the chart's own kind are stacked, separately on each axis.
@@ -217,8 +232,19 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       spans.flatMap((s, i) => (secondary.has(i) === onSecondary ? s.flatMap((p) => (p ? [p.from, p.to] : [])) : []));
     const primaryValues = axisValues(false);
     const secondaryValues = axisValues(true);
-    const sc = niceScale(Math.min(0, ...primaryValues), Math.max(0, ...primaryValues));
-    const autoSecondary = niceScale(Math.min(0, ...secondaryValues), Math.max(0, ...secondaryValues));
+    // The axes reach the ends of the error bars.
+    const xEnds: number[] = [];
+    for (const bar of data.error_bars ?? []) {
+      data.series[bar.series]?.values.forEach((v, i) => {
+        const span = spans[bar.series][i];
+        if (v === null || !span) return;
+        const e = errorEnds(bar, i, bar.x ? (data.x_values ? (data.x_values[i] ?? 0) : i + 1) : span.to);
+        const into = bar.x ? xEnds : secondary.has(bar.series) ? secondaryValues : primaryValues;
+        for (const end of [e.plus, e.minus]) if (end !== null) into.push(end);
+      });
+    }
+    const sc = niceScale(lowest(primaryValues, 0), highest(primaryValues, 0));
+    const autoSecondary = niceScale(lowest(secondaryValues, 0), highest(secondaryValues, 0));
     const secondaryMin = props.secondaryAxisMin ?? autoSecondary.min;
     const secondaryMax = props.secondaryAxisMax ?? autoSecondary.max;
     // Fixed bounds get a step of their own; reusing the automatic step would
@@ -258,7 +284,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     for (let v = sc.min; v <= sc.max + sc.step / 2; v += sc.step) ticks.push(v);
     const scatter = kind === "Scatter";
     const xs = scatter ? (data.x_values ?? data.categories.map((_, i) => i + 1)).map((v) => v ?? 0) : [];
-    const xsc = scatter ? niceScale(Math.min(...xs), Math.max(...xs)) : null;
+    const xsc = scatter ? niceScale(lowest(xEnds, lowest(xs, Infinity)), highest(xEnds, highest(xs, -Infinity))) : null;
     const valuePos = (v: number, useSecondary = false) => {
       const scale = useSecondary && secondaryScale ? secondaryScale : sc;
       return horizontal ? plot.x + ((v - scale.min) / (scale.max - scale.min)) * plot.w : plot.y + plot.h - ((v - scale.min) / (scale.max - scale.min)) * plot.h;
@@ -346,6 +372,22 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
         out.push(<g key={`rt${i}`}><line x1={plot.x + plot.w} x2={plot.x + plot.w + 3 * z} y1={p} y2={p} stroke="#808080"/><text x={plot.x + plot.w + 5 * z} y={p + fs * 0.35} textAnchor="start" fontSize={fs} fill="#595959" fontFamily={FONT}>{axisText(tick, true)}</text></g>);
       });
     }
+    // Error bars, drawn over every series.
+    const errors: React.ReactNode[] = [];
+    const errorBars = (si: number, across: (i: number) => number) => {
+      for (const bar of data.error_bars ?? []) {
+        if (bar.series !== si) continue;
+        data.series[si].values.forEach((v, i) => {
+          const span = spans[si][i];
+          if (v === null || !span) return;
+          // Along X (scatter only) the bar lies at the point's height.
+          const e = errorEnds(bar, i, bar.x ? (xs[i] ?? 0) : span.to);
+          const pos = (at: number) => (bar.x ? xPos(at) : valuePos(at, secondary.has(si)));
+          const cross = bar.x ? valuePos(span.to, secondary.has(si)) : across(i);
+          errors.push(errorBarNode(`e${si}-${bar.x}-${i}`, !bar.x && !horizontal, cross, pos(e.c), [e.plus, e.minus].map((end) => (end === null ? null : pos(end))), bar.cap, z));
+        });
+      }
+    };
     data.series.forEach((s, si) => {
       const color = SERIES_COLORS[si % SERIES_COLORS.length];
       const seriesKind = kindFor(si);
@@ -358,6 +400,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
         const inner = histogram ? band : band * 0.62;
         const bw = inner / ns;
         const thick = bw * (histogram ? 1 : 0.92);
+        errorBars(si, (i) => catPos(i) - inner / 2 + bw * slots.get(slotKey(si))! + thick / 2);
         s.values.forEach((v, i) => {
           if (v === null) return;
           const start = catPos(i) - inner / 2 + bw * slots.get(slotKey(si))!;
@@ -381,6 +424,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
           );
         });
       } else if (seriesKind === "Line" || seriesKind === "Area") {
+        errorBars(si, catPos);
         const pts = spans[si].map((p, i) => (p === null ? null : [catPos(i), seriesValuePos(p.to)] as const));
         s.values.forEach((v, i) => {
           const span = spans[si][i];
@@ -409,6 +453,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
           segs.forEach((d, k) => out.push(<path key={`l${si}-${k}`} d={d} fill="none" stroke={color} strokeWidth={2.25 * z} strokeLinejoin="round" />));
         }
       } else if (seriesKind === "Scatter" && scatter) {
+        errorBars(si, (i) => xPos(xs[i] ?? 0));
         s.values.forEach((v, i) => {
           if (v === null) return;
           out.push(<circle key={`s${si}-${i}`} cx={xPos(xs[i] ?? 0)} cy={valuePos(v)} r={3.5 * z} fill={color} />);
@@ -433,6 +478,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
         }
       }
     });
+    out.push(...errors);
   }
 
   out.push(...labels);

@@ -10,7 +10,7 @@ use crate::{
     },
     model::CellStructure,
     types::MergedCell,
-    user_model::sequence_detector::detect_progression,
+    user_model::sequence_detector::{detect_list_progression, detect_progression},
     UserModel,
 };
 
@@ -452,7 +452,8 @@ impl<'a> UserModel<'a> {
             let possible_progression = if values.is_empty() {
                 None
             } else {
-                detect_progression(&values, locale, &case_seed)
+                detect_list_progression(&values, &self.fill_lists, sign < 0, &case_seed)
+                    .or_else(|| detect_progression(&values, locale, &case_seed))
             };
             let mut progression_idx = 0;
             for row_ref in row_range.iter() {
@@ -631,7 +632,8 @@ impl<'a> UserModel<'a> {
             let possible_progression = if values.is_empty() {
                 None
             } else {
-                detect_progression(&values, locale, &case_seed)
+                detect_list_progression(&values, &self.fill_lists, sign < 0, &case_seed)
+                    .or_else(|| detect_progression(&values, locale, &case_seed))
             };
             let mut progression_idx = 0;
             for column_ref in column_range.iter() {

@@ -45,7 +45,7 @@ export interface Memo {
   author: string;
 }
 
-export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall";
+export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall" | "Bubble" | "BoxPlot";
 
 /** Bins of a histogram: automatic (Scott's rule), or a chosen width or number. */
 export type HistogramBins = "Auto" | { Width: number } | { Count: number };
@@ -289,14 +289,45 @@ export interface Chart {
   /** Totals of a waterfall, as positions from the start of `range` (header included). */
   totals?: number[];
   waterfall_colors?: WaterfallColors;
+  /** Box plot quartiles with the median included (off: excluded, Excel's default). */
+  quartile_inclusive?: boolean;
+  error_bars?: ErrorBars[];
   anchor: ChartAnchor;
+}
+
+export type ErrorDirection = "Both" | "Plus" | "Minus";
+export type ErrorAmount = "Fixed" | "Percent" | "StdDev" | "StdError" | "Custom";
+
+/** 오차 막대 of one series; `x`: along the X axis (scatter and bubble). */
+export interface ErrorBars {
+  series: number;
+  x: boolean;
+  direction: ErrorDirection;
+  no_cap: boolean;
+  amount: ErrorAmount;
+  /** Fixed value, percentage or multiplier of the standard deviation. */
+  value: number;
+  /** Custom amounts: a range or `{1,2}`. */
+  plus: string;
+  minus: string;
+}
+
+/** Error bars as the core measured them. */
+export interface DrawnErrorBars {
+  series: number;
+  x: boolean;
+  cap: boolean;
+  /** Where every bar is centred; null: at its own point. */
+  center: number | null;
+  plus: (number | null)[];
+  minus: (number | null)[];
 }
 
 export interface ChartData {
   title: string;
   categories: string[];
   x_values: (number | null)[] | null;
-  series: { name: string; values: (number | null)[] }[];
+  series: { name: string; values: (number | null)[]; sizes?: (number | null)[] }[];
   sheet: number;
   /** Series and points in hidden rows or columns, left out of the chart. */
   hidden_series?: number[];
@@ -305,6 +336,19 @@ export interface ChartData {
   first_point?: number;
   /** The bars of a waterfall, one for each category. */
   waterfall?: { from: number; to: number; total: boolean }[] | null;
+  /** The boxes of a box plot: for each series, one for each category. */
+  boxes?: (BoxStats | null)[][] | null;
+  error_bars?: DrawnErrorBars[];
+}
+
+export interface BoxStats {
+  q1: number;
+  median: number;
+  q3: number;
+  mean: number;
+  low: number;
+  high: number;
+  outliers: number[];
 }
 
 /** "CountDistinct" works only in data model pivots. */
@@ -397,6 +441,8 @@ export interface SortKey {
   descending: boolean;
   /** Sort by this colour: on top, or at the bottom with `descending`. */
   color?: ColorKey;
+  /** 사용자 지정 목록: its entries come first, in its order (reversed with `descending`). */
+  list?: string[];
 }
 
 export interface FindMatch {
@@ -1299,6 +1345,7 @@ export const api = {
   clearClipboard: () => invoke<void>("clear_clipboard"),
   paste: (sheet: number, row: number, col: number, text: string, internal: boolean) =>
     invoke<RecalcStats>("paste", { sheet, row, col, text, internal }),
+  copyFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("copy_fill", { sheet, source, target }),
   autoFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("auto_fill", { sheet, source, target }),
   seriesDefaults: (sheet: number, range: Range) => invoke<SeriesDefaults>("series_defaults", { sheet, range }),
   fillSeries: (sheet: number, range: Range, options: SeriesOptions) => invoke<{ filled: number; stats: RecalcStats }>("fill_series", { sheet, range, options }),

@@ -1,4 +1,4 @@
-// Radar, histogram and waterfall charts: the drawing the basic renderer in
+// Radar, histogram and waterfall charts (and the settings of bubble and box charts): the drawing the basic renderer in
 // Chart.tsx does not share, and their settings in the chart dialog.
 import { useState } from "react";
 import type { Chart, ChartData, WaterfallColors } from "../api";
@@ -91,7 +91,7 @@ export function radarNodes(p: {
 /** The most points listed for choosing totals. */
 const LISTED = 300;
 
-/** Settings of the chart dialog for a histogram or a waterfall. */
+/** Settings of the chart dialog that only some kinds have. */
 export function ChartKindFields(props: { chart: Chart; saved: Chart; data: ChartData | null; onChange(c: Chart): void }) {
   const { chart: c, data } = props;
   const bins = c.bins ?? "Auto";
@@ -130,6 +130,18 @@ export function ChartKindFields(props: { chart: Chart; saved: Chart; data: Chart
       </div>
     );
   }
+  if (c.kind === "Bubble") return <p className="muted">{tr("열(또는 행)을 x, y, 거품 크기 순서로 읽습니다. 크기가 음수이거나 빈 점은 그리지 않습니다.")}</p>;
+  if (c.kind === "BoxPlot") {
+    return (
+      <label>
+        {tr("사분위수 계산")}
+        <select value={c.quartile_inclusive ? "inc" : "exc"} onChange={(e) => props.onChange({ ...c, quartile_inclusive: e.target.value === "inc" })}>
+          <option value="exc">{tr("중앙값 제외(Excel 기본)")}</option>
+          <option value="inc">{tr("중앙값 포함")}</option>
+        </select>
+      </label>
+    );
+  }
   if (c.kind !== "Waterfall") return null;
   const colors = c.waterfall_colors ?? WATERFALL_COLORS;
   const totals = new Set(c.totals ?? []);
@@ -140,7 +152,7 @@ export function ChartKindFields(props: { chart: Chart; saved: Chart; data: Chart
     props.onChange({ ...c, totals: [...next].sort((a, b) => a - b) });
   };
   // The list holds the points of the saved chart; a histogram's are bins.
-  const listed = data && props.saved.kind !== "Histogram" && c.range === props.saved.range && c.series_in_rows === props.saved.series_in_rows;
+  const listed = data && props.saved.kind !== "Histogram" && props.saved.kind !== "BoxPlot" && c.range === props.saved.range && c.series_in_rows === props.saved.series_in_rows;
   const first = data?.first_point ?? 0;
   return (
     <section className="chart-series-editor">

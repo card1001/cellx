@@ -50,6 +50,8 @@ pub struct ChartXml {
     pub data_labels: bool,
     pub category_axis_title: String,
     pub value_axis_title: String,
+    /// 오차 막대 of the series.
+    pub(crate) error_bars: Vec<crate::errorbars::ErrorBarsXml>,
     /// What a histogram or waterfall is made from; `data` is then what it draws.
     pub source: Option<ChartSource>,
     pub legend: bool,
@@ -1659,10 +1661,11 @@ fn data_labels_xml(kind: ChartKind, stacked: bool) -> String {
         ChartKind::Column | ChartKind::Bar if stacked => r#"<c:dLblPos val="ctr"/>"#,
         ChartKind::Column | ChartKind::Bar => r#"<c:dLblPos val="outEnd"/>"#,
         ChartKind::Line | ChartKind::Scatter => r#"<c:dLblPos val="t"/>"#,
+        ChartKind::Bubble => r#"<c:dLblPos val="ctr"/>"#,
         ChartKind::Pie => r#"<c:dLblPos val="inEnd"/>"#,
         ChartKind::Area | ChartKind::Doughnut | ChartKind::Radar => "",
         // Written by `chartkinds`.
-        ChartKind::Histogram | ChartKind::Waterfall => "",
+        ChartKind::Histogram | ChartKind::Waterfall | ChartKind::BoxPlot => "",
     };
     format!(r#"<c:dLbls>{pos}<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>"#)
 }
@@ -1715,10 +1718,20 @@ fn chart_xml(ch: &ChartXml) -> String {
                     r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:ln></c:spPr>"#
                 ),
                 ChartKind::Pie | ChartKind::Doughnut => String::new(),
+                // Overlapping bubbles show through each other.
+                ChartKind::Bubble => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"><a:alpha val="75000"/></a:srgbClr></a:solidFill></c:spPr>"#),
                 _ => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#),
             };
             let vals_f = esc(&abs_range(sheet, s.values_ref));
-            let (cat, val) = if *kind == ChartKind::Scatter {
+            let (cat, val) = if *kind == ChartKind::Bubble {
+                let x = match (&d.categories_ref, &d.x_values) {
+                    (Some(r), Some(xs)) => format!(r#"<c:xVal><c:numRef><c:f>{}</c:f>{}</c:numRef></c:xVal>"#, esc(&abs_range(sheet, *r)), num_cache(xs)),
+                    (Some(r), None) => format!(r#"<c:xVal><c:strRef><c:f>{}</c:f>{}</c:strRef></c:xVal>"#, esc(&abs_range(sheet, *r)), str_cache(&d.categories)),
+                    _ => String::new(),
+                };
+                let sizes = crate::bubblebox::size_xml(s, |r| esc(&abs_range(sheet, r)), num_cache);
+                (x, format!(r#"<c:yVal><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:yVal>{sizes}"#, num_cache(&s.values)))
+            } else if *kind == ChartKind::Scatter {
                 let x = match (&d.categories_ref, &d.x_values) {
                     (Some(r), Some(xs)) => format!(
                         r#"<c:xVal><c:numRef><c:f>{}</c:f>{}</c:numRef></c:xVal>"#,
@@ -1740,19 +1753,26 @@ fn chart_xml(ch: &ChartXml) -> String {
             let marker = match kind {
                 ChartKind::Line | ChartKind::Radar => r#"<c:marker><c:symbol val="none"/></c:marker>"#,
                 ChartKind::Scatter => r#"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"#,
+                // In the place of the marker in the other kinds.
+                ChartKind::Bubble => r#"<c:invertIfNegative val="0"/>"#,
                 _ => "",
             };
-            let smooth = if matches!(kind, ChartKind::Line | ChartKind::Scatter) { r#"<c:smooth val="0"/>"# } else { "" };
+            let smooth = match kind {
+                ChartKind::Line | ChartKind::Scatter => r#"<c:smooth val="0"/>"#,
+                ChartKind::Bubble => r#"<c:bubble3D val="0"/>"#,
+                _ => "",
+            };
             let trend = if ch.trendline && !stacked && kind.trendline() {
                 format!(r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#)
             } else { String::new() };
+            let errors = crate::errorbars::xml(&ch.error_bars, i, *kind);
             series_xml.push_str(&format!(
-                r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{labels}{trend}{cat}{val}{smooth}</c:ser>"#
+                r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/>{tx}{sppr}{marker}{labels}{trend}{errors}{cat}{val}{smooth}</c:ser>"#
             ));
         }
         let axis_ids = if matches!(kind, ChartKind::Pie | ChartKind::Doughnut) {
             String::new()
-        } else if *kind == ChartKind::Scatter {
+        } else if matches!(kind, ChartKind::Scatter | ChartKind::Bubble) {
             r#"<c:axId val="111111111"/><c:axId val="222222222"/>"#.to_string()
         } else if *secondary {
             r#"<c:axId val="444444444"/><c:axId val="333333333"/>"#.to_string()
@@ -1777,11 +1797,13 @@ fn chart_xml(ch: &ChartXml) -> String {
             ChartKind::Doughnut => format!(r#"<c:doughnutChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>"#),
             ChartKind::Scatter => format!(r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:scatterChart>"#),
             ChartKind::Radar => format!(r#"<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:radarChart>"#),
-            ChartKind::Histogram | ChartKind::Waterfall => String::new(),
+            ChartKind::Bubble => format!(r#"<c:bubbleChart><c:varyColors val="0"/>{series_xml}<c:bubbleScale val="100"/><c:showNegBubbles val="0"/><c:sizeRepresents val="area"/>{axis_ids}</c:bubbleChart>"#),
+            ChartKind::Histogram | ChartKind::Waterfall | ChartKind::BoxPlot => String::new(),
         };
         plots.push_str(&group);
     }
-    let (derived_plot, unlisted) = derived.unwrap_or_default();
+    let (derived_plot, unlisted, bounds) = derived.unwrap_or_default();
+    let bounds = bounds.map(|(min, max)| format!(r#"<c:max val="{max}"/><c:min val="{min}"/>"#)).unwrap_or_default();
     plots.push_str(&derived_plot);
     let grid = r#"<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#;
     let axis_line = r#"<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>"#;
@@ -1803,18 +1825,18 @@ fn chart_xml(ch: &ChartXml) -> String {
     let val_title = axis_title(&ch.value_axis_title, !horizontal);
     let spokes = if radar { grid } else { "" };
     // Below the plot, clear of the bars under zero.
-    let cat_labels = if ch.kind == ChartKind::Waterfall { "low" } else { "nextTo" };
+    let cat_labels = if matches!(ch.kind, ChartKind::Waterfall | ChartKind::BoxPlot) { "low" } else { "nextTo" };
     // The axis of a 100% chart counts in hundredths.
     let val_format = if ch.grouping == ChartGrouping::Percent && ch.kind.stackable() { "0%" } else { "General" };
     let axes_xml = if groups.iter().all(|g| matches!(g.0, ChartKind::Pie | ChartKind::Doughnut)) {
         String::new()
-    } else if ch.kind == ChartKind::Scatter && !mixed {
+    } else if matches!(ch.kind, ChartKind::Scatter | ChartKind::Bubble) && !mixed {
         format!(
             r#"<c:valAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{cat_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>{grid}{val_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>"#
         )
     } else {
         let primary = format!(
-            r#"<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{bottom_pos}"/>{spokes}{cat_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="{cat_labels}"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{left_pos}"/>{grid}{val_title}<c:numFmt formatCode="{val_format}" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#
+            r#"<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{bottom_pos}"/>{spokes}{cat_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="{cat_labels}"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/>{bounds}</c:scaling><c:delete val="0"/><c:axPos val="{left_pos}"/>{grid}{val_title}<c:numFmt formatCode="{val_format}" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#
         );
         if has_secondary {
             // Excel pairs the secondary value axis with a hidden category axis of
@@ -1852,6 +1874,8 @@ pub struct ImportedChart {
     pub names: Vec<String>,
     pub categories: Vec<String>,
     pub values: Vec<String>,
+    /// Bubble sizes.
+    pub sizes: Vec<String>,
     pub from: Marker,
     pub to: Option<Marker>,
     /// Size in EMU for one-cell anchors.
@@ -1871,6 +1895,8 @@ pub struct ImportedChart {
     pub value_axis_title: String,
     /// A histogram or waterfall CellX saved as an ordinary chart.
     pub source: Option<ChartSource>,
+    /// Error bars; `series` indexes the flattened series.
+    pub error_bars: Vec<crate::errorbars::ErrorBars>,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
@@ -2297,6 +2323,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
             "areaChart" | "area3DChart" => ChartKind::Area,
             "scatterChart" => ChartKind::Scatter,
             "radarChart" => ChartKind::Radar,
+            "bubbleChart" => ChartKind::Bubble,
             _ => return None,
         })
     };
@@ -2322,7 +2349,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         .collect();
     // Series of one chart are grouped by type and axis in the file, so put them
     // back in their c:order, which is the order of the data range.
-    struct Ser { order: usize, labels: bool, name: Option<String>, category: Option<String>, value: Option<String>, kind: ChartKind, secondary: bool }
+    struct Ser { order: usize, labels: bool, name: Option<String>, category: Option<String>, value: Option<String>, size: Option<String>, kind: ChartKind, secondary: bool, errors: Vec<crate::errorbars::ErrorBars> }
     let mut all = Vec::new();
     let mut secondary_axis_id: Option<String> = None;
     let grouping = match child_val(first, "grouping").as_deref() {
@@ -2344,6 +2371,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         let Some(group_kind) = kind_of(group) else { continue; };
         // CellX cannot mix a radar with other kinds.
         if (group_kind == ChartKind::Radar) != (kind == ChartKind::Radar) { continue; }
+        if (group_kind == ChartKind::Bubble) != (kind == ChartKind::Bubble) { continue; }
         let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
             .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
         let secondary = group_axes.iter().any(|id| secondary_value_axes.contains(id));
@@ -2359,8 +2387,10 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
                 name: formula(ser, "tx"),
                 category: formula(ser, "cat").or_else(|| formula(ser, "xVal")),
                 value: formula(ser, "val").or_else(|| formula(ser, "yVal")),
+                size: formula(ser, "bubbleSize"),
                 kind: group_kind,
                 secondary,
+                errors: crate::errorbars::read(ser, group_kind),
             });
         }
     }
@@ -2370,15 +2400,19 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let mut names = Vec::new();
     let mut categories = Vec::new();
     let mut values = Vec::new();
+    let mut sizes = Vec::new();
     let mut series_kinds = Vec::new();
     let mut secondary_axis_series = Vec::new();
+    let mut error_bars = Vec::new();
     for s in all {
         names.extend(s.name);
+        sizes.extend(s.size);
         categories.extend(s.category);
         let Some(value) = s.value else { continue; };
         values.push(value);
         series_kinds.push(if s.kind == kind { None } else { Some(s.kind) });
         if s.secondary { secondary_axis_series.push(values.len() - 1); }
+        error_bars.extend(s.errors.into_iter().map(|b| crate::errorbars::ErrorBars { series: values.len() - 1, ..b }));
     }
     let chart_el = doc.descendants().find(|n| n.has_tag_name("chart"))?;
     let title = chart_el.children().find(|n| n.has_tag_name("title"))
@@ -2396,7 +2430,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     };
     let axis_bound = |name: &str| secondary_axis.and_then(|axis| axis.descendants().find(|n| n.has_tag_name(name))).and_then(|n| n.attribute("val")).and_then(|v| v.parse::<f64>().ok());
     Some(ImportedChart {
-        sheet: 0, kind, title, legend, names, categories, values,
+        sheet: 0, kind, title, legend, names, categories, values, sizes,
         from: Marker { col: 0, col_off: 0, row: 0, row_off: 0 },
         to: None, ext: None,
         trendline: plot.descendants().any(|n| n.has_tag_name("trendline")),
@@ -2409,7 +2443,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         grouping, data_labels,
         category_axis_title: axis_titles.first().cloned().unwrap_or_default(),
         value_axis_title: axis_titles.get(1).cloned().unwrap_or_default(),
-        source, raw: None, parts: Vec::new(),
+        error_bars, source, raw: None, parts: Vec::new(),
     })
 }
 

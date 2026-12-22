@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn sorts_a_colour_to_the_top_or_the_bottom() {
         let rows = [("d", None, None), ("b", YELLOW, None), ("c", None, None), ("a", YELLOW, None)];
-        let key = |descending, color| SortKey { col: 1, descending, color };
+        let key = |descending, color| SortKey { col: 1, descending, color, list: None };
         let mut wb = book(&rows);
         wb.sort_range(0, ALL, &[key(false, Some(ColorKey::fill(YELLOW)))], true).unwrap();
         // The others keep their order, and the fill moves with its cell.

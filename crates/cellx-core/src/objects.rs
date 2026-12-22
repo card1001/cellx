@@ -164,6 +164,7 @@ impl Workbook {
 
     pub(crate) fn rename_in_objects(&mut self, old_prefix: &str, new_prefix: &str) {
         for c in &mut self.charts {
+            c.rename_error_ranges(old_prefix, new_prefix);
             if c.range.starts_with(old_prefix) {
                 c.range = c.range.replacen(old_prefix, new_prefix, 1);
             }
@@ -326,6 +327,8 @@ impl Workbook {
                 c.shift_totals(&range, |v| shift_index(v, at, count));
             }
             c.range = range;
+            let own = c.sheet;
+            c.shift_error_ranges(|r| shift_range(r, own));
             if c.sheet == sheet {
                 let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
@@ -457,7 +460,7 @@ impl Workbook {
             range: range_a1(r),
             series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
             // One series named in the title needs no legend.
-            legend: kind != ChartKind::Histogram,
+            legend: !matches!(kind, ChartKind::Histogram | ChartKind::BoxPlot),
             trendline: false,
             series_kinds: Vec::new(),
             secondary_axis_series: Vec::new(),
@@ -471,6 +474,8 @@ impl Workbook {
             bins: Default::default(),
             totals: Vec::new(),
             waterfall_colors: Default::default(),
+            quartile_inclusive: false,
+            error_bars: Vec::new(),
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
             original: None,
         }
@@ -485,7 +490,7 @@ impl Workbook {
         Ok(chart)
     }
 
-    pub fn update_chart(&mut self, chart: Chart) -> Result<()> {
+    pub fn update_chart(&mut self, mut chart: Chart) -> Result<()> {
         if parse_range(&chart.range).is_none() {
             return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
         }
@@ -498,6 +503,7 @@ impl Workbook {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
         crate::chartkinds::check(&chart)?;
+        self.check_error_bars(&mut chart, resolved.series.len())?;
         let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
             let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
@@ -505,7 +511,7 @@ impl Workbook {
                 return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
             }
         }
-        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall) {
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall | ChartKind::Bubble | ChartKind::BoxPlot) {
             return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
         }
         if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
@@ -551,7 +557,11 @@ impl Workbook {
                 |col| m.is_column_hidden(sheet, col).unwrap_or(false),
             );
         }
-        Ok(crate::chartkinds::derive(c, data))
+        let mut data = crate::chartkinds::derive(c, data);
+        if !c.kind.derived() {
+            data.error_bars = self.drawn_error_bars(c, &data);
+        }
+        Ok(data)
     }
 
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
@@ -710,6 +720,7 @@ impl Workbook {
                 data_labels: c.data_labels,
                 category_axis_title: c.category_axis_title.clone(),
                 value_axis_title: c.value_axis_title.clone(),
+                error_bars: if c.kind.derived() { Vec::new() } else { self.error_bar_parts(c, &data) },
                 source: crate::chartkinds::ChartSource::of(c),
                 legend: c.legend,
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
@@ -805,7 +816,7 @@ impl Workbook {
             let mut sheet_name: Option<String> = None;
             let mut bounds: Option<(i32, i32, i32, i32)> = None;
             let mut rows_wise = false;
-            for (i, f) in ic.values.iter().chain(ic.categories.iter()).chain(ic.names.iter()).enumerate() {
+            for (i, f) in ic.values.iter().chain(ic.categories.iter()).chain(ic.names.iter()).chain(ic.sizes.iter()).enumerate() {
                 let Some((sn, r0, c0, r1, c1)) = parse_range(f) else { continue };
                 if i == 0 {
                     rows_wise = r0 == r1 && c1 > c0;
@@ -824,9 +835,9 @@ impl Workbook {
                 _ => a1,
             };
             // A histogram or waterfall CellX saved says itself what it is made from.
-            let (range, rows_wise, bins, totals, waterfall_colors) = match ic.source {
-                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors),
-                None => (range, rows_wise, Default::default(), Vec::new(), Default::default()),
+            let (range, rows_wise, bins, totals, waterfall_colors, quartile_inclusive) = match ic.source {
+                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors, s.quartile_inclusive),
+                None => (range, rows_wise, Default::default(), Vec::new(), Default::default(), false),
             };
             let dx = ic.from.col_off as f64 / EMU_PER_PX;
             let dy = ic.from.row_off as f64 / EMU_PER_PX;
@@ -864,6 +875,16 @@ impl Workbook {
                 bins,
                 totals,
                 waterfall_colors,
+                quartile_inclusive,
+                error_bars: if ic.kind.derived() {
+                    Vec::new()
+                } else {
+                    ic.error_bars.into_iter().map(|mut b| {
+                        b.plus = crate::errorbars::local_range(&b.plus, &own);
+                        b.minus = crate::errorbars::local_range(&b.minus, &own);
+                        b
+                    }).collect()
+                },
                 anchor: Anchor {
                     row: ic.from.row + 1,
                     col: ic.from.col + 1,
@@ -1977,10 +1998,20 @@ impl Workbook {
         let has_c = def.columns.is_some();
         let nv = def.values.len().max(1);
         let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
+        // Fields of weekdays, months or a custom list are in that order, as in Excel.
+        let lists = crate::custom_lists::all();
+        let orders: Vec<_> = (0..row_keys.first().map_or(0, Vec::len))
+            .map(|i| crate::custom_lists::ListOrder::of_field(&lists, row_keys.iter().map(|k| &k[i])))
+            .collect();
+        let by_list = |order: &Option<crate::custom_lists::ListOrder>, x: &Scalar, y: &Scalar| {
+            let place = |v| order.as_ref().and_then(|o| o.place(v)).unwrap_or(usize::MAX);
+            place(x).cmp(&place(y)).then_with(|| compare_keys(x, y))
+        };
         row_keys.sort_by(|a, b| {
-            a.iter().zip(b.iter()).map(|(x, y)| compare_keys(x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
+            a.iter().zip(b.iter()).zip(&orders).map(|((x, y), l)| by_list(l, x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         });
-        col_keys.sort_by(compare_keys);
+        let column_order = crate::custom_lists::ListOrder::of_field(&lists, col_keys.iter());
+        col_keys.sort_by(|a, b| by_list(&column_order, a, b));
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
         if def.has_subtotals() {
             let sort = def.sort.filter(|s| s.value < nv);
