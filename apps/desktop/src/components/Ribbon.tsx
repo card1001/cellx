@@ -494,9 +494,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   title={tr("표시 형식")}
                 >
                   {FORMAT_CHOICES.map((f) => (
-                    <option key={f.code}>{tr(f.label)}</option>
+                    <option key={f.code} value={f.label}>{tr(f.label)}</option>
                   ))}
-                  <option>{tr("사용자 지정")}</option>
+                  <option value="사용자 지정">{tr("사용자 지정")}</option>
                 </select>
                 <div className="row">
                   <Btn title={tr("통화 (₩)")} onClick={() => a.style("num_fmt", "₩#,##0")}>
