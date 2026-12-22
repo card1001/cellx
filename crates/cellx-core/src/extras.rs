@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::chartkinds::{HistogramBins, WaterfallColors};
 use crate::refs;
 use crate::value::Scalar;
 
@@ -17,6 +18,12 @@ pub enum ChartKind {
     Doughnut,
     Area,
     Scatter,
+    /// 방사형.
+    Radar,
+    /// 히스토그램: how many values fall in each bin.
+    Histogram,
+    /// 폭포: rises and falls from the sum so far.
+    Waterfall,
 }
 
 /// How the series of a chart share the value axis (묶은·누적·100% 기준 누적).
@@ -33,6 +40,16 @@ impl ChartKind {
     /// Excel stacks bars, lines and areas only.
     pub fn stackable(self) -> bool {
         matches!(self, ChartKind::Column | ChartKind::Bar | ChartKind::Line | ChartKind::Area)
+    }
+
+    /// Draws numbers worked out from the cells (`chartkinds`).
+    pub fn derived(self) -> bool {
+        matches!(self, ChartKind::Histogram | ChartKind::Waterfall)
+    }
+
+    /// Kinds Excel has a linear trendline for, when not stacked.
+    pub fn trendline(self) -> bool {
+        !self.derived() && !matches!(self, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Radar)
     }
 }
 
@@ -88,6 +105,15 @@ pub struct Chart {
     /// Title of the primary value axis; empty: none.
     #[serde(default)]
     pub value_axis_title: String,
+    /// Bins of a histogram.
+    #[serde(default)]
+    pub bins: HistogramBins,
+    /// Points of a waterfall that are totals, counted from the start of
+    /// `range` (a header cell included), so that they stay with their cells.
+    #[serde(default)]
+    pub totals: Vec<usize>,
+    #[serde(default)]
+    pub waterfall_colors: WaterfallColors,
     pub anchor: Anchor,
     /// The chart as an xlsx file had it, written back as it was while the
     /// chart is not changed (keeps formatting CellX does not draw).
@@ -131,6 +157,14 @@ pub struct Series {
     pub values_ref: ((i32, i32), (i32, i32)),
 }
 
+/// A bar of a waterfall on the value axis.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WaterfallBar {
+    pub from: f64,
+    pub to: f64,
+    pub total: bool,
+}
+
 /// What a chart draws, resolved from its range.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ChartData {
@@ -149,6 +183,12 @@ pub struct ChartData {
     pub hidden_series: Vec<usize>,
     #[serde(default)]
     pub hidden_points: Vec<usize>,
+    /// Cells of the range before the first point (1 with a header, else 0).
+    #[serde(default)]
+    pub first_point: usize,
+    /// The bars of a waterfall, one for each category.
+    #[serde(default)]
+    pub waterfall: Option<Vec<WaterfallBar>>,
 }
 
 impl ChartData {
@@ -221,6 +261,10 @@ pub fn chart_data(
         // Scatter: the first line holds the x values.
         categories_present = true;
     }
+    if kind.derived() && lines1 == lines0 {
+        // One line is the values, even with a text among them.
+        categories_present = false;
+    }
     let first_pos = if names_present { pos0 + 1 } else { pos0 };
     let first_line = if categories_present { lines0 + 1 } else { lines0 };
 
@@ -229,6 +273,8 @@ pub fn chart_data(
     let mut categories_ref = None;
     if categories_present {
         categories = (first_pos..=pos1).map(|p| {
+            // A histogram counts values and does not show their labels.
+            if kind == ChartKind::Histogram { return String::new(); }
             let (r, c) = at(lines0, p);
             text(r, c)
         }).collect();
@@ -262,7 +308,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new() }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None }
 }
 
 // ---------------------------------------------------------------- pivot tables

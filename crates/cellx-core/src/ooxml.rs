@@ -10,6 +10,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::datatools::{AutoFilter, ColumnFilter, ErrorStyle, FilterCondition, FilterOp, Validation, ValidationKind, ValidationOp};
 use crate::error::{CellxError, Result};
+use crate::chartkinds::ChartSource;
 use crate::extras::{ChartData, ChartGrouping, ChartKind};
 use crate::sheetopts::{FitMode, PageSetup, SheetProtection};
 use crate::workbook::CellRange;
@@ -49,6 +50,8 @@ pub struct ChartXml {
     pub data_labels: bool,
     pub category_axis_title: String,
     pub value_axis_title: String,
+    /// What a histogram or waterfall is made from; `data` is then what it draws.
+    pub source: Option<ChartSource>,
     pub legend: bool,
     pub data: ChartData,
     /// Name of the sheet the data comes from (for references).
@@ -692,7 +695,7 @@ pub(crate) fn sheet_ref(sheet: &str) -> String {
     }
 }
 
-fn abs_range(sheet: &str, (a, b): ((i32, i32), (i32, i32))) -> String {
+pub(crate) fn abs_range(sheet: &str, (a, b): ((i32, i32), (i32, i32))) -> String {
     let cell = |(r, c): (i32, i32)| format!("${}${}", column_name(c), r);
     if a == b {
         format!("{}!{}", sheet_ref(sheet), cell(a))
@@ -1626,7 +1629,7 @@ fn num_cache(values: &[Option<f64>]) -> String {
     format!(r#"<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{}"/>{pts}</c:numCache>"#, values.len())
 }
 
-fn str_cache(values: &[String]) -> String {
+pub(crate) fn str_cache(values: &[String]) -> String {
     let pts: String = values
         .iter()
         .enumerate()
@@ -1646,7 +1649,9 @@ fn data_labels_xml(kind: ChartKind, stacked: bool) -> String {
         ChartKind::Column | ChartKind::Bar => r#"<c:dLblPos val="outEnd"/>"#,
         ChartKind::Line | ChartKind::Scatter => r#"<c:dLblPos val="t"/>"#,
         ChartKind::Pie => r#"<c:dLblPos val="inEnd"/>"#,
-        ChartKind::Area | ChartKind::Doughnut => "",
+        ChartKind::Area | ChartKind::Doughnut | ChartKind::Radar => "",
+        // Written by `chartkinds`.
+        ChartKind::Histogram | ChartKind::Waterfall => "",
     };
     format!(r#"<c:dLbls>{pos}<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>"#)
 }
@@ -1674,9 +1679,11 @@ fn chart_xml(ch: &ChartXml) -> String {
         }
     }
     if groups.is_empty() { groups.push((ch.kind, false, Vec::new())); }
+    let derived = ch.source.as_ref().map(|s| crate::chartkinds::plot_xml(ch, s));
+    if derived.is_some() { groups = vec![(ch.kind, false, Vec::new())]; }
     let mixed = groups.iter().any(|g| g.0 != ch.kind) || groups.iter().any(|g| g.1);
     let mut plots = String::new();
-    for (kind, secondary, indexes) in &groups {
+    for (kind, secondary, indexes) in groups.iter().filter(|_| derived.is_none()) {
         let grouping = if *kind == ch.kind && kind.stackable() { ch.grouping } else { ChartGrouping::Clustered };
         let stacked = grouping != ChartGrouping::Clustered;
         let labels = if ch.data_labels { data_labels_xml(*kind, stacked) } else { String::new() };
@@ -1693,7 +1700,7 @@ fn chart_xml(ch: &ChartXml) -> String {
             };
             let color = PALETTE[i % PALETTE.len()];
             let sppr = match kind {
-                ChartKind::Line | ChartKind::Scatter => format!(
+                ChartKind::Line | ChartKind::Scatter | ChartKind::Radar => format!(
                     r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:ln></c:spPr>"#
                 ),
                 ChartKind::Pie | ChartKind::Doughnut => String::new(),
@@ -1720,12 +1727,12 @@ fn chart_xml(ch: &ChartXml) -> String {
                 (cat, format!(r#"<c:val><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:val>"#, num_cache(&s.values)))
             };
             let marker = match kind {
-                ChartKind::Line => r#"<c:marker><c:symbol val="none"/></c:marker>"#,
+                ChartKind::Line | ChartKind::Radar => r#"<c:marker><c:symbol val="none"/></c:marker>"#,
                 ChartKind::Scatter => r#"<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>"#,
                 _ => "",
             };
             let smooth = if matches!(kind, ChartKind::Line | ChartKind::Scatter) { r#"<c:smooth val="0"/>"# } else { "" };
-            let trend = if ch.trendline && !stacked && !matches!(kind, ChartKind::Pie | ChartKind::Doughnut) {
+            let trend = if ch.trendline && !stacked && kind.trendline() {
                 format!(r#"<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#)
             } else { String::new() };
             series_xml.push_str(&format!(
@@ -1758,9 +1765,13 @@ fn chart_xml(ch: &ChartXml) -> String {
             ChartKind::Pie => format!(r#"<c:pieChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/></c:pieChart>"#),
             ChartKind::Doughnut => format!(r#"<c:doughnutChart><c:varyColors val="1"/>{series_xml}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>"#),
             ChartKind::Scatter => format!(r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:scatterChart>"#),
+            ChartKind::Radar => format!(r#"<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/>{series_xml}{axis_ids}</c:radarChart>"#),
+            ChartKind::Histogram | ChartKind::Waterfall => String::new(),
         };
         plots.push_str(&group);
     }
+    let (derived_plot, unlisted) = derived.unwrap_or_default();
+    plots.push_str(&derived_plot);
     let grid = r#"<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#;
     let axis_line = r#"<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>"#;
     let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar { ("l", "b") } else { ("b", "l") };
@@ -1774,8 +1785,14 @@ fn chart_xml(ch: &ChartXml) -> String {
     }
     secondary_scale.push_str("</c:scaling>");
     let horizontal = ch.kind == ChartKind::Bar;
-    let cat_title = axis_title_xml(&ch.category_axis_title, horizontal);
-    let val_title = axis_title_xml(&ch.value_axis_title, !horizontal);
+    // Excel's radar has spokes, and no axis titles.
+    let radar = ch.kind == ChartKind::Radar;
+    let axis_title = |title: &str, vertical| if radar { String::new() } else { axis_title_xml(title, vertical) };
+    let cat_title = axis_title(&ch.category_axis_title, horizontal);
+    let val_title = axis_title(&ch.value_axis_title, !horizontal);
+    let spokes = if radar { grid } else { "" };
+    // Below the plot, clear of the bars under zero.
+    let cat_labels = if ch.kind == ChartKind::Waterfall { "low" } else { "nextTo" };
     // The axis of a 100% chart counts in hundredths.
     let val_format = if ch.grouping == ChartGrouping::Percent && ch.kind.stackable() { "0%" } else { "General" };
     let axes_xml = if groups.iter().all(|g| matches!(g.0, ChartKind::Pie | ChartKind::Doughnut)) {
@@ -1786,7 +1803,7 @@ fn chart_xml(ch: &ChartXml) -> String {
         )
     } else {
         let primary = format!(
-            r#"<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{bottom_pos}"/>{cat_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{left_pos}"/>{grid}{val_title}<c:numFmt formatCode="{val_format}" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#
+            r#"<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{bottom_pos}"/>{spokes}{cat_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="{cat_labels}"/>{axis_line}<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{left_pos}"/>{grid}{val_title}<c:numFmt formatCode="{val_format}" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#
         );
         if has_secondary {
             // Excel pairs the secondary value axis with a hidden category axis of
@@ -1799,10 +1816,14 @@ fn chart_xml(ch: &ChartXml) -> String {
     } else {
         format!(r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1400" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"#, esc(&d.title))
     };
-    let legend = if ch.legend { r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"# } else { "" };
+    let legend = if ch.legend {
+        let entries: String = unlisted.iter().map(|i| format!(r#"<c:legendEntry><c:idx val="{i}"/><c:delete val="1"/></c:legendEntry>"#)).collect();
+        format!(r#"<c:legend><c:legendPos val="b"/>{entries}<c:overlay val="0"/></c:legend>"#)
+    } else { String::new() };
+    let ext = ch.source.as_ref().map(ChartSource::ext_xml).unwrap_or_default();
     let plot_vis_only = if ch.show_hidden { 0 } else { 1 };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="{plot_vis_only}"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr></c:chartSpace>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="{plot_vis_only}"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr>{ext}</c:chartSpace>"#
     )
 }
 
@@ -1837,6 +1858,8 @@ pub struct ImportedChart {
     pub data_labels: bool,
     pub category_axis_title: String,
     pub value_axis_title: String,
+    /// A histogram or waterfall CellX saved as an ordinary chart.
+    pub source: Option<ChartSource>,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
     pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
@@ -1980,7 +2003,8 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
                         let name = path.rsplit('/').next().unwrap_or("part").to_string();
                         parts.push((id, kind, name, bytes, types.get(&format!("/{path}")).cloned()));
                     }
-                    if ok {
+                    // A histogram or waterfall is computed again from the cells.
+                    if ok && c.source.is_none() {
                         c.raw = Some(cxml);
                         c.parts = parts;
                     }
@@ -2261,6 +2285,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
             "doughnutChart" => ChartKind::Doughnut,
             "areaChart" | "area3DChart" => ChartKind::Area,
             "scatterChart" => ChartKind::Scatter,
+            "radarChart" => ChartKind::Radar,
             _ => return None,
         })
     };
@@ -2306,6 +2331,8 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     }).collect();
     for group in chart_groups {
         let Some(group_kind) = kind_of(group) else { continue; };
+        // CellX cannot mix a radar with other kinds.
+        if (group_kind == ChartKind::Radar) != (kind == ChartKind::Radar) { continue; }
         let group_axes: Vec<String> = group.children().filter(|n| n.has_tag_name("axId"))
             .filter_map(|n| n.attribute("val").map(str::to_string)).collect();
         let secondary = group_axes.iter().any(|id| secondary_value_axes.contains(id));
@@ -2350,6 +2377,12 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     let secondary_axis = secondary_axis_id.as_ref().and_then(|id| plot.children().find(|axis| {
         axis.has_tag_name("valAx") && axis.children().find(|n| n.has_tag_name("axId")).and_then(|n| n.attribute("val")) == Some(id.as_str())
     }));
+    // Only while the plot is the one CellX wrote, with numbers and no cells.
+    let source = ChartSource::read(&doc).filter(|_| kind == ChartKind::Column && values.is_empty());
+    let (kind, grouping, data_labels) = match &source {
+        Some(s) => (s.kind, ChartGrouping::Clustered, s.data_labels),
+        None => (kind, grouping, data_labels),
+    };
     let axis_bound = |name: &str| secondary_axis.and_then(|axis| axis.descendants().find(|n| n.has_tag_name(name))).and_then(|n| n.attribute("val")).and_then(|v| v.parse::<f64>().ok());
     Some(ImportedChart {
         sheet: 0, kind, title, legend, names, categories, values,
@@ -2365,7 +2398,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         grouping, data_labels,
         category_axis_title: axis_titles.first().cloned().unwrap_or_default(),
         value_axis_title: axis_titles.get(1).cloned().unwrap_or_default(),
-        raw: None, parts: Vec::new(),
+        source, raw: None, parts: Vec::new(),
     })
 }
 

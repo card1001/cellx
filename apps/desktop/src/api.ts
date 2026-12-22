@@ -45,7 +45,17 @@ export interface Memo {
   author: string;
 }
 
-export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter";
+export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall";
+
+/** Bins of a histogram: automatic (Scott's rule), or a chosen width or number. */
+export type HistogramBins = "Auto" | { Width: number } | { Count: number };
+
+/** `#RRGGBB` colors of a waterfall's bars. */
+export interface WaterfallColors {
+  up: string;
+  down: string;
+  total: string;
+}
 
 export interface ChartAnchor {
   row: number;
@@ -220,6 +230,10 @@ export interface Chart {
   category_axis_title?: string;
   /** Title of the primary value axis; empty: none. */
   value_axis_title?: string;
+  bins?: HistogramBins;
+  /** Totals of a waterfall, as positions from the start of `range` (header included). */
+  totals?: number[];
+  waterfall_colors?: WaterfallColors;
   anchor: ChartAnchor;
 }
 
@@ -232,6 +246,10 @@ export interface ChartData {
   /** Series and points in hidden rows or columns, left out of the chart. */
   hidden_series?: number[];
   hidden_points?: number[];
+  /** Cells of the range before the first point. */
+  first_point?: number;
+  /** The bars of a waterfall, one for each category. */
+  waterfall?: { from: number; to: number; total: boolean }[] | null;
 }
 
 /** "CountDistinct" works only in data model pivots. */

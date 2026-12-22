@@ -29,6 +29,7 @@ pub mod outline;
 pub mod ai;
 pub mod audit;
 pub mod book;
+pub mod chartkinds;
 pub mod pictures;
 pub mod pivotxml;
 pub mod powerquery;

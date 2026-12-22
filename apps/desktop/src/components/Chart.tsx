@@ -2,8 +2,9 @@
 // moves and resizes them over the grid.
 import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
-import { api, type Chart, type ChartData, type ChartGrouping, type ChartKind } from "../api";
+import { api, type Chart, type ChartData, type ChartGrouping, type ChartKind, type WaterfallColors } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
+import { radarNodes, WATERFALL_COLORS, waterfallColor } from "./ChartKinds";
 
 /** Office theme accent colors, Excel's default series colors. */
 export const SERIES_COLORS = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#264478", "#9E480E"];
@@ -16,10 +17,16 @@ export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
   { kind: "Doughnut", label: "도넛형", icon: "◎" },
   { kind: "Area", label: "영역형", icon: "◭" },
   { kind: "Scatter", label: "분산형", icon: "⁘" },
+  { kind: "Radar", label: "방사형", icon: "⬠" },
+  { kind: "Histogram", label: "히스토그램", icon: "▟▙" },
+  { kind: "Waterfall", label: "폭포", icon: "▖▘" },
 ];
 
 /** Kinds Excel can stack; the others ignore the grouping. */
 export const STACKABLE_KINDS: ChartKind[] = ["Column", "Bar", "Line", "Area"];
+
+/** Kinds with a linear trendline when not stacked. */
+export const TRENDLINE_KINDS: ChartKind[] = [...STACKABLE_KINDS, "Scatter"];
 
 /** Round axis bounds and a step like Excel's automatic scale. */
 export function niceScale(min: number, max: number, ticks = 5): { min: number; max: number; step: number } {
@@ -57,6 +64,7 @@ export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | nul
       categories: data.categories.filter(keepPoint),
       x_values: data.x_values ? data.x_values.filter(keepPoint) : null,
       series: kept.map((i) => ({ ...data.series[i], values: data.series[i].values.filter(keepPoint) })),
+      waterfall: data.waterfall?.filter(keepPoint),
       hidden_series: [],
       hidden_points: [],
     },
@@ -77,6 +85,7 @@ export interface ChartSettings {
   dataLabels?: boolean;
   categoryAxisTitle?: string;
   valueAxisTitle?: string;
+  waterfallColors?: WaterfallColors;
 }
 
 /** Everything about a chart that `ChartSvg` draws, for the sheet, printing and dashboards alike. */
@@ -93,6 +102,7 @@ export function chartSettings(c: Chart): ChartSettings {
     dataLabels: c.data_labels,
     categoryAxisTitle: c.category_axis_title,
     valueAxisTitle: c.value_axis_title,
+    waterfallColors: c.waterfall_colors,
   };
 }
 
@@ -139,7 +149,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
   const titleH = data.title ? 30 * z : 10 * z;
   const legendH = props.legend ? 22 * z : 0;
   const pie = kind === "Pie" || kind === "Doughnut";
-  const items = pie
+  const fallColors = props.waterfallColors ?? WATERFALL_COLORS;
+  const items = kind === "Waterfall"
+    ? [{ name: tr("증가"), color: fallColors.up }, { name: tr("감소"), color: fallColors.down }, { name: tr("총계"), color: fallColors.total }]
+    : pie
     ? data.categories.map((c, i) => ({ name: c, color: SERIES_COLORS[i % SERIES_COLORS.length] }))
     : data.series.map((s, i) => ({ name: s.name, color: SERIES_COLORS[i % SERIES_COLORS.length] }));
   const out: React.ReactNode[] = [];
@@ -182,6 +195,8 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       }
       a0 = a1;
     });
+  } else if (kind === "Radar") {
+    out.push(...radarNodes({ data, box: { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label }));
   } else {
     const horizontal = kind === "Bar";
     // Series of the chart's own kind are stacked, separately on each axis.
@@ -193,6 +208,9 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       const stacked = stackSpans(members.map((i) => data.series[i].values), grouping === "Percent", kind === "Column" || kind === "Bar");
       members.forEach((i, j) => (spans[i] = stacked[j]));
     }
+    // The core has worked out where the bars of a waterfall float.
+    const bars = kind === "Waterfall" ? data.waterfall : null;
+    if (bars && data.series[0]) spans[0] = data.series[0].values.map((v, i) => (v === null ? null : bars[i]));
     const percentAxis = (onSecondary: boolean) => grouping === "Percent" && data.series.some((_, i) => isStacked(i) && secondary.has(i) === onSecondary);
     const axisText = (v: number, onSecondary = false) => (percentAxis(onSecondary) ? `${+(v * 100).toFixed(1)}%` : fmt(v));
     const axisValues = (onSecondary: boolean) =>
@@ -272,7 +290,9 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const xPos = (v: number) => (xsc ? plot.x + ((v - xsc.min) / (xsc.max - xsc.min)) * plot.w : 0);
     // Category labels (thinned when crowded).
     if (!scatter) {
-      const every = Math.max(1, Math.ceil((n * fs * 2.6) / (horizontal ? plot.h * 2.2 : plot.w)));
+      // Bin labels are longer than the usual ones.
+      const wide = kind === "Histogram" ? Math.max(2.6, data.categories.reduce((a, c) => Math.max(a, c.length), 0) * 0.55 + 0.6) : 2.6;
+      const every = Math.max(1, Math.ceil((n * fs * wide) / (horizontal ? plot.h * 2.2 : plot.w)));
       data.categories.forEach((c, i) => {
         if (i % every) return;
         out.push(
@@ -305,13 +325,19 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       ),
     );
     // Bars next to each other share the category's band; a stack takes one place.
+    const isBar = (k: ChartKind) => k === "Column" || k === "Bar" || k === "Histogram" || k === "Waterfall";
     const slots = new Map<string, number>();
     const slotKey = (si: number) => (isStacked(si) ? `stack${secondary.has(si)}` : `s${si}`);
     data.series.forEach((_, si) => {
       const k = kindFor(si);
-      if ((k === "Column" || k === "Bar") && !slots.has(slotKey(si))) slots.set(slotKey(si), slots.size);
+      if (isBar(k) && !slots.has(slotKey(si))) slots.set(slotKey(si), slots.size);
     });
     const ns = Math.max(1, slots.size);
+    // From the end of each bar of a waterfall to the start of the next.
+    bars?.slice(1).forEach((_, i) => {
+      const y = valuePos(bars[i].to);
+      out.push(<line key={`cn${i}`} className="waterfall-link" x1={catPos(i)} x2={catPos(i + 1)} y1={y} y2={y} stroke="#A6A6A6" strokeWidth={z} />);
+    });
     if (secondaryScale && !horizontal) {
       const rightTicks: number[] = [];
       for (let v = secondaryScale.min; v <= secondaryScale.max + secondaryScale.step / 2; v += secondaryScale.step) rightTicks.push(v);
@@ -326,16 +352,20 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       const useSecondary = secondary.has(si);
       const stacked = isStacked(si);
       const seriesValuePos = (v: number) => valuePos(v, useSecondary);
-      if (seriesKind === "Column" || seriesKind === "Bar") {
-        const inner = band * 0.62;
+      if (isBar(seriesKind)) {
+        // The bins of a histogram touch, told apart by a thin white edge.
+        const histogram = seriesKind === "Histogram";
+        const inner = histogram ? band : band * 0.62;
         const bw = inner / ns;
+        const thick = bw * (histogram ? 1 : 0.92);
         s.values.forEach((v, i) => {
           if (v === null) return;
           const start = catPos(i) - inner / 2 + bw * slots.get(slotKey(si))!;
           const span = spans[si][i]!;
           const p = seriesValuePos(span.to);
           const seriesZero = seriesValuePos(span.from);
-          const mid = start + (bw * 0.92) / 2;
+          const mid = start + thick / 2;
+          const barColor = bars ? waterfallColor(fallColors, v, bars[i].total) : color;
           if (stacked) {
             const c = (p + seriesZero) / 2;
             if (horizontal) label(`dl${si}-${i}`, c, mid + fs * 0.35, v, onColor(color));
@@ -344,9 +374,9 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
           else label(`dl${si}-${i}`, mid, v < 0 ? p + fs : p - 3 * z, v);
           out.push(
             horizontal ? (
-              <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={bw * 0.92} fill={color} />
+              <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={thick} fill={color} />
             ) : (
-              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, seriesZero)} width={bw * 0.92} height={Math.abs(p - seriesZero)} fill={color} />
+              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, seriesZero)} width={thick} height={Math.abs(p - seriesZero)} fill={barColor} stroke={histogram ? "#fff" : undefined} strokeWidth={histogram ? 0.75 * z : undefined} />
             ),
           );
         });
@@ -387,7 +417,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       }
       // 추세선 (선형): least squares over the points, as Excel draws it.
       // Excel has none for stacked series.
-      if (props.trendline && !stacked) {
+      if (props.trendline && !stacked && TRENDLINE_KINDS.includes(kind)) {
         const pts = s.values.map((v, i) => (v === null ? null : ([scatter ? (xs[i] ?? 0) : i + 1, v] as const))).filter((p): p is readonly [number, number] => !!p);
         if (pts.length >= 2) {
           const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
