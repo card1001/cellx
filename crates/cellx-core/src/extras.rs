@@ -362,6 +362,11 @@ pub enum ShowAs {
     PercentOfColumn,
     /// 행 합계 비율.
     PercentOfRow,
+    /// 상위 행 합계 비율: of the total of the group the row is in.
+    PercentOfParentRow,
+    /// 상위 열 합계 비율: of the total of the group the column is in, which
+    /// with CellX's single column field is the row's total.
+    PercentOfParentColumn,
     /// 누계 along a row or column field.
     RunningTotal { field: String },
 }
@@ -458,6 +463,10 @@ pub struct PivotDef {
     /// Keep only the first this many rows (after sorting).
     #[serde(default)]
     pub top: Option<u32>,
+    /// 소계: the row fields whose groups show one. A field that is not there,
+    /// or the last row field, has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtotals: Vec<PivotSubtotal>,
     /// What each row and column of an Excel pivot table's cells stands for
     /// (its `rowItems` and `colItems`), while they are still the cells read
     /// from an xlsx file (CellX lays them out again when it refreshes).
@@ -545,6 +554,15 @@ pub enum DateGroup {
 pub struct PivotDateGroup {
     pub field: String,
     pub group: DateGroup,
+}
+
+/// The subtotals of a row field's groups.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PivotSubtotal {
+    pub field: String,
+    /// 그룹 상단에 표시; otherwise below the group.
+    #[serde(default)]
+    pub top: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
