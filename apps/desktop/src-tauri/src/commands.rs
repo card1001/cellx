@@ -1002,6 +1002,12 @@ pub async fn save_pivot(state: State<'_, AppState>, def: PivotDef, new_sheet: bo
     edit(&state, |wb| wb.save_pivot(def, new_sheet))
 }
 
+/// The calculated fields of a pivot being edited, checked and tidied up.
+#[tauri::command]
+pub async fn check_pivot_calculated(state: State<'_, AppState>, def: PivotDef) -> CmdResult<Vec<cellx_core::calcfield::PivotCalcField>> {
+    read(&state, |wb| wb.check_pivot_calculated(&def))
+}
+
 #[tauri::command]
 pub async fn refresh_pivots(state: State<'_, AppState>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.refresh_pivots())

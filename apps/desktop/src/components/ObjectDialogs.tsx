@@ -5,9 +5,11 @@ import { groupModelFields, parseModelField } from "../pivotModel";
 import { groupMeasures, toggleMeasure } from "../measures";
 import { type Aggregate, api, type CfView, type Chart, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { SHOW_AS, baseFields, dropLostBases, duplicateValue, removeValue, setShowAs, showAsKey } from "../pivotValues";
+import { isCalculated } from "../pivotCalc";
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS, STACKABLE_KINDS } from "./Chart";
 import { Modal } from "./Dialogs";
+import { PivotCalcFields } from "./PivotCalcFields";
 
 // ---------------------------------------------------------------- 선택하여 붙여넣기
 
@@ -276,7 +278,7 @@ export function PivotDialog(props: {
                 const v = e.target.value;
                 const s: PivotSource = v === "model" ? { kind: "Model" } : v === "range" ? { kind: "Range", range: source.kind === "Range" ? source.range : "" } : { kind: "Table", name: v.slice(2) };
                 // Field names differ between sources, so field settings are dropped.
-                setDef({ ...def, source: s, rows: [], columns: null, values: [], filters: [], date_groups: [], sort: null });
+                setDef({ ...def, source: s, rows: [], columns: null, values: [], calculated: [], filters: [], date_groups: [], sort: null });
               }}
             >
               <option value="range">{tr("시트 범위")}</option>
@@ -332,6 +334,7 @@ export function PivotDialog(props: {
                   ))}
                 </details>
               ))}
+            {source.kind !== "Model" && (fields.length > 0 || !!def.calculated?.length) && <PivotCalcFields def={def} fields={fields} onChange={setDef} />}
             {source.kind === "Model" && <div className="muted">{tr("여러 표의 필드는 관계(데이터 탭 → 관계)로 이어져 있어야 합니다.")}</div>}
             {fields.length === 0 && !error && <div className="muted">{tr("머리글 행이 있는 범위를 지정하세요.")}</div>}
           </div>
@@ -355,6 +358,8 @@ export function PivotDialog(props: {
                   <div className="pivot-value-name">
                     {v.measure ? (
                       <span>{tr("측정값")}: {v.measure}</span>
+                    ) : isCalculated(def, v.field) ? (
+                      <span>{tr("합계")} : {v.field}</span>
                     ) : (
                       <span>
                         <select

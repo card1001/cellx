@@ -2132,6 +2132,7 @@ impl Workbook {
             || !self.quality_rules.is_empty()
             || !self.data_model.is_empty()
             || !self.solver_models.is_empty()
+            || self.has_unwritable_calculated_fields()
     }
 }
 

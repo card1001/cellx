@@ -461,6 +461,7 @@ mod tests {
             rows: vec!["지역".into()],
             columns: None,
             values: vec![PivotValue { field: "금액".into(), agg: Aggregate::Sum, measure: None, show_as: None }],
+            calculated: Vec::new(),
             sheet: 0,
             row: 1,
             col: 6,

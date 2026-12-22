@@ -2156,6 +2156,11 @@ Object.assign(traditionalChinese, {
   "해 찾기 모델":"規劃求解模型",
   "지정값이 올바르지 않습니다":"目標值無效",
 });
+// Calculated fields of pivots.
+Object.assign(english, {"계산 필드": "Calculated Fields", "계산 필드 추가...": "Add Calculated Field...", "필드 삽입": "Insert Field", "각 필드의 합계로 계산합니다. 공백이나 기호가 있는 이름은 작은따옴표로 묶으세요.": "Works on the sum of each field. Put names with spaces or symbols in single quotes."});
+Object.assign(japanese, {"계산 필드": "集計フィールド", "계산 필드 추가...": "集計フィールドの追加...", "필드 삽입": "フィールドの挿入", "각 필드의 합계로 계산합니다. 공백이나 기호가 있는 이름은 작은따옴표로 묶으세요.": "各フィールドの合計で計算します。空白や記号を含む名前は一重引用符で囲んでください。"});
+Object.assign(simplifiedChinese, {"계산 필드": "计算字段", "계산 필드 추가...": "添加计算字段...", "필드 삽입": "插入字段", "각 필드의 합계로 계산합니다. 공백이나 기호가 있는 이름은 작은따옴표로 묶으세요.": "按每个字段的合计进行计算。名称含空格或符号时，请用单引号括起来。"});
+Object.assign(traditionalChinese, {"계산 필드": "計算欄位", "계산 필드 추가...": "新增計算欄位...", "필드 삽입": "插入欄位", "각 필드의 합계로 계산합니다. 공백이나 기호가 있는 이름은 작은따옴표로 묶으세요.": "依每個欄位的加總進行計算。名稱含空格或符號時，請用單引號括起來。"});
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
