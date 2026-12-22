@@ -664,6 +664,8 @@ fn parse_call_args(inner: &str, is_table: &dyn Fn(&str) -> bool) -> Result<Vec<A
                 Ok(e) if !matches!(e, colexpr::ColExpr::Column { .. }) => {
                     args.push(Arg(vec![Term::Calc(Box::new(e))]))
                 }
+                // Both failed: the column expression says what it does not take.
+                Err(e) if strict.is_err() => return Err(e),
                 _ => args.push(strict?),
             },
         }
@@ -1392,11 +1394,11 @@ mod tests {
         // The bridge's own syntax stays as it was; a quoted sheet name keeps its comma.
         assert!(matches!(&call.args[6].0[..], [Term::Cell(CellRef { sheet: Some(s), .. })] if s == "Q1, Q2"));
         // An expression over a data-sheet column is a column expression
-        // (SUMPRODUCT and SUM); a function over a column is still refused.
+        // (SUMPRODUCT and SUM); functions it does not know are refused.
         let call = find_calls("=SUM(sales[amount]*2)", &is_sales).remove(0).unwrap();
         assert!(matches!(&call.args[0].0[..], [Term::Calc(_)]));
         assert_eq!(num(run("=SUM(sales[amount]*2)")), 1400.0);
-        assert!(find_calls("=SUM(sales[amount]^2)", &is_sales)[0].is_err());
+        assert!(find_calls("=SUM(BESSELJ(sales[amount],1))", &is_sales)[0].is_err());
     }
 
     #[test]
