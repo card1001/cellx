@@ -38,6 +38,7 @@ pub mod ai;
 pub mod audit;
 pub mod book;
 pub mod chartkinds;
+pub mod checkbox;
 pub mod pictures;
 pub mod pivot_subtotals;
 pub mod pivotxml;

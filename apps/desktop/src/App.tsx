@@ -1088,6 +1088,15 @@ export default function App() {
     if (st) await afterChange(st);
   };
 
+  const insertCheckboxes = async () => {
+    const st = await onSheetOnly("확인란", (s) => api.insertCheckboxes(s, ranges()));
+    if (st) await afterChange(st);
+  };
+  const toggleCheckboxes = async (rs: Range[]) => {
+    const st = await onSheetOnly("확인란", (s) => api.toggleCheckboxes(s, rs));
+    if (st) await afterChange(st);
+  };
+
   const autosum = async (fn = "SUM") => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return;
@@ -2008,6 +2017,9 @@ export default function App() {
     } else if (k === "F5") {
       handled();
       actions.goToDialog();
+    } else if (k === " " && !mod && !e.shiftKey && !e.altKey && sourceRef.current?.cell(f.r, f.c)?.checkbox !== undefined) {
+      handled();
+      void toggleCheckboxes(ranges());
     } else if (k === " " && e.shiftKey && !mod) {
       handled();
       setSelection({ anchor: { r: range().r0, c: colCount() }, focus: { r: f.r, c: 1 } });
@@ -2263,6 +2275,11 @@ export default function App() {
       drag.current = "cell";
       const at = clamp({ r: h.r, c: h.c });
       select(e.shiftKey ? selectionRef.current.anchor : at, at);
+      // A click on a checkbox toggles it (not while an entry is being typed).
+      if (h.box && !sessionRef.current && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        if (lockedCell(at)) setMsgBox(PROTECTED_MSG);
+        else void toggleCheckboxes([{ r0: at.r, c0: at.c, r1: at.r, c1: at.c }]);
+      }
       // A click on a hyperlink follows it; holding the button selects the cell (Excel).
       linkClick.current = sourceRef.current?.cell(h.r, h.c)?.link && !e.shiftKey && !e.ctrlKey && !e.metaKey ? { r: h.r, c: h.c, t: Date.now() } : null;
     }
@@ -2529,6 +2546,7 @@ export default function App() {
     manageCf: () => tabRef.current.kind === "sheet" && setDialog({ kind: "cfManager" }),
     insertChart: (k) => void insertChart(k),
     insertPicture: () => void insertPicture(),
+    insertCheckbox: () => void insertCheckboxes(),
     insertShape: (k) => void insertShape(k),
     insertSparklines: (k) => insertSparklines(k),
     insertSlicer: () => void insertSlicer(),

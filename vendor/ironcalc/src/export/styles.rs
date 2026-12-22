@@ -165,6 +165,25 @@ fn get_cell_style_xfs_xml(styles: &Styles) -> String {
     )
 }
 
+/// CellX: marks an `<xf>` as a checkbox through the feature property bag part.
+const CHECKBOX_XF_EXT: &str = concat!(
+    r#"<extLst><ext uri="{C7286773-470A-42A8-94C5-96B5CB345126}" "#,
+    r#"xmlns:xfpb="http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag">"#,
+    r#"<xfpb:xfComplement i="0"/></ext></extLst>"#,
+);
+
+/// CellX: the part that `xfComplement i="0"` points into: one checkbox control.
+pub(crate) const CHECKBOX_PROPERTY_BAG: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<FeaturePropertyBags xmlns="http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag">"#,
+    r#"<bag type="Checkbox"/>"#,
+    r#"<bag type="XFControls"><bagId k="CellControl">0</bagId></bag>"#,
+    r#"<bag type="XFComplement"><bagId k="XFControls">1</bagId></bag>"#,
+    r#"<bag type="XFComplements" extRef="XFComplementsMapperExtRef">"#,
+    r#"<a k="MappedFeaturePropertyBags"><bagId>2</bagId></a></bag>"#,
+    r#"</FeaturePropertyBags>"#,
+);
+
 fn get_cell_xfs_xml(styles: &Styles) -> String {
     let cell_xfs = &styles.cell_xfs;
     let mut cell_xfs_str: Vec<String> = vec![];
@@ -217,11 +236,14 @@ fn get_cell_xfs_xml(styles: &Styles) -> String {
                 {apply_number_format_str}\
                 {apply_border_str}"
         );
-        if let Some(alignment) = &cell_xf.alignment {
-            let alignment = get_alignment(alignment);
-            cell_xfs_str.push(format!("<xf {properties}>{alignment}</xf>"));
-        } else {
+        let mut children = cell_xf.alignment.as_ref().map(get_alignment).unwrap_or_default();
+        if cell_xf.checkbox {
+            children.push_str(CHECKBOX_XF_EXT);
+        }
+        if children.is_empty() {
             cell_xfs_str.push(format!("<xf {properties}/>"));
+        } else {
+            cell_xfs_str.push(format!("<xf {properties}>{children}</xf>"));
         }
     }
     let style_count = cell_xfs.len();

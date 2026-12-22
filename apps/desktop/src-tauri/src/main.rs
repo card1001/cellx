@@ -235,6 +235,8 @@ fn main() {
             commands::set_iteration,
             commands::relationships,
             selection_commands::clear_ranges,
+            selection_commands::insert_checkboxes,
+            selection_commands::toggle_checkboxes,
             selection_commands::go_to_special,
             selection_commands::format_ranges,
             selection_commands::fill_ranges,
