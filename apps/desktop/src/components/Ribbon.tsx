@@ -79,6 +79,7 @@ export interface RibbonActions {
   insertShape(kind: import("../api").ShapeKind): void;
   insertSparklines(kind: import("../api").SparkKind): void;
   insertSlicer(): void;
+  insertTimeline(): void;
   insertPivot(): void;
   refreshAll(): void;
   newMemo(): void;
@@ -133,6 +134,8 @@ export interface RibbonActions {
   protectSheet(): void;
   protectBook(): void;
   date1904(): void;
+  /** Shows or hides the 빠른 분석 button. */
+  quickAnalysis(): void;
   iterate(): void;
   customViews(): void;
   compareBooks(): void;
@@ -168,6 +171,7 @@ interface Props {
   protectedBook: boolean;
   hasArrows: boolean;
   date1904: boolean;
+  quickAnalysis?: boolean;
   painting: boolean;
   iterate: boolean;
   /** 명령 검색을 닫으면 입력을 격자로 돌려준다. */
@@ -320,6 +324,14 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                 onClick={a.iterate}
               >
                 <span className="ic">🔁</span>{tr("반복 계산")}
+              </Btn>
+              <Btn
+                big
+                title={tr("빠른 분석 단추: 범위를 선택하면 오른쪽 아래에 단추를 표시합니다 (Ctrl+Q는 항상 사용할 수 있습니다)")}
+                on={props.quickAnalysis}
+                onClick={a.quickAnalysis}
+              >
+                <span className="ic">⚡</span>{tr("빠른 분석 단추")}
               </Btn>
             </Group>
             <Group label={tr("정보")}>
@@ -747,8 +759,11 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               ))}
             </Group>
             <Group label={tr("필터")}>
-              <Btn big title={tr("표의 열로 필터링하는 슬라이서를 삽입합니다")} disabled={!props.table} onClick={a.insertSlicer}>
+              <Btn big title={tr("표의 열로 필터링하는 슬라이서를 삽입합니다")} onClick={a.insertSlicer}>
                 <span className="ic">▦</span>{tr("슬라이서")}
+              </Btn>
+              <Btn big title={tr("피벗 테이블의 날짜 필드를 기간으로 필터링합니다")} onClick={a.insertTimeline}>
+                <span className="ic">⏱</span>{tr("시간 표시 막대")}
               </Btn>
             </Group>
             <Group label={tr("링크")}>

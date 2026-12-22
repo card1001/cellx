@@ -36,6 +36,9 @@ pub struct Slicer {
     pub pivot: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_pivots: Vec<u32>,
+    /// A 시간 표시 막대 instead of buttons (always of a pivot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<crate::timeline::Timeline>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -52,6 +55,9 @@ pub struct SlicerView {
     pub items: Vec<SlicerItem>,
     /// Some value is filtered out (the 필터 지우기 button is on).
     pub filtered: bool,
+    /// What a timeline shows; `None` for a slicer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<crate::timeline::TimelineView>,
 }
 
 pub(crate) fn compatible(a: &crate::extras::PivotDef, b: &crate::extras::PivotDef) -> bool {
@@ -79,6 +85,7 @@ impl Workbook {
         let mine: Vec<Slicer> = self.slicers.iter().filter(|s| s.sheet == sheet).cloned().collect();
         mine.iter()
             .map(|s| match s.pivot {
+                Some(p) if s.timeline.is_some() => self.timeline_view(s, p),
                 Some(p) => self.pivot_slicer_view(s, p),
                 None => self.slicer_view(s),
             })
@@ -88,9 +95,9 @@ impl Workbook {
     /// A pivot slicer's buttons: the field's values as of the pivot's last
     /// refresh; the selected ones are its filter on the field.
     fn pivot_slicer_view(&mut self, s: &Slicer, pivot: u32) -> SlicerView {
-        let empty = SlicerView { slicer: s.clone(), items: Vec::new(), filtered: false };
+        let empty = SlicerView { slicer: s.clone(), items: Vec::new(), filtered: false, timeline: None };
         let Some(def) = self.pivots.iter().find(|p| p.id == pivot).cloned() else { return empty };
-        let key = format!("{pivot}\u{1}{}\u{1}{}", s.column.to_lowercase(), serde_json::to_string(&(&def.source, &def.filters)).unwrap_or_default());
+        let key = format!("{pivot}\u{1}{}\u{1}{}", s.column.to_lowercase(), serde_json::to_string(&(&def.source, &def.filters, &def.periods)).unwrap_or_default());
         let values = match self.pivot_slicer_items.get(&key) {
             Some(v) => v.clone(),
             None => match self.pivot_slicer_values(&def, &s.column) {
@@ -107,7 +114,7 @@ impl Workbook {
             .map(|(text, available)| SlicerItem { selected: own.is_none_or(|f| f.values.iter().any(|v| *v == text)), text, available })
             .collect();
         let filtered = items.iter().any(|i| !i.selected);
-        SlicerView { slicer: s.clone(), items, filtered }
+        SlicerView { slicer: s.clone(), items, filtered, timeline: None }
     }
 
     /// 삽입 → 슬라이서 on a pivot table: a slicer for one of its source's
@@ -131,8 +138,9 @@ impl Workbook {
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
         let (row, col) = if sheet == def.sheet { (def.row, def.col + def.extent.1.max(1) + 1) } else { (1, 1) };
         let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
-        let slicer = Slicer { id: self.next_object_id, sheet, name, caption, table: String::new(), column: field, anchor, columns: 1, linked_pivots: Vec::new(), pivot: Some(pivot) };
+        let slicer = Slicer { id: self.next_object_id, sheet, name, caption, table: String::new(), column: field, anchor, columns: 1, linked_pivots: Vec::new(), pivot: Some(pivot), timeline: None };
         self.next_object_id += 1;
+        self.guard_object(sheet, &slicer.anchor)?;
         let start = self.begin();
         self.slicers.push(slicer.clone());
         self.commit(start)?;
@@ -140,7 +148,7 @@ impl Workbook {
     }
 
     /// `슬라이서_열`, numbered when taken; also the slicer cache's defined name in xlsx.
-    fn new_slicer_name(&self, column: &str) -> String {
+    pub(crate) fn new_slicer_name(&self, column: &str) -> String {
         let taken = |n: &str| self.slicers.iter().any(|s| s.name.eq_ignore_ascii_case(n));
         let base = format!("슬라이서_{}", column.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>());
         std::iter::once(base.clone()).chain((1..).map(|n| format!("{base}{n}"))).find(|n| !taken(n)).unwrap_or(base)
@@ -168,7 +176,7 @@ impl Workbook {
 
     fn slicer_view(&self, s: &Slicer) -> SlicerView {
         let Some((ts, data, col, _)) = self.slicer_target(s) else {
-            return SlicerView { slicer: s.clone(), items: Vec::new(), filtered: false };
+            return SlicerView { slicer: s.clone(), items: Vec::new(), filtered: false, timeline: None };
         };
         let filter = self.filters.iter().find(|f| f.sheet == ts);
         let own = filter.and_then(|f| f.columns.iter().find(|c| c.col == col));
@@ -187,7 +195,7 @@ impl Workbook {
         }
         items.sort_by(|a, b| crate::datatools::compare_values(&a.0, &b.0, false));
         let filtered = items.iter().any(|(_, i)| !i.selected);
-        SlicerView { slicer: s.clone(), items: items.into_iter().map(|(_, i)| i).collect(), filtered }
+        SlicerView { slicer: s.clone(), items: items.into_iter().map(|(_, i)| i).collect(), filtered, timeline: None }
     }
 
     /// 삽입 → 슬라이서: a slicer for a table's column, next to the table.
@@ -197,8 +205,9 @@ impl Workbook {
         let name = self.new_slicer_name(&column);
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
         let anchor = Anchor { row: t.range.r0, col: t.range.c1 + 2, dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
-        let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1, linked_pivots: Vec::new(), pivot: None };
+        let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1, linked_pivots: Vec::new(), pivot: None, timeline: None };
         self.next_object_id += 1;
+        self.guard_object(sheet, &slicer.anchor)?;
         let start = self.begin();
         // The table's filter is what the slicer sets.
         if !self.filters.iter().any(|f| f.sheet == t.sheet) {
@@ -214,12 +223,17 @@ impl Workbook {
     pub fn update_slicer(&mut self, mut slicer: Slicer) -> Result<()> {
         slicer.linked_pivots.sort_unstable();
         slicer.linked_pivots.dedup();
-        let primary = self.slicers.iter().find(|s| s.id == slicer.id).and_then(|s| s.pivot);
+        let current = self.slicers.iter().find(|s| s.id == slicer.id);
+        if let Some(s) = current {
+            self.guard_object(s.sheet, &s.anchor)?;
+        }
+        let primary = current.and_then(|s| s.pivot);
+        let timeline = current.is_some_and(|s| s.timeline.is_some());
         if !slicer.linked_pivots.is_empty() {
             let Some(base) = self.pivots.iter().find(|p| Some(p.id) == primary) else {
                 return Err(CellxError::Calc("피벗 테이블이 없습니다".into()));
             };
-            if slicer.linked_pivots.iter().any(|id| *id == base.id || !self.pivots.iter().any(|p| p.id == *id && compatible(base, p))) {
+            if slicer.linked_pivots.iter().any(|id| *id == base.id || !self.pivots.iter().any(|p| p.id == *id && if timeline { p.source == base.source } else { compatible(base, p) })) {
                 return Err(CellxError::Calc("동일한 원본의 피벗 테이블만 연결할 수 있습니다".into()));
             }
         }
@@ -231,6 +245,7 @@ impl Workbook {
                 column: s.column.clone(),
                 name: s.name.clone(),
                 pivot: s.pivot,
+                timeline: s.timeline.map(|old| slicer.timeline.unwrap_or(old)),
                 columns: slicer.columns.clamp(1, 20),
                 anchor: Anchor { width: slicer.anchor.width.max(40.0), height: slicer.anchor.height.max(40.0), row: slicer.anchor.row.max(1), col: slicer.anchor.col.max(1), ..slicer.anchor },
                 ..slicer
@@ -240,7 +255,16 @@ impl Workbook {
         Ok(())
     }
 
+    /// Sheet protection keeps the objects of a sheet as they are.
+    pub(crate) fn guard_object(&self, sheet: u32, anchor: &Anchor) -> Result<()> {
+        let at = CellRange { r0: anchor.row, c0: anchor.col, r1: anchor.row, c1: anchor.col };
+        self.guard(sheet, at, crate::sheetopts::Guard::Objects)
+    }
+
     pub fn delete_slicer(&mut self, id: u32) -> Result<()> {
+        if let Some(s) = self.slicers.iter().find(|s| s.id == id) {
+            self.guard_object(s.sheet, &s.anchor)?;
+        }
         let start = self.begin();
         self.slicers.retain(|s| s.id != id);
         self.commit(start)?;
@@ -249,7 +273,7 @@ impl Workbook {
 
     /// Clicking buttons: the values to show, or `None` for 필터 지우기.
     pub fn slicer_select(&mut self, id: u32, values: Option<Vec<String>>) -> Result<RecalcStats> {
-        let s = self.slicers.iter().find(|s| s.id == id).cloned().ok_or_else(|| CellxError::Calc("슬라이서가 없습니다".into()))?;
+        let s = self.slicers.iter().find(|s| s.id == id && s.timeline.is_none()).cloned().ok_or_else(|| CellxError::Calc("슬라이서가 없습니다".into()))?;
         if let Some(p) = s.pivot {
             let mut ids = vec![p];
             ids.extend(s.linked_pivots);
@@ -267,6 +291,7 @@ impl Workbook {
     pub(crate) fn slicer_parts(&self, pivots: &[PivotXml]) -> Vec<(u32, SlicerXml)> {
         self.slicers
             .iter()
+            .filter(|s| s.timeline.is_none())
             .filter_map(|s| {
                 if let Some(id) = s.pivot {
                     let px = pivots.iter().find(|p| p.id == id)?;
@@ -373,6 +398,7 @@ impl Workbook {
                 columns: x.columns.max(1),
                 linked_pivots,
                 pivot,
+                timeline: None,
             });
         }
     }
@@ -463,6 +489,7 @@ mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),

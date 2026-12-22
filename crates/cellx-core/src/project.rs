@@ -153,10 +153,14 @@ pub struct SavedTransformRun {
 
 /// Version 2 added model pivots and measure cards. Version 3 prevents older
 /// readers from silently discarding dashboard filters when saving a project.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Write the oldest format that preserves every feature in the workbook.
 pub fn format_version_for(wb: &Workbook) -> u32 {
+    // An older CellX would drop the period filters of timelines.
+    if wb.has_timelines() {
+        return 4;
+    }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {
         return 3;
     }

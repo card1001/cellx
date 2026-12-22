@@ -44,6 +44,7 @@ impl Book {
         if has_tables { items.push("Data"); }
         if wb.bridge_formula_count() > 0 { items.push("Formulas"); }
         if !wb.dashboards().is_empty() { items.push("Dashboard"); }
+        if wb.has_timelines() { items.push("Timeline"); }
         if !wb.data_model().is_empty() { items.push("Data Model"); }
         if !wb.solver_models().is_empty() { items.push("Solver"); }
         if !self.connectors.is_empty() { items.push("Connections"); }
@@ -1544,6 +1545,21 @@ pub async fn delete_slicer(state: State<'_, AppState>, id: u32) -> CmdResult<()>
 #[tauri::command]
 pub async fn slicer_select(state: State<'_, AppState>, id: u32, values: Option<Vec<String>>) -> CmdResult<RecalcStats> {
     edit(&state, |wb| wb.slicer_select(id, values))
+}
+
+#[tauri::command]
+pub async fn pivot_date_fields(state: State<'_, AppState>, pivot: u32) -> CmdResult<Vec<String>> {
+    read(&state, |wb| wb.pivot_date_fields(pivot))
+}
+
+#[tauri::command]
+pub async fn add_timeline(state: State<'_, AppState>, pivot: u32, field: String, sheet: u32) -> CmdResult<Slicer> {
+    edit(&state, |wb| wb.add_timeline(pivot, &field, sheet))
+}
+
+#[tauri::command]
+pub async fn timeline_select(state: State<'_, AppState>, id: u32, period: Option<(String, String)>) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.timeline_select(id, period))
 }
 
 use cellx_core::whatif::Scenario;

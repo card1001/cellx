@@ -2,6 +2,7 @@
 //! Excel pivot tables (a cache that Excel refreshes when it opens the file),
 //! and the pivot tables of xlsx files become CellX pivots again.
 
+use crate::timeline::PivotPeriod;
 use crate::calcfield::PivotCalcField;
 use crate::extras::{parse_range, Aggregate, DateGroup, PivotDateGroup, PivotDef, PivotFilter, PivotSort, PivotSource, PivotSubtotal, PivotValue, ShowAs};
 use crate::ooxml::esc;
@@ -56,7 +57,7 @@ fn aggregate(s: &str) -> Aggregate {
 
 /// The civil date (year, month, day) of an Excel serial number (1900 system,
 /// with its 29 February 1900).
-fn serial_date(serial: f64) -> (i64, u32, u32) {
+pub(crate) fn serial_date(serial: f64) -> (i64, u32, u32) {
     let serial = serial.floor() as i64;
     // Days since 1970-01-01: serial 25569 is 1970-01-01; before 1 March 1900
     // Excel counts the day that never was.
@@ -69,6 +70,27 @@ fn serial_date(serial: f64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+fn in_period(serial: f64, (from, to): (i64, i64)) -> bool {
+    (from..=to).contains(&(serial.floor() as i64))
+}
+
+/// A 1900-system serial number as an xlsx date and time.
+fn date_time(serial: f64) -> String {
+    let seconds = (serial.fract() * 86_400.0).round().min(86_399.0) as u32;
+    let (y, m, d) = serial_date(serial);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
+/// The period that a date field's hidden items stand for: the shown dates are
+/// next to each other and blank is hidden.
+fn hidden_as_period(field: &str, dates: &[String], hidden: &[usize], shown: &[usize]) -> Option<PivotPeriod> {
+    let day = |x: &usize| dates.get(*x).filter(|d| !d.is_empty()).and_then(|d| d.get(..10));
+    let from = shown.iter().filter_map(day).min()?;
+    let to = shown.iter().filter_map(day).max()?;
+    let fits = shown.iter().all(|x| day(x).is_some()) && !hidden.iter().filter_map(day).any(|d| d >= from && d <= to);
+    fits.then(|| PivotPeriod { field: field.to_string(), from: from.to_string(), to: to.to_string() })
 }
 
 fn iso((y, m, d): (i64, u32, u32)) -> String {
@@ -102,6 +124,57 @@ fn a1(r0: i32, c0: i32, r1: i32, c1: i32) -> String {
 }
 
 impl Workbook {
+    /// For each date field with a period filter (in any pivot table of the
+    /// cache), its items: serial numbers in order, `None` for blank last.
+    /// `None` when a period of this pivot table cannot be said with items: the
+    /// field is grouped or also filtered by values, holds something besides
+    /// dates, or no row is in the period.
+    fn pivot_date_items(
+        &self,
+        def: &PivotDef,
+        members: &[&PivotDef],
+        (src, r0, c0, r1): (u32, i32, i32, i32),
+        index: impl Fn(&str) -> Option<usize>,
+    ) -> Option<HashMap<usize, Vec<Option<f64>>>> {
+        let shift = if self.date1904() { 1462.0 } else { 0.0 };
+        let mut out: HashMap<usize, Vec<Option<f64>>> = HashMap::new();
+        for p in members.iter().flat_map(|m| m.periods.iter()) {
+            let i = index(&p.field)?;
+            if members.iter().any(|m| m.date_groups.iter().any(|g| index(&g.field) == Some(i)) || m.filters.iter().any(|f| index(&f.field) == Some(i))) {
+                return None;
+            }
+            if out.contains_key(&i) {
+                continue;
+            }
+            let mut dates = Vec::new();
+            let mut blank = false;
+            for row in (r0 + 1)..=r1 {
+                match self.value(src, row, c0 + i as i32).ok()? {
+                    Scalar::Number(n) if n >= 1.0 => dates.push(n + shift),
+                    Scalar::Empty => blank = true,
+                    _ => return None,
+                }
+            }
+            dates.sort_by(|a, b| a.total_cmp(b));
+            dates.dedup_by_key(|d| date_time(*d));
+            if dates.is_empty() {
+                return None;
+            }
+            let mut items: Vec<Option<f64>> = dates.into_iter().map(Some).collect();
+            if blank {
+                items.push(None);
+            }
+            out.insert(i, items);
+        }
+        for p in &def.periods {
+            let days = crate::timeline::period_days(p).ok()?;
+            if !out.get(&index(&p.field)?)?.iter().flatten().any(|d| in_period(*d, days)) {
+                return None;
+            }
+        }
+        Some(out)
+    }
+
     /// The pivots of sheet ranges as xlsx parts; `cache_id` numbers the caches.
     pub(crate) fn pivot_parts(&self) -> Vec<PivotXml> {
         let names = self.sheet_names();
@@ -127,12 +200,13 @@ impl Workbook {
             let filter_of = |i: usize| def.filters.iter().find(|f| index(&f.field) == Some(i));
             // Fields with a slicer list their items too; off the axes they are
             // no page fields (Excel keeps a slicer's filter in the items alone).
-            let slicer_fields: Vec<usize> = self.slicers.iter().filter(|s| s.pivot == Some(def.id) || s.linked_pivots.contains(&def.id)).filter_map(|s| index(&s.column)).collect();
-            let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some() || slicer_fields.contains(i)).collect();
+            let slicer_fields: Vec<usize> = self.slicers.iter().filter(|s| s.timeline.is_none() && (s.pivot == Some(def.id) || s.linked_pivots.contains(&def.id))).filter_map(|s| index(&s.column)).collect();
+            let period_of = |i: usize| def.periods.iter().find(|p| index(&p.field) == Some(i));
+            let listed: Vec<usize> = (0..fields.len()).filter(|i| axis.contains(i) || filter_of(*i).is_some() || period_of(*i).is_some() || slicer_fields.contains(i)).collect();
             let page_fields: Vec<usize> = listed.iter().copied().filter(|i| !axis.contains(i) && !slicer_fields.contains(i)).collect();
             // A connected group must use the same cache and field-item ordering.
             let peers: Vec<_> = self.pivots.iter().filter(|p| crate::slicers::compatible(def, p)).collect();
-            let shared = self.slicers.iter().any(|s| !s.linked_pivots.is_empty() && peers.iter().any(|p| s.pivot == Some(p.id)));
+            let shared = self.slicers.iter().any(|s| s.timeline.is_none() && !s.linked_pivots.is_empty() && peers.iter().any(|p| s.pivot == Some(p.id)));
             // Calculated fields are cache fields, so a shared cache has those of
             // every table on it.
             let members: Vec<&PivotDef> = if shared { peers.clone() } else { vec![def] };
@@ -142,9 +216,12 @@ impl Workbook {
                 for p in &peers {
                     cache_list.extend(p.rows.iter().chain(p.columns.iter()).filter_map(|f| index(f)));
                     cache_list.extend(p.filters.iter().filter_map(|f| index(&f.field)));
-                    cache_list.extend(self.slicers.iter().filter(|s| s.pivot == Some(p.id)).filter_map(|s| index(&s.column)));
+                    cache_list.extend(self.slicers.iter().filter(|s| s.timeline.is_none() && s.pivot == Some(p.id)).filter_map(|s| index(&s.column)));
                 }
             }
+            // Period filters (timelines) are kept as the dates they leave
+            // selected. A pivot table that cannot say that stays plain cells.
+            let Some(dated) = self.pivot_date_items(def, &members, (src, r0, c0, r1), index) else { continue };
             let mut plain: Vec<bool> = vec![false; fields.len()];
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
@@ -208,6 +285,20 @@ impl Workbook {
                         iso(serial_date(*last)),
                         dates.len(),
                         items[i].len()
+                    ));
+                    continue;
+                }
+                if let Some(dates) = dated.get(&i) {
+                    plain[i] = true;
+                    items[i] = dates.iter().map(|d| d.map_or(String::new(), date_time)).collect();
+                    let shared: String = dates.iter().map(|d| d.map_or("<m/>".to_string(), |v| format!(r#"<d v="{}"/>"#, date_time(v)))).collect();
+                    let filled: Vec<f64> = dates.iter().flatten().copied().collect();
+                    let range = format!(r#"minDate="{}" maxDate="{}""#, date_time(filled[0]), date_time(filled[filled.len() - 1]));
+                    let blank = if filled.len() < dates.len() { r#"containsBlank="1""# } else { r#"containsSemiMixedTypes="0""# };
+                    cache_fields.push_str(&format!(
+                        r#"<cacheField name="{}" numFmtId="14"><sharedItems {blank} containsNonDate="0" containsDate="1" containsString="0" {range} count="{}">{shared}</sharedItems></cacheField>"#,
+                        esc(name),
+                        dates.len()
                     ));
                     continue;
                 }
@@ -285,16 +376,20 @@ impl Workbook {
                         Some(a) => {
                             let a = if a.is_empty() { String::new() } else { format!(r#" axis="{a}""#) };
                             let filter = filter_of(i);
+                            let period = period_of(i).and_then(|p| crate::timeline::period_days(p).ok());
                             let its: String = items[i]
                                 .iter()
                                 .enumerate()
                                 .map(|(x, text)| {
                                     // A filter lists dates, not their groups: grouped items stay shown.
-                                    let hidden = group_of(i).is_none() && filter.is_some_and(|f| !f.values.is_empty() && !f.values.iter().any(|v| v == text));
+                                    let hidden = match (period, dated.get(&i)) {
+                                        (Some(days), Some(dates)) => !dates[x].is_some_and(|d| in_period(d, days)),
+                                        _ => group_of(i).is_none() && filter.is_some_and(|f| !f.values.is_empty() && !f.values.iter().any(|v| v == text)),
+                                    };
                                     if hidden { format!(r#"<item x="{x}" h="1"/>"#) } else { format!(r#"<item x="{x}"/>"#) }
                                 })
                                 .collect();
-                            let multiple = if filter.is_some() { r#" multipleItemSelectionAllowed="1""# } else { "" };
+                            let multiple = if filter.is_some() || period.is_some() { r#" multipleItemSelectionAllowed="1""# } else { "" };
                             // Rows sorted by a value: the first row field, ordered by that data field.
                             // With subtotals CellX sorts the groups of every field.
                             let depth = def.rows.iter().position(|f| index(f) == Some(i));
@@ -700,12 +795,32 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                         .unwrap_or_default()
                 })
                 .collect();
+            // Cache fields that list dates (not grouped ones).
+            let date_fields: Vec<bool> = c
+                .descendants()
+                .filter(|n| n.has_tag_name("cacheField"))
+                .map(|f| {
+                    !f.children().any(|n| n.has_tag_name("fieldGroup"))
+                        && f.children().any(|n| n.has_tag_name("sharedItems") && n.attribute("containsDate") == Some("1") && n.children().any(|d| d.has_tag_name("d")))
+                })
+                .collect();
             let mut filters = Vec::new();
+            let mut periods = Vec::new();
             let mut sort = None;
             for (i, pf) in field_nodes.iter().enumerate() {
                 let Some(name) = fields.get(i) else { continue };
                 let items: Vec<roxmltree::Node> = pf.descendants().filter(|n| n.has_tag_name("item") && n.attribute("t").is_none()).collect();
-                if items.iter().any(|n| n.attribute("h") == Some("1")) {
+                let period = if date_fields.get(i) == Some(&true) && items.iter().any(|n| n.attribute("h") == Some("1")) {
+                    let index = |hidden: bool| -> Vec<usize> {
+                        items.iter().filter(|n| (n.attribute("h") == Some("1")) == hidden).filter_map(|n| n.attribute("x")?.parse().ok()).collect()
+                    };
+                    shared.get(i).and_then(|dates| hidden_as_period(name, dates, &index(true), &index(false)))
+                } else {
+                    None
+                };
+                if let Some(period) = period {
+                    periods.push(period);
+                } else if items.iter().any(|n| n.attribute("h") == Some("1")) {
                     let values = items
                         .iter()
                         .filter(|n| n.attribute("h") != Some("1"))
@@ -749,6 +864,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 extent: (lr1 - lr0 + 1, lc1 - lc0 + 1),
                 filters,
                 date_groups,
+                periods,
                 sort,
                 top,
                 subtotals: subtotals,
@@ -1169,6 +1285,7 @@ mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -1232,6 +1349,7 @@ mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -1294,6 +1412,7 @@ mod tests {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: group.map(|group| PivotDateGroup { field: "날짜".into(), group }).into_iter().collect(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),
@@ -1420,6 +1539,7 @@ mod tests {
                 PivotFilter { field: "지역".into(), values: vec!["서울".into(), "부산".into()] },
             ],
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: Some(PivotSort { value: 0, descending: true }),
             top: Some(2),
             subtotals: Vec::new(),
@@ -1491,6 +1611,7 @@ mod tests {
                 extent: (0, 0),
                 filters: Vec::new(),
                 date_groups: vec![PivotDateGroup { field: "날짜".into(), group }],
+                periods: Vec::new(),
                 sort: None,
                 top: None,
                 subtotals: Vec::new(),
@@ -1572,6 +1693,7 @@ fn write_feature_sample() {
             extent: (0, 0),
             filters: Vec::new(),
             date_groups: Vec::new(),
+            periods: Vec::new(),
             sort: None,
             top: None,
             subtotals: Vec::new(),

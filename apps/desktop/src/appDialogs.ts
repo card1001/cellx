@@ -38,7 +38,7 @@ export type Dialog =
   | { kind: "shapeFormat"; shape: Shape }
   | { kind: "sparkCreate"; spark: SparkKind; data: string; location: string }
   | { kind: "sparkStyle"; group: SparklineGroup }
-  | { kind: "slicerInsert"; table: string; columns: string[]; pivot?: number }
+  | { kind: "slicerInsert"; table: string; columns: string[]; pivot?: number; timeline?: boolean }
   | { kind: "dataTable"; range: Range }
   | { kind: "series"; range: Range; defaults: import("./api").SeriesDefaults }
   | { kind: "consolidate"; dest: Pos; sheet: string }
