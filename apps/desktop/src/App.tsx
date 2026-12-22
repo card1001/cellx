@@ -2918,6 +2918,7 @@ export default function App() {
         iterate={!!info?.iterate}
         painting={!!painter}
         hasArrows={arrows.length > 0}
+        focusGrid={focusGrid}
       />
 
       <div className="formula-bar">

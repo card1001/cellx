@@ -10,6 +10,8 @@ import { CHART_KINDS } from "./Chart";
 import { FORMAT_CHOICES, formatLabel } from "../formats";
 import { ColorPicker } from "./ColorPicker";
 import { CellStyleMenu, type CellStyleActions } from "./CellStyles";
+import { CommandSearch } from "./CommandSearch";
+import { buildCommands } from "../commandSearch";
 
 /** The letter on the font buttons: 가 in Korean Excel, B / I / U / S / A elsewhere. */
 function glyph(kind: "a" | "b" | "i" | "u" | "s"): string {
@@ -168,12 +170,15 @@ interface Props {
   date1904: boolean;
   painting: boolean;
   iterate: boolean;
+  /** 명령 검색을 닫으면 입력을 격자로 돌려준다. */
+  focusGrid?(): void;
 }
 
 const TABS = ["파일", "홈", "삽입", "페이지 레이아웃", "수식", "데이터", "검토", "보기"] as const;
 type Tab = (typeof TABS)[number] | "표 디자인";
+export const RIBBON_TABS: readonly Tab[] = [...TABS, "표 디자인"];
 
-function Group(props: { label: string; children: ReactNode }) {
+export function Group(props: { label: string; children: ReactNode }) {
   return (
     <div className="rgroup">
       <div className="rgroup-body">{props.children}</div>
@@ -182,7 +187,7 @@ function Group(props: { label: string; children: ReactNode }) {
   );
 }
 
-function Btn(props: {
+export function Btn(props: {
   children: ReactNode;
   title: string;
   onClick(e: React.MouseEvent): void;
@@ -218,6 +223,18 @@ export function Ribbon(props: Props) {
   const [tab, setTab] = useState<Tab>("홈");
   // The contextual 표 디자인 tab goes away when the active cell leaves the table.
   if (tab === "표 디자인" && !props.table) setTab("홈");
+  const search = (
+    <CommandSearch
+      build={() => buildCommands((t) => ribbonView(props, t as Tab), RIBBON_TABS, { Group, Btn })}
+      openTab={(t) => setTab(t as Tab)}
+      focusGrid={() => props.focusGrid?.()}
+    />
+  );
+  return ribbonView(props, tab, setTab, search);
+}
+
+/** 한 탭을 골랐을 때의 리본. 명령 검색이 탭마다 읽을 수 있도록 훅 없이 그린다. */
+export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = () => {}, search?: ReactNode) {
   const a = props.actions;
   const s = props.style;
   const fnItems = (names: string[]): MenuItem[] =>
@@ -254,6 +271,7 @@ export function Ribbon(props: Props) {
             {tr("표 디자인")}
           </button>
         )}
+        {search}
         <div className="qat">
           <button className="rb" title={tr("저장 (Ctrl+S)")} onClick={a.save} onMouseDown={(e) => e.preventDefault()}>
             💾
@@ -470,9 +488,9 @@ export function Ribbon(props: Props) {
                   title={tr("표시 형식")}
                 >
                   {FORMAT_CHOICES.map((f) => (
-                    <option key={f.code}>{tr(f.label)}</option>
+                    <option key={f.code} value={f.label}>{tr(f.label)}</option>
                   ))}
-                  <option>{tr("사용자 지정")}</option>
+                  <option value="사용자 지정">{tr("사용자 지정")}</option>
                 </select>
                 <div className="row">
                   <Btn title={tr("통화 (₩)")} onClick={() => a.style("num_fmt", "₩#,##0")}>
