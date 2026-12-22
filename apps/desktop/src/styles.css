@@ -742,3 +742,15 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
   [data-theme="dark"] .sql-hl-comment { color: #acd981; }
   [data-theme="dark"] .sql-hl-name { color: #d6b5ff; }
 }
+
+/* 명령 검색(Alt+Q) */
+.cmdsearch { margin-left: auto; align-self: center; min-width: 0; }
+.cmdsearch input { width: 220px; max-width: 100%; height: 21px; border: 1px solid rgba(255,255,255,.55); border-radius: 3px; padding: 0 8px; color: #222; background: #fff; font: inherit; font-size: 11px; }
+.cmdsearch + .qat { margin-left: 8px; }
+.cmdsearch-list { position: fixed; z-index: 60; width: 420px; max-width: calc(100vw - 8px); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,.15); color: var(--text, inherit); }
+.cmdsearch-list .menu-item { flex: none; }
+.cmdsearch-list .menu-item.on { background: var(--accent-soft); }
+.cmdsearch-list .menu-item.off { color: #a1a1aa; cursor: default; }
+.cmdsearch-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; }
+.cmdsearch-path { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+.cmdsearch-head { padding: 4px 10px; color: var(--muted); font-size: 11px; }
