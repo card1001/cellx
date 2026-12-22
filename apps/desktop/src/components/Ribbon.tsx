@@ -90,6 +90,8 @@ export interface RibbonActions {
   hasFilter(): boolean;
   textToColumns(): void;
   flashFill(): void;
+  fillSeries(): void;
+  consolidate(): void;
   removeDuplicates(): void;
   validation(): void;
   goalSeek(): void;
@@ -606,6 +608,8 @@ export function Ribbon(props: Props) {
                   items={[
                     { label: tr("아래로"), shortcut: "Ctrl+D", onClick: () => a.fill("down") },
                     { label: tr("오른쪽"), shortcut: "Ctrl+R", onClick: () => a.fill("right") },
+                    { separator: true },
+                    { label: tr("계열..."), onClick: a.fillSeries },
                   ]}
                 />
                 <Dropdown
@@ -960,6 +964,9 @@ export function Ribbon(props: Props) {
               </Btn>
               <Btn big title={tr("셀에 입력할 수 있는 값을 제한합니다")} onClick={a.validation}>
                 <span className="ic">☑</span>{tr("데이터 유효성 검사")}
+              </Btn>
+              <Btn big title={tr("여러 범위의 데이터를 한곳에 합쳐 요약합니다")} onClick={a.consolidate}>
+                <span className="ic">⧈</span>{tr("통합")}
               </Btn>
             </Group>
             <Group label={tr("예측")}>

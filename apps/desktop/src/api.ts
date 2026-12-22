@@ -575,6 +575,42 @@ export interface RecalcStats {
   not_converged?: boolean;
 }
 
+/** 홈 → 채우기 → 계열. */
+export interface SeriesOptions {
+  by_columns: boolean;
+  kind: "linear" | "growth" | "date" | "auto_fill";
+  unit: "day" | "weekday" | "month" | "year";
+  /** As typed; `stop` may be a date or empty. */
+  step: string;
+  stop: string;
+  trend: boolean;
+}
+
+export interface SeriesDefaults {
+  by_columns: boolean;
+  date: boolean;
+  step: number;
+}
+
+export type ConsolidateFunction =
+  | "sum" | "count" | "average" | "max" | "min" | "product" | "count_numbers"
+  | "std_dev_sample" | "std_dev" | "var_sample" | "var";
+
+/** 데이터 → 통합. */
+export interface ConsolidateOptions {
+  sources: string[];
+  function: ConsolidateFunction;
+  top_row: boolean;
+  left_column: boolean;
+}
+
+export interface ConsolidateResult {
+  range: Range;
+  overwritten: number;
+  unlabeled: number;
+  stats: RecalcStats;
+}
+
 export interface SelectionStats {
   count: number;
   numeric_count: number;
@@ -1079,6 +1115,9 @@ export const api = {
   paste: (sheet: number, row: number, col: number, text: string, internal: boolean) =>
     invoke<RecalcStats>("paste", { sheet, row, col, text, internal }),
   autoFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("auto_fill", { sheet, source, target }),
+  seriesDefaults: (sheet: number, range: Range) => invoke<SeriesDefaults>("series_defaults", { sheet, range }),
+  fillSeries: (sheet: number, range: Range, options: SeriesOptions) => invoke<{ filled: number; stats: RecalcStats }>("fill_series", { sheet, range, options }),
+  consolidate: (sheet: number, row: number, col: number, options: ConsolidateOptions) => invoke<ConsolidateResult>("consolidate", { sheet, row, col, options }),
   undo: () => invoke<RecalcStats>("undo"),
   memos: (sheet: number) => invoke<Memo[]>("memos", { sheet }),
   setMemo: (sheet: number, row: number, col: number, text: string | null) =>

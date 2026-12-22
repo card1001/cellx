@@ -210,7 +210,7 @@ pub(crate) fn compare_values(a: &Scalar, b: &Scalar, descending: bool) -> Orderi
     }
 }
 
-fn number_of(text: &str) -> Option<f64> {
+pub(crate) fn number_of(text: &str) -> Option<f64> {
     let t = text.trim().replace(',', "");
     if let Some(p) = t.strip_suffix('%') {
         return p.trim().parse::<f64>().ok().map(|v| v / 100.0);
