@@ -6,6 +6,8 @@ export const SHOW_AS: [Exclude<ShowAs["kind"], "RunningTotal">, string][] = [
   ["PercentOfTotal", "총합계 비율"],
   ["PercentOfColumn", "열 합계 비율"],
   ["PercentOfRow", "행 합계 비율"],
+  ["PercentOfParentRow", "상위 행 합계 비율"],
+  ["PercentOfParentColumn", "상위 열 합계 비율"],
 ];
 
 /** The fields a running total can run along. */

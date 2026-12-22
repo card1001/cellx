@@ -1163,7 +1163,7 @@ impl Workbook {
         let mut prog = Program::default();
         let calc = self.expand(&parsed, &measures, &mut Vec::new(), &[], &mut prog)?;
         prog.calcs.push(calc);
-        let cells = self.evaluate_program(&prog, &[], 0, false, &[])?;
+        let cells = self.evaluate_program(&prog, &[], 0, false, &[], &[])?;
         Ok(cells.grand.into_iter().next().unwrap_or(Scalar::Empty))
     }
 
@@ -1171,19 +1171,22 @@ impl Workbook {
     pub(crate) fn measure_total(&mut self, name: &str, filters: &[OuterFilter]) -> Result<Scalar> {
         let mut prog = Program::default();
         self.compile_measure(name, &mut prog)?;
-        let cells = self.evaluate_program(&prog, &[], 0, false, filters)?;
+        let cells = self.evaluate_program(&prog, &[], 0, false, &[], filters)?;
         Ok(cells.grand.into_iter().next().unwrap_or(Scalar::Empty))
     }
 
     /// Evaluates compiled values for every position of a pivot whose first
     /// `nr` slicers are row fields and, with `has_c`, the last one the column
-    /// field. Rows and columns whose values are all blank are left out.
+    /// field. Rows and columns whose values are all blank are left out. For each
+    /// of `prefixes`, the groups of that many leading row fields have their
+    /// values too, among the cells and row totals by the group's items.
     pub(crate) fn evaluate_program(
         &mut self,
         prog: &Program,
         slicers: &[Slicer],
         nr: usize,
         has_c: bool,
+        prefixes: &[usize],
         outer: &[OuterFilter],
     ) -> Result<MeasureCells> {
         let nf = slicers.len();
@@ -1202,6 +1205,13 @@ impl Workbook {
             kinds.push(c_bit);
         }
         kinds.push(0);
+        let prefix_bits = |n: usize| -> u64 { (0..n).map(|i| 1u64 << i).sum() };
+        for &n in prefixes {
+            if has_c {
+                kinds.push(prefix_bits(n) | c_bit);
+            }
+            kinds.push(prefix_bits(n));
+        }
 
         // Each item's conditions after its CALCULATE filters, grouped into queries.
         let mut queries: Vec<Query> = Vec::new();
@@ -1353,6 +1363,21 @@ impl Workbook {
             let k = key_text(ck);
             !col_totals.get(&k).is_none_or(|v| empty(v)) || row_keys.iter().any(|rk| cells.contains_key(&(row_id(rk), k.clone())))
         });
+        for &n in prefixes {
+            for rk in &row_keys {
+                let id = row_id(&rk[..n]);
+                if row_totals.contains_key(&id) {
+                    continue;
+                }
+                for ck in &col_keys {
+                    let v = values_at(prefix_bits(n) | c_bit, &rk[..n], ck);
+                    if !empty(&v) {
+                        cells.insert((id.clone(), key_text(ck)), v);
+                    }
+                }
+                row_totals.insert(id, values_at(prefix_bits(n), &rk[..n], &none));
+            }
+        }
         Ok(MeasureCells {
             row_keys,
             col_keys,
