@@ -1979,10 +1979,20 @@ impl Workbook {
         let has_c = def.columns.is_some();
         let nv = def.values.len().max(1);
         let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
+        // Fields of weekdays, months or a custom list are in that order, as in Excel.
+        let lists = crate::custom_lists::all();
+        let orders: Vec<_> = (0..row_keys.first().map_or(0, Vec::len))
+            .map(|i| crate::custom_lists::ListOrder::of_field(&lists, row_keys.iter().map(|k| &k[i])))
+            .collect();
+        let by_list = |order: &Option<crate::custom_lists::ListOrder>, x: &Scalar, y: &Scalar| {
+            let place = |v| order.as_ref().and_then(|o| o.place(v)).unwrap_or(usize::MAX);
+            place(x).cmp(&place(y)).then_with(|| compare_keys(x, y))
+        };
         row_keys.sort_by(|a, b| {
-            a.iter().zip(b.iter()).map(|(x, y)| compare_keys(x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
+            a.iter().zip(b.iter()).zip(&orders).map(|((x, y), l)| by_list(l, x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         });
-        col_keys.sort_by(compare_keys);
+        let column_order = crate::custom_lists::ListOrder::of_field(&lists, col_keys.iter());
+        col_keys.sort_by(|a, b| by_list(&column_order, a, b));
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
         if def.has_subtotals() {
             let sort = def.sort.filter(|s| s.value < nv);

@@ -244,7 +244,7 @@ mod tests {
         wb.set_input(0, 1, 5, "FALSE").unwrap();
         wb.paint_format(0, r(1, 1, 1, 1), 0, r(1, 5, 1, 5)).unwrap();
         assert_eq!(boxed(&wb, 1, 5), Some(false));
-        let key = SortKey { col: 1, descending: false, color: None };
+        let key = SortKey { col: 1, descending: false, color: None, list: None };
         wb.sort_range(0, r(1, 1, 2, 1), &[key], false).unwrap();
         assert_eq!([boxed(&wb, 1, 1), boxed(&wb, 2, 1)], [Some(false), Some(true)]);
         wb.insert_rows(0, 1, 1).unwrap();

@@ -232,6 +232,9 @@ pub struct UserModel<'a> {
     /// position of each sheet, window size. Runtime state only: it is not
     /// part of the workbook and is not serialized.
     pub(crate) view: WorkbookView,
+    /// CellX: lists the fill handle continues (days, months, the user's own).
+    /// Runtime state only.
+    pub(crate) fill_lists: Vec<Vec<String>>,
 }
 
 /// Given the index of the currently selected sheet, returns the index that same
@@ -262,9 +265,15 @@ impl<'a> Debug for UserModel<'a> {
 }
 
 impl<'a> UserModel<'a> {
+    /// CellX: the lists `auto_fill_rows` and `auto_fill_columns` continue.
+    pub fn set_fill_lists(&mut self, lists: Vec<Vec<String>>) {
+        self.fill_lists = lists;
+    }
+
     /// Creates a user model from an existing model
     pub fn from_model(model: Model) -> UserModel {
         UserModel {
+            fill_lists: Vec::new(),
             model,
             history: History::default(),
             send_queue: vec![],
@@ -286,6 +295,7 @@ impl<'a> UserModel<'a> {
     ) -> Result<UserModel<'a>, String> {
         let model = Model::new_empty(name, locale_id, timezone, language_id)?;
         Ok(UserModel {
+            fill_lists: Vec::new(),
             model,
             history: History::default(),
             send_queue: vec![],
@@ -302,6 +312,7 @@ impl<'a> UserModel<'a> {
     pub fn from_bytes(s: &[u8], language_id: &'a str) -> Result<UserModel<'a>, String> {
         let model = Model::from_bytes(s, language_id)?;
         Ok(UserModel {
+            fill_lists: Vec::new(),
             model,
             history: History::default(),
             send_queue: vec![],

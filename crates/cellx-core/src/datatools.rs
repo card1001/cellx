@@ -27,6 +27,10 @@ pub struct SortKey {
     /// the bottom with `descending`; the others keep their order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorKey>,
+    /// 사용자 지정 목록: values in this list come first, in its order (reversed
+    /// with `descending`); the others follow in the usual order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -773,21 +777,32 @@ impl Workbook {
         }
         let start = self.begin();
         let mut colors = CellColors::new(self, sheet);
-        // A colour key holds whether the cell has the colour.
-        let mut rows: Vec<(i32, Vec<Scalar>)> = (r.r0..=r.r1)
+        let lists: Vec<_> = keys.iter().map(|k| k.list.as_deref().filter(|_| k.color.is_none()).map(crate::custom_lists::ListOrder::new)).collect();
+        // A colour key holds whether the cell has the colour; a list key, the place in the list.
+        let mut rows: Vec<(i32, Vec<(Option<usize>, Scalar)>)> = (r.r0..=r.r1)
             .map(|row| {
-                let of = |k: &SortKey| match &k.color {
+                let mut of = |k: &SortKey| match &k.color {
                     Some(c) => Scalar::Bool(colors.matches(row, k.col, c)),
                     None => self.value(sheet, row, k.col).unwrap_or(Scalar::Empty),
                 };
-                (row, keys.iter().map(of).collect())
+                let placed = |(k, list): (&SortKey, &Option<crate::custom_lists::ListOrder>)| {
+                    let value = of(k);
+                    (list.as_ref().and_then(|l| l.place(&value)), value)
+                };
+                (row, keys.iter().zip(&lists).map(placed).collect())
             })
             .collect();
         // Stable: rows that compare equal keep their order, as in Excel.
         rows.sort_by(|a, b| {
             for (i, k) in keys.iter().enumerate() {
                 // TRUE sorts after FALSE, and the colour comes first unless descending.
-                let o = compare_values(&a.1[i], &b.1[i], k.descending != k.color.is_some());
+                let o = match (a.1[i].0, b.1[i].0) {
+                    (Some(x), Some(y)) if k.descending => y.cmp(&x),
+                    (Some(x), Some(y)) => x.cmp(&y),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => compare_values(&a.1[i].1, &b.1[i].1, k.descending != k.color.is_some()),
+                };
                 if o != Ordering::Equal {
                     return o;
                 }
@@ -1499,7 +1514,7 @@ mod tests {
         wb.set_inputs(0, &cells).unwrap();
         // Only the row holding 1 is bold: its format has to travel with it.
         wb.set_style(0, CellRange { r0: 2, c0: 1, r1: 2, c1: 1 }, "font.b", "true").unwrap();
-        wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }, &[SortKey { col: 1, descending: false, color: None }], false).unwrap();
+        wb.sort_range(0, CellRange { r0: 1, c0: 1, r1: 3, c1: 2 }, &[SortKey { col: 1, descending: false, color: None, list: None }], false).unwrap();
         let shown = |wb: &Workbook, r, c| wb.model().get_formatted_cell_value(0, r, c).unwrap();
         assert_eq!((shown(&wb, 1, 1), shown(&wb, 2, 1), shown(&wb, 3, 1)), ("1".into(), "2".into(), "3".into()));
         assert_eq!((shown(&wb, 1, 2), shown(&wb, 3, 2)), ("10".into(), "30".into()));
@@ -1535,11 +1550,11 @@ mod tests {
     fn sort_moves_rows_and_formulas() {
         let mut wb = book(&[&["이름", "점수", "두배"], &["가", "30", "=B2*2"], &["나", "10", "=B3*2"], &["다", "", "=B4*2"], &["라", "20", "=B5*2"]]);
         let r = CellRange { r0: 1, c0: 1, r1: 5, c1: 3 };
-        wb.sort_range(0, r, &[SortKey { col: 2, descending: false, color: None }], true).unwrap();
+        wb.sort_range(0, r, &[SortKey { col: 2, descending: false, color: None, list: None }], true).unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["나", "라", "가", "다"]); // blanks last
         assert_eq!(wb.input(0, 2, 3).unwrap(), "=B2*2");
         assert_eq!(col(&wb, 3, 2..=3), ["20", "40"]);
-        wb.sort_range(0, r, &[SortKey { col: 2, descending: true, color: None }], true).unwrap();
+        wb.sort_range(0, r, &[SortKey { col: 2, descending: true, color: None, list: None }], true).unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["가", "라", "나", "다"]);
         wb.undo().unwrap();
         assert_eq!(col(&wb, 1, 2..=5), ["나", "라", "가", "다"]);

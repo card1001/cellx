@@ -136,6 +136,7 @@ export interface RibbonActions {
   /** Shows or hides the 빠른 분석 button. */
   quickAnalysis(): void;
   iterate(): void;
+  customLists(): void;
   customViews(): void;
   compareBooks(): void;
   auditFormulas(): void;
@@ -323,6 +324,13 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                 onClick={a.iterate}
               >
                 <span className="ic">🔁</span>{tr("반복 계산")}
+              </Btn>
+              <Btn
+                big
+                title={tr("사용자 지정 목록: 채우기 핸들·자동 채우기와 정렬이 따르는 요일·월·직급 같은 순서를 추가하고 바꿉니다")}
+                onClick={a.customLists}
+              >
+                <span className="ic">📋</span>{tr("사용자 지정 목록")}
               </Btn>
               <Btn
                 big

@@ -379,6 +379,60 @@ impl<'a> SequenceDetector for DateProgressionDetector<'a> {
     }
 }
 
+/// CellX: entries of one list (ignoring case) that step evenly round it. A single
+/// entry steps by one, backwards when the fill goes up or left (`values` are
+/// then already in reverse order).
+pub(crate) fn detect_list_progression(
+    values: &[String],
+    lists: &[Vec<String>],
+    backwards: bool,
+    case_seed: &str,
+) -> Option<Progression> {
+    let wanted: Vec<String> = values.iter().map(|v| v.trim().to_lowercase()).collect();
+    for list in lists {
+        let len = list.len() as i64;
+        let found: Option<Vec<i64>> = wanted
+            .iter()
+            .map(|w| list.iter().position(|e| e.to_lowercase() == *w).map(|i| i as i64))
+            .collect();
+        let Some(found) = found else { continue };
+        let step = match found[..] {
+            [] => return None,
+            [_] if backwards => len - 1,
+            [_] => 1,
+            [a, b, ..] => (b - a).rem_euclid(len),
+        };
+        if step == 0 || !found.windows(2).all(|w| (w[1] - w[0]).rem_euclid(len) == step) {
+            continue;
+        }
+        // "MON" gives "TUE" and "mon" "tue"; an entry typed as listed keeps the list's case.
+        let seed = case_seed.trim();
+        let listed = list.iter().any(|e| e == seed);
+        let dates = list
+            .iter()
+            .map(|e| {
+                if !listed && seed == seed.to_lowercase() {
+                    e.to_lowercase()
+                } else if !listed && seed == seed.to_uppercase() {
+                    e.to_uppercase()
+                } else {
+                    e.clone()
+                }
+            })
+            .collect();
+        let decimal_sep = '.';
+        return Some(Progression::Date(DateProgression {
+            numeric_progression: NumericProgression {
+                last: found[found.len() - 1] as f64,
+                step: step as f64,
+                decimal_sep,
+            },
+            dates,
+        }));
+    }
+    None
+}
+
 pub(crate) fn detect_progression(
     values: &[String],
     locale: &Locale,

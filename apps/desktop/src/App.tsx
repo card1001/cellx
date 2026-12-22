@@ -130,6 +130,7 @@ import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
+import { CustomListsDialog } from "./components/CustomListsDialog";
 import { AiPanel } from "./components/AiPanel";
 import { SqlEditor } from "./components/SqlEditor";
 import { useDialogController } from "./hooks/useDialogController";
@@ -1134,7 +1135,7 @@ export default function App() {
     } else {
       src = dir === "down" ? { ...rg, r1: rg.r0 } : { ...rg, c1: rg.c0 };
     }
-    const st = await onSheetOnly("채우기", (s) => api.autoFill(s, src, target));
+    const st = await onSheetOnly("채우기", (s) => api.copyFill(s, src, target));
     if (st) await afterChange(st);
   };
 
@@ -2827,6 +2828,7 @@ export default function App() {
     auditFormulas: () => setAuditOpen(true),
     watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
+    customLists: () => setDialog({ kind: "customLists" }),
     quickAnalysis: () => {
       saveQuickButton(!quickButton);
       setQuickButton(!quickButton);
@@ -3975,6 +3977,15 @@ export default function App() {
             focusGrid();
             if (pw === null) return;
             if ((await run("통합 문서 보호 해제", () => api.unprotectBook(pw))) !== null) await refreshInfo();
+          }}
+        />
+      )}
+      {dialog?.kind === "customLists" && (
+        <CustomListsDialog
+          source={onSheetTab ? { sheet: sheetIndex, range: range(), label: rangeLabel({ r: range().r0, c: range().c0 }, { r: range().r1, c: range().c1 }) } : null}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
           }}
         />
       )}

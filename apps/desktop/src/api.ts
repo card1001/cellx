@@ -411,6 +411,8 @@ export interface SortKey {
   descending: boolean;
   /** Sort by this colour: on top, or at the bottom with `descending`. */
   color?: ColorKey;
+  /** 사용자 지정 목록: its entries come first, in its order (reversed with `descending`). */
+  list?: string[];
 }
 
 export interface FindMatch {
@@ -1285,6 +1287,7 @@ export const api = {
   clearClipboard: () => invoke<void>("clear_clipboard"),
   paste: (sheet: number, row: number, col: number, text: string, internal: boolean) =>
     invoke<RecalcStats>("paste", { sheet, row, col, text, internal }),
+  copyFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("copy_fill", { sheet, source, target }),
   autoFill: (sheet: number, source: Range, target: Range) => invoke<RecalcStats>("auto_fill", { sheet, source, target }),
   seriesDefaults: (sheet: number, range: Range) => invoke<SeriesDefaults>("series_defaults", { sheet, range }),
   fillSeries: (sheet: number, range: Range, options: SeriesOptions) => invoke<{ filled: number; stats: RecalcStats }>("fill_series", { sheet, range, options }),
