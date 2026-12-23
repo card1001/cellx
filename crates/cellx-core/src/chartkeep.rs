@@ -1499,6 +1499,42 @@ fn labels_off(l: &mut El) {
 
 // ---------------------------------------------------------------- reading
 
+/// Writes out what an Office 2007 file leaves to its defaults. Programs tell
+/// such files (also those of XlsxWriter) by the version in `docProps/app.xml`,
+/// which a file CellX saves does not have: LibreOffice then shows labels,
+/// smoothed lines and tick marks the chart never had.
+pub(crate) fn spell_out_defaults(xml: &str) -> Option<String> {
+    let (prolog, mut root) = parse(xml)?;
+    let names = Names { c: root.name.strip_suffix("chartSpace")?.to_string(), a: String::new() };
+    let missing = |e: &mut El, part: &str, val: &str, order: &[&str]| {
+        if e.child(part).is_none() {
+            e.insert(names.val(part, val), order);
+        }
+    };
+    root.child_mut("chart")?.child_mut("plotArea")?.walk_mut(&mut |e| match e.local() {
+        "dLbls" | "dLbl" if e.child("delete").is_none() => {
+            // `c:dLbl` starts with its number, place and text.
+            let order: Vec<&str> = ["idx", "layout", "tx"].iter().chain(LABELS).copied().collect();
+            LABEL_SHOWS.iter().for_each(|s| missing(e, s, "0", &order));
+        }
+        "trendline" => {
+            let order = ["name", "spPr", "trendlineType", "order", "period", "forward", "backward", "intercept", "dispRSqr", "dispEq", "trendlineLbl", "extLst"];
+            missing(e, "dispRSqr", "0", &order);
+            missing(e, "dispEq", "0", &order);
+        }
+        "lineChart" => e.els_mut().filter(|s| s.is("ser")).for_each(|s| missing(s, "smooth", "0", series_order(ChartKind::Line))),
+        "scatterChart" => e.els_mut().filter(|s| s.is("ser")).for_each(|s| missing(s, "smooth", "0", series_order(ChartKind::Scatter))),
+        "catAx" | "valAx" | "dateAx" | "serAx" => {
+            missing(e, "majorTickMark", "out", AXIS);
+            missing(e, "minorTickMark", "none", AXIS);
+        }
+        _ => {}
+    });
+    let mut out = prolog;
+    root.write(&mut out);
+    Some(out)
+}
+
 type Theme = ironcalc_base::types::Theme;
 
 fn theme_color(theme: &Theme, name: &str) -> Option<String> {

@@ -2030,6 +2030,7 @@ fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashM
 pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
     let types = content_types(&mut zip);
+    let office_2007 = read_part(&mut zip, "docProps/app.xml").is_some_and(|x| x.contains("<AppVersion>12."));
     let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
     let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
@@ -2080,7 +2081,8 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
                     };
                     // The parts the chart refers to, to write back with it.
                     if let Some(parts) = related_parts(&mut zip, chart_part, &types, 0) {
-                        c.raw = Some(cxml);
+                        let full = if office_2007 { crate::chartkeep::spell_out_defaults(&cxml) } else { None };
+                        c.raw = Some(full.unwrap_or(cxml));
                         c.parts = parts;
                     }
                     out.push(c);

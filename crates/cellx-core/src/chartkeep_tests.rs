@@ -10,8 +10,19 @@ const FILES: [(&str, &[u8]); 2] = [
     ("openpyxl", include_bytes!("../tests/fixtures/charts_openpyxl.xlsx")),
 ];
 
+/// The files above, and with `CELLX_CHART_IN=dir` those of a folder.
+fn all_files() -> Vec<String> {
+    let mut all: Vec<String> = FILES.iter().map(|f| f.0.to_string()).collect();
+    if let Ok(dir) = std::env::var("CELLX_CHART_IN") {
+        all.extend(std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path().display().to_string()));
+    }
+    all
+}
+
 fn open(name: &str) -> Workbook {
-    let bytes = FILES.iter().find(|f| f.0 == name).unwrap().1;
+    let Some(bytes) = FILES.iter().find(|f| f.0 == name).map(|f| f.1) else {
+        return Workbook::open_xlsx(std::path::Path::new(name)).unwrap();
+    };
     let path = crate::project::new_work_dir().unwrap().join(format!("{name}.xlsx"));
     std::fs::write(&path, bytes).unwrap();
     Workbook::open_xlsx(&path).unwrap()
@@ -201,7 +212,8 @@ fn keep_file(wb: &Workbook, name: &str) {
 #[test]
 fn every_change_of_every_chart_is_valid_and_read_back() {
     let mut failed = Vec::new();
-    for (file, _) in FILES {
+    for file in all_files() {
+        let file = file.as_str();
         for (name, change) in CHANGES {
             let mut wb = open(file);
             let before = all_charts(&wb);
@@ -214,7 +226,7 @@ fn every_change_of_every_chart_is_valid_and_read_back() {
                     assert!(matches!(name, "secondary" | "combo"), "{file} {name}: {e}");
                 }
             }
-            keep_file(&wb, &format!("{file}-{name}"));
+            keep_file(&wb, &format!("{}-{name}", file.replace(['/', '.'], "_")));
             let after = all_charts(&wb);
             let mut fresh = Workbook::new().unwrap();
             let bytes = wb.xlsx_bytes().unwrap();
@@ -226,7 +238,12 @@ fn every_change_of_every_chart_is_valid_and_read_back() {
             for ((c, was), b) in after.iter().zip(&before).zip(&back) {
                 let at = format!("{file} {name} chart {} ({:?})", c.id, was.kind);
                 let xml = written(&wb, c.id);
-                if let Err(e) = check_schema(&xml) {
+                // Files of a folder may break the schema themselves, as those of LibreOffice do.
+                let valid = check_schema(&source(was));
+                if FILES.iter().any(|f| f.0 == file) {
+                    assert_eq!(valid, Ok(()), "{at}");
+                }
+                if let (Ok(()), Err(e)) = (valid, check_schema(&xml)) {
                     failed.push(format!("{at}: {e}"));
                 }
                 // The part of the file was changed, not replaced by CellX's own.
@@ -280,6 +297,26 @@ fn a_change_touches_only_its_own_elements() {
             }
         }
     }
+}
+
+#[test]
+fn defaults_of_office_2007_files_are_written_out() {
+    let wb = open("xlsxwriter");
+    let c = wb.charts(0)[0].clone();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(FILES[0].1)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("xl/charts/chart1.xml").unwrap().read_to_string(&mut xml).unwrap();
+    assert!(!xml.contains("showCatName") && !xml.contains("dispRSqr"));
+    let new = written(&wb, c.id);
+    check_schema(&new).unwrap();
+    assert!(new.contains(r#"<c:showCatName val="0"/>"#) && new.contains(r#"<c:dispRSqr val="0"/>"#));
+    // Nothing else is different.
+    let added = ["showLegendKey", "showCatName", "showSerName", "showPercent", "showBubbleSize", "dispRSqr", "dispEq", "majorTickMark", "minorTickMark"];
+    assert_eq!(without(&xml, &added), without(&new, &added));
+    // Files of other versions stay to the letter.
+    let line = open("openpyxl").charts(0)[0].clone();
+    let other = open("openpyxl");
+    assert_eq!(written(&other, line.id), source(&line));
 }
 
 #[test]
