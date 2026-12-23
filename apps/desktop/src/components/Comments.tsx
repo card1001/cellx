@@ -133,8 +133,10 @@ export function CommentBox(props: {
       onContextMenu={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") props.onClose();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          props.onClose();
+        }
       }}
     >
       {!preview && (

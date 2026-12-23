@@ -1855,6 +1855,13 @@ export default function App() {
 
   const threadAt = (p: Pos) => (sourceRef.current instanceof SheetSource ? sourceRef.current.threadAt(p.r, p.c) : undefined);
 
+  // The box closes once another cell or sheet is selected.
+  useEffect(() => {
+    if (!openComment) return;
+    const same = tab.kind === "sheet" && tab.index === openComment.sheet && selection.focus.r === openComment.r && selection.focus.c === openComment.c;
+    if (!same) setOpenComment(null);
+  }, [openComment, selection, tab]);
+
   const commentEdit = async (label: string, edit: () => Promise<RecalcStats>) => {
     const st = await run(label, edit);
     if (st) await afterChange(st);
