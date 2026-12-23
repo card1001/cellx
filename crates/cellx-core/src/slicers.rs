@@ -212,7 +212,7 @@ impl Workbook {
         // The table's filter is what the slicer sets.
         if !self.filters.iter().any(|f| f.sheet == t.sheet) {
             let data_end = t.range.r1 - t.totals as i32;
-            self.filters.push(crate::datatools::AutoFilter { sheet: t.sheet, range: CellRange { r1: data_end, ..t.range }, columns: Vec::new() });
+            self.filters.push(crate::datatools::AutoFilter { sheet: t.sheet, range: CellRange { r1: data_end, ..t.range }, columns: Vec::new(), sort: None });
         }
         self.slicers.push(slicer.clone());
         self.commit(start)?;

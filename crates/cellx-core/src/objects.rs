@@ -368,6 +368,9 @@ impl Workbook {
                         let _ = delta;
                         f.columns.retain(|cf| cf.col > 0);
                     }
+                    f.sort = f.sort.take().and_then(|s| {
+                        s.shifted(|col| if axis == Axis::Column { shift_index(col, at, count) } else { Some(col) })
+                    });
                 }
                 None => f.columns.clear(),
             }
@@ -793,8 +796,8 @@ impl Workbook {
             }
             if let Some((_, r0, c0, r1, c1)) = parse_range(&t.reference) {
                 let range = CellRange { r0, c0, r1: r1 - t.totals_row_count as i32, c1 };
-                let columns = ooxml::read_table_filter(xlsx, &t.name).map(|f| f.columns).unwrap_or_default();
-                self.filters.push(crate::datatools::AutoFilter { sheet, range, columns });
+                let (columns, sort) = ooxml::read_table_filter(xlsx, &t.name).map(|f| (f.columns, f.sort)).unwrap_or_default();
+                self.filters.push(crate::datatools::AutoFilter { sheet, range, columns, sort });
             }
         }
         self.model_mut().refresh_parser_tables();
@@ -1985,7 +1988,7 @@ impl Workbook {
 
     #[allow(clippy::too_many_arguments)]
     fn pivot_layout_grid(
-        &self,
+        &mut self,
         def: &PivotDef,
         mut row_keys: Vec<Vec<Scalar>>,
         mut col_keys: Vec<Scalar>,
@@ -1999,7 +2002,7 @@ impl Workbook {
         let nv = def.values.len().max(1);
         let id = |vals: &[Scalar]| vals.iter().map(key_text).collect::<Vec<_>>().join("\u{1f}");
         // Fields of weekdays, months or a custom list are in that order, as in Excel.
-        let lists = crate::custom_lists::all();
+        let lists = self.lists();
         let orders: Vec<_> = (0..row_keys.first().map_or(0, Vec::len))
             .map(|i| crate::custom_lists::ListOrder::of_field(&lists, row_keys.iter().map(|k| &k[i])))
             .collect();
@@ -2011,6 +2014,7 @@ impl Workbook {
             a.iter().zip(b.iter()).zip(&orders).map(|((x, y), l)| by_list(l, x, y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         });
         let column_order = crate::custom_lists::ListOrder::of_field(&lists, col_keys.iter());
+        self.note_pivot_lists(def.id, orders.iter().chain([&column_order]).flatten().map(|o| o.list()));
         col_keys.sort_by(|a, b| by_list(&column_order, a, b));
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
         if def.has_subtotals() {

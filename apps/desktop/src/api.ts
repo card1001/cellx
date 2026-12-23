@@ -507,6 +507,8 @@ export interface AutoFilter {
   sheet: number;
   range: Range;
   columns: SheetColumnFilter[];
+  /** The last sort of the range, which 다시 적용 runs again. */
+  sort?: { keys: SortKey[] };
 }
 
 export interface FilterValue {
@@ -1193,6 +1195,8 @@ export interface KeysetPage {
 export interface Sort {
   column: string;
   descending: boolean;
+  /** 사용자 지정 목록 order for a text column. */
+  list?: string[];
 }
 
 export interface ColumnFilter {

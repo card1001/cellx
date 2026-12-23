@@ -177,7 +177,8 @@ impl Workbook {
     pub(crate) fn color_dxfs(&self) -> ColorDxfs {
         let mut colors: Vec<Option<String>> = Vec::new();
         let views = self.custom_views.iter().flat_map(|v| &v.sheets).filter_map(|s| s.filter.as_ref()).flatten();
-        for key in self.filters.iter().flat_map(|f| &f.columns).chain(views).filter_map(|c| c.color.as_ref()) {
+        let sorts = self.filters.iter().filter_map(|f| f.sort.as_ref()).flat_map(|s| &s.keys).filter_map(|k| k.color.as_ref());
+        for key in self.filters.iter().flat_map(|f| &f.columns).chain(views).filter_map(|c| c.color.as_ref()).chain(sorts) {
             if !colors.contains(&key.color) {
                 colors.push(key.color.clone());
             }
@@ -189,6 +190,8 @@ impl Workbook {
     pub(crate) fn resolve_color_filters(&mut self, xlsx: &[u8]) {
         let mut ids: HashSet<u32> = HashSet::new();
         self.each_filter_columns(|columns| ids.extend(columns.iter().filter_map(|c| c.color.as_ref()?.dxf)));
+        let sort_keys = self.filters.iter().filter_map(|f| f.sort.as_ref()).flat_map(|s| &s.keys);
+        ids.extend(sort_keys.filter_map(|k| k.color.as_ref()?.dxf));
         if ids.is_empty() {
             return;
         }
@@ -215,6 +218,17 @@ impl Workbook {
                 }
             });
         });
+        for sort in self.filters.iter_mut().filter_map(|f| f.sort.as_mut()) {
+            // A sort with a colour that cannot be found cannot be repeated.
+            let found = sort.keys.iter_mut().all(|k| {
+                let Some(key) = &mut k.color else { return true };
+                let Some(id) = key.dxf.take() else { return true };
+                colors.get(&(id, key.font)).map(|c| key.color = c.clone()).is_some()
+            });
+            if !found {
+                sort.keys.clear();
+            }
+        }
         // Saving adds the formats again: without this, a file would grow every time.
         let used = self.conditional_dxfs();
         let dxfs = &mut self.model_mut().workbook.styles.dxfs;
@@ -278,10 +292,15 @@ impl ColorDxfs {
         self.colors.is_empty()
     }
 
+    /// The number the format of a colour gets in the saved file.
+    pub(crate) fn dxf_id(&self, key: &ColorKey) -> Option<usize> {
+        Some(self.base + self.colors.iter().position(|c| *c == key.color)?)
+    }
+
     /// `<colorFilter …/>`, or nothing for a colour that is not in the list:
     /// Excel needs the format to exist.
     pub(crate) fn filter_xml(&self, key: &ColorKey) -> Option<String> {
-        let id = self.base + self.colors.iter().position(|c| *c == key.color)?;
+        let id = self.dxf_id(key)?;
         Some(format!(r#"<colorFilter dxfId="{id}"{}/>"#, if key.font { r#" cellColor="0""# } else { "" }))
     }
 

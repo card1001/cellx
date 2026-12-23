@@ -16,7 +16,7 @@ fn sorted_pages_are_deterministic_across_duplicate_and_null_keys() {
         ) AS t(label, rank)",
     ).unwrap();
 
-    let sort = Sort { column: "rank".into(), descending: false };
+    let sort = Sort { column: "rank".into(), descending: false, list: None };
     let first = store.page("items", 0, 3, Some(&sort), &[]).unwrap();
     let second = store.page("items", 3, 3, Some(&sort), &[]).unwrap();
     let third = store.page("items", 6, 3, Some(&sort), &[]).unwrap();
@@ -50,7 +50,7 @@ fn descending_sorted_pages_keep_duplicate_tie_breaker_and_nulls_last() {
         "SELECT * FROM (VALUES ('a', 2), ('b', 1), ('c', 2), ('d', NULL), ('e', 1)) AS t(label, rank)",
     ).unwrap();
 
-    let sort = Sort { column: "rank".into(), descending: true };
+    let sort = Sort { column: "rank".into(), descending: true, list: None };
     let first = store.page("items", 0, 2, Some(&sort), &[]).unwrap();
     let second = store.page("items", 2, 2, Some(&sort), &[]).unwrap();
     let third = store.page("items", 4, 2, Some(&sort), &[]).unwrap();
@@ -72,7 +72,7 @@ fn sorted_filtered_view_is_rebuilt_after_sort_key_mutation() {
         "items",
         "SELECT * FROM (VALUES ('a', 10, 'keep'), ('b', 20, 'keep'), ('c', 30, 'skip'), ('d', 40, 'keep')) AS t(label, rank, category)",
     ).unwrap();
-    let sort = Sort { column: "rank".into(), descending: false };
+    let sort = Sort { column: "rank".into(), descending: false, list: None };
     let filters = [ColumnFilter { column: "category".into(), criterion: "keep".into() }];
 
     let before = store.page("items", 0, 10, Some(&sort), &filters).unwrap();

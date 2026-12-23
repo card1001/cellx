@@ -514,7 +514,10 @@ fn table_xml(id: usize, t: &TableXml, dxfs: &crate::color_filter::ColorDxfs, qt:
         (Some(f), Some(r)) => {
             let mut f = f.clone();
             f.range = r;
-            auto_filter_xml(&f, dxfs)
+            // A table keeps its sort next to the filter, not inside it.
+            let sort = crate::sort_state::xml(&f, dxfs);
+            f.sort = None;
+            format!("{}{sort}", auto_filter_xml(&f, dxfs))
         }
         (None, Some(r)) if tb.has_filters => format!(r#"<autoFilter ref="{}"/>"#, a1(r)),
         _ => String::new(),
@@ -595,7 +598,8 @@ pub(crate) fn auto_filter_xml(f: &AutoFilter, dxfs: &crate::color_filter::ColorD
             cols.push_str(&format!(r#"<filterColumn colId="{id}">{inner}</filterColumn>"#));
         }
     }
-    format!(r#"<autoFilter ref="{}">{cols}</autoFilter>"#, a1(f.range))
+    let sort = crate::sort_state::xml(f, dxfs);
+    format!(r#"<autoFilter ref="{}">{cols}{sort}</autoFilter>"#, a1(f.range))
 }
 
 fn validations_xml(vs: &[Validation]) -> String {
@@ -2724,7 +2728,8 @@ pub(crate) fn parse_auto_filter(af: roxmltree::Node, si: u32) -> Option<AutoFilt
                     }
                 }
             }
-            Some(AutoFilter { sheet: si, range: CellRange { r0, c0, r1, c1 }, columns })
+            let range = CellRange { r0, c0, r1, c1 };
+            Some(AutoFilter { sheet: si, range, columns, sort: crate::sort_state::parse(af, range) })
 }
 
 /// What IronCalc's table import misses: style info, filter flag, totals row settings.
