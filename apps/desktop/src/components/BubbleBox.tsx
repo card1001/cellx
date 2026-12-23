@@ -1,6 +1,7 @@
 // Bubble and box-and-whisker charts: drawn here, on axes of their own.
 import type { ChartData } from "../api";
-import { niceScale, SERIES_COLORS } from "./Chart";
+import { niceScale } from "./Chart";
+import { SERIES_COLORS, seriesPaint } from "../chartLook";
 import { errorBarNode, errorEnds } from "./ErrorBars";
 
 /** Largest bubble across, as a share of the smaller side of the plot (Excel's). */
@@ -159,7 +160,7 @@ export function bubbleNodes(p: Props): React.ReactNode[] {
     <line key="ay" x1={xPos(0)} x2={xPos(0)} y1={plot.y} y2={plot.y + plot.h} stroke="#BFBFBF" strokeWidth={z} />,
   );
   for (const q of points) {
-    out.push(<circle key={`u${q.si}-${q.i}`} className="bubble" cx={xPos(q.x)} cy={y(q.y)} r={radius(q.size)} fill={SERIES_COLORS[q.si % SERIES_COLORS.length]} fillOpacity={0.75} />);
+    out.push(<circle key={`u${q.si}-${q.i}`} className="bubble" cx={xPos(q.x)} cy={y(q.y)} r={radius(q.size)} fill={seriesPaint(data, q.si, "Bubble", q.i).color} fillOpacity={0.75} />);
     p.label(`dl${q.si}-${q.i}`, xPos(q.x), y(q.y) + fs * 0.35, q.y, "#262626");
   }
   for (const e of errors) {

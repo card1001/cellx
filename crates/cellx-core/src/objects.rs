@@ -165,6 +165,9 @@ impl Workbook {
     pub(crate) fn rename_in_objects(&mut self, old_prefix: &str, new_prefix: &str) {
         for c in &mut self.charts {
             c.rename_error_ranges(old_prefix, new_prefix);
+            let old = old_prefix.trim_end_matches('!');
+            let old = old.strip_prefix('\'').and_then(|o| o.strip_suffix('\'')).map_or(old.to_string(), |o| o.replace("''", "'"));
+            c.follow_original(|r| crate::chartkeep::rename_sheet(r, &old, new_prefix));
             if c.range.starts_with(old_prefix) {
                 c.range = c.range.replacen(old_prefix, new_prefix, 1);
             }
@@ -329,6 +332,7 @@ impl Workbook {
             c.range = range;
             let own = c.sheet;
             c.shift_error_ranges(|r| shift_range(r, own));
+            c.follow_original(|r| shift_range(r, own));
             if c.sheet == sheet {
                 let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
@@ -497,6 +501,10 @@ impl Workbook {
         if parse_range(&chart.range).is_none() {
             return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
         }
+        // The file's own chart part stays with it (the frontend does not see it).
+        if let Some(old) = self.charts.iter().find(|c| c.id == chart.id && c.original.is_some()) {
+            chart.original = old.original.clone();
+        }
         let resolved = self.resolve_chart(&chart)?;
         if chart.series_kinds.len() > resolved.series.len() {
             return Err(CellxError::Calc("계열별 차트 설정 개수가 데이터 계열 수보다 많습니다".into()));
@@ -525,8 +533,7 @@ impl Workbook {
         }
         let start = self.begin();
         match self.charts.iter_mut().find(|c| c.id == chart.id) {
-            // The file's own chart part stays with it (the frontend does not see it).
-            Some(c) => *c = Chart { original: c.original.take().or(chart.original.clone()), ..chart },
+            Some(c) => *c = chart,
             None => return Err(CellxError::Calc("차트가 없습니다".into())),
         }
         self.commit(start)?;
@@ -561,13 +568,35 @@ impl Workbook {
             );
         }
         let mut data = crate::chartkinds::derive(c, data);
+        if let Some(o) = &c.original {
+            data.look = o.look(c, &data);
+            if let Some((sheet, row, col)) = o.title_cell(c) {
+                if let Ok(sheet) = self.sheet_index(Some(&sheet), c.sheet) {
+                    data.title = self.model().get_formatted_cell_value(sheet, row, col).unwrap_or_default();
+                }
+            }
+        }
         if !c.kind.derived() {
             data.error_bars = self.drawn_error_bars(c, &data);
         }
         Ok(data)
     }
 
+    /// Runs `f` with the cells of the workbook.
+    fn with_cells<T>(&self, c: &Chart, f: impl FnOnce(&crate::chartkeep::Cells) -> T) -> T {
+        let used = std::cell::RefCell::new(std::collections::HashMap::new());
+        f(&crate::chartkeep::Cells {
+            sheet: &|name| self.sheet_index(Some(name), c.sheet).ok(),
+            value: &|s, r, col| self.value(s, r, col).unwrap_or(Scalar::Empty),
+            text: &|s, r, col| self.model().get_formatted_cell_value(s, r, col).unwrap_or_default(),
+            used: &|s| *used.borrow_mut().entry(s).or_insert_with(|| self.dimensions(s).unwrap_or((1, 1))),
+        })
+    }
+
     fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
+        if let Some(data) = c.original.as_ref().and_then(|o| self.with_cells(c, |cells| o.data(c, cells))) {
+            return Ok(data);
+        }
         let (sheet_name, r0, c0, r1, c1) =
             parse_range(&c.range).ok_or_else(|| CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", c.range)))?;
         let sheet = self.sheet_index(sheet_name.as_deref(), c.sheet)?;
@@ -581,6 +610,7 @@ impl Workbook {
             sheet,
             (r0, c0, r1, c1),
             c.series_in_rows,
+            c.original.as_ref().map_or((false, false), |o| o.headers(c)),
             |r, col| self.value(sheet, r, col).unwrap_or(Scalar::Empty),
             |r, col| m.get_formatted_cell_value(sheet, r, col).unwrap_or_default(),
         ))
@@ -709,9 +739,8 @@ impl Workbook {
             let Ok(data) = resolved else { continue };
             let Some(p) = parts.get_mut(c.sheet as usize) else { continue };
             let (from, to) = self.to_marker(c.sheet, &c.anchor);
-            let own = names.get(c.sheet as usize).cloned().unwrap_or_default();
-            p.charts.push(ChartXml {
-                original: c.original.as_ref().filter(|o| o.0.signature == c.signature(&own)).map(|o| o.0.clone()),
+            let mut xml = ChartXml {
+                original: None,
                 trendline: c.trendline,
                 kind: c.kind,
                 series_kinds: c.series_kinds.clone(),
@@ -730,7 +759,12 @@ impl Workbook {
                 data,
                 from,
                 to,
-            });
+            };
+            if let Some(o) = &c.original {
+                let part = self.with_cells(c, |cells| crate::chartkeep::patched(c, o, &xml, cells));
+                xml.original = part.map(|part| (part, o.file.clone()));
+            }
+            p.charts.push(xml);
         }
         parts
     }
@@ -814,6 +848,7 @@ impl Workbook {
     /// Charts read from an xlsx become CellX charts over the same cells.
     pub(crate) fn import_charts(&mut self, xlsx: &[u8]) {
         let names = self.sheet_names();
+        let theme = self.model().workbook.theme.clone();
         for ic in ooxml::read_charts(xlsx) {
             let sheet = ic.sheet as u32;
             let mut sheet_name: Option<String> = None;
@@ -899,8 +934,7 @@ impl Workbook {
                 original: None,
             };
             if let Some(xml) = ic.raw {
-                let signature = chart.signature(&own);
-                chart.original = Some(crate::extras::ChartOriginal(std::sync::Arc::new(crate::extras::OriginalChart { xml, parts: ic.parts, signature })));
+                chart.original = crate::chartkeep::keep(&chart, xml, ic.parts, ic.frame, &theme);
             }
             self.charts.push(chart);
         }
@@ -2363,7 +2397,7 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn imported_chart_formatting_is_kept_until_the_chart_changes() {
+    fn imported_chart_formatting_is_kept_when_the_chart_changes() {
         use std::io::{Read, Write};
         let mut wb = Workbook::new().unwrap();
         wb.set_inputs(0, &[(1, 1, "a".into()), (1, 2, "b".into()), (2, 1, "x".into()), (2, 2, "1".into()), (3, 1, "y".into()), (3, 2, "3".into())]).unwrap();
@@ -2419,13 +2453,13 @@ pub(crate) mod tests {
         assert!(rels.contains("chartStyle"));
         let style = rels.split("Target=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         assert!(chart_part(&p2, &format!("xl/charts/{style}")).is_some());
-        // Changing what it shows writes CellX's own chart.
+        // Changing what it shows changes only that.
         let mut titled = moved;
         titled.title = "매출".into();
         back.update_chart(titled).unwrap();
         back.save_xlsx(&p2).unwrap();
         let x = chart_part(&p2, "xl/charts/chart1.xml").unwrap();
-        assert!(!x.contains("c:style val=\"42\"") && x.contains("매출") && x.contains("c:trendline"));
+        assert!(x.contains("c:style val=\"42\"") && x.contains("매출") && x.contains("c:trendline"));
     }
     use crate::extras::PivotValue;
 

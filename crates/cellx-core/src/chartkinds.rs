@@ -214,7 +214,7 @@ impl Chart {
 // ---------------------------------------------------------------- xlsx
 
 /// The extension CellX's own settings are kept in.
-const EXT_URI: &str = "{6B1D3C52-8E0F-4B7A-9A43-CE11C4A27001}";
+pub(crate) const EXT_URI: &str = "{6B1D3C52-8E0F-4B7A-9A43-CE11C4A27001}";
 const EXT_NS: &str = "https://github.com/card1001/cellx/chart";
 
 /// What a derived chart was made from.
