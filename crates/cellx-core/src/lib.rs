@@ -65,6 +65,7 @@ pub mod solver_math;
 pub mod sql_guard;
 pub mod strict;
 pub mod sparklines;
+pub mod threads;
 pub mod transform;
 pub mod value;
 pub mod watch;

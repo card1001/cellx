@@ -164,7 +164,7 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    if wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
+    if wb.has_timelines() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
         return 4;
     }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {

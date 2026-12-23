@@ -86,6 +86,8 @@ export interface RibbonActions {
   newMemo(): void;
   deleteMemo(): void;
   toggleMemos(): void;
+  newComment(): void;
+  toggleComments(): void;
   sortAsc(): void;
   sortDesc(): void;
   sortDialog(): void;
@@ -165,6 +167,8 @@ interface Props {
   functions: string[];
   showMemos: boolean;
   hasMemo: boolean;
+  hasComment: boolean;
+  showComments: boolean;
   filterOn: boolean;
   table: TableView | null;
   protectedSheet: boolean;
@@ -1097,6 +1101,15 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("모든 메모 표시")} on={props.showMemos} onClick={a.toggleMemos}>
                 <span className="ic">🗪</span>{tr("메모 모두 표시")}
+              </Btn>
+            </Group>
+            <Group label={tr("댓글")}>
+              <Btn big title={tr(props.hasComment ? "댓글 보기 (Ctrl+Shift+F2)" : "새 댓글 (Ctrl+Shift+F2)")} onClick={a.newComment}>
+                <span className="ic">💬</span>
+                {tr(props.hasComment ? "댓글 보기" : "새 댓글")}
+              </Btn>
+              <Btn big title={tr("통합 문서의 모든 댓글")} on={props.showComments} onClick={a.toggleComments}>
+                <span className="ic">📋</span>{tr("댓글 패널")}
               </Btn>
             </Group>
             <Group label={tr("보호")}>

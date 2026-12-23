@@ -187,6 +187,12 @@ impl Workbook {
 
     pub(crate) fn objects_after_sheet_delete(&mut self, sheet: u32) {
         self.watches_after_sheet_delete(sheet);
+        self.threads.retain(|t| t.sheet != sheet);
+        for t in &mut self.threads {
+            if t.sheet > sheet {
+                t.sheet -= 1;
+            }
+        }
         self.pictures.retain(|p| p.sheet != sheet);
         for p in &mut self.pictures {
             if p.sheet > sheet {
@@ -372,6 +378,13 @@ impl Workbook {
                 None => f.columns.clear(),
             }
         }
+        self.threads.retain_mut(|t| {
+            if t.sheet != sheet {
+                return true;
+            }
+            let v = if axis == Axis::Row { &mut t.row } else { &mut t.col };
+            shift_index(*v, at, count).map(|to| *v = to).is_some()
+        });
         if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
             let old = std::mem::take(&mut ws.comments);
             for mut c in old {
@@ -405,6 +418,10 @@ impl Workbook {
 
     /// Adds, changes (`Some`) or deletes (`None`) the memo of a cell.
     pub fn set_memo(&mut self, sheet: u32, row: i32, col: i32, text: Option<&str>) -> Result<RecalcStats> {
+        self.guard(sheet, CellRange { r0: row, c0: col, r1: row, c1: col }, crate::sheetopts::Guard::Objects)?;
+        if text.is_some() && self.thread_at(sheet, row, col).is_some() {
+            return Err(CellxError::Calc("댓글이 있는 셀에는 메모를 넣을 수 없습니다".into()));
+        }
         let start = self.begin();
         let cell_ref = format!("{}{}", column_name(col), row);
         let author = author_name();
@@ -431,9 +448,11 @@ impl Workbook {
         self.commit(start)
     }
 
-    /// Deletes the memos inside a range.
+    /// Deletes the memos and comments inside a range.
     pub fn clear_memos(&mut self, sheet: u32, range: CellRange) -> Result<RecalcStats> {
+        self.guard(sheet, range, crate::sheetopts::Guard::Objects)?;
         let start = self.begin();
+        self.threads.retain(|t| !(t.sheet == sheet && range.contains(t.row, t.col)));
         if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
             ws.comments
                 .retain(|c| !parse_cell_ref(&c.cell_ref).is_some_and(|(r, col)| range.contains(r, col)));
@@ -627,12 +646,19 @@ impl Workbook {
             if let Ok(memos) = self.memos(i as u32) {
                 p.memos = memos
                     .into_iter()
-                    .map(|m| MemoXml { row: m.row, col: m.col, text: m.text, author: m.author })
+                    .map(|m| MemoXml { row: m.row, col: m.col, text: m.text, author: m.author, uid: None })
                     .collect();
             }
         }
         for (i, p) in parts.iter_mut().enumerate() {
             let sheet = i as u32;
+            // A comment also goes out as the note Excel writes for older
+            // versions, in place of any note on its cell.
+            p.threads = self.thread_part(sheet);
+            for (row, col, id, text) in self.thread_placeholders(sheet) {
+                p.memos.retain(|m| (m.row, m.col) != (row, col));
+                p.memos.push(MemoXml { row, col, text, author: format!("tc={id}"), uid: Some(id) });
+            }
             let outline = self.outline(sheet);
             p.outline_rows = outline.rows;
             p.outline_cols = outline.cols;
@@ -734,6 +760,7 @@ impl Workbook {
 
     /// Objects IronCalc does not read from xlsx: charts, AutoFilter, data validation.
     pub(crate) fn import_extras(&mut self, xlsx: &[u8]) {
+        self.import_threads(xlsx);
         self.import_charts(xlsx);
         self.import_pictures(xlsx);
         self.import_shapes(xlsx);
@@ -1098,6 +1125,10 @@ impl Workbook {
             }
             self.select(sheet, target)?;
             self.um.on_paste_styles(&styles)?;
+        }
+        if stored.cut && opts.what == PasteWhat::All {
+            let src = CellRange { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
+            self.comments_cut(src_sheet, src, sheet, at_row, at_col, opts.transpose);
         }
         self.commit(start)
     }

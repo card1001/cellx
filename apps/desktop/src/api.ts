@@ -63,6 +63,23 @@ export interface CellStyle {
   icon?: { name: string; color: string; count: number; max: number; show_value: boolean };
 }
 
+export interface CommentEntry {
+  id: string;
+  author: string;
+  /** UTC, ISO 8601 (empty when the file has none). */
+  date: string;
+  text: string;
+}
+
+export interface CommentThread {
+  sheet: number;
+  row: number;
+  col: number;
+  resolved: boolean;
+  /** The comment first, then the replies. */
+  entries: CommentEntry[];
+}
+
 export interface Memo {
   row: number;
   col: number;
@@ -1387,6 +1404,12 @@ export const api = {
   setMemo: (sheet: number, row: number, col: number, text: string | null) =>
     invoke<RecalcStats>("set_memo", { sheet, row, col, text }),
   clearMemos: (sheet: number, range: Range) => invoke<RecalcStats>("clear_memos", { sheet, range }),
+  commentThreads: (sheet: number | null) => invoke<CommentThread[]>("comment_threads", { sheet }),
+  addComment: (sheet: number, row: number, col: number, author: string, text: string) =>
+    invoke<RecalcStats>("add_comment", { sheet, row, col, author, text }),
+  editComment: (id: string, author: string, text: string) => invoke<RecalcStats>("edit_comment", { id, author, text }),
+  deleteComment: (id: string, author: string) => invoke<RecalcStats>("delete_comment", { id, author }),
+  resolveComment: (id: string, resolved: boolean) => invoke<RecalcStats>("resolve_comment", { id, resolved }),
   moveSheet: (from: number, to: number) => invoke<BookInfo>("move_sheet", { from, to }),
   copySheet: (sheet: number, to: number) => invoke<BookInfo>("copy_sheet", { sheet, to }),
   setSheetColor: (sheet: number, color: string | null) => invoke<BookInfo>("set_sheet_color", { sheet, color }),

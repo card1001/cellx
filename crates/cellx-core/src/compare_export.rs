@@ -430,7 +430,13 @@ impl Workbook {
                 stats.cells += 1;
                 if notes {
                     if let Some(t) = note_text(c) {
-                        memo.push((row, col, t));
+                        match self.thread_at(sheet, row, col) {
+                            Some(thread) => {
+                                self.push_reply(thread, NOTE_AUTHOR, &t);
+                                stats.notes += 1;
+                            }
+                            None => memo.push((row, col, t)),
+                        }
                     }
                 }
             }

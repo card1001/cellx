@@ -693,6 +693,7 @@ impl Workbook {
     /// move, formulas with their relative references, as Excel does.
     fn reorder_rows(&mut self, sheet: u32, r: CellRange, sources: &[Option<i32>]) -> Result<()> {
         if self.move_cells_raw(sheet, r, sources)? {
+            self.comments_reordered(sheet, r, sources);
             return Ok(());
         }
         // Array formulas and data engine formulas go the text way.
@@ -705,7 +706,9 @@ impl Workbook {
                 (src, inputs[i].clone(), styles[i].clone())
             })
             .collect();
-        self.write_rows(sheet, r, &inputs, &rows)
+        self.write_rows(sheet, r, &inputs, &rows)?;
+        self.comments_reordered(sheet, r, sources);
+        Ok(())
     }
 
     /// `reorder_rows` with the cells themselves, as one undoable change.
