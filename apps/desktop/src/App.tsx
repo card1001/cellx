@@ -54,6 +54,7 @@ import { loadQuickButton, planTotals, sampleRange, saveQuickButton, shapeOf, typ
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
+import { AnalysisDialog } from "./components/AnalysisDialog";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
@@ -2747,6 +2748,12 @@ export default function App() {
       const f = selectionRef.current.focus;
       setDialog({ kind: "validation", current: await api.validationAt(sheet, f.r, f.c).catch(() => null) });
     },
+    dataAnalysis: async () => {
+      const sheet = sheetOrSay();
+      if (sheet === null) return;
+      const rg = await workRange();
+      setDialog({ kind: "analysis", sheet, range: rg, header: guessHeader(rg) });
+    },
     goalSeek: () => sheetOrSay() !== null && setDialog({ kind: "goalSeek" }),
     solver: () => sheetOrSay() !== null && setDialog({ kind: "solver" }),
     replace: () => {
@@ -4094,6 +4101,33 @@ export default function App() {
             if (!r) return;
             await afterChange(r.stats);
             say(`${tr("채운 셀:")} ${formatCount(r.filled)}`);
+          }}
+        />
+      )}
+      {dialog?.kind === "analysis" && (
+        <AnalysisDialog
+          selection={dialog.range}
+          header={dialog.header}
+          onRun={async (o) => {
+            try {
+              let r = await api.analyze(dialog.sheet, o);
+              if (!r.written) {
+                if (!window.confirm(`${tr("출력 범위에 있는 데이터를 덮어씁니다. 계속할까요?")} (${formatCount(r.overwritten)})`)) return null;
+                r = await api.analyze(dialog.sheet, { ...o, overwrite: true });
+              }
+              setDialog(null);
+              await refreshInfo();
+              await afterChange(r.stats ?? undefined);
+              if (r.sheet !== dialog.sheet) switchTab({ kind: "sheet", index: r.sheet });
+              focusGrid();
+              return null;
+            } catch (e) {
+              return String(e);
+            }
+          }}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
           }}
         />
       )}

@@ -111,6 +111,7 @@ fn main() {
             commands::auto_fill,
             commands::series_defaults,
             commands::fill_series,
+            commands::analyze,
             commands::copy_fill,
             commands::set_custom_lists,
             commands::custom_list_from_range,

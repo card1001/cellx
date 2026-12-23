@@ -54,3 +54,4 @@ CellX에서 바꾼 부분:
 46. FORECAST.ETS·FORECAST.ETS.CONFINT·FORECAST.ETS.SEASONALITY·FORECAST.ETS.STAT 구현(`ets.rs`; 이전에는 #N/IMPL!). 교과서 방식의 가법 지수 평활(AAA, 계절 없으면 AAN)이며 초기값·매개변수 최적화·계절 길이 찾기·오차 분산은 Excel이 공개하지 않아 자체 방식입니다. **Excel과 값이 같지 않습니다.** 인수·오류 조건은 Microsoft 문서를 따름. 같은 이력을 쓰는 수식은 최근 계산 결과를 함께 씀.
 47. 확인란 셀 서식: `Style`/`CellXfs`에 `checkbox` 필드, 스타일 경로 `checkbox`, xlsx의 `xl/featurePropertyBag/featurePropertyBag.xml`과 `xf`의 `xfComplement` 읽기·쓰기(`ironcalc`의 import/export). `Style`의 bitcode 형식이 바뀌므로 이전 바이너리(`.ic`)는 읽지 못합니다(CellX는 저장에 쓰지 않음).
 48. 자동 채우기 목록: `UserModel::set_fill_lists`로 준 목록(요일·월·사용자 지정)의 항목은 하나만 있어도 다음 항목으로 이어 채우고, 두 개 이상이면 간격을 유지하며 목록을 돌아감(`detect_list_progression`). 목록이 비어 있으면(기본값) 원래 동작.
+49. `stats` 모듈: 데이터 분석(분석 도구)이 쓰는 t·F·정규 분포 꼬리 확률과 역함수를 공개(워크시트 함수와 같은 statrs 계산).

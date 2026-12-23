@@ -165,7 +165,7 @@ impl Labels {
 }
 
 /// Text as typed input that stays text: `007`, `1-2` and `=x` need the apostrophe.
-fn text_input(t: &str) -> String {
+pub(crate) fn text_input(t: &str) -> String {
     let plain = t.chars().next().is_some_and(char::is_alphabetic)
         && !t.chars().any(|c| c.is_ascii_digit())
         && t.parse::<f64>().is_err()

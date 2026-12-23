@@ -29,6 +29,7 @@ export type Dialog =
   | { kind: "measures" }
   | { kind: "hyperlink"; text: string; current: { target: string; internal: boolean } | null }
   | { kind: "goalSeek" }
+  | { kind: "analysis"; sheet: number; range: Range; header: boolean }
   | { kind: "goTo"; names: string[] }
   | { kind: "goToSpecial" }
   | { kind: "solver" }

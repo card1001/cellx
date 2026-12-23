@@ -528,6 +528,11 @@ pub async fn fill_series(state: State<'_, AppState>, sheet: u32, range: CellRang
 }
 
 #[tauri::command]
+pub async fn analyze(state: State<'_, AppState>, sheet: u32, options: cellx_core::analysis::AnalysisOptions) -> CmdResult<cellx_core::analysis::AnalysisResult> {
+    edit(&state, |wb| wb.analyze(sheet, &options))
+}
+
+#[tauri::command]
 pub async fn consolidate(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, options: cellx_core::consolidate::ConsolidateOptions) -> CmdResult<cellx_core::consolidate::ConsolidateResult> {
     edit(&state, |wb| wb.consolidate(sheet, row, col, &options))
 }

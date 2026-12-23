@@ -38,6 +38,7 @@ pub mod multi_range;
 pub mod objects;
 pub mod outline;
 pub mod ai;
+pub mod analysis;
 pub mod audit;
 pub mod book;
 pub mod bubblebox;
