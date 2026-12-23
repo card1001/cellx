@@ -55,3 +55,4 @@ CellX에서 바꾼 부분:
 47. 확인란 셀 서식: `Style`/`CellXfs`에 `checkbox` 필드, 스타일 경로 `checkbox`, xlsx의 `xl/featurePropertyBag/featurePropertyBag.xml`과 `xf`의 `xfComplement` 읽기·쓰기(`ironcalc`의 import/export). `Style`의 bitcode 형식이 바뀌므로 이전 바이너리(`.ic`)는 읽지 못합니다(CellX는 저장에 쓰지 않음).
 48. 자동 채우기 목록: `UserModel::set_fill_lists`로 준 목록(요일·월·사용자 지정)의 항목은 하나만 있어도 다음 항목으로 이어 채우고, 두 개 이상이면 간격을 유지하며 목록을 돌아감(`detect_list_progression`). 목록이 비어 있으면(기본값) 원래 동작.
 49. `stats` 모듈: 데이터 분석(분석 도구)이 쓰는 t·F·정규 분포 꼬리 확률과 역함수를 공개(워크시트 함수와 같은 statrs 계산).
+50. GROUPBY·PIVOTBY 추가(`grouping.rs`: 그룹 순서·합계·머리글 배치, 데이터 시트의 SQL 집계도 같은 코드를 씀. `functions/groupby.rs`: 셀 범위 집계). 함수 이름만 쓰는 인수(eta 축약, `functions/eta.rs`)를 BYROW·BYCOL·MAP·REDUCE·SCAN·MAKEARRAY에서도 받고, xlsx에는 `_xleta.SUM`으로 씀(XlsxWriter 문서와 Excel for Mac 16.114가 저장한 파일의 보고 기준). PERCENTOF는 xlsx에 `_xlfn.PERCENTOF`로 씀(이전에는 접두사가 없었음). 수식 계산 단계(`audit`)는 함수 인수를 값으로 계산하지 않음.

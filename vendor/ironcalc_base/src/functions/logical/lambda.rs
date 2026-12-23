@@ -5,6 +5,7 @@ use crate::{
         token::Error,
         types::CellReferenceIndex,
     },
+    functions::eta::expand_eta,
     model::Model,
 };
 
@@ -33,6 +34,8 @@ impl<'a> Model<'a> {
             other if other.is_error() => return other,
             _ => return CalcResult::new_error(Error::VALUE, cell, "Expected a LAMBDA".to_string()),
         };
+
+        let (parameters, body) = expand_eta(parameters, body, call_args.len());
 
         if let Err(e) = check_arg_count(&parameters, call_args.len(), cell) {
             return e;
@@ -90,6 +93,8 @@ impl<'a> Model<'a> {
             other if other.is_error() => return other,
             _ => return CalcResult::new_error(Error::VALUE, cell, "Expected a LAMBDA".to_string()),
         };
+
+        let (parameters, body) = expand_eta(parameters, body, values.len());
 
         if let Err(e) = check_arg_count(&parameters, values.len(), cell) {
             return e;
