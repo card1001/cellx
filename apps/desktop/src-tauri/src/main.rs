@@ -115,6 +115,7 @@ fn main() {
             commands::copy_fill,
             commands::set_custom_lists,
             commands::custom_list_from_range,
+            commands::file_custom_lists,
             commands::consolidate,
             commands::undo,
             commands::redo,

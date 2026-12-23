@@ -59,6 +59,7 @@ pub mod sheetopts;
 pub mod shapes;
 pub mod sheets;
 pub mod slicers;
+pub mod sort_state;
 pub mod timeline;
 pub mod solver;
 pub mod solver_math;

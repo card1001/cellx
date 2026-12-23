@@ -132,6 +132,7 @@ import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
 import { CustomListsDialog } from "./components/CustomListsDialog";
+import { DataListSort } from "./components/ListSort";
 import { AiPanel } from "./components/AiPanel";
 import { SqlEditor } from "./components/SqlEditor";
 import { useDialogController } from "./hooks/useDialogController";
@@ -2344,7 +2345,7 @@ export default function App() {
         const col = src.column(h.c);
         if (col) {
           const cur = src.sort;
-          const next = cur?.column !== col.name ? { column: col.name, descending: false } : cur.descending ? null : { column: col.name, descending: true };
+          const next = cur?.column !== col.name ? { column: col.name, descending: false } : cur.descending ? null : { ...cur, descending: true };
           src.setView(next, src.filters);
         }
         return;
@@ -3759,9 +3760,10 @@ export default function App() {
             setFilterMenu(null);
             focusGrid();
           }}
-          onSort={async (descending, color) => {
+          sortList={filter.sort?.keys.find((k) => k.col === filterMenu.col)?.list}
+          onSort={async (descending, color, list) => {
             setFilterMenu(null);
-            const st = await onSheetOnly("정렬", (s) => api.sortRange(s, filter.range, [{ col: filterMenu.col, descending, color }], true));
+            const st = await onSheetOnly("정렬", (s) => api.sortRange(s, filter.range, [{ col: filterMenu.col, descending, color, list }], true));
             if (st) await afterChange(st);
             focusGrid();
           }}
@@ -4592,6 +4594,7 @@ function DataBar(props: { source: DataSource; onChange(): void }) {
           <button onClick={() => apply(source.filters.filter((_, j) => j !== i))}>×</button>
         </span>
       ))}
+      <DataListSort source={source} column={column} onChange={props.onChange} />
       <span className="spacer" />
       <span className="hint">
         {tr("수식에서")} <code>{source.info.name}[{tr("열")}]</code> {tr("· 수식 입력 중 열을 클릭하면 참조가 들어갑니다")}
