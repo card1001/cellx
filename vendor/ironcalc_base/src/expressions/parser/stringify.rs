@@ -175,7 +175,11 @@ fn prefix_bound_variables(node: &mut Node, bound: &mut Vec<String>) {
             prefix_bound_variables(&mut args[2 * pair_count], bound);
             bound.truncate(depth);
         }
-        Node::FunctionKind { args, .. } => {
+        Node::FunctionKind { kind, args } => {
+            // CellX: a function passed by name is `_xleta.SUM` in xlsx files
+            if let Some(i) = crate::functions::eta::function_argument(kind, args.len()) {
+                crate::functions::eta::prefix_eta_names(&mut args[i], bound);
+            }
             for arg in args {
                 prefix_bound_variables(arg, bound);
             }

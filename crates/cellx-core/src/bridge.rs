@@ -12,9 +12,11 @@
 //! SUMIFS, COUNTIFS, AVERAGEIFS, MINIFS, MAXIFS, XLOOKUP, SUMPRODUCT, and
 //! `DQUERY(sql)`, which spills a whole query result as a dynamic array.
 //! `SUMPRODUCT` and `SUM` also take expressions over the columns of one data
-//! sheet (`SUM(orders[qty]*orders[price])`, see [`colexpr`]).
+//! sheet (`SUM(orders[qty]*orders[price])`, see [`colexpr`]). `GROUPBY` and
+//! `PIVOTBY` spill the groups of one data sheet (see [`groupby`]).
 
 mod colexpr;
+mod groupby;
 
 use duckdb::types::Value;
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,11 @@ const STATISTICS: &[&str] = &[
     "COUNT", "AVERAGE", "MIN", "MAX", "MEDIAN", "STDEV", "STDEV.S", "STDEVP", "STDEV.P", "VAR",
     "VAR.S", "VARP", "VAR.P", "PERCENTILE", "PERCENTILE.INC", "QUARTILE", "QUARTILE.INC",
 ];
+
+/// A function over the columns of data sheets.
+fn is_data_function(name: &str) -> bool {
+    AGGREGATES.contains(&name) || groupby::FUNCTIONS.contains(&name)
+}
 
 fn takes_k(f: &str) -> bool {
     f.starts_with("PERCENTILE") || f.starts_with("QUARTILE")
@@ -268,7 +275,7 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
         }
         let cube = matches!(name.as_str(), "CUBEVALUE" | "CUBEMEMBER");
         let is_bridge_name =
-            cube || name == "DQUERY" || name == "ROWS" || AGGREGATES.contains(&name.as_str());
+            cube || name == "DQUERY" || name == "ROWS" || is_data_function(&name);
         if !is_bridge_name {
             i = j + 1;
             continue;
@@ -292,7 +299,12 @@ pub fn find_calls(formula: &str, is_table: &dyn Fn(&str) -> bool) -> Vec<Result<
             // the rewritten formula so the enclosing call is parsed on the next pass.
             i = j + 1;
         } else if refers_to_table {
-            let parsed = parse_call_args(inner, is_table).map(|args| BridgeCall {
+            let args = if groupby::FUNCTIONS.contains(&name.as_str()) {
+                groupby::parse_args(inner, is_table)
+            } else {
+                parse_call_args(inner, is_table)
+            };
+            let parsed = args.map(|args| BridgeCall {
                 function: name.clone(),
                 args,
                 span: (off, close),
@@ -350,7 +362,7 @@ fn has_nested_bridge_call(inner: &str, is_table: &dyn Fn(&str) -> bool) -> bool 
         let raw = inner[off..end].to_ascii_uppercase();
         let name = raw.strip_prefix("_XLFN.").unwrap_or(&raw);
         if j < chars.len() && chars[j].1 == '('
-            && (name == "DQUERY" || name == "ROWS" || AGGREGATES.contains(&name))
+            && (name == "DQUERY" || name == "ROWS" || is_data_function(name))
         {
             let open = chars[j].0;
             if let Some(close) = matching_paren(inner, open) {
@@ -863,17 +875,24 @@ pub struct CompiledCall {
     pub if_empty: Scalar,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CallKind {
     Scalar,
     Table,
     /// One row of (value, error code): column expressions (`SUMPRODUCT`).
     Checked,
+    /// The groups of `GROUPBY` and `PIVOTBY`.
+    Grouped(Box<groupby::Plan>),
 }
 
 impl CompiledCall {
     pub fn cache_key(&self) -> String {
-        format!("{}\u{1f}{:?}", self.sql, self.params)
+        let key = format!("{}\u{1f}{:?}", self.sql, self.params);
+        match &self.kind {
+            // The same query can be laid out in different ways.
+            CallKind::Grouped(plan) => format!("{key}\u{1f}{plan:?}"),
+            _ => key,
+        }
     }
 }
 
@@ -958,6 +977,10 @@ pub fn compile_with_model(
             kind: CallKind::Table,
             if_empty: Scalar::Error("#CALC!".into()),
         });
+    }
+
+    if groupby::FUNCTIONS.contains(&f) {
+        return groupby::compile(call, store, cells);
     }
 
     let has_calc = call.args.iter().any(|a| a.0.iter().any(|t| matches!(t, Term::Calc(_))));
@@ -1221,7 +1244,8 @@ pub fn execute(compiled: &CompiledCall, store: &DataStore) -> Result<BridgeValue
     if compiled.sql.is_empty() {
         return Ok(BridgeValue::Scalar(compiled.if_empty.clone()));
     }
-    match compiled.kind {
+    match &compiled.kind {
+        CallKind::Grouped(plan) => groupby::execute(plan, compiled, store),
         CallKind::Scalar => {
             let v = store.scalar(&compiled.sql, &compiled.params)?;
             Ok(BridgeValue::Scalar(if v == Scalar::Empty {

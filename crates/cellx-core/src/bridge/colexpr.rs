@@ -105,7 +105,7 @@ pub enum ColExpr {
 
 impl ColExpr {
     /// `orders[qty]` or `(orders[qty])`: a range, not a computed array.
-    fn as_column(&self) -> Option<(&str, &str)> {
+    pub(super) fn as_column(&self) -> Option<(&str, &str)> {
         match self {
             ColExpr::Column { table, column } => Some((table, column)),
             ColExpr::Paren(e) => e.as_column(),
@@ -424,7 +424,7 @@ impl Sql {
 }
 
 /// The longest SQL one formula may become; nested functions repeat their argument.
-const MAX_SQL: usize = 200_000;
+pub(super) const MAX_SQL: usize = 200_000;
 
 fn error_code(e: &str) -> usize {
     ERRORS.iter().position(|x| x.eq_ignore_ascii_case(e)).unwrap_or(0)
@@ -637,6 +637,76 @@ fn compare(op: Op, a: Sql, b: Sql) -> Sql {
     Sql { val, kind: Kind::Bool, err, ..Sql::default() }
 }
 
+/// A group key of `GROUPBY`: what identifies it (text regardless of case, NULL
+/// for a blank) and what it shows.
+pub(super) struct RowKey {
+    pub id: String,
+    pub shown: String,
+    pub err: Option<String>,
+}
+
+/// A value column of `GROUPBY`: the number (NULL is skipped) and whether the
+/// row has any value (`COUNTA`).
+pub(super) struct RowValue {
+    pub number: String,
+    pub filled: String,
+    pub err: Option<String>,
+}
+
+/// Compiles the row-by-row expressions of a call that groups rows.
+pub(super) struct RowCompiler<'a>(Ctx<'a>);
+
+impl<'a> RowCompiler<'a> {
+    pub fn new(store: &'a mut DataStore, cells: &'a dyn CellResolver, table: &str) -> Self {
+        RowCompiler(Ctx { store, cells, table: table.to_string(), date1904: cells.date1904() })
+    }
+
+    pub fn key(&mut self, function: &str, e: &ColExpr) -> Result<RowKey> {
+        let x = self.0.sql(e)?;
+        if x.other.is_some() {
+            return Err(CellxError::Bridge(format!(
+                "{function}: 숫자와 텍스트·논리값이 섞인 IF 결과로는 묶을 수 없습니다"
+            )));
+        }
+        // A computed value is never blank: arithmetic makes 0 of a blank cell.
+        let val = match x.kind {
+            Kind::Num if e.as_column().is_none() => format!("COALESCE({}, 0.0)", x.val),
+            _ => x.val,
+        };
+        let id = match x.kind {
+            Kind::Num => format!("({val} + 0.0)"),
+            Kind::Text => format!("NULLIF(lower({val}), '')"),
+            Kind::Bool | Kind::Blank => val.clone(),
+        };
+        Ok(RowKey { id, shown: val, err: x.err })
+    }
+
+    pub fn value(&mut self, e: &ColExpr) -> Result<RowValue> {
+        let is_range = e.as_column().is_some();
+        let x = self.0.sql(e)?;
+        let number = match x.kind {
+            Kind::Num if is_range => x.val.clone(),
+            Kind::Num => x.number_only(),
+            _ => "CAST(NULL AS DOUBLE)".into(),
+        };
+        let filled = if is_range { format!("({}) IS NOT NULL", x.val) } else { "TRUE".into() };
+        Ok(RowValue { number, filled, err: x.err })
+    }
+
+    /// The condition of `filter_array` and the row's error.
+    pub fn condition(&mut self, function: &str, e: &ColExpr) -> Result<(String, Option<String>)> {
+        let x = self.0.sql(e)?;
+        let condition = match x.kind {
+            Kind::Bool => format!("COALESCE({}, FALSE)", x.val),
+            Kind::Num if x.other.is_none() => format!("COALESCE({}, 0.0) <> 0", x.val),
+            _ => {
+                return Err(CellxError::Bridge(format!("{function}: filter_array는 TRUE/FALSE나 숫자여야 합니다")))
+            }
+        };
+        Ok((condition, x.err))
+    }
+}
+
 /// One argument of SUMPRODUCT or SUM.
 pub enum Input {
     Expr(ColExpr),
@@ -645,7 +715,7 @@ pub enum Input {
 }
 
 /// The one data sheet whose columns the expressions read.
-fn single_table(function: &str, exprs: &[ColExpr], store: &DataStore) -> Result<String> {
+pub(super) fn single_table(function: &str, exprs: &[ColExpr], store: &DataStore) -> Result<String> {
     let mut tables: Vec<String> = Vec::new();
     for e in exprs {
         let mut names = Vec::new();

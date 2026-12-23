@@ -11,7 +11,9 @@ pub(crate) mod binary_search;
 mod database;
 pub(crate) mod date_and_time;
 mod engineering;
+pub(crate) mod eta;
 mod financial;
+mod groupby;
 mod information;
 mod logical;
 pub(crate) mod lookup_cache;
@@ -158,6 +160,8 @@ pub enum Function {
     Sheets,
     Getpivotdata,
     Aggregate,
+    Groupby,
+    Pivotby,
     N,
     Cell,
     Info,
@@ -583,6 +587,12 @@ macro_rules! impl_function_lookup {
                 }
                 if key == "AGGREGATE" {
                     return Some(Function::Aggregate);
+                }
+                if key == "GROUPBY" {
+                    return Some(Function::Groupby);
+                }
+                if key == "PIVOTBY" {
+                    return Some(Function::Pivotby);
                 }
                 None
             }
@@ -1251,6 +1261,8 @@ impl Function {
             Function::Sheets => functions.sheets.clone(),
             Function::Getpivotdata => "GETPIVOTDATA".to_string(),
             Function::Aggregate => "AGGREGATE".to_string(),
+            Function::Groupby => "GROUPBY".to_string(),
+            Function::Pivotby => "PIVOTBY".to_string(),
             Function::N => functions.n.clone(),
             Function::Cell => functions.cell.clone(),
             Function::Info => functions.info.clone(),
@@ -1631,7 +1643,7 @@ impl Function {
         }
     }
 
-    pub fn into_iter() -> IntoIter<Function, 499> {
+    pub fn into_iter() -> IntoIter<Function, 501> {
         [
             Function::And,
             Function::False,
@@ -1986,6 +1998,8 @@ impl Function {
             Function::Sheets,
             Function::Getpivotdata,
             Function::Aggregate,
+            Function::Groupby,
+            Function::Pivotby,
             Function::Daverage,
             Function::Dcount,
             Function::Dget,
@@ -2145,6 +2159,9 @@ impl Function {
         match self {
             Function::Concat => "_xlfn.CONCAT".to_string(),
             Function::Aggregate => "_xlfn.AGGREGATE".to_string(),
+            Function::Groupby => "_xlfn.GROUPBY".to_string(),
+            Function::Pivotby => "_xlfn.PIVOTBY".to_string(),
+            Function::Percentof => "_xlfn.PERCENTOF".to_string(),
             Function::Ifna => "_xlfn.IFNA".to_string(),
             Function::Ifs => "_xlfn.IFS".to_string(),
             Function::Lambda => "_xlfn.LAMBDA".to_string(),
@@ -2724,6 +2741,8 @@ impl<'a> Model<'a> {
             Function::Sheets => self.fn_sheets(args, cell),
             Function::Getpivotdata => self.fn_getpivotdata(args, cell),
             Function::Aggregate => self.fn_aggregate(args, cell),
+            Function::Groupby => self.fn_groupby(args, cell),
+            Function::Pivotby => self.fn_pivotby(args, cell),
             Function::Daverage => self.fn_daverage(args, cell),
             Function::Dcount => self.fn_dcount(args, cell),
             Function::Dget => self.fn_dget(args, cell),

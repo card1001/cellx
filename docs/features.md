@@ -56,6 +56,16 @@ CellX가 할 수 있는 일을 정리합니다. 소개와 설치는 [README](../
 
 조건·찾을 값 같은 값 인수에는 데이터 시트를 읽지 않는 식을 무엇이든 쓸 수 있습니다: `">="&DATE(2025,1,1)`, `"<="&EOMONTH(B1,0)`, `B1-30`, `TEXT(B1,"yyyy-mm")&"-01"`. 이런 식은 계산 엔진이 그 셀에서 계산한 값이 SQL 파라미터가 되고, 식이 읽는 셀이 바뀌면 다시 실행됩니다. 데이터 시트 열을 식 안에서 쓰는 것은 `SUMPRODUCT`와 `SUM`에서만 됩니다(위).
 
+#### 그룹 집계: `GROUPBY`·`PIVOTBY`
+
+`=GROUPBY(orders[region], orders[amount], SUM)`는 지역별 합계를, `=PIVOTBY(orders[region], orders[year], orders[amount], SUM)`는 교차표를 시트에 펼칩니다. 일반 셀 범위에서도 같은 함수로 씁니다.
+
+- 인수: `GROUPBY(row_fields, values, function, [field_headers], [total_depth], [sort_order], [filter_array], [field_relationship])`, `PIVOTBY(row_fields, col_fields, values, function, [field_headers], [row_total_depth], [row_sort_order], [col_total_depth], [col_sort_order], [filter_array], [relative_to])`. 값과 뜻은 Microsoft 문서를 따릅니다.
+- 함수 자리에는 이름만(`SUM`, `STDEV.S`, `PERCENTOF`, `ARRAYTOTEXT` 등) 쓰거나 `LAMBDA(x, …)`, `LAMBDA(부분, 전체, …)`를 씁니다. `HSTACK(SUM,COUNT)`는 함수마다 열, `VSTACK(SUM,COUNT)`는 함수마다 행이고, `VSTACK(HSTACK(SUM,COUNT),{"합계","건수"})`로 이름을 붙입니다. 이름만 쓰는 방식은 `BYROW`·`BYCOL`·`MAP`·`REDUCE`·`SCAN`·`MAKEARRAY`에서도 됩니다.
+- 데이터 시트: 필드·값·조건이 한 데이터 시트의 열이면 DuckDB 쿼리 하나(`GROUPING SETS`)로 집계하고 그룹만 가져옵니다. 필드가 여럿이면 `HSTACK(orders[region],orders[product])`, 필드나 값에 열 식(`YEAR(orders[date])`, `orders[qty]*orders[price]`), 조건에 `orders[region]="서울"`을 쓸 수 있습니다. 함수는 `SUM` `AVERAGE` `COUNT` `COUNTA` `MAX` `MIN` `MEDIAN` `PRODUCT` `STDEV(.S/.P)` `STDEVP` `VAR(.S/.P)` `VARP` `PERCENTOF`이고, `LAMBDA`와 그 밖의 함수는 이유를 알리고 거절합니다. `field_headers` 3은 열 이름을 보여 줍니다.
+- 결과가 10,000행이나 100,000셀을 넘으면 펼치지 않고 줄이는 방법을 알려 줍니다.
+- xlsx: Excel의 접두사(`_xlfn.GROUPBY(…,_xleta.SUM)`)로 저장합니다. 데이터 시트의 결과는 값 배열로 저장되고, 그 수식이 Excel 한도(8,192자)를 넘으면 값만 저장합니다.
+
 ### 파일·폴더 연결
 
 데이터 탭의 「로컬 파일 연결 추가」는 파일 하나를, 「폴더 연결 추가」는 폴더에서 파일 패턴(`*.csv`, `매출_*.xlsx`; `*`와 `?`, 대소문자 무시)에 맞는 파일을 모두 데이터 시트로 가져오고 새로 고칠 수 있게 저장합니다(Power Query '폴더에서').
@@ -302,6 +312,7 @@ xlsx를 그대로 열고 저장합니다. 기능마다 xlsx에 어떻게 저장�
 - 동적 배열(FILTER, SORT 등)은 넘치는 범위의 크기가 그대로인 동안 증분 재계산됩니다. 범위 크기가 바뀌거나 넘칠 자리가 막히면 그때만 전체를 계산합니다.
 - 병렬 재계산은 지난 전체 계산이 250 ms 이상 걸린 무거운 통합 문서에만 씁니다(가벼운 시트는 나누는 비용이 더 큽니다). 서로 읽지 않는 수식 묶음을 코어마다 나눠 계산하고, INDIRECT·OFFSET·이름처럼 입력을 미리 알 수 없는 수식과 그것을 읽는 수식은 마지막에 한 스레드에서 계산합니다. 넘치는 동적 배열이 있으면 한 스레드로 계산합니다. `CELLX_THREADS`로 스레드 수를 정할 수 있습니다.
 - 수식→SQL 변환기에서 열에 연산을 씌운 식은 `SUMPRODUCT`·`SUM`·`COUNT`·`AVERAGE`·`MIN`·`MAX`·통계 함수의 인수로만 받고, 그 밖(`SUMIFS`의 범위, `COUNTA`, `UNIQUE` 등)은 `표[열]` 그대로만 받습니다. `UNIQUE`는 `COUNTA`·`ROWS` 안에서 열 하나를 셀 때만 지원합니다. 열 식에서 쓸 수 있는 함수는 위 '데이터 시트 열 함수' 목록뿐이고 `AND`·`OR`는 `(조건1)*(조건2)`로 씁니다. 목록에 없는 함수, 일반 시트 범위(`A1:A10`)와 섞는 것, 다른 데이터 시트나 관계로 이어진 표의 열을 함께 쓰는 것은 셀 오류(#VALUE!)와 이유를 냅니다. 이런 계산은 SQL 편집기나 데이터 정리로 합니다. 열 연산에서 `"1,000"`·`"50%"`·`"$5"`·ISO 날짜(1900 기준)를 숫자로 바꿉니다. 다른 로캘의 서식은 제한적이며, 텍스트 크기 비교(`<`, `>`)는 소문자로 바꾼 뒤 코드 순서라 Excel의 정렬 순서와 다를 수 있습니다. 행이 하나인 데이터 시트에서 `SUMPRODUCT(orders[note],orders[qty])`처럼 범위끼리 곱하면 텍스트는 0입니다(일반 시트에서 한 칸짜리 범위끼리의 곱은 #VALUE!이고 값 하나와 열을 함께 준 `SUMPRODUCT(orders[qty],2)`도 행 수와 상관없이 #VALUE!).
+- `GROUPBY`·`PIVOTBY`: 이 환경에 Excel이 없어 결과를 직접 대조하지 못했습니다. `total_depth`를 생략하면 총합계만 냅니다: Microsoft 문서는 "가능하면 부분합도"라고 하지만, 공개된 두 필드 예제(exceljet, Ablebits)의 Excel 결과에는 부분합이 없습니다. 문서에 없어 확인하지 못한 것: `PIVOTBY` 머리글 행의 열 필드 이름 위치, 함수가 값 열과 같은 수일 때 하나씩 짝짓는 것, 값으로 정렬할 때 바깥 그룹을 자기 합계로 놓는 것, 대소문자만 다른 텍스트를 한 그룹으로 묶는 것, 빈 값 그룹의 위치(맨 뒤)와 표시(빈 칸), 여러 함수 중 `LAMBDA`의 머리글(`CUSTOM`). 합계 이름은 언어와 관계없이 영어(`Total`, `Grand Total`)입니다. 날짜 필드는 일련번호로 나오므로 셀에 날짜 서식을 지정하세요. 데이터 시트에서는 관계로 이어진 다른 표의 열을 함께 쓸 수 없습니다.
 - `FORECAST.ETS`·`FORECAST.ETS.CONFINT`·`FORECAST.ETS.SEASONALITY`·`FORECAST.ETS.STAT`와 예측 시트의 값은 Excel과 같지 않습니다. 같은 가법 지수 평활(AAA)이지만 Excel이 공개하지 않은 초기값, 매개변수 최적화, 계절 길이 찾기, 오차 분산을 CellX 방식으로 정했습니다. xlsx로 저장한 파일을 Excel에서 다시 계산하면 Excel의 값으로 바뀝니다. 기록이 계절 길이의 두 배보다 짧으면 #NUM!이고, 월 간격이면 STAT의 간격(8번)은 개월 수입니다.
 - 예측 시트는 일반 시트의 범위로만 만들고, 기록 100,000개·예측 10,000개(곱해서 2천만)까지입니다. 차트가 첫 열을 항목으로 읽도록 A1은 비워 둡니다. Excel의 예측 시작·막대형 차트·통계 포함 옵션은 없습니다.
 - 조사식은 xlsx에는 저장하지 않습니다. 셀을 잘라 붙여도 조사식은 원래 주소에 남습니다. 추가·삭제도 실행 취소 단계에 들어갑니다.
