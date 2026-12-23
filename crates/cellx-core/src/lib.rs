@@ -45,6 +45,7 @@ pub mod bubblebox;
 pub mod chartkinds;
 pub mod checkbox;
 pub mod pictures;
+pub mod pivot_drill;
 pub mod pivot_subtotals;
 pub mod pivotxml;
 pub mod powerquery;

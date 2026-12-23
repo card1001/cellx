@@ -800,6 +800,7 @@ fn bench_model(wb: &mut Workbook) -> Result<ModelResult> {
         sort: None,
         top: None,
         subtotals: Vec::new(),
+        collapsed: Vec::new(),
         excel_items: None,
         lookup: None,
     };

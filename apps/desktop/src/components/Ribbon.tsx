@@ -82,6 +82,8 @@ export interface RibbonActions {
   insertSlicer(): void;
   insertTimeline(): void;
   insertPivot(): void;
+  /** 피벗 필드 확장/축소: the field of the selected item, or all fields. */
+  pivotGroups(collapsed: boolean, all: boolean): void;
   refreshAll(): void;
   newMemo(): void;
   deleteMemo(): void;
@@ -1077,6 +1079,17 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   {tr("⊟ 세부 정보 숨기기")}
                 </Btn>
               </div>
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">±</span>{tr("필드 확장/축소")}</span>}
+                className="big-dd"
+                items={[
+                  { label: tr("전체 필드 확장"), onClick: () => a.pivotGroups(false, false) },
+                  { label: tr("전체 필드 축소"), onClick: () => a.pivotGroups(true, false) },
+                  { separator: true },
+                  { label: tr("모두 확장"), onClick: () => a.pivotGroups(false, true) },
+                  { label: tr("모두 축소"), onClick: () => a.pivotGroups(true, true) },
+                ]}
+              />
             </Group>
             <Group label={tr("쿼리 및 연결")}>
               <Btn big title={tr("피벗 테이블을 모두 새로 고침 (Ctrl+Alt+F5)")} onClick={a.refreshAll}>

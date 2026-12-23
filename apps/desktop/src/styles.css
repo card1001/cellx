@@ -789,3 +789,6 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .quick-items { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-height: 28px; }
 .quick-items .ic { margin-right: 4px; }
 .quick-totals span { color: var(--muted); min-width: 44px; }
+
+/* 피벗 접기·펼치기 */
+.pivot-toggle { position: absolute; padding: 0; line-height: 1; display: flex; align-items: center; justify-content: center; border: 1px solid #7f7f7f; border-radius: 2px; background: #fff; color: #333; cursor: pointer; pointer-events: auto; }

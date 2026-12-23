@@ -493,6 +493,7 @@ mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };

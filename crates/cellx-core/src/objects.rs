@@ -1220,6 +1220,9 @@ impl Workbook {
             for s in &mut def.subtotals {
                 canon(&mut s.field)?;
             }
+            for c in &mut def.collapsed {
+                canon(&mut c.field)?;
+            }
             for v in &mut def.values {
                 if let Some(m) = &v.measure {
                     let name = self.measure_name(m)?;
@@ -1230,6 +1233,7 @@ impl Workbook {
         }
         def.calculated = self.check_pivot_calculated(&def)?;
         def.tidy_subtotals();
+        def.tidy_collapsed();
         for k in 0..def.values.len() {
             // Excel always sums a calculated field.
             if def.calculated_of(&def.values[k]).is_some() {
@@ -1465,7 +1469,12 @@ impl Workbook {
         result
     }
 
-    fn load_range_table(&mut self, range: &str, default_sheet: u32) -> Result<()> {
+    pub(crate) fn load_range_table(&mut self, range: &str, default_sheet: u32) -> Result<()> {
+        self.load_range_table_numbered(range, default_sheet, None)
+    }
+
+    /// `load_range_table`, with each row's sheet row in a column `number`.
+    pub(crate) fn load_range_table_numbered(&mut self, range: &str, default_sheet: u32, number: Option<&str>) -> Result<()> {
         let (sn, r0, c0, r1, c1) = parse_range(range).ok_or_else(|| CellxError::Calc(format!("범위가 올바르지 않습니다: {range}")))?;
         let sheet = self.sheet_index(sn.as_deref(), default_sheet)?;
         let (last_row, last_col) = self.dimensions(sheet)?;
@@ -1473,12 +1482,14 @@ impl Workbook {
         let names = header_names(self, sheet, r0, c0, c1);
         let width = names.len();
         let mut rows: Vec<Vec<Scalar>> = Vec::new();
+        let mut sheet_rows: Vec<i32> = Vec::new();
         for r in (r0 + 1)..=r1 {
             let row: Vec<Scalar> = (c0..=c1).map(|c| self.value(sheet, r, c).unwrap_or(Scalar::Empty)).collect();
             if row.iter().all(|v| matches!(v, Scalar::Empty)) {
                 continue;
             }
             rows.push(row);
+            sheet_rows.push(r);
         }
         let numeric: Vec<bool> = (0..width)
             .map(|j| {
@@ -1499,11 +1510,16 @@ impl Workbook {
             .map(|(n, num)| format!("{} {}", quote_ident(n), if *num { "DOUBLE" } else { "VARCHAR" }))
             .collect();
         let t = quote_ident(PIVOT_TABLE);
+        let mut cols = cols;
+        if let Some(n) = number {
+            cols.push(format!("{} INTEGER", quote_ident(n)));
+        }
         let mut sql = format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", "));
-        for chunk in rows.chunks(500) {
+        for (at, chunk) in rows.chunks(500).enumerate() {
             let values: Vec<String> = chunk
                 .iter()
-                .map(|row| {
+                .zip(&sheet_rows[at * 500..])
+                .map(|(row, sheet_row)| {
                     let vals: Vec<String> = row
                         .iter()
                         .zip(&numeric)
@@ -1512,6 +1528,7 @@ impl Workbook {
                             Scalar::Number(n) if *num => format!("{n}"),
                             other => format!("'{}'", key_text(other).replace('\'', "''")),
                         })
+                        .chain(number.map(|_| sheet_row.to_string()))
                         .collect();
                     format!("({})", vals.join(", "))
                 })
@@ -1523,7 +1540,7 @@ impl Workbook {
 
     /// The rows a pivot reads: the source with its filters applied and its
     /// date fields replaced by their group (year, quarter, month).
-    fn pivot_source(&mut self, def: &PivotDef, table: &str) -> Result<String> {
+    pub(crate) fn pivot_source(&mut self, def: &PivotDef, table: &str) -> Result<String> {
         if def.filters.is_empty() && def.date_groups.is_empty() && def.periods.is_empty() {
             return Ok(table.to_string());
         }
@@ -1669,7 +1686,7 @@ impl Workbook {
     /// value's column), each joining the tables of the row, column and filter
     /// fields along the relationships, with the indexes of the values it gives.
     /// The sources expose each field as a column named by the field itself.
-    fn model_pivot_sources(&mut self, def: &PivotDef) -> Result<Vec<(String, Vec<usize>)>> {
+    pub(crate) fn model_pivot_sources(&mut self, def: &PivotDef) -> Result<Vec<(String, Vec<usize>)>> {
         // Fields that slice the values: every query must reach their tables.
         let mut slicers: Vec<&String> = def.rows.iter().chain(def.columns.iter()).collect();
         slicers.extend(def.filters.iter().filter(|f| !f.values.is_empty()).map(|f| &f.field));
@@ -1821,7 +1838,7 @@ impl Workbook {
 
     /// The data sheet and column of a data model field (`table[column]`),
     /// spelled as the data sheet spells them.
-    fn model_column(&mut self, field: &str) -> Result<(String, String)> {
+    pub(crate) fn model_column(&mut self, field: &str) -> Result<(String, String)> {
         let (table, column) = parse_model_field(field).ok_or_else(|| {
             CellxError::Calc(format!("데이터 모델 피벗의 필드는 표[열] 모양이어야 합니다: {field}"))
         })?;
@@ -2013,7 +2030,8 @@ impl Workbook {
         let column_order = crate::custom_lists::ListOrder::of_field(&lists, col_keys.iter());
         col_keys.sort_by(|a, b| by_list(&column_order, a, b));
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
-        if def.has_subtotals() {
+        // Collapsed groups sort by their own totals, so they are sorted as groups.
+        if def.has_subtotals() || (def.has_collapsed() && def.sort.is_some()) {
             let sort = def.sort.filter(|s| s.value < nv);
             crate::pivot_subtotals::sort_groups(&mut row_keys, |group| {
                 let n = match row_totals.get(&id(group)).and_then(|v| v.get(sort?.value)) {
@@ -2117,7 +2135,7 @@ impl Workbook {
     }
 }
 
-const PIVOT_TABLE: &str = "_cellx_pivot_source";
+pub(crate) const PIVOT_TABLE: &str = "_cellx_pivot_source";
 
 /// A date field's group (year, quarter, month) as SQL. Dates from a sheet
 /// range are Excel serial numbers; from a data sheet, dates.
@@ -2498,6 +2516,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2556,6 +2575,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2621,6 +2641,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         }
@@ -2756,6 +2777,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2783,6 +2805,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2849,6 +2872,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: Some(PivotLayout {
                 data_fields: vec![vec!["Sum of Score".into(), "Score".into()]],
                 row_fields: vec!["Category".into()],
@@ -2904,6 +2928,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2979,6 +3004,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         }

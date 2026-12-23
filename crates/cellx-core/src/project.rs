@@ -163,7 +163,7 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
     let new_in_pivots = wb
         .pivots()
         .iter()
-        .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
+        .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || !p.collapsed.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
     if wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
         return 4;
     }

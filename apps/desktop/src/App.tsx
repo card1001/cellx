@@ -26,6 +26,8 @@ import { type Dashboard,
   type Direction,
   type PasteSpecial,
   type PivotDef,
+  type PivotCollapseChange,
+  type PivotToggle,
   errorText,
   isTauri,
   type RecalcStats,
@@ -69,6 +71,7 @@ import { ConditionalColumnForm } from "./components/ConditionalColumnForm";
 import { ExtractTextForm } from "./components/ExtractTextForm";
 import { ComputedColumnForm } from "./components/ComputedColumnForm";
 import { PivotColumnForm } from "./components/PivotColumnForm";
+import { PivotToggleLayer, pivotCellMenu, toggled, tooLargeMessage } from "./components/PivotGroups";
 import { emptyPivotDraft, formatPivotValues, pivotDraft, pivotStep, pivotValueSteps, pivotValuesFromPreview, type PivotDraft } from "./pivotColumn";
 import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } from "./computedColumn";
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
@@ -233,6 +236,7 @@ export default function App() {
   const [selectedPicture, setSelectedPicture] = useState<number | null>(null);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [sparklines, setSparklines] = useState<SparklineView[]>([]);
+  const [pivotToggles, setPivotToggles] = useState<PivotToggle[]>([]);
   const [slicers, setSlicers] = useState<SlicerView[]>([]);
   const [selectedSlicer, setSelectedSlicer] = useState<number | null>(null);
   const [selectedShape, setSelectedShape] = useState<number | null>(null);
@@ -624,11 +628,13 @@ export default function App() {
     if (tab.kind !== "sheet") {
       setSparklines([]);
       setSlicers([]);
+      setPivotToggles([]);
       return;
     }
     let live = true;
     void api.sparklines(tab.index).then((v) => live && setSparklines(v)).catch(() => live && setSparklines([]));
     void api.slicers(tab.index).then((v) => live && setSlicers(v)).catch(() => live && setSlicers([]));
+    void api.pivotToggles(tab.index).then((v) => live && setPivotToggles(v)).catch(() => live && setPivotToggles([]));
     return () => {
       live = false;
     };
@@ -701,6 +707,34 @@ export default function App() {
     selectionRef.current = s;
     setSelectionState(s);
     focusGrid();
+  };
+
+  // ---------------------------------------------------------------- pivot groups and source rows
+  const collapsePivot = async (id: number, change: PivotCollapseChange) => {
+    const st = await run("피벗 테이블", () => api.setPivotCollapsed(id, change));
+    if (st) await afterChange(st);
+  };
+
+  const drillPivot = async (sheet: number, row: number, col: number, asTable = false): Promise<void> => {
+    const out = await run("원본 행 보기", () => api.drillPivot(sheet, row, col, asTable));
+    if (!out) return;
+    if (out.kind === "TooLarge") {
+      if (!out.data_sheet) return say(tooLargeMessage(out), true);
+      if (window.confirm(tooLargeMessage(out))) await drillPivot(sheet, row, col, true);
+      return;
+    }
+    await refreshInfo();
+    await afterChange();
+    if (out.kind === "Table") sources.current.delete(tabKey({ kind: "data", name: out.name }));
+    switchTab(out.kind === "Sheet" ? { kind: "sheet", index: out.sheet } : { kind: "data", name: out.name });
+    say(`${tr("원본 행 수")}: ${formatCount(out.rows)}`);
+  };
+
+  /** The pivot cell at the selection, for the ribbon. */
+  const activePivotCell = async () => {
+    const t = tabRef.current;
+    const at = selectionRef.current.focus;
+    return t.kind === "sheet" ? await api.pivotCell(t.index, at.r, at.c).catch(() => null) : null;
   };
 
   // ---------------------------------------------------------------- dashboard tabs
@@ -2432,8 +2466,11 @@ export default function App() {
       const memo = memoAt(at);
       const t = tabRef.current;
       const pivot = t.kind === "sheet" ? await api.pivotAt(t.index, at.r, at.c).catch(() => null) : null;
+      const pivotCell = pivot && t.kind === "sheet" ? await api.pivotCell(t.index, at.r, at.c).catch(() => null) : null;
+      const groupItems = t.kind === "sheet" ? pivotCellMenu(pivotCell, (c) => void collapsePivot(pivotCell!.pivot, c), () => void drillPivot(t.index, at.r, at.c)) : [];
       const pivotItems: MenuItem[] = pivot
         ? [
+            ...groupItems,
             { label: "새로 고침", onClick: () => actions.refreshAll() },
             { label: "피벗 테이블 필드...", onClick: () => setDialog({ kind: "pivot", def: pivot }) },
             {
@@ -2666,6 +2703,12 @@ export default function App() {
       setDialog({ kind: "forecast", sheet: t.index, range: await dataRange() });
     },
     insertPivot: () => void openPivotDialog(),
+    pivotGroups: async (collapsed, all) => {
+      const cell = await activePivotCell();
+      if (!cell?.groups) return say("행 필드가 둘 이상인 피벗 테이블 안의 셀을 선택하세요", true);
+      if (!all && !cell.field) return say("접거나 펼칠 필드의 항목 셀을 선택하세요", true);
+      await collapsePivot(cell.pivot, all ? { kind: "All", collapsed } : { kind: "Field", field: cell.field!, collapsed });
+    },
     refreshAll: async () => {
       const st = await run("새로 고침", api.refreshPivots);
       if (st) {
@@ -2815,6 +2858,9 @@ export default function App() {
     showDetail: async (show) => {
       const t = tabRef.current;
       const o = outline;
+      // On a pivot's item: expand or collapse it, as Excel does.
+      const cell = await activePivotCell();
+      if (cell?.kind === "label" && cell.expandable) return void (await collapsePivot(cell.pivot, toggled(cell.field!, cell.item!, show)));
       if (t.kind !== "sheet" || !o) return;
       const f = selectionRef.current.focus;
       // The group of the active row (or the one ending just above it).
@@ -3219,6 +3265,11 @@ export default function App() {
               onDoubleClick={async (h) => {
                 if (sessionRef.current) return;
                 moveTo({ r: h.r, c: h.c });
+                // In a pivot table a value shows its source rows and a group's label collapses it.
+                const t = tabRef.current;
+                const cell = t.kind === "sheet" ? await api.pivotCell(t.index, h.r, h.c).catch(() => null) : null;
+                if (t.kind === "sheet" && cell?.kind === "value") return void drillPivot(t.index, h.r, h.c);
+                if (cell?.kind === "label" && cell.expandable) return void collapsePivot(cell.pivot, toggled(cell.field!, cell.item!, cell.collapsed));
                 const input = await currentInput();
                 startEdit(input, "edit", "cell", input);
               }}
@@ -3279,6 +3330,7 @@ export default function App() {
                 return (
                   <>
                     <SparklineLayer sparklines={sparklines} geo={geo} />
+                    <PivotToggleLayer toggles={pivotToggles} geo={geo} onToggle={(t) => void collapsePivot(t.pivot, toggled(t.field, t.item, t.collapsed))} />
                     <SlicerLayer
                       slicers={slicers}
                       geo={geo}

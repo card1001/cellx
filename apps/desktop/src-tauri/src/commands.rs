@@ -1069,6 +1069,28 @@ pub async fn delete_pivot(state: State<'_, AppState>, id: u32) -> CmdResult<Reca
     edit(&state, |wb| wb.delete_pivot(id))
 }
 
+#[tauri::command]
+pub async fn pivot_cell(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<cellx_core::pivot_drill::PivotCell>> {
+    read(&state, |wb| Ok(wb.pivot_cell(sheet, row, col)))
+}
+
+/// The +/− buttons of the pivot groups on a sheet.
+#[tauri::command]
+pub async fn pivot_toggles(state: State<'_, AppState>, sheet: u32) -> CmdResult<Vec<cellx_core::pivot_drill::PivotToggle>> {
+    read(&state, |wb| Ok(wb.pivot_toggles(sheet)))
+}
+
+#[tauri::command]
+pub async fn set_pivot_collapsed(state: State<'_, AppState>, id: u32, change: cellx_core::pivot_drill::PivotCollapseChange) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.set_pivot_collapsed(id, change))
+}
+
+/// 원본 행 보기: the source rows of a pivot's value cell on a new sheet.
+#[tauri::command]
+pub async fn drill_pivot(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, as_table: bool) -> CmdResult<cellx_core::pivot_drill::PivotDrill> {
+    edit(&state, |wb| wb.drill_pivot(sheet, row, col, as_table))
+}
+
 // ---------------------------------------------------------------- dashboards
 
 use cellx_core::dashboard::{Dashboard, ItemView};
