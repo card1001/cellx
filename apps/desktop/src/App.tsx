@@ -4636,6 +4636,16 @@ function SqlPanel(props: { tables: TableInfo[]; onCreate(sql: string, name: stri
         <li>{tr("=SUMIFS(표[금액], 표[지역], \"서울\")")}</li>
         <li>{tr("=COUNTIFS(표[상태], \"&lt;&gt;취소\")")}</li>
         <li>{tr("=XLOOKUP(A2, 표[주문번호], 표[금액])")}</li>
+        <li>
+          {tr("=GROUPBY(표[지역], 표[금액], SUM)")}
+          <br />
+          {tr("행 필드의 값마다 집계해 시트에 펼칩니다. 이어서 머리글, 합계 깊이, 정렬 순서, 필터 조건을 쓸 수 있습니다.")}
+        </li>
+        <li>
+          {tr("=PIVOTBY(표[지역], 표[연도], 표[금액], SUM)")}
+          <br />
+          {tr("행 필드와 열 필드로 교차 집계합니다. 함수 자리에는 SUM, AVERAGE, COUNT, PERCENTOF 같은 이름만 씁니다.")}
+        </li>
         <li>{tr("=DQUERY(\"SELECT ... FROM 표\")")}</li>
       </ul>
       <TransformPanel tables={props.tables} onExecuted={props.onExecuted} recipes={recipes} />
