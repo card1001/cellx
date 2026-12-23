@@ -89,6 +89,8 @@ export interface ChartAnchor {
   dy: number;
   width: number;
   height: number;
+  /** 「개체 인쇄」 is off. */
+  no_print?: boolean;
 }
 
 export interface RecoveredFile {

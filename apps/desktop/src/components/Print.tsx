@@ -3,7 +3,7 @@
 // The system print dialog also saves PDF.
 import { tr, formatLocaleDate, formatLocaleTime, getActiveLocale } from "../i18n";
 import { ShapeFigure, ShapeText } from "./Shape";
-import { TimelineBody } from "./Timeline";
+import { SlicerFace } from "./Slicer";
 import { SparklineSvg } from "./Sparkline";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -31,8 +31,14 @@ export interface PrintJob {
   /** Pictures with their image data. */
   pictures: { picture: Picture; url: string }[];
   shapes?: Shape[];
-  timelines?: SlicerView[];
+  /** Slicers and timelines; `firstRow` is how far a slicer's buttons are scrolled. */
+  slicers?: (SlicerView & { firstRow?: number })[];
   sparklines?: SparklineView[];
+}
+
+/** An object with 「개체 인쇄」 switched. */
+export function togglePrint<T extends { anchor: Chart["anchor"] }>(o: T): T {
+  return { ...o, anchor: { ...o.anchor, no_print: !o.anchor.no_print } };
 }
 
 /** Excel's paper sizes (paperSize code → name, width and height in inches, portrait). */
@@ -283,8 +289,9 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   for (let r = ra; r <= rb; r++) contentH += job.rowHeight(r);
   const offX = setup.center_h ? Math.max(0, (page.w - width * pag.scale) / 2) : 0;
   const offY = setup.center_v ? Math.max(0, (bodyH - contentH * pag.scale) / 2) : 0;
-  // Charts whose top-left cell is on this page.
-  const charts = job.charts.filter((x) => x.chart.anchor.row >= ra && x.chart.anchor.row <= rb && x.chart.anchor.col >= ca && x.chart.anchor.col <= cb);
+  // Objects print on the page of their top-left cell, unless 「개체 인쇄」 is off.
+  const onPage = (a: Chart["anchor"]) => !a.no_print && a.row >= ra && a.row <= rb && a.col >= ca && a.col <= cb;
+  const charts = job.charts.filter((x) => onPage(x.chart.anchor));
   const chartPos = (ch: { anchor: Chart["anchor"] }) => {
     let left = headW + ch.anchor.dx;
     for (let c = ca; c < ch.anchor.col; c++) left += job.colWidth(c);
@@ -292,10 +299,8 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
     for (let r = ra; r < ch.anchor.row; r++) top += job.rowHeight(r);
     return { left, top };
   };
-  const shapes = (job.shapes ?? []).filter((x) => x.anchor.row >= ra && x.anchor.row <= rb && x.anchor.col >= ca && x.anchor.col <= cb);
-  const pictures = job.pictures.filter(
-    (x) => x.picture.anchor.row >= ra && x.picture.anchor.row <= rb && x.picture.anchor.col >= ca && x.picture.anchor.col <= cb,
-  );
+  const shapes = (job.shapes ?? []).filter((x) => onPage(x.anchor));
+  const pictures = job.pictures.filter((x) => onPage(x.picture.anchor));
   return (
     <div className="print-page" style={{ width: paper.w, height: paper.h }}>
       {header.some((x) => x) && (
@@ -369,20 +374,6 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
               </div>
             );
           })}
-        {(job.timelines ?? [])
-          .filter(({ slicer: s }) => s.anchor.row >= ra && s.anchor.row <= rb && s.anchor.col >= ca && s.anchor.col <= cb)
-          .map((v) => {
-            const s = v.slicer;
-            const p = chartPos(s);
-            return (
-              <div key={`t${s.id}`} className="slicer" style={{ left: p.left, top: p.top, width: s.anchor.width, height: s.anchor.height, fontSize: 11 }}>
-                {s.timeline?.header !== false && <div className="slicer-head">{s.caption}</div>}
-                {s.timeline && v.timeline && (
-                  <TimelineBody options={{ ...s.timeline, scrollbar: false }} view={v.timeline} zoom={1} width={s.anchor.width} onPeriod={() => {}} onLevel={() => {}} />
-                )}
-              </div>
-            );
-          })}
         {shapes.map((shape) => {
           const p = chartPos(shape);
           return (
@@ -400,6 +391,17 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
             </div>
           );
         })}
+        {(job.slicers ?? [])
+          .filter((v) => onPage(v.slicer.anchor))
+          .map((v) => {
+            const s = v.slicer;
+            const p = chartPos(s);
+            return (
+              <div key={`t${s.id}`} className="slicer" style={{ left: p.left, top: p.top, width: s.anchor.width, height: s.anchor.height, fontSize: 11 }}>
+                <SlicerFace view={v} zoom={1} width={s.anchor.width} firstRow={v.firstRow} />
+              </div>
+            );
+          })}
       </div>
       </div>
       {footer.some((x) => x) && (

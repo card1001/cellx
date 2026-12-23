@@ -58,7 +58,7 @@ import { AnalysisDialog } from "./components/AnalysisDialog";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
-import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
+import { SlicerInsertDialog, slicerFirstRow, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
@@ -101,7 +101,7 @@ import {
 } from "./components/DataDialogs";
 import { FIND_PAGE } from "./components/FindAll";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
-import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
+import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
@@ -1539,7 +1539,8 @@ export default function App() {
     let rg = selectionOnly ? range() : area ?? { r0: 1, c0: 1, r1: Math.max(1, src.lastRow), c1: Math.max(1, src.lastCol) };
     if (!selectionOnly && !area) {
       // Charts and pictures outside the cells widen the printed area, as in Excel.
-      for (const c of [...charts, ...pictures, ...shapes, ...slicers.filter((v) => v.timeline).map((v) => v.slicer)]) {
+      for (const c of [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)]) {
+        if (c.anchor.no_print) continue;
         let w = c.anchor.dx + c.anchor.width;
         let col = c.anchor.col;
         while (w > 0 && col < 16384) w -= src.cols.size(col++);
@@ -1571,7 +1572,7 @@ export default function App() {
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
       pictures: pics.filter((x): x is NonNullable<typeof x> => !!x),
       shapes: selectionOnly ? [] : shapes,
-      timelines: selectionOnly ? [] : slicers.filter((v) => v.timeline),
+      slicers: selectionOnly ? [] : slicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer) })),
       sparklines,
     };
   };
@@ -3296,6 +3297,13 @@ export default function App() {
                           items: [
                             { label: `"${s.caption}"에서 필터 해제`, onClick: () => void (s.timeline ? pickPeriod(s.id, null) : pickSlicer(s.id, null)) },
                             { label: s.timeline ? "시간 표시 막대 설정..." : "슬라이서 설정...", onClick: () => setDialog({ kind: "slicerSettings", slicer: s }) },
+                            {
+                              label: "개체 인쇄",
+                              checked: !s.anchor.no_print,
+                              onClick: async () => {
+                                if ((await run("슬라이서 설정", () => api.updateSlicer(togglePrint(s)))) !== null) await afterChange();
+                              },
+                            },
                             { separator: true },
                             {
                               label: `"${s.caption}" 제거`,
@@ -3332,6 +3340,7 @@ export default function App() {
                           items: [
                             ...(s.kind === "line" || s.kind === "arrow" ? [] : [{ label: "텍스트 편집", onClick: () => setEditingShape(s.id) }]),
                             { label: "도형 서식...", onClick: () => setDialog({ kind: "shapeFormat", shape: s }) },
+                            { label: "개체 인쇄", checked: !s.anchor.no_print, onClick: () => void updateShape(togglePrint(s)) },
                             { separator: true },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deleteShape(s.id) },
                           ],
@@ -3361,6 +3370,7 @@ export default function App() {
                               label: "가로세로 비율 맞추기",
                               onClick: () => void updatePicture({ ...p, anchor: { ...p.anchor, height: Math.round(p.anchor.width / (p.ratio || 1)) } }),
                             },
+                            { label: "개체 인쇄", checked: !p.anchor.no_print, onClick: () => void updatePicture(togglePrint(p)) },
                             { separator: true },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deletePicture(p.id) },
                           ],
@@ -3393,6 +3403,7 @@ export default function App() {
                             { separator: true },
                             { label: "범례", checked: c.legend, onClick: () => void updateChart({ ...c, legend: !c.legend }) },
                             { label: "데이터 레이블", checked: !!c.data_labels, onClick: () => void updateChart({ ...c, data_labels: !c.data_labels }) },
+                            { label: "개체 인쇄", checked: !c.anchor.no_print, onClick: () => void updateChart(togglePrint(c)) },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deleteChart(c.id) },
                           ],
                         })

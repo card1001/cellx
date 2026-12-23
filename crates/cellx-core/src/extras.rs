@@ -69,6 +69,9 @@ pub struct Anchor {
     pub dy: f64,
     pub width: f64,
     pub height: f64,
+    /// 「개체 인쇄」 is off (xlsx `clientData fPrintsWithSheet="0"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_print: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -476,7 +476,7 @@ impl Workbook {
             waterfall_colors: Default::default(),
             quartile_inclusive: false,
             error_bars: Vec::new(),
-            anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
+            anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0, no_print: false },
             original: None,
         }
     }
@@ -708,6 +708,7 @@ impl Workbook {
             let (from, to) = self.to_marker(c.sheet, &c.anchor);
             let own = names.get(c.sheet as usize).cloned().unwrap_or_default();
             p.charts.push(ChartXml {
+                no_print: c.anchor.no_print,
                 original: c.original.as_ref().filter(|o| o.0.signature == c.signature(&own)).map(|o| o.0.clone()),
                 trendline: c.trendline,
                 kind: c.kind,
@@ -892,6 +893,7 @@ impl Workbook {
                     dy,
                     width: width.max(60.0),
                     height: height.max(40.0),
+                    no_print: ic.no_print,
                 },
                 original: None,
             };

@@ -36,6 +36,8 @@ pub struct Marker {
 }
 
 pub struct ChartXml {
+    /// Leave the object off the printed sheet.
+    pub no_print: bool,
     /// Written as it is instead of `chart_xml`, with its parts.
     pub original: Option<std::sync::Arc<crate::extras::OriginalChart>>,
     pub trendline: bool,
@@ -64,6 +66,8 @@ pub struct ChartXml {
 
 /// A picture for the drawing part of a sheet.
 pub struct PictureXml {
+    /// Leave the object off the printed sheet.
+    pub no_print: bool,
     pub name: String,
     /// Extension of its media part: png, jpeg, gif or bmp.
     pub ext: &'static str,
@@ -77,6 +81,8 @@ pub struct PictureXml {
 
 /// A shape or text box for the drawing part of a sheet.
 pub struct ShapeXml {
+    /// Leave the object off the printed sheet.
+    pub no_print: bool,
     pub from: Marker,
     pub to: Marker,
     /// The `<xdr:sp>` element; its `cNvPr id="0"` is numbered when written.
@@ -85,6 +91,8 @@ pub struct ShapeXml {
 
 /// A table slicer for the drawing, slicer and slicer cache parts.
 pub struct SlicerXml {
+    /// Leave the object off the printed sheet.
+    pub no_print: bool,
     pub name: String,
     /// The cache's name, also a defined name of the workbook.
     pub cache: String,
@@ -1020,14 +1028,15 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                     (r#"<mc:Choice xmlns:sle15="http://schemas.microsoft.com/office/drawing/2012/slicer" Requires="sle15">"#, "이 도형은 테이블 슬라이서를 나타냅니다. 테이블 슬라이서는 Excel 2013 이상에서 지원됩니다.")
                 };
                 anchors.push_str(&format!(
-                    r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">{choice}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{}" name="{}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer"><sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="{}"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="1100"/><a:t>{note}</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent><xdr:clientData/></xdr:twoCellAnchor>"#,
+                    r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">{choice}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{}" name="{}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer"><sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="{}"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="1100"/><a:t>{note}</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>{}</xdr:twoCellAnchor>"#,
                     m("from", &x.from),
                     m("to", &x.to),
                     3000 + k,
                     esc(&x.name),
                     esc(&x.name),
                     x.cx,
-                    x.cy
+                    x.cy,
+                    client_data(x.no_print)
                 ));
             }
             for (k, sh) in p.shapes.iter().enumerate() {
@@ -1038,7 +1047,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                     )
                 };
                 let sp = sh.sp.replacen(r#"cNvPr id="0""#, &format!(r#"cNvPr id="{}""#, 2000 + k), 1);
-                anchors.push_str(&format!(r#"<xdr:twoCellAnchor>{}{}{sp}<xdr:clientData/></xdr:twoCellAnchor>"#, m("from", &sh.from), m("to", &sh.to)));
+                anchors.push_str(&format!(r#"<xdr:twoCellAnchor>{}{}{sp}{}</xdr:twoCellAnchor>"#, m("from", &sh.from), m("to", &sh.to), client_data(sh.no_print)));
             }
             for (k, ch) in p.charts.iter().enumerate() {
                 chart_no += 1;
@@ -1609,12 +1618,13 @@ fn picture_anchor_xml(pic: &PictureXml, id: u32, rid: &str) -> String {
         )
     };
     format!(
-        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>"#,
+        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>{}</xdr:twoCellAnchor>"#,
         m("from", &pic.from),
         m("to", &pic.to),
         esc(&pic.name),
         pic.cx,
-        pic.cy
+        pic.cy,
+        client_data(pic.no_print)
     )
 }
 
@@ -1626,10 +1636,11 @@ fn anchor_xml(ch: &ChartXml, id: u32, rid: &str) -> String {
         )
     };
     format!(
-        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{id}" name="차트 {}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{rid}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
+        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{id}" name="차트 {}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{rid}"/></a:graphicData></a:graphic></xdr:graphicFrame>{}</xdr:twoCellAnchor>"#,
         m("from", &ch.from),
         m("to", &ch.to),
-        id - 1
+        id - 1,
+        client_data(ch.no_print)
     )
 }
 
@@ -1865,6 +1876,7 @@ fn chart_xml(ch: &ChartXml) -> String {
 /// A chart found in an xlsx, before its references are turned into a range.
 #[derive(Debug, Clone)]
 pub struct ImportedChart {
+    pub no_print: bool,
     /// 0-based sheet index.
     pub sheet: usize,
     pub kind: ChartKind,
@@ -1980,6 +1992,16 @@ fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashM
         .collect()
 }
 
+/// The end of a drawing anchor; `fPrintsWithSheet` defaults to true.
+fn client_data(no_print: bool) -> &'static str {
+    if no_print { r#"<xdr:clientData fPrintsWithSheet="0"/>"# } else { "<xdr:clientData/>" }
+}
+
+/// Whether an anchor's object is left off the printed sheet.
+fn no_print(anchor: roxmltree::Node) -> bool {
+    anchor.children().any(|n| n.has_tag_name("clientData") && matches!(n.attribute("fPrintsWithSheet"), Some("0" | "false")))
+}
+
 pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
     let types = content_types(&mut zip);
@@ -2019,6 +2041,7 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
                 });
                 if let (Some(from), Some(mut c)) = (from, parse_chart(&cxml)) {
                     c.sheet = si;
+                    c.no_print = no_print(anchor);
                     c.from = from;
                     c.to = to;
                     c.ext = ext;
@@ -2055,6 +2078,7 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
 
 /// A picture of an xlsx drawing.
 pub struct ImportedPicture {
+    pub no_print: bool,
     pub sheet: usize,
     pub name: String,
     pub data: Vec<u8>,
@@ -2100,7 +2124,8 @@ pub(crate) fn read_shapes(xlsx: &[u8]) -> Vec<(usize, Marker, Option<Marker>, Op
                 .filter(|n| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor") || n.has_tag_name("absoluteAnchor"))
             {
                 let Some(sp) = anchor.children().find(|n| n.has_tag_name("sp") || n.has_tag_name("cxnSp")) else { continue };
-                let Some(shape) = crate::shapes::read_sp(sp) else { continue };
+                let Some(mut shape) = crate::shapes::read_sp(sp) else { continue };
+                shape.no_print = no_print(anchor);
                 let Some(from) = anchor.children().find(|n| n.has_tag_name("from")).map(marker) else { continue };
                 let to = anchor.children().find(|n| n.has_tag_name("to")).map(marker);
                 let size = |e: roxmltree::Node| {
@@ -2121,6 +2146,7 @@ pub(crate) fn read_shapes(xlsx: &[u8]) -> Vec<(usize, Marker, Option<Marker>, Op
 
 /// A table or pivot table slicer of an xlsx file.
 pub(crate) struct ImportedSlicer {
+    pub no_print: bool,
     pub cache: String,
     pub caption: String,
     /// The table, or empty for a pivot table slicer.
@@ -2234,6 +2260,7 @@ pub(crate) fn read_slicers(xlsx: &[u8]) -> Vec<(usize, ImportedSlicer)> {
                 out.push((
                     si,
                     ImportedSlicer {
+                        no_print: no_print(anchor),
                         cache: cache.clone(),
                         caption: caption.clone(),
                         table: table.clone(),
@@ -2299,7 +2326,7 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
                     .map(size)
                     .or_else(|| pic.descendants().find(|n| n.has_tag_name("xfrm")).and_then(|x| x.children().find(|n| n.has_tag_name("ext"))).map(size));
                 let name = pic.descendants().find(|n| n.has_tag_name("cNvPr")).and_then(|n| n.attribute("name")).unwrap_or("").to_string();
-                out.push(ImportedPicture { sheet: si, name, data, from, to, ext });
+                out.push(ImportedPicture { no_print: no_print(anchor), sheet: si, name, data, from, to, ext });
             }
         }
     }
@@ -2430,7 +2457,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
     };
     let axis_bound = |name: &str| secondary_axis.and_then(|axis| axis.descendants().find(|n| n.has_tag_name(name))).and_then(|n| n.attribute("val")).and_then(|v| v.parse::<f64>().ok());
     Some(ImportedChart {
-        sheet: 0, kind, title, legend, names, categories, values, sizes,
+        no_print: false, sheet: 0, kind, title, legend, names, categories, values, sizes,
         from: Marker { col: 0, col_off: 0, row: 0, row_off: 0 },
         to: None, ext: None,
         trendline: plot.descendants().any(|n| n.has_tag_name("trendline")),

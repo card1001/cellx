@@ -369,6 +369,16 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .picture-box img { width: 100%; height: 100%; display: block; user-select: none; }
 .picture-box.selected { outline: 1px solid #a1a1aa; }
 .print-picture { position: absolute; }
+/* Printed slicers and timelines: readable without colour or printed backgrounds. */
+.print-page .slicer { background: #fff; color: #111; border-color: #555; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.print-page .slicer-head { border-bottom-color: #999; cursor: default; }
+.print-page .slicer-clear { color: #111; }
+.print-page .slicer-clear:disabled { color: #bbb; }
+.print-page .slicer-items { overflow: hidden; }
+.print-page .slicer-item { background: #fff; color: #111; border: 1px solid #999; }
+.print-page .slicer-item.on { background: #d4d4d4; border: 2px solid #111; padding: 3px 5px; font-weight: 700; }
+.print-page .slicer-item.empty { color: #777; border-style: dashed; font-style: italic; font-weight: 400; }
+.print-page .slicer-item.empty.on { background: #f0f0f0; }
 .print-picture img { width: 100%; height: 100%; display: block; }
 .print-shape { position: absolute; }
 .print-shape .shape-svg { position: absolute; left: 0; top: 0; overflow: visible; }
@@ -433,7 +443,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .slicer-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; font-weight: 600; cursor: move; border-bottom: 1px solid #e3e3e3; }
 .slicer-clear { border: none; background: none; cursor: pointer; font-size: 14px; color: #5a64d6; }
 .slicer-clear:disabled { color: #c0c0c0; cursor: default; }
-.slicer-items { display: grid; gap: 4px; padding: 6px; overflow: auto; align-content: start; }
+.slicer-items { display: grid; flex: 1; min-height: 0; grid-auto-rows: max-content; gap: 4px; padding: 6px; overflow: auto; align-content: start; }
 .slicer-item { border: 1px solid #d0d0d0; background: var(--panel); padding: 4px 6px; text-align: left; cursor: pointer; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slicer-item.on { background: #dfe3ff; border-color: #8f99e8; }
 .slicer-item.empty { color: #aaa; }
