@@ -1477,6 +1477,7 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::N => args_signature_scalars(arg_count, 1, 0),
         Function::Sheets => args_signature_scalars(arg_count, 0, 1),
         Function::Getpivotdata => args_signature_scalars(arg_count, 2, 252),
+        Function::Groupby | Function::Pivotby => vec![Signature::Vector; arg_count],
         Function::Aggregate => {
             if arg_count < 3 {
                 vec![Signature::Error; arg_count]
@@ -2139,6 +2140,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::N => scalar_arguments(args),
         Function::Sheets => scalar_arguments(args),
         Function::Getpivotdata => StaticResult::Scalar,
+        Function::Groupby | Function::Pivotby => StaticResult::Unknown,
         Function::Aggregate => StaticResult::Scalar,
         Function::Cell => StaticResult::Unknown,
         Function::Info => StaticResult::Unknown,

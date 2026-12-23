@@ -258,6 +258,9 @@ function scoreName(name: string, token: string): number {
   return at > 0 ? 50 : 0;
 }
 
+/** 수식 → 함수 목록의 워크시트 함수(`PIVOTBY`). */
+const isFunction = (command: Command) => /^[A-Z][A-Z0-9.]+$/.test(command.name);
+
 /** 가장 잘 맞는 것부터. 낱말은 순서와 관계없이 모두 있어야 한다. */
 export function searchCommands(commands: Command[], query: string, recent: string[] = []): Command[] {
   const q = normalize(query).replace(/[ㄳㄵㄶㄺㄻㄼㄽㄾㄿㅀㅄ]/g, (c) => CLUSTERS[c]);
@@ -288,6 +291,8 @@ export function searchCommands(commands: Command[], query: string, recent: strin
       (a, b) =>
         b.score - a.score ||
         rank(a.command.id) - rank(b.command.id) ||
+        // "pivot"은 함수 PIVOTBY보다 피벗 테이블 명령이 먼저.
+        Number(isFunction(a.command)) - Number(isFunction(b.command)) ||
         a.command.name.length - b.command.name.length ||
         a.order - b.order,
     )

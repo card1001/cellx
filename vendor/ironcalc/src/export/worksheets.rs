@@ -163,6 +163,35 @@ fn get_formula_attribute(
     escape_xml(formula).to_string()
 }
 
+/// The longest formula Excel accepts, in characters.
+const MAX_FORMULA_LENGTH: usize = 8192;
+
+/// CellX: the anchor of an array formula Excel would refuse for its length, as
+/// a plain value: `GROUPBY` over a data sheet and `DQUERY` are saved as the
+/// array of their results. The cells it spills into are saved as values anyway.
+fn value_of_long_array(
+    cell: &Cell,
+    sheet: String,
+    row: i32,
+    column: i32,
+    parsed_formulas: &[(std::sync::Arc<Node>, StaticResult)],
+) -> Option<Cell> {
+    let Cell::ArrayFormula { f, s, v, .. } = cell else { return None };
+    let (node, _) = parsed_formulas.get(*f as usize)?;
+    let text = to_excel_array_formula_string(node, &CellReferenceRC { sheet, row, column });
+    if text.encode_utf16().count() <= MAX_FORMULA_LENGTH {
+        return None;
+    }
+    let v = match v {
+        FormulaValue::Boolean(b) => SpillValue::Boolean(*b),
+        FormulaValue::Number(n) => SpillValue::Number(*n),
+        FormulaValue::Text(t) => SpillValue::Text(t.clone()),
+        FormulaValue::Error { ei, .. } => SpillValue::Error(ei.clone()),
+        FormulaValue::Unevaluated => return None,
+    };
+    Some(Cell::SpillCell { s: *s, a: (row, column), v })
+}
+
 /// The formula of an array, CSE or dynamic. It keeps every implicit
 /// intersection: nothing puts them back when the formula is read again.
 fn get_array_formula_attribute(
@@ -230,7 +259,9 @@ pub(crate) fn get_worksheet_xml(
         for (column_index, cell) in worksheet.sheet_data.cells_in_row(row_index) {
             let column_name = number_to_column(column_index).unwrap();
             let cell_name = format!("{column_name}{row_index}");
-            match &*cell {
+            // CellX: Excel does not open a file with a longer formula.
+            let as_value = value_of_long_array(&cell, worksheet.get_name(), row_index, column_index, parsed_formulas);
+            match as_value.as_ref().unwrap_or(&*cell) {
                 Cell::EmptyCell { s } => {
                     // they only hold the style
                     let style = get_cell_style_attribute(*s);

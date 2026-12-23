@@ -8,7 +8,7 @@ use crate::evaluation::FormulaCell;
 use crate::expressions::parser::stringify::to_localized_string;
 use crate::expressions::parser::{ArrayNode, Node};
 use crate::expressions::types::{CellReferenceIndex, CellReferenceRC};
-use crate::functions::Function;
+use crate::functions::{eta::function_argument, Function};
 use crate::model::Model;
 use crate::number_format::to_excel_precision_str;
 
@@ -239,7 +239,15 @@ impl Model<'_> {
                 return;
             }
         }
+        let function = match node {
+            Node::FunctionKind { kind, args } => function_argument(kind, args.len()),
+            _ => None,
+        };
         for (i, child) in children(node).into_iter().enumerate() {
+            // The function BYROW or GROUPBY calls has no value of its own.
+            if Some(i) == function {
+                continue;
+            }
             path.push(i);
             self.plan(child, path, cell, out);
             path.pop();

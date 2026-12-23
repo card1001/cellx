@@ -1248,7 +1248,9 @@ impl<'a> Parser<'a> {
                     });
                 }
                 // xlpm: Excel Lambda Parameter
-                let name = name.trim_start_matches("_xlpm.").to_string();
+                let name = name.trim_start_matches("_xlpm.");
+                // CellX: a function passed by name, `BYROW(A1:B9,_xleta.SUM)`
+                let name = name.strip_prefix(crate::functions::eta::ETA_PREFIX).unwrap_or(name).to_string();
                 Node::NamedVariableKind { name, id: None }
             }
             TokenType::Error(kind) => Node::ErrorKind(kind),

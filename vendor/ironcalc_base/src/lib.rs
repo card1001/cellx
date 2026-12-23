@@ -52,6 +52,7 @@ mod actions;
 pub mod arg_count;
 pub mod audit;
 pub mod ets;
+pub mod grouping;
 mod structured;
 mod parallel;
 mod arithmetic;
