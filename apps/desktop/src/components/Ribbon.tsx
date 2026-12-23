@@ -82,10 +82,14 @@ export interface RibbonActions {
   insertSlicer(): void;
   insertTimeline(): void;
   insertPivot(): void;
+  /** 피벗 필드 확장/축소: the field of the selected item, or all fields. */
+  pivotGroups(collapsed: boolean, all: boolean): void;
   refreshAll(): void;
   newMemo(): void;
   deleteMemo(): void;
   toggleMemos(): void;
+  newComment(): void;
+  toggleComments(): void;
   sortAsc(): void;
   sortDesc(): void;
   sortDialog(): void;
@@ -165,6 +169,8 @@ interface Props {
   functions: string[];
   showMemos: boolean;
   hasMemo: boolean;
+  hasComment: boolean;
+  showComments: boolean;
   filterOn: boolean;
   table: TableView | null;
   protectedSheet: boolean;
@@ -1077,6 +1083,17 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   {tr("⊟ 세부 정보 숨기기")}
                 </Btn>
               </div>
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">±</span>{tr("필드 확장/축소")}</span>}
+                className="big-dd"
+                items={[
+                  { label: tr("전체 필드 확장"), onClick: () => a.pivotGroups(false, false) },
+                  { label: tr("전체 필드 축소"), onClick: () => a.pivotGroups(true, false) },
+                  { separator: true },
+                  { label: tr("모두 확장"), onClick: () => a.pivotGroups(false, true) },
+                  { label: tr("모두 축소"), onClick: () => a.pivotGroups(true, true) },
+                ]}
+              />
             </Group>
             <Group label={tr("쿼리 및 연결")}>
               <Btn big title={tr("피벗 테이블을 모두 새로 고침 (Ctrl+Alt+F5)")} onClick={a.refreshAll}>
@@ -1097,6 +1114,15 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("모든 메모 표시")} on={props.showMemos} onClick={a.toggleMemos}>
                 <span className="ic">🗪</span>{tr("메모 모두 표시")}
+              </Btn>
+            </Group>
+            <Group label={tr("댓글")}>
+              <Btn big title={tr(props.hasComment ? "댓글 보기 (Ctrl+Shift+F2)" : "새 댓글 (Ctrl+Shift+F2)")} onClick={a.newComment}>
+                <span className="ic">💬</span>
+                {tr(props.hasComment ? "댓글 보기" : "새 댓글")}
+              </Btn>
+              <Btn big title={tr("통합 문서의 모든 댓글")} on={props.showComments} onClick={a.toggleComments}>
+                <span className="ic">📋</span>{tr("댓글 패널")}
               </Btn>
             </Group>
             <Group label={tr("보호")}>

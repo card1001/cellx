@@ -215,6 +215,17 @@ button.primary:hover { background: #4338ca !important; }
 .memo-author { font-weight: 700; margin-bottom: 2px; }
 .memo-text { white-space: pre-wrap; word-break: break-word; }
 .memo-box textarea { width: 100%; min-height: 64px; border: 0; background: transparent; resize: both; outline: none; font: inherit; }
+.comment-box { position: absolute; pointer-events: auto; width: 270px; max-height: 360px; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid #7c3aed; border-radius: 4px; box-shadow: 2px 3px 8px rgba(0,0,0,.2); padding: 6px 8px; font-size: 12px; z-index: 7; user-select: text; display: flex; flex-direction: column; gap: 6px; }
+.comment-head { display: flex; justify-content: flex-end; gap: 6px; }
+.comment-entry + .comment-entry { border-top: 1px solid var(--border-soft); padding-top: 4px; }
+.comment-text { display: block; white-space: pre-wrap; word-break: break-word; }
+.comment-writer { display: flex; flex-direction: column; gap: 4px; }
+.comment-writer textarea { width: 100%; min-height: 48px; resize: vertical; font: inherit; box-sizing: border-box; }
+.comment-actions { display: flex; gap: 6px; }
+.comments-panel { width: min(380px, 92vw); }
+.comments-list { list-style: none; margin: 0; padding: 0; }
+.comments-list button { display: block; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border-soft); padding: 4px 2px; cursor: pointer; font: inherit; font-size: 12px; color: inherit; }
+.comments-list button:hover { background: var(--accent-soft); }
 
 /* ---------------------------------------------------------------- ribbon extras */
 .split { display: flex; align-items: flex-start; }
@@ -799,3 +810,6 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .quick-items { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-height: 28px; }
 .quick-items .ic { margin-right: 4px; }
 .quick-totals span { color: var(--muted); min-width: 44px; }
+
+/* 피벗 접기·펼치기 */
+.pivot-toggle { position: absolute; padding: 0; line-height: 1; display: flex; align-items: center; justify-content: center; border: 1px solid #7f7f7f; border-radius: 2px; background: #fff; color: #333; cursor: pointer; pointer-events: auto; }

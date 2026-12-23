@@ -25,6 +25,8 @@ pub struct MemoXml {
     pub col: i32,
     pub text: String,
     pub author: String,
+    /// The thread this note stands in for (Excel 2019 and older show it).
+    pub uid: Option<String>,
 }
 
 /// A cell position with an offset in EMU, 0-based as in DrawingML.
@@ -125,6 +127,8 @@ pub struct PivotSlicerXml {
 #[derive(Default)]
 pub struct SheetParts {
     pub memos: Vec<MemoXml>,
+    /// The threaded comments part of the sheet.
+    pub threads: Option<String>,
     pub charts: Vec<ChartXml>,
     pub pictures: Vec<PictureXml>,
     pub shapes: Vec<ShapeXml>,
@@ -164,6 +168,7 @@ pub struct TableXml {
 impl SheetParts {
     fn is_empty(&self) -> bool {
         self.memos.is_empty()
+            && self.threads.is_none()
             && self.charts.is_empty()
             && self.pictures.is_empty()
             && self.shapes.is_empty()
@@ -740,6 +745,8 @@ pub struct BookParts {
     pub external_links: Vec<ExternalLinkPart>,
     /// Power Query parts kept from the opened file (DataMashup, connections, query tables).
     pub power_query: crate::powerquery::PowerQueryParts,
+    /// `xl/persons/person.xml`: who the threaded comments are by.
+    pub persons: Option<String>,
 }
 
 /// An `xl/externalLinks/externalLinkN.xml` part kept from the opened file.
@@ -874,6 +881,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         && book.pivot_caches.is_empty()
         && book.external_links.is_empty()
         && book.power_query.is_empty()
+        && book.persons.is_none()
         && book.color_dxfs.is_empty()
     {
         return Ok(xlsx.to_vec());
@@ -921,6 +929,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let mut chart_no = 0;
     let mut drawing_no = 0;
     let mut memo_no = 0;
+    let mut thread_no = 0;
     let mut table_no = 0;
     let mut query_table_no = 0;
     let mut image_no = 0;
@@ -1118,6 +1127,19 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                 r#"<Relationship Id="rIdCxVml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing{memo_no}.vml"/>"#
             ));
             tags.push_str(r#"<legacyDrawing r:id="rIdCxVml"/>"#);
+        }
+
+        if let Some(threads) = &p.threads {
+            thread_no += 1;
+            put(&mut map, &mut order, format!("xl/threadedComments/threadedComment{thread_no}.xml"), threads.clone().into_bytes());
+            overrides.push_str(&format!(
+                r#"<Override PartName="/xl/threadedComments/threadedComment{thread_no}.xml" ContentType="{}"/>"#,
+                crate::threads::THREAD_TYPE
+            ));
+            rels.push(format!(
+                r#"<Relationship Id="rIdCxThreads" Type="{}" Target="../threadedComments/threadedComment{thread_no}.xml"/>"#,
+                crate::threads::THREAD_REL
+            ));
         }
 
         let mut sheet_xml = patch_rows(&sheet_xml, &p.outline_rows, &p.hidden_rows);
@@ -1415,6 +1437,14 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         overrides.push_str(&pq.overrides);
         wb_rels_new.push_str(&pq.workbook_rels);
     }
+    if let Some(persons) = &book.persons {
+        put(&mut map, &mut order, "xl/persons/person.xml".into(), persons.clone().into_bytes());
+        overrides.push_str(&format!(r#"<Override PartName="/xl/persons/person.xml" ContentType="{}"/>"#, crate::threads::PERSON_TYPE));
+        wb_rels_new.push_str(&format!(
+            r#"<Relationship Id="rIdCxPersons" Type="{}" Target="persons/person.xml"/>"#,
+            crate::threads::PERSON_REL
+        ));
+    }
     if !external_refs.is_empty() {
         if let Some(wb) = map.get("xl/workbook.xml") {
             let mut wb = String::from_utf8_lossy(wb).to_string();
@@ -1569,16 +1599,27 @@ fn comments_xml(memos: &[MemoXml]) -> String {
         .iter()
         .map(|m| {
             let id = authors.iter().position(|a| *a == m.author).unwrap_or(0);
-            format!(
-                r#"<comment ref="{}{}" authorId="{id}"><text><r><rPr><sz val="9"/><rFont val="맑은 고딕"/></rPr><t xml:space="preserve">{}</t></r></text></comment>"#,
-                column_name(m.col),
-                m.row,
-                esc(&m.text)
-            )
+            let cell = format!("{}{}", column_name(m.col), m.row);
+            match &m.uid {
+                Some(uid) => format!(
+                    r#"<comment ref="{cell}" authorId="{id}" shapeId="0" xr:uid="{}"><text><t xml:space="preserve">{}</t></text></comment>"#,
+                    esc(uid),
+                    esc(&m.text)
+                ),
+                None => format!(
+                    r#"<comment ref="{cell}" authorId="{id}"><text><r><rPr><sz val="9"/><rFont val="맑은 고딕"/></rPr><t xml:space="preserve">{}</t></r></text></comment>"#,
+                    esc(&m.text)
+                ),
+            }
         })
         .collect();
+    let revision = if memos.iter().any(|m| m.uid.is_some()) {
+        r#" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision" mc:Ignorable="xr""#
+    } else {
+        ""
+    };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors>{authors_xml}</authors><commentList>{list}</commentList></comments>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"{revision}><authors>{authors_xml}</authors><commentList>{list}</commentList></comments>"#
     )
 }
 
@@ -1944,7 +1985,7 @@ pub(crate) fn read_part<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, n
 }
 
 /// Resolves a relationship target relative to the part that holds it.
-fn resolve(base_dir: &str, target: &str) -> String {
+pub(crate) fn resolve(base_dir: &str, target: &str) -> String {
     if let Some(t) = target.strip_prefix('/') {
         return t.to_string();
     }
@@ -1992,7 +2033,7 @@ fn marker(node: roxmltree::Node) -> Marker {
 }
 
 /// Relationships of a part as written: (id, full type, target, outside the file).
-fn rels_raw<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str) -> Vec<(String, String, String, bool)> {
+pub(crate) fn rels_raw<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str) -> Vec<(String, String, String, bool)> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
     let Some(xml) = read_part(zip, &format!("{dir}/_rels/{file}.rels")) else { return Vec::new() };
     let Ok(doc) = roxmltree::Document::parse(&xml) else { return Vec::new() };
@@ -2900,6 +2941,18 @@ pub(crate) fn read_pivot_tables(xlsx: &[u8]) -> Vec<(u32, String, String)> {
 }
 
 /// The whole worksheet XML of the sheets whose XML mentions one of `markers`.
+/// The worksheet parts in sheet order.
+pub(crate) fn sheet_part_names<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Vec<String> {
+    let Some(wb_xml) = read_part(zip, "xl/workbook.xml") else { return Vec::new() };
+    let wb_rels = rels_of(zip, "xl/workbook.xml");
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
+    wb_doc
+        .descendants()
+        .filter(|n| n.has_tag_name("sheet"))
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
+        .collect()
+}
+
 pub(crate) fn raw_sheet_xmls(xlsx: &[u8], markers: &[&str]) -> Vec<(u32, String)> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
     let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
