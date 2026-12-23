@@ -37,6 +37,19 @@ export async function saveLists(user: string[][]): Promise<CustomLists> {
   return lists;
 }
 
+/** The lists the open project file brought. */
+export const fileLists = (): Promise<string[][]> =>
+  Promise.resolve(invoke<string[][] | undefined>("file_custom_lists")).then((l) => l ?? [], () => []);
+
+export const sameList = (a: string[], b?: string[]) => !!b && a.length === b.length && a.every((e, i) => e === b[i]);
+
+/** Each list once, in the order given. */
+export function mergeLists(...groups: string[][][]): string[][] {
+  const out: string[][] = [];
+  for (const list of groups.flat()) if (!out.some((l) => sameList(l, list))) out.push(list);
+  return out;
+}
+
 /** Typed entries: one per line, or separated by commas. */
 export function parseEntries(text: string): string[] {
   return text.split(/[\n,]/).map((e) => e.trim()).filter(Boolean);

@@ -140,6 +140,10 @@ pub struct Page {
 pub struct Sort {
     pub column: String,
     pub descending: bool,
+    /// 사용자 지정 목록: a text column's listed values come first in the list's
+    /// order (reversed with `descending`); the others follow in the usual order.
+    #[serde(default)]
+    pub list: Option<Vec<String>>,
 }
 
 /// Stable keyset position for a sorted page. The value is serialized as text
@@ -1531,11 +1535,17 @@ impl DataStore {
         let order = match sort {
             Some(s) => {
                 let col = self.column(table, &s.column)?;
-                format!(
-                    "ORDER BY {} {} NULLS LAST, _rid",
-                    quote_ident(&col.name),
-                    if s.descending { "DESC" } else { "ASC" }
-                )
+                let name = quote_ident(&col.name);
+                let direction = if s.descending { "DESC" } else { "ASC" };
+                // A list holds texts only, so other kinds keep their own order.
+                let place = s
+                    .list
+                    .as_deref()
+                    .filter(|_| col.sql_type == "VARCHAR")
+                    .and_then(|l| crate::custom_lists::place_sql(l, &name))
+                    .map(|p| format!("{p} {direction} NULLS LAST, "))
+                    .unwrap_or_default();
+                format!("ORDER BY {place}{name} {direction} NULLS LAST, _rid")
             }
             None => "ORDER BY _rid".to_string(),
         };
@@ -1654,6 +1664,10 @@ impl DataStore {
         sort: &Sort,
         filters: &[ColumnFilter],
     ) -> Result<KeysetPage> {
+        // A keyset cursor holds one value, not a place in a list.
+        if sort.list.is_some() {
+            return Err(CellxError::Bridge("목록 순서 정렬은 이 방식으로 읽지 않습니다".into()));
+        }
         let info = self.table_info(table)?;
         let sort_column = self.column(table, &sort.column)?;
         let limit = limit.clamp(1, MAX_PAGE_SIZE);
@@ -2658,7 +2672,7 @@ mod tests {
         store
             .create_table_from_sql("t", "SELECT i AS id, hash(i) % 1000003 AS v FROM range(20000000) r(i)")
             .unwrap();
-        let sort = Sort { column: "v".into(), descending: false };
+        let sort = Sort { column: "v".into(), descending: false, list: None };
         let canceller = cancel_when(store.monitor(), JobPhase::Querying);
         let result = store.page("t", 10_000_000, 100, Some(&sort), &[]);
         canceller.join().unwrap();
@@ -2680,7 +2694,7 @@ mod tests {
         store
             .create_table_from_sql("t", "SELECT i AS id, md5(i::VARCHAR) AS s FROM range(3000000) r(i)")
             .unwrap();
-        let sort = Sort { column: "s".into(), descending: false };
+        let sort = Sort { column: "s".into(), descending: false, list: None };
         let page = store.page("t", 1_500_000, 10, Some(&sort), &[]).unwrap();
         assert_eq!(page.rows.len(), 10);
         let path = std::path::PathBuf::from(&dir);
@@ -2691,7 +2705,7 @@ mod tests {
     #[test]
     fn alternating_deep_views_hit_then_evict_the_least_recent_order() {
         let mut store = DataStore::open_in_memory().unwrap();
-        let sort = Sort { column: "id".into(), descending: true };
+        let sort = Sort { column: "id".into(), descending: true, list: None };
         for name in ["aa", "bb", "cc"] {
             store.create_table_from_sql(name, "SELECT i AS id FROM range(30000) r(i)").unwrap();
         }
@@ -2710,7 +2724,7 @@ mod tests {
             .create_table_from_sql("t", "SELECT i AS id, (i * 7919) % 1000 AS v, 'x' AS note, i % 2 AS g FROM range(60000) r(i)")
             .unwrap();
         store.create_table_from_sql("other", "SELECT 1 AS a").unwrap();
-        let sort = Sort { column: "v".into(), descending: false };
+        let sort = Sort { column: "v".into(), descending: false, list: None };
         let filters = [ColumnFilter { column: "g".into(), criterion: "1".into() }];
         let deep = store.page("t", 25_000, 5, Some(&sort), &filters).unwrap();
         let rid = deep.row_ids[0];
@@ -2746,7 +2760,7 @@ mod tests {
                 "SELECT i AS id, (i * 7919) % 1000 AS v, CASE WHEN i % 3 = 0 THEN 'a' ELSE 'b' END AS g FROM range(60000) r(i)",
             )
             .unwrap();
-        let sort = Sort { column: "v".into(), descending: true };
+        let sort = Sort { column: "v".into(), descending: true, list: None };
         let filters = [ColumnFilter { column: "g".into(), criterion: "b".into() }];
         let ids = |p: &Page| p.rows.iter().map(|r| r[0].clone()).collect::<Vec<_>>();
         let expected = |store: &DataStore, offset: u64| {
@@ -2776,7 +2790,7 @@ mod tests {
         let deep = store.page("t", 30_000, 50, Some(&sort), &filters).unwrap();
         assert_eq!(ids(&deep), expected(&store, 30_000));
         // Another sort direction is another order.
-        let asc = Sort { column: "v".into(), descending: false };
+        let asc = Sort { column: "v".into(), descending: false, list: None };
         let deep = store.page("t", 25_000, 5, Some(&asc), &[]).unwrap();
         let (_, rows, _) = store
             .rows("SELECT id FROM t ORDER BY v ASC NULLS LAST, _rid LIMIT 5 OFFSET 25000", &[], 5)
@@ -2810,7 +2824,7 @@ mod tests {
         use calamine::Data;
         let mut store = store_with_sales();
         let path = std::env::temp_dir().join(format!("cellx-view-{}.xlsx", std::process::id()));
-        let sort = Sort { column: "amount".into(), descending: true };
+        let sort = Sort { column: "amount".into(), descending: true, list: None };
         let filters = [ColumnFilter { column: "status".into(), criterion: "정상".into() }];
         store.export_view("sales", &path, None, Some(&sort), &filters).unwrap();
         let sheets = read_xlsx(&path);
@@ -2904,7 +2918,7 @@ mod tests {
             .unwrap();
         let path = std::env::temp_dir().join(format!("cellx-view-{}.csv", std::process::id()));
         let filters = [ColumnFilter { column: "name".into(), criterion: "O'Brien~?".into() }];
-        let sort = Sort { column: "n".into(), descending: true };
+        let sort = Sort { column: "n".into(), descending: true, list: None };
         store.export_view("people", &path, None, Some(&sort), &filters).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.trim_start_matches('\u{feff}'), "name,n\nO'Brien?,3\nO'Brien?,2\n");
@@ -3689,7 +3703,7 @@ mod tests {
                 "sales",
                 0,
                 10,
-                Some(&Sort { column: "amount".into(), descending: true }),
+                Some(&Sort { column: "amount".into(), descending: true, list: None }),
                 &[ColumnFilter { column: "region".into(), criterion: "서울".into() }],
             )
             .unwrap();

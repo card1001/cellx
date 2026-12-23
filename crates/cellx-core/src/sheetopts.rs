@@ -483,7 +483,7 @@ impl Workbook {
         self.model_mut().workbook.tables.insert(name.clone(), table);
         self.model_mut().refresh_parser_tables();
         if !self.filters.iter().any(|f| f.sheet == sheet) {
-            self.filters.push(AutoFilter { sheet, range: r, columns: Vec::new() });
+            self.filters.push(AutoFilter { sheet, range: r, columns: Vec::new(), sort: None });
         }
         self.commit(start)?;
         self.table_at(sheet, r.r0, r.c0).ok_or_else(|| CellxError::Calc("표를 만들지 못했습니다".into()))

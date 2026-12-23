@@ -2,12 +2,12 @@
 //! 정렬 and pivot tables follow. The user's lists are an app setting: the screen
 //! keeps them and hands them over when it starts and after every change.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::RwLock;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::datatools::number_of;
+use crate::datatools::{number_of, SortKey};
 use crate::error::Result;
 use crate::value::Scalar;
 use crate::workbook::{CellRange, Workbook};
@@ -62,15 +62,56 @@ pub fn set_user(lists: Vec<Vec<String>>) -> CustomLists {
     CustomLists { built_in: built_in(), user }
 }
 
-/// Every list, built-in ones first: the first that fits is used.
-pub(crate) fn all() -> Vec<Vec<String>> {
-    let mut lists = built_in();
-    lists.extend(USER.read().unwrap_or_else(|e| e.into_inner()).iter().cloned());
-    lists
+fn user() -> Vec<Vec<String>> {
+    USER.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// What a project file keeps (`lists.json`), so that another computer and the
+/// command line order things the same way.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SavedLists {
+    /// The user-made lists the workbook uses.
+    #[serde(default)]
+    pub lists: Vec<Vec<String>>,
+    /// Those that ordered each pivot table.
+    #[serde(default)]
+    pub pivots: BTreeMap<u32, Vec<Vec<String>>>,
+    /// The sorts of the sheets' filters: the xlsx cannot hold a long list.
+    #[serde(default)]
+    pub sorts: Vec<(u32, Vec<SortKey>)>,
+}
+
+impl SavedLists {
+    pub fn is_empty(&self) -> bool {
+        self.lists.is_empty()
+    }
+}
+
+/// An SQL expression giving each value of the text column `column` its place
+/// in the list, `NULL` outside it. A tree of small `CASE`s, so that a long
+/// list still costs a row only a few comparisons.
+pub(crate) fn place_sql(list: &[String], column: &str) -> Option<String> {
+    let mut at: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, e) in list.iter().take(MAX_ENTRIES).enumerate() {
+        let key = e.trim().to_lowercase();
+        if !key.is_empty() && !key.contains('\0') {
+            at.entry(key).or_insert(i);
+        }
+    }
+    let entries: Vec<(String, usize)> = at.into_iter().map(|(k, i)| (format!("'{}'", k.replace('\'', "''")), i)).collect();
+    fn tree(value: &str, entries: &[(String, usize)]) -> String {
+        if entries.len() <= 8 {
+            let whens: String = entries.iter().map(|(k, i)| format!(" WHEN {k} THEN {i}")).collect();
+            return format!("CASE {value}{whens} END");
+        }
+        let (low, high) = entries.split_at(entries.len() / 2);
+        format!("CASE WHEN {value} < {} THEN {} ELSE {} END", high[0].0, tree(value, low), tree(value, high))
+    }
+    (!entries.is_empty()).then(|| tree(&format!("lower(trim({column}))"), &entries))
 }
 
 /// Where values stand in one list, ignoring case.
-pub(crate) struct ListOrder(HashMap<String, usize>);
+pub(crate) struct ListOrder(HashMap<String, usize>, Vec<String>);
 
 impl ListOrder {
     pub(crate) fn new(list: &[String]) -> ListOrder {
@@ -78,7 +119,11 @@ impl ListOrder {
         for (i, e) in list.iter().enumerate() {
             at.entry(e.trim().to_lowercase()).or_insert(i);
         }
-        ListOrder(at)
+        ListOrder(at, list.to_vec())
+    }
+
+    pub(crate) fn list(&self) -> &[String] {
+        &self.1
     }
 
     pub(crate) fn place(&self, value: &Scalar) -> Option<usize> {
@@ -105,6 +150,74 @@ impl ListOrder {
 }
 
 impl Workbook {
+    /// Every list for this workbook, the first that fits being used: the
+    /// built-in ones, the file's, then the app's.
+    pub(crate) fn lists(&self) -> Vec<Vec<String>> {
+        let mut lists = built_in();
+        lists.extend(self.file_lists.iter().cloned());
+        lists.extend(user());
+        lists
+    }
+
+    /// The lists the opened file brought.
+    pub fn file_lists(&self) -> &[Vec<String>] {
+        &self.file_lists
+    }
+
+    pub(crate) fn note_pivot_lists<'a>(&mut self, pivot: u32, used: impl Iterator<Item = &'a [String]>) {
+        let built_in = built_in();
+        let mut lists: Vec<Vec<String>> = Vec::new();
+        for list in used {
+            if !built_in.iter().any(|l| l == list) && !lists.iter().any(|l| l == list) {
+                lists.push(list.to_vec());
+            }
+        }
+        if lists.is_empty() {
+            self.pivot_lists.remove(&pivot);
+        } else {
+            self.pivot_lists.insert(pivot, lists);
+        }
+    }
+
+    /// The user-made lists the workbook's sorts and pivot tables use now.
+    pub fn saved_lists(&self) -> SavedLists {
+        let built_in = built_in();
+        let own = |list: &Vec<String>| !built_in.contains(list);
+        let mut out = SavedLists::default();
+        for pivot in self.pivots() {
+            if let Some(lists) = self.pivot_lists.get(&pivot.id) {
+                out.pivots.insert(pivot.id, lists.clone());
+            }
+        }
+        for f in &self.filters {
+            let Some(sort) = &f.sort else { continue };
+            if sort.keys.iter().any(|k| k.list.as_ref().is_some_and(own)) {
+                out.sorts.push((f.sheet, sort.keys.clone()));
+            }
+        }
+        let sorted = out.sorts.iter().flat_map(|(_, keys)| keys).filter_map(|k| k.list.as_ref()).filter(|l| own(l));
+        for list in out.pivots.values().flatten().chain(sorted) {
+            if !out.lists.contains(list) {
+                out.lists.push(list.clone());
+            }
+        }
+        out
+    }
+
+    /// After a project is opened: its lists and the sorts that use them.
+    pub(crate) fn set_saved_lists(&mut self, saved: SavedLists) {
+        self.file_lists = saved.lists.into_iter().take(MAX_LISTS).map(entries).filter(|l| l.len() > 1).collect();
+        self.pivot_lists = saved.pivots;
+        for (sheet, keys) in saved.sorts {
+            if let Some(f) = self.filters.iter_mut().find(|f| f.sheet == sheet) {
+                // What the xlsx kept of the same sort stays as it was read.
+                if f.sort.as_ref().is_none_or(|s| s.keys != keys) {
+                    f.sort = Some(crate::sort_state::SortState::of(&keys));
+                }
+            }
+        }
+    }
+
     /// 목록 가져오기: the texts of a range, row by row, as one list.
     pub fn custom_list_from_range(&self, sheet: u32, range: CellRange) -> Result<Vec<String>> {
         let r = range.normalized();
@@ -220,5 +333,42 @@ mod tests {
         assert!(order.place(&days[1]) < order.place(&days[0]));
         assert!(ListOrder::of_field(&lists, texts(&["정", "김"]).iter()).is_none());
         assert!(ListOrder::of_field(&lists, texts(&["정"]).iter()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+    use crate::data::{DataStore, Sort};
+
+    #[test]
+    fn data_sheets_sort_by_a_list() {
+        let dir = crate::project::new_work_dir().unwrap();
+        let csv = dir.join("t.csv");
+        std::fs::write(&csv, "rank\n과장\n인턴\n사원\nDept'o\n\n부장\n계약\n").unwrap();
+        let mut store = DataStore::open(&dir.join("t.duckdb")).unwrap();
+        store.import_file(&csv, "t").unwrap();
+        // Longer than one CASE, with a quote in it.
+        let mut list: Vec<String> = ["사원", "과장", "부장", "dept'o"].map(String::from).to_vec();
+        list.extend((0..40).map(|i| format!("x{i}")));
+        let mut sorted = |descending| {
+            let sort = Sort { column: "rank".into(), descending, list: Some(list.clone()) };
+            let page = store.page("t", 0, 20, Some(&sort), &[]).unwrap();
+            page.rows.iter().map(|r| r[0].display()).collect::<Vec<_>>()
+        };
+        assert_eq!(sorted(false), ["사원", "과장", "부장", "Dept'o", "계약", "인턴", ""]);
+        assert_eq!(sorted(true), ["Dept'o", "부장", "과장", "사원", "인턴", "계약", ""]);
+    }
+
+    #[test]
+    fn a_files_list_goes_before_the_apps_own() {
+        let mut wb = Workbook::new().unwrap();
+        let list = ["하", "중", "상"].map(String::from).to_vec();
+        wb.set_saved_lists(SavedLists { lists: vec![list.clone()], ..SavedLists::default() });
+        assert_eq!(wb.lists()[BUILT_IN.len()], list);
+        // Only what is used is saved again.
+        assert!(wb.saved_lists().is_empty());
+        wb.note_pivot_lists(1, std::iter::once(list.as_slice()));
+        assert_eq!(wb.pivot_lists.get(&1), Some(&vec![list]));
     }
 }

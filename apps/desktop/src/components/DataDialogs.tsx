@@ -1,5 +1,6 @@
 // Dialogs of the 데이터 tab and friends: sort, AutoFilter menu, text to columns,
 // remove duplicates, data validation, find & replace, names, hyperlinks, goal seek.
+import { ListSortMenu } from "./ListSort";
 import { tr } from "../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TEXT_ENCODINGS } from "../api";
@@ -129,7 +130,9 @@ export function FilterMenu(props: {
   current: SheetColumnFilter | null;
   numeric: boolean;
   loadColors: LoadColors;
-  onSort(descending: boolean, color?: ColorKey): void;
+  /** The list this column is sorted by now. */
+  sortList?: string[];
+  onSort(descending: boolean, color?: ColorKey, list?: string[]): void;
   onApply(f: SheetColumnFilter | null): void;
   onClose(): void;
 }) {
@@ -166,6 +169,7 @@ export function FilterMenu(props: {
         <span className="menu-icon">↓</span>
         {tr(props.numeric ? "숫자 내림차순 정렬" : "텍스트 내림차순 정렬")}
       </button>
+      {!props.numeric && <ListSortMenu current={props.sortList} onSort={(descending, list) => props.onSort(descending, undefined, list)} />}
       <div className="menu-sep" />
       <button className="menu-item" disabled={!props.current} onClick={() => props.onApply(null)}>
         <span className="menu-icon">⊘</span>

@@ -513,6 +513,11 @@ pub async fn set_custom_lists(lists: Vec<Vec<String>>) -> CmdResult<cellx_core::
 }
 
 #[tauri::command]
+pub async fn file_custom_lists(state: State<'_, AppState>) -> CmdResult<Vec<Vec<String>>> {
+    Ok(lock(&state)?.wb.file_lists().to_vec())
+}
+
+#[tauri::command]
 pub async fn custom_list_from_range(state: State<'_, AppState>, sheet: u32, range: CellRange) -> CmdResult<Vec<String>> {
     lock(&state)?.wb.custom_list_from_range(sheet, range).map_err(err)
 }
