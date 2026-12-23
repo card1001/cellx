@@ -10,6 +10,7 @@
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
 //! solver.json     해 찾기 models, one per sheet
+//! lists.json      사용자 지정 목록 the sorts and pivot tables use
 //! model.json      the data model: relationships between data sheets, measures
 //! pipelines.json  saved cleaning pipelines
 //! connectors.json saved data connections (no secrets)
@@ -164,7 +165,7 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    if wb.has_timelines() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
+    if !wb.saved_lists().is_empty() || wb.has_timelines() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
         return 4;
     }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {
@@ -326,6 +327,12 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("solver.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(wb.solver_models()).map_err(json_err)?)?;
 
+        let lists = wb.saved_lists();
+        if !lists.is_empty() {
+            zip_err(zip.start_file("lists.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&lists).map_err(json_err)?)?;
+        }
+
         zip_err(zip.start_file("model.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(wb.data_model()).map_err(json_err)?)?;
 
@@ -448,6 +455,9 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     // Projects before the data model have no model.json: an empty model.
     if let Ok(bytes) = read_entry(&mut zip, "model.json") {
         wb.set_data_model(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
+    if let Ok(bytes) = read_entry(&mut zip, "lists.json") {
+        wb.set_saved_lists(serde_json::from_slice(&bytes).map_err(json_err)?);
     }
     // Older projects have no pivots.json.
     if let Ok(bytes) = read_entry(&mut zip, "pivots.json") {

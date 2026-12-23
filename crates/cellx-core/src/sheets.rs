@@ -107,10 +107,14 @@ impl Workbook {
         self.bridges.extend(copied);
         self.copy_sheet_comments(from, to);
         let charts: Vec<_> = self.charts.iter().filter(|c| c.sheet == from).cloned().collect();
+        let names = self.sheet_names();
         for mut c in charts {
             c.id = self.next_object_id;
             self.next_object_id += 1;
             c.sheet = to;
+            if let (Some(a), Some(b)) = (names.get(from as usize), names.get(to as usize)) {
+                c.retarget_original(a, b);
+            }
             self.charts.push(c);
         }
         let pictures: Vec<_> = self.pictures.iter().filter(|p| p.sheet == from).cloned().collect();

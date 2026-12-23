@@ -77,6 +77,9 @@ pub struct AutoFilter {
     /// Header row and data, e.g. A1:F200.
     pub range: CellRange,
     pub columns: Vec<ColumnFilter>,
+    /// The last sort of the range, which 다시 적용 runs again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<crate::sort_state::SortState>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -814,9 +817,18 @@ impl Workbook {
         });
         let order: Vec<Option<i32>> = rows.iter().map(|(row, _)| Some(*row)).collect();
         self.reorder_rows(sheet, r, &order)?;
+        // A sort of the filtered range is the filter's to run again.
+        let whole = range.normalized();
+        if has_header {
+            if let Some(f) = self.filters.iter_mut().find(|f| f.sheet == sheet && f.range.r0 == whole.r0) {
+                if keys.iter().all(|k| k.col >= f.range.c0 && k.col <= f.range.c1) {
+                    f.sort = Some(crate::sort_state::SortState::of(keys));
+                }
+            }
+        }
         let out = self.commit(start)?;
         if self.filters.iter().any(|f| f.sheet == sheet) {
-            self.apply_filter(sheet)?;
+            self.refilter(sheet)?;
         }
         Ok(out)
     }
@@ -844,7 +856,7 @@ impl Workbook {
         if r.r0 == r.r1 && r.c0 == r.c1 {
             r = self.current_region(sheet, r.r0, r.c0)?;
         }
-        let f = AutoFilter { sheet, range: r, columns: Vec::new() };
+        let f = AutoFilter { sheet, range: r, columns: Vec::new(), sort: None };
         self.filters.push(f.clone());
         self.commit(start)?;
         Ok(Some(f))
@@ -893,8 +905,26 @@ impl Workbook {
         self.commit(start)
     }
 
-    /// 다시 적용.
+    /// 다시 적용: the filter's sort, then its conditions.
     pub fn apply_filter(&mut self, sheet: u32) -> Result<RecalcStats> {
+        let keys = self.auto_filter(sheet).and_then(|f| f.sort).map(|s| s.keys).unwrap_or_default();
+        // A protected sheet that may be filtered but not sorted still filters.
+        let sortable = self.auto_filter(sheet).is_some_and(|f| {
+            self.guard(sheet, f.range, crate::sheetopts::Guard::Sort).and_then(|_| self.guard(sheet, f.range, crate::sheetopts::Guard::Content)).is_ok()
+        });
+        if keys.is_empty() || !sortable {
+            return self.refilter(sheet);
+        }
+        self.as_one_step(|wb| {
+            wb.grow_filter(sheet)?;
+            let Some(range) = wb.auto_filter(sheet).map(|f| f.range) else { return Ok(()) };
+            // Sorting filters again afterwards.
+            wb.sort_range(sheet, range, &keys, true)?;
+            Ok(())
+        })
+    }
+
+    fn refilter(&mut self, sheet: u32) -> Result<RecalcStats> {
         let start = self.begin();
         self.grow_filter(sheet)?;
         self.apply_filter_rows(sheet)?;

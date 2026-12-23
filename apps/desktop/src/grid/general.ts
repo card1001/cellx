@@ -22,7 +22,7 @@ export function generalCandidates(value: number): string[] {
     // Significant digits after the integer part (15 in all), and for a number
     // below 1 its leading zeros on top.
     const lead = abs < 1 ? -Math.floor(Math.log10(abs)) - 1 : 0;
-    const maxDecimals = Math.min(20, abs < 1 ? 15 + lead : Math.max(0, 15 - intDigits));
+    const maxDecimals = abs < 1 ? 15 + lead : Math.max(0, 15 - intDigits);
     let last = "";
     for (let d = maxDecimals; d >= 0; d--) {
       const t = trimZeros(value.toFixed(d));

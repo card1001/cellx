@@ -1,8 +1,9 @@
 // 색 기준 필터·정렬: the colour part of the filter button's menu and of the sort dialog.
 import { useEffect, useRef, useState } from "react";
 import type { ColorKey, ColumnColors, SortKey } from "../api";
-import { customLists, listLabel } from "../customLists";
+import { listLabel, sameList } from "../customLists";
 import { tr } from "../i18n";
+import { useLists } from "./ListSort";
 
 export type LoadColors = () => Promise<ColumnColors | null>;
 
@@ -132,9 +133,8 @@ export function SortByCells(props: { value: SortKey; loadId: string; load: LoadC
 
 /** 사용자 지정 목록 순서. */
 function SortList({ value, onPick }: { value?: string[]; onPick(list?: string[]): void }) {
-  const { built_in, user } = customLists();
-  const lists = [...built_in, ...user];
-  const at = lists.findIndex((l) => l === value);
+  const lists = useLists();
+  const at = lists.findIndex((l) => sameList(l, value));
   return (
     <select aria-label={tr("사용자 지정 목록")} value={at} onChange={(e) => onPick(lists[Number(e.target.value)])}>
       <option value={-1}>{tr("일반 순서")}</option>

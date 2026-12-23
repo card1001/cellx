@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { Chart, ChartData, WaterfallColors } from "../api";
 import { tr } from "../i18n";
-import { niceScale, SERIES_COLORS } from "./Chart";
+import { niceScale } from "./Chart";
+import { seriesPaint } from "../chartLook";
 
 /** Office accents, as the core's default. */
 export const WATERFALL_COLORS: WaterfallColors = { up: "#4472C4", down: "#ED7D31", total: "#A5A5A5" };
@@ -59,7 +60,7 @@ export function radarNodes(p: {
     );
   });
   data.series.forEach((s, si) => {
-    const color = SERIES_COLORS[si % SERIES_COLORS.length];
+    const { color, width } = seriesPaint(data, si, "Radar");
     const whole = s.values.length === n && s.values.every((v) => v !== null);
     let d = "";
     let pen = false;
@@ -76,7 +77,7 @@ export function radarNodes(p: {
     // The last point joins the first unless a blank lies between them.
     if (whole) d += "Z";
     else if (n > 1 && s.values[0] != null && s.values[n - 1] != null) d += `L${at(0, dist(s.values[0]!)).join(",")}`;
-    if (d) out.push(<path key={`r${si}`} className="radar-series" d={d} fill="none" stroke={color} strokeWidth={2.25 * z} strokeLinejoin="round" />);
+    if (d) out.push(<path key={`r${si}`} className="radar-series" d={d} fill="none" stroke={color} strokeWidth={(width ?? 2.25) * z} strokeLinejoin="round" />);
   });
   ticks.forEach((t, k) =>
     out.push(

@@ -10,6 +10,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::datatools::{AutoFilter, ColumnFilter, ErrorStyle, FilterCondition, FilterOp, Validation, ValidationKind, ValidationOp};
 use crate::error::{CellxError, Result};
+use crate::chartkeep::{Frame, RelatedPart};
 use crate::chartkinds::ChartSource;
 use crate::extras::{ChartData, ChartGrouping, ChartKind};
 use crate::sheetopts::{FitMode, PageSetup, SheetProtection};
@@ -38,8 +39,9 @@ pub struct Marker {
 }
 
 pub struct ChartXml {
-    /// Written as it is instead of `chart_xml`, with its parts.
-    pub original: Option<std::sync::Arc<crate::extras::OriginalChart>>,
+    /// The chart part of the file it came from, written instead of
+    /// `chart_xml` with the parts it refers to.
+    pub original: Option<(String, std::sync::Arc<crate::chartkeep::ChartFile>)>,
     pub trendline: bool,
     pub kind: ChartKind,
     pub series_kinds: Vec<Option<ChartKind>>,
@@ -519,7 +521,10 @@ fn table_xml(id: usize, t: &TableXml, dxfs: &crate::color_filter::ColorDxfs, qt:
         (Some(f), Some(r)) => {
             let mut f = f.clone();
             f.range = r;
-            auto_filter_xml(&f, dxfs)
+            // A table keeps its sort next to the filter, not inside it.
+            let sort = crate::sort_state::xml(&f, dxfs);
+            f.sort = None;
+            format!("{}{sort}", auto_filter_xml(&f, dxfs))
         }
         (None, Some(r)) if tb.has_filters => format!(r#"<autoFilter ref="{}"/>"#, a1(r)),
         _ => String::new(),
@@ -600,7 +605,8 @@ pub(crate) fn auto_filter_xml(f: &AutoFilter, dxfs: &crate::color_filter::ColorD
             cols.push_str(&format!(r#"<filterColumn colId="{id}">{inner}</filterColumn>"#));
         }
     }
-    format!(r#"<autoFilter ref="{}">{cols}</autoFilter>"#, a1(f.range))
+    let sort = crate::sort_state::xml(f, dxfs);
+    format!(r#"<autoFilter ref="{}">{cols}{sort}</autoFilter>"#, a1(f.range))
 }
 
 fn validations_xml(vs: &[Validation]) -> String {
@@ -1057,30 +1063,15 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                 ));
                 anchors.push_str(&anchor_xml(ch, k as u32 + 2, &rid));
                 match &ch.original {
-                    Some(o) => {
-                        // As the file had it, with its style and color parts.
-                        put(&mut map, &mut order, format!("xl/charts/chart{chart_no}.xml"), o.xml.clone().into_bytes());
-                        let mut crels = Vec::new();
-                        for (j, (id, kind, name, bytes, ctype)) in o.parts.iter().enumerate() {
-                            let file = format!("cellx_c{chart_no}_{j}_{name}");
-                            put(&mut map, &mut order, format!("xl/charts/{file}"), bytes.clone());
-                            crels.push(format!(r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#, esc(id), esc(kind), esc(&file)));
-                            match ctype {
-                                Some(t) => overrides.push_str(&format!(r#"<Override PartName="/xl/charts/{file}" ContentType="{}"/>"#, esc(t))),
-                                None => {
-                                    // A default by extension (an embedded workbook, an image).
-                                    if let Some(ext) = file.rsplit('.').next() {
-                                        let known = ["png", "jpeg", "jpg", "gif", "bmp", "xlsx", "bin", "emf", "wmf"];
-                                        if known.contains(&ext) && !media_types.iter().any(|m| *m == ext) {
-                                            let ext: &'static str = known.iter().find(|k| **k == ext).copied().unwrap_or("bin");
-                                            media_types.push(ext);
-                                        }
-                                    }
-                                }
+                    Some((xml, file)) => {
+                        put(&mut map, &mut order, format!("xl/charts/chart{chart_no}.xml"), xml.clone().into_bytes());
+                        let mut files = Vec::new();
+                        related_files(&file.parts, &format!("chart{chart_no}.xml"), &format!("cellx_c{chart_no}"), &mut files);
+                        for (name, bytes, content_type) in files {
+                            if let Some(t) = content_type {
+                                overrides.push_str(&format!(r#"<Override PartName="/xl/charts/{name}" ContentType="{}"/>"#, esc(&t)));
                             }
-                        }
-                        if !crels.is_empty() {
-                            put(&mut map, &mut order, format!("xl/charts/_rels/chart{chart_no}.xml.rels"), relationships(&crels).into_bytes());
+                            put(&mut map, &mut order, format!("xl/charts/{name}"), bytes);
                         }
                     }
                     None => put(&mut map, &mut order, format!("xl/charts/chart{chart_no}.xml"), chart_xml(ch).into_bytes()),
@@ -1659,6 +1650,27 @@ fn picture_anchor_xml(pic: &PictureXml, id: u32, rid: &str) -> String {
     )
 }
 
+/// The parts of a chart, in `xl/charts/`: (name, bytes, content type), with
+/// the relationships of `owner` to them and of theirs to others.
+fn related_files(parts: &[RelatedPart], owner: &str, prefix: &str, out: &mut Vec<(String, Vec<u8>, Option<String>)>) {
+    if parts.is_empty() {
+        return;
+    }
+    let mut rels = Vec::new();
+    for (j, p) in parts.iter().enumerate() {
+        let (target, mode) = match &p.external {
+            Some(t) => (t.clone(), r#" TargetMode="External""#),
+            None => (format!("{prefix}_{j}_{}", p.name), ""),
+        };
+        rels.push(format!(r#"<Relationship Id="{}" Type="{}" Target="{}"{mode}/>"#, esc(&p.id), esc(&p.kind), esc(&target)));
+        if p.external.is_none() {
+            out.push((target.clone(), p.bytes.clone(), Some(p.content_type.clone().unwrap_or_else(|| "application/octet-stream".into()))));
+            related_files(&p.related, &target, &format!("{prefix}_{j}"), out);
+        }
+    }
+    out.push((format!("_rels/{owner}.rels"), relationships(&rels).into_bytes(), None));
+}
+
 fn anchor_xml(ch: &ChartXml, id: u32, rid: &str) -> String {
     let m = |tag: &str, k: &Marker| {
         format!(
@@ -1666,11 +1678,19 @@ fn anchor_xml(ch: &ChartXml, id: u32, rid: &str) -> String {
             k.col, k.col_off, k.row, k.row_off
         )
     };
+    // The name, alternative text and placement the file gave the chart.
+    let frame = ch.original.as_ref().map(|(_, file)| file.frame.clone()).unwrap_or_default();
+    let name = if frame.name.is_empty() { format!("차트 {}", id - 1) } else { frame.name };
+    let edit_as = frame.edit_as.unwrap_or_else(|| "oneCell".into());
+    let alt: String = [("descr", frame.descr), ("title", frame.title)]
+        .into_iter()
+        .filter_map(|(n, v)| Some(format!(r#" {n}="{}""#, esc(&v?))))
+        .collect();
     format!(
-        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{id}" name="차트 {}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{rid}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
+        r#"<xdr:twoCellAnchor editAs="{edit_as}">{}{}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{id}" name="{}"{alt}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{rid}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
         m("from", &ch.from),
         m("to", &ch.to),
-        id - 1
+        esc(&name)
     )
 }
 
@@ -1697,7 +1717,7 @@ const PALETTE: [&str; 6] = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "7
 
 /// 데이터 레이블 of a series. Excel calls a file corrupt when the position is
 /// one the chart type does not have, so types without a choice get none.
-fn data_labels_xml(kind: ChartKind, stacked: bool) -> String {
+pub(crate) fn data_labels_xml(kind: ChartKind, stacked: bool) -> String {
     let pos = match kind {
         ChartKind::Column | ChartKind::Bar if stacked => r#"<c:dLblPos val="ctr"/>"#,
         ChartKind::Column | ChartKind::Bar => r#"<c:dLblPos val="outEnd"/>"#,
@@ -1718,7 +1738,7 @@ fn axis_title_xml(title: &str, vertical: bool) -> String {
     format!(r#"<c:title><c:tx><c:rich>{body}<a:p><a:pPr><a:defRPr sz="1000" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1000" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#, esc(title))
 }
 
-fn chart_xml(ch: &ChartXml) -> String {
+pub(crate) fn chart_xml(ch: &ChartXml) -> String {
     let d = &ch.data;
     let sheet = &ch.data_sheet;
     let mut groups: Vec<(ChartKind, bool, Vec<usize>)> = Vec::new();
@@ -1851,11 +1871,12 @@ fn chart_xml(ch: &ChartXml) -> String {
     let (bottom_pos, left_pos) = if ch.kind == ChartKind::Bar { ("l", "b") } else { ("b", "l") };
     let has_secondary = groups.iter().any(|g| g.1);
     let mut secondary_scale = String::from(r#"<c:scaling><c:orientation val="minMax"/>"#);
-    if let Some(min) = ch.secondary_axis_min.filter(|v| v.is_finite()) {
-        secondary_scale.push_str(&format!(r#"<c:min val="{min}"/>"#));
-    }
+    // The schema has the maximum first.
     if let Some(max) = ch.secondary_axis_max.filter(|v| v.is_finite()) {
         secondary_scale.push_str(&format!(r#"<c:max val="{max}"/>"#));
+    }
+    if let Some(min) = ch.secondary_axis_min.filter(|v| v.is_finite()) {
+        secondary_scale.push_str(&format!(r#"<c:min val="{min}"/>"#));
     }
     secondary_scale.push_str("</c:scaling>");
     let horizontal = ch.kind == ChartKind::Bar;
@@ -1940,7 +1961,8 @@ pub struct ImportedChart {
     pub error_bars: Vec<crate::errorbars::ErrorBars>,
     /// The chart part, and the parts it refers to.
     pub raw: Option<String>,
-    pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
+    pub parts: Vec<RelatedPart>,
+    pub frame: Frame,
 }
 
 pub(crate) fn read_part<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
@@ -1998,32 +2020,62 @@ fn marker(node: roxmltree::Node) -> Marker {
     Marker { col: get("col") as i32, col_off: get("colOff"), row: get("row") as i32, row_off: get("rowOff") }
 }
 
-/// Reads the charts of every sheet. Unknown chart types are skipped.
-/// Relationships of a part as written: (id, full type, target).
-pub(crate) fn rels_raw<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str) -> Vec<(String, String, String)> {
+/// Relationships of a part as written: (id, full type, target, outside the file).
+pub(crate) fn rels_raw<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str) -> Vec<(String, String, String, bool)> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
     let Some(xml) = read_part(zip, &format!("{dir}/_rels/{file}.rels")) else { return Vec::new() };
     let Ok(doc) = roxmltree::Document::parse(&xml) else { return Vec::new() };
     doc.descendants()
         .filter(|n| n.has_tag_name("Relationship"))
-        .filter(|n| n.attribute("TargetMode") != Some("External"))
-        .filter_map(|n| Some((n.attribute("Id")?.to_string(), n.attribute("Type")?.to_string(), n.attribute("Target")?.to_string())))
+        .filter_map(|n| {
+            let external = n.attribute("TargetMode") == Some("External");
+            Some((n.attribute("Id")?.to_string(), n.attribute("Type")?.to_string(), n.attribute("Target")?.to_string(), external))
+        })
         .collect()
 }
 
-/// `[Content_Types].xml` overrides: part name → content type.
+/// The parts `part` refers to, with theirs. `None` when one is missing.
+fn related_parts<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &str, types: &HashMap<String, String>, depth: u8) -> Option<Vec<RelatedPart>> {
+    let (dir, _) = part.rsplit_once('/').unwrap_or(("", ""));
+    let mut out = Vec::new();
+    for (id, kind, target, external) in rels_raw(zip, part) {
+        if external {
+            out.push(RelatedPart { id, kind, external: Some(target), name: String::new(), bytes: Vec::new(), content_type: None, related: Vec::new() });
+            continue;
+        }
+        let path = resolve(dir, &target);
+        // Parts that refer to each other in a circle are not a chart's.
+        let related = if depth < 3 { related_parts(zip, &path, types, depth + 1)? } else { return None };
+        let bytes = read_part_bytes(zip, &path)?;
+        let name: String = path.rsplit('/').next().unwrap_or("part").chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
+        let default = path.rsplit_once('.').and_then(|(_, ext)| types.get(&ext.to_lowercase()));
+        let content_type = types.get(&format!("/{path}")).or(default).cloned();
+        out.push(RelatedPart { id, kind, external: None, name, bytes, content_type, related });
+    }
+    Some(out)
+}
+
+/// `[Content_Types].xml`: part name (with its `/`) or extension → content type.
 fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
     let Some(xml) = read_part(zip, "[Content_Types].xml") else { return HashMap::new() };
     let Ok(doc) = roxmltree::Document::parse(&xml) else { return HashMap::new() };
     doc.descendants()
-        .filter(|n| n.has_tag_name("Override"))
-        .filter_map(|n| Some((n.attribute("PartName")?.to_string(), n.attribute("ContentType")?.to_string())))
+        .filter_map(|n| {
+            let key = match n.tag_name().name() {
+                "Override" => n.attribute("PartName")?.to_string(),
+                "Default" => n.attribute("Extension")?.to_lowercase(),
+                _ => return None,
+            };
+            Some((key, n.attribute("ContentType")?.to_string()))
+        })
         .collect()
 }
 
+/// Reads the charts of every sheet. Unknown chart types are skipped.
 pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
     let types = content_types(&mut zip);
+    let office_2007 = read_part(&mut zip, "docProps/app.xml").is_some_and(|x| x.contains("<AppVersion>12."));
     let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
     let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
@@ -2063,27 +2115,19 @@ pub fn read_charts(xlsx: &[u8]) -> Vec<ImportedChart> {
                     c.from = from;
                     c.to = to;
                     c.ext = ext;
+                    let props = anchor.descendants().find(|n| n.has_tag_name("cNvPr"));
+                    let prop = |a: &str| props.and_then(|p| p.attribute(a)).map(str::to_string);
+                    c.frame = Frame {
+                        name: prop("name").unwrap_or_default(),
+                        descr: prop("descr"),
+                        title: prop("title"),
+                        edit_as: anchor.attribute("editAs").filter(|v| matches!(*v, "twoCell" | "oneCell" | "absolute")).map(str::to_string)
+                            .or_else(|| anchor.has_tag_name("twoCellAnchor").then(|| "twoCell".into())),
+                    };
                     // The parts the chart refers to, to write back with it.
-                    let crels = rels_raw(&mut zip, chart_part);
-                    let mut parts = Vec::new();
-                    let mut ok = true;
-                    for (id, kind, target) in crels {
-                        if target.starts_with("http") {
-                            ok = false;
-                            break;
-                        }
-                        let (dir, _) = chart_part.rsplit_once('/').unwrap_or(("", ""));
-                        let path = resolve(dir, &target);
-                        let Some(bytes) = read_part_bytes(&mut zip, &path) else {
-                            ok = false;
-                            break;
-                        };
-                        let name = path.rsplit('/').next().unwrap_or("part").to_string();
-                        parts.push((id, kind, name, bytes, types.get(&format!("/{path}")).cloned()));
-                    }
-                    // A histogram or waterfall is computed again from the cells.
-                    if ok && c.source.is_none() {
-                        c.raw = Some(cxml);
+                    if let Some(parts) = related_parts(&mut zip, chart_part, &types, 0) {
+                        let full = if office_2007 { crate::chartkeep::spell_out_defaults(&cxml) } else { None };
+                        c.raw = Some(full.unwrap_or(cxml));
                         c.parts = parts;
                     }
                     out.push(c);
@@ -2484,7 +2528,7 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
         grouping, data_labels,
         category_axis_title: axis_titles.first().cloned().unwrap_or_default(),
         value_axis_title: axis_titles.get(1).cloned().unwrap_or_default(),
-        error_bars, source, raw: None, parts: Vec::new(),
+        error_bars, source, raw: None, parts: Vec::new(), frame: Frame::default(),
     })
 }
 
@@ -2765,7 +2809,8 @@ pub(crate) fn parse_auto_filter(af: roxmltree::Node, si: u32) -> Option<AutoFilt
                     }
                 }
             }
-            Some(AutoFilter { sheet: si, range: CellRange { r0, c0, r1, c1 }, columns })
+            let range = CellRange { r0, c0, r1, c1 };
+            Some(AutoFilter { sheet: si, range, columns, sort: crate::sort_state::parse(af, range) })
 }
 
 /// What IronCalc's table import misses: style info, filter flag, totals row settings.

@@ -251,3 +251,26 @@ describe("bubble and box charts", () => {
     expect(boxScale(-40, 30)).toEqual({ min: -40, max: 40, step: 20 });
   });
 });
+
+describe("formatting of an xlsx file", () => {
+  const look = {
+    series: [{ fill: "#C00000", points: { 1: { fill: "#00B050" } } }, { line: "#123456", line_width: 4 }],
+    value_axis: { min: 1000, max: 1600, step: 200, format: '#,##0"원"' },
+    x_axis: {},
+  };
+  it("colors bars, points, lines and the legend, and cuts off what is out of the scale", () => {
+    const html = renderToStaticMarkup(<ChartSvg kind="Column" data={{ ...data, look }} width={640} height={360} legend dataLabels seriesKinds={[null, "Line"]} secondaryAxisSeries={[1]} />);
+    expect(html).toContain('fill="#C00000"');
+    expect(html).toContain('fill="#00B050"');
+    expect(html).toContain('stroke="#123456" stroke-width="4"');
+    expect(html).not.toContain("#4472C4");
+    for (const t of ["1,000원", "1,200원", "1,600원"]) expect(html).toContain(t);
+    expect(html).not.toContain("1,800원");
+    expect(html).toContain('class="chart-clip"');
+  });
+  it("draws a chart without it as before", () => {
+    const html = renderToStaticMarkup(<ChartSvg kind="Column" data={data} width={640} height={360} legend />);
+    expect(html).toContain("#4472C4");
+    expect(html).not.toContain("chart-clip");
+  });
+});

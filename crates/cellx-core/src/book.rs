@@ -206,6 +206,7 @@ impl Workbook {
             if let Some(cols) = &st.filter {
                 if let Some(f) = self.filters.iter_mut().find(|f| f.sheet == s) {
                     f.columns = cols.clone();
+                        f.sort = None;
                 }
             }
             for r in now.hidden_rows.iter().filter(|r| !st.hidden_rows.contains(r)) {

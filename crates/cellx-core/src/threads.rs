@@ -556,8 +556,8 @@ impl Workbook {
         if !zip.file_names().any(|n| n.is_ok_and(|n| n.to_ascii_lowercase().contains("threadedcomment"))) {
             return;
         }
-        for (_, kind, target) in ooxml::rels_raw(&mut zip, "xl/workbook.xml") {
-            if kind == PERSON_REL {
+        for (_, kind, target, external) in ooxml::rels_raw(&mut zip, "xl/workbook.xml") {
+            if !external && kind == PERSON_REL {
                 if let Some(xml) = ooxml::read_part(&mut zip, &ooxml::resolve("xl", &target)) {
                     self.persons.extend(parse_persons(&xml));
                     self.thread_sources.persons = Some(xml);
@@ -569,8 +569,8 @@ impl Workbook {
             let dir = part.rsplit_once('/').map_or("", |(d, _)| d).to_string();
             let rels = ooxml::rels_raw(&mut zip, &part);
             let mut threads = Vec::new();
-            for (_, kind, target) in &rels {
-                if kind == THREAD_REL {
+            for (_, kind, target, external) in &rels {
+                if !*external && kind == THREAD_REL {
                     if let Some(xml) = ooxml::read_part(&mut zip, &ooxml::resolve(&dir, target)) {
                         threads.extend(parse_threads(&xml));
                         self.thread_sources.threads.push(xml);
@@ -582,8 +582,8 @@ impl Workbook {
             }
             // Comment id → the cell of its legacy placeholder, which wins over the thread's own.
             let mut legacy: HashMap<String, (i32, i32)> = HashMap::new();
-            for (_, kind, target) in &rels {
-                if !kind.ends_with("/comments") {
+            for (_, kind, target, external) in &rels {
+                if *external || !kind.ends_with("/comments") {
                     continue;
                 }
                 let Some(xml) = ooxml::read_part(&mut zip, &ooxml::resolve(&dir, target)) else { continue };

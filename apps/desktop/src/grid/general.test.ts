@@ -10,6 +10,9 @@ describe("fitGeneral", () => {
     expect(fitGeneral(12345678.123456, width(20))).toBe("12345678.123456");
     expect(fitGeneral(0.1 + 0.2, width(20))).toBe("0.3");
   });
+  it("preserves 15 significant digits after leading zeros when they fit", () => {
+    expect(fitGeneral(1.23456789012345e-9, width(25))).toBe("0.00000000123456789012345");
+  });
   it("drops decimals, then switches to scientific notation", () => {
     expect(fitGeneral(12345678.123456, width(11))).toBe("12345678.12");
     expect(fitGeneral(123456789012, width(11))).toBe("1.23457E+11");

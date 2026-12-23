@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (name, delta) in [("alpha", 0), ("beta", 1)] {
         db.create_table_from_sql(name, &format!("SELECT i + {delta} AS id FROM range({n}) r(i)"))?;
     }
-    let sort = Sort { column: "id".into(), descending: true };
+    let sort = Sort { column: "id".into(), descending: true, list: None };
     let offset = n / 2;
     for (step, name) in ["alpha", "beta", "alpha", "beta", "alpha", "beta"].iter().enumerate() {
         let start = Instant::now();
