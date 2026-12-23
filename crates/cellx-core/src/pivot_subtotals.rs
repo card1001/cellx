@@ -3,6 +3,7 @@
 //! other cell's (`Workbook::pivot_query`, `Workbook::evaluate_program`).
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use crate::extras::{PivotDef, ShowAs};
 use crate::objects::{compare_keys, key_text};
@@ -41,8 +42,11 @@ impl PivotDef {
     /// of its parent.
     pub(crate) fn group_prefixes(&self) -> Vec<usize> {
         let nr = self.rows.len();
-        let all = self.values.iter().any(|v| v.show_as == Some(ShowAs::PercentOfParentRow)) || (self.sort.is_some() && self.has_subtotals());
-        (1..nr).filter(|n| all || self.subtotal_at(n - 1).is_some()).collect()
+        let all = self.values.iter().any(|v| v.show_as == Some(ShowAs::PercentOfParentRow))
+            || (self.sort.is_some() && (self.has_subtotals() || self.has_collapsed()));
+        let collapsed = self.collapsed_sets();
+        // A collapsed group shows its own values, with or without subtotals.
+        (1..nr).filter(|n| all || self.subtotal_at(n - 1).is_some() || !collapsed[n - 1].is_empty()).collect()
     }
 
     /// Which row field's group a line with these labels is the subtotal of.
@@ -84,20 +88,31 @@ impl Line<'_> {
 /// rows of a group follow each other ([`sort_groups`]).
 pub(crate) fn lines<'a>(def: &PivotDef, row_keys: &'a [Vec<Scalar>]) -> Vec<Line<'a>> {
     let depths: Vec<(usize, bool)> = (0..def.rows.len()).filter_map(|d| def.subtotal_at(d).map(|top| (d, top))).collect();
-    let mut out = Vec::with_capacity(row_keys.len());
+    // A collapsed group's rows are one, with the items up to its own.
+    let collapsed = def.collapsed_sets();
+    let mut seen = HashSet::new();
+    let keys: Vec<&[Scalar]> = row_keys
+        .iter()
+        .filter_map(|k| match (0..collapsed.len().min(k.len())).find(|&d| collapsed[d].contains(key_text(&k[d]).as_str())) {
+            Some(d) => seen.insert(k[..=d].iter().map(key_text).collect::<Vec<_>>()).then_some(&k[..=d]),
+            None => Some(&k[..]),
+        })
+        .collect();
+    let mut out = Vec::with_capacity(keys.len());
     // The first field in which two neighbours differ; its group and those inside end there.
-    let edge = |a: Option<&Vec<Scalar>>, b: Option<&Vec<Scalar>>| match (a, b) {
-        (Some(a), Some(b)) if !depths.is_empty() => a.iter().zip(b).position(|(x, y)| key_text(x) != key_text(y)).unwrap_or(a.len()),
+    let edge = |a: &[Scalar], b: Option<&&[Scalar]>| match b {
+        Some(b) if !depths.is_empty() => a.iter().zip(b.iter()).position(|(x, y)| key_text(x) != key_text(y)).unwrap_or(a.len().min(b.len())),
         _ => 0,
     };
     let mut start = 0;
-    for (i, key) in row_keys.iter().enumerate() {
-        for (d, _) in depths.iter().filter(|(d, top)| *top && *d >= start) {
+    for (i, key) in keys.iter().copied().enumerate() {
+        // A group collapsed at a field has no subtotal of its own there or inside.
+        for (d, _) in depths.iter().filter(|(d, top)| *top && *d >= start && *d + 1 < key.len()) {
             out.push(Line { key: &key[..=*d], subtotal: true });
         }
         out.push(Line { key, subtotal: false });
-        let end = edge(Some(key), row_keys.get(i + 1));
-        for (d, _) in depths.iter().rev().filter(|(d, top)| !*top && *d >= end) {
+        let end = edge(key, keys.get(i + 1));
+        for (d, _) in depths.iter().rev().filter(|(d, top)| !*top && *d >= end && *d + 1 < key.len()) {
             out.push(Line { key: &key[..=*d], subtotal: true });
         }
         start = end;

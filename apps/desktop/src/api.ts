@@ -429,6 +429,17 @@ export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; na
 export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" | "PercentOfParentRow" | "PercentOfParentColumn" } | { kind: "RunningTotal"; field: string };
 
 /** A field with a formula over the sums of the source's fields; the formula has no leading `=`. */
+export interface PivotCollapse { field: string; items: string[] }
+export type PivotCollapseChange =
+  | { kind: "Item"; field: string; item: string; collapsed: boolean }
+  | { kind: "Field"; field: string; collapsed: boolean }
+  | { kind: "All"; collapsed: boolean };
+export interface PivotCell { pivot: number; kind: "value" | "label" | "other"; field: string | null; item: string | null; expandable: boolean; collapsed: boolean; groups: boolean }
+export interface PivotToggle { pivot: number; row: number; col: number; field: string; item: string; collapsed: boolean }
+export type PivotDrill =
+  | { kind: "Sheet"; sheet: number; rows: number }
+  | { kind: "Table"; name: string; rows: number }
+  | { kind: "TooLarge"; rows: number; limit: number; data_sheet: boolean };
 export interface PivotCalcField { name: string; formula: string }
 
 export interface PivotDef {
@@ -440,6 +451,8 @@ export interface PivotDef {
   values: { field: string; agg: Aggregate; measure?: string | null; show_as?: ShowAs | null }[];
   /** 계산 필드, used as values by their name (not in data model pivots). */
   calculated?: PivotCalcField[];
+  /** 접기: the collapsed items of the row fields. */
+  collapsed?: PivotCollapse[];
   sheet: number;
   row: number;
   col: number;
@@ -1487,6 +1500,10 @@ export const api = {
   savePivot: (def: PivotDef, newSheet: boolean) => invoke<PivotDef>("save_pivot", { def, newSheet }),
   checkPivotCalculated: (def: PivotDef) => invoke<PivotCalcField[]>("check_pivot_calculated", { def }),
   refreshPivots: () => invoke<RecalcStats>("refresh_pivots"),
+  pivotCell: (sheet: number, row: number, col: number) => invoke<PivotCell | null>("pivot_cell", { sheet, row, col }),
+  pivotToggles: (sheet: number) => invoke<PivotToggle[]>("pivot_toggles", { sheet }),
+  setPivotCollapsed: (id: number, change: PivotCollapseChange) => invoke<RecalcStats>("set_pivot_collapsed", { id, change }),
+  drillPivot: (sheet: number, row: number, col: number, asTable: boolean) => invoke<PivotDrill>("drill_pivot", { sheet, row, col, asTable }),
   deletePivot: (id: number) => invoke<RecalcStats>("delete_pivot", { id }),
   sortRange: (sheet: number, range: Range, keys: SortKey[], hasHeader: boolean) =>
     invoke<RecalcStats>("sort_range", { sheet, range, keys, hasHeader }),

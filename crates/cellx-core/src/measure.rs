@@ -702,6 +702,15 @@ impl Program {
     }
 
     /// A plain column aggregate (a pivot value that is not a measure).
+    /// The one table all items read, when none has its own CALCULATE filters.
+    pub(crate) fn single_table(&self) -> Option<String> {
+        let first = &self.items.first()?.table;
+        self.items
+            .iter()
+            .all(|i| i.table.eq_ignore_ascii_case(first) && i.steps.iter().all(|s| s.is_empty()))
+            .then(|| first.clone())
+    }
+
     pub(crate) fn add_column(&mut self, func: AggFunc, table: String, column: String) {
         let c = self.item(Item { func, table, column: Some(column), steps: Vec::new() });
         self.calcs.push(c);
