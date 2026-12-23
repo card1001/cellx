@@ -190,7 +190,7 @@ pub fn bench_data_generated(rows: u64, db: &Path, runs: usize) -> Result<()> {
 fn bench_sorted_page_view(wb: &mut Workbook, runs: usize) -> Result<()> {
     use cellx_core::data::Sort;
     const PAGE: u64 = 256;
-    let sort = Sort { column: "amount".into(), descending: true };
+    let sort = Sort { column: "amount".into(), descending: true, list: None };
     let total = wb.data_page("orders", 0, 1, Some(&sort), &[])?.total;
     let depths = [0_u64, 10, 100, 1_000, 10_000, 25_000];
     println!("\\n정렬된 표 페이지 조회 (저장 정렬 뷰 경로, 페이지 크기 {PAGE})");
@@ -224,20 +224,20 @@ fn bench_grid(wb: &mut Workbook, runs: usize) -> Result<()> {
     let combined_filter = vec![f("region", "서울"), f("category", "*가전")];
     let region_total = wb.data_page("orders", 0, 1, None, &region_filter)?.total;
     let combined_total = wb.data_page(
-        "orders", 0, 1, Some(&Sort { column: "order_date".into(), descending: false }), &combined_filter
+        "orders", 0, 1, Some(&Sort { column: "order_date".into(), descending: false, list: None }), &combined_filter
     )?.total;
     let cases: Vec<(&str, u64, Option<Sort>, Vec<ColumnFilter>)> = vec![
         ("첫 화면 (100행)", 0, None, vec![]),
         ("가운데로 스크롤", total / 2, None, vec![]),
-        ("금액 내림차순 정렬", 0, Some(Sort { column: "amount".into(), descending: true }), vec![]),
-        ("정렬 후 가운데", total / 2, Some(Sort { column: "amount".into(), descending: true }), vec![]),
-        ("정렬 후 깊은 위치", total.saturating_sub(100), Some(Sort { column: "amount".into(), descending: true }), vec![]),
-        ("정렬 후 임의 점프", total.saturating_mul(3) / 4, Some(Sort { column: "amount".into(), descending: true }), vec![]),
-        ("오름차순 깊은 위치", total.saturating_mul(3) / 4, Some(Sort { column: "amount".into(), descending: false }), vec![]),
+        ("금액 내림차순 정렬", 0, Some(Sort { column: "amount".into(), descending: true, list: None }), vec![]),
+        ("정렬 후 가운데", total / 2, Some(Sort { column: "amount".into(), descending: true, list: None }), vec![]),
+        ("정렬 후 깊은 위치", total.saturating_sub(100), Some(Sort { column: "amount".into(), descending: true, list: None }), vec![]),
+        ("정렬 후 임의 점프", total.saturating_mul(3) / 4, Some(Sort { column: "amount".into(), descending: true, list: None }), vec![]),
+        ("오름차순 깊은 위치", total.saturating_mul(3) / 4, Some(Sort { column: "amount".into(), descending: false, list: None }), vec![]),
         ("필터 지역=서울", 0, None, region_filter.clone()),
         ("필터 지역=서울 깊은 위치", region_total / 2, None, region_filter),
-        ("필터 2개 + 정렬", 0, Some(Sort { column: "order_date".into(), descending: false }), combined_filter.clone()),
-        ("필터 + 정렬 깊은 위치", combined_total / 2, Some(Sort { column: "order_date".into(), descending: false }), combined_filter),
+        ("필터 2개 + 정렬", 0, Some(Sort { column: "order_date".into(), descending: false, list: None }), combined_filter.clone()),
+        ("필터 + 정렬 깊은 위치", combined_total / 2, Some(Sort { column: "order_date".into(), descending: false, list: None }), combined_filter),
     ];
     println!("\n{:<30} {:>12} {:>12} {:>12} {:>14}", "격자 작업", "첫 요청 ms", "중앙값 ms", "P95 ms", "일치 행");
     for (label, offset, sort, filters) in cases {
@@ -853,7 +853,7 @@ pub fn bench_scale(sizes: &[u64], dir: &Path) -> Result<ScaleReport> {
         };
         let import_ms = timed(&mut || wb.import_data(&csv, "orders").map(|_| ()).map_err(Into::into))?;
         let first_page_ms = timed(&mut || wb.data_page("orders", 0, 100, None, &[]).map(|_| ()).map_err(Into::into))?;
-        let sort = Sort { column: "amount".into(), descending: true };
+        let sort = Sort { column: "amount".into(), descending: true, list: None };
         let sort_ms = timed(&mut || wb.data_page("orders", 0, 100, Some(&sort), &[]).map(|_| ()).map_err(Into::into))?;
         let filter = vec![ColumnFilter { column: "region".into(), criterion: "서울".into() }];
         let filter_ms = timed(&mut || wb.data_page("orders", 0, 100, None, &filter).map(|_| ()).map_err(Into::into))?;

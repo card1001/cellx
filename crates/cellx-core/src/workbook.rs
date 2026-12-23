@@ -436,6 +436,10 @@ pub struct Workbook {
     /// One-side key uniqueness, by table version.
     pub(crate) key_cache: crate::model::KeyCache,
     pub(crate) filters: Vec<AutoFilter>,
+    /// 사용자 지정 목록 the opened file brought; they go before the app's.
+    pub(crate) file_lists: Vec<Vec<String>>,
+    /// The lists that ordered each pivot table when it was last built.
+    pub(crate) pivot_lists: std::collections::BTreeMap<u32, Vec<Vec<String>>>,
     pub(crate) validations: Vec<Validation>,
     pub(crate) outline_rows: BTreeMap<(u32, i32), u8>,
     pub(crate) outline_cols: BTreeMap<(u32, i32), u8>,
@@ -516,6 +520,8 @@ impl Workbook {
             model_version: 0,
             key_cache: HashMap::new(),
             filters: Vec::new(),
+            file_lists: Vec::new(),
+            pivot_lists: Default::default(),
             validations: Vec::new(),
             outline_rows: BTreeMap::new(),
             outline_cols: BTreeMap::new(),
@@ -1153,7 +1159,7 @@ impl Workbook {
 
     /// [`Self::auto_fill`] without its own undo step or protection check.
     pub(crate) fn auto_fill_cells(&mut self, sheet: u32, source: CellRange, target: CellRange) -> Result<()> {
-        self.fill_cells(sheet, source, target, crate::custom_lists::all())
+        self.fill_cells(sheet, source, target, self.lists())
     }
 
     fn fill_cells(&mut self, sheet: u32, source: CellRange, target: CellRange, lists: Vec<Vec<String>>) -> Result<()> {

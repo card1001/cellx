@@ -26,23 +26,28 @@ export function formatLabel(code: string): string {
   return FORMAT_CHOICES.find((f) => f.code === c)?.label ?? "사용자 지정";
 }
 
+function adjustDecimals(code: string, increase: boolean): string {
+  // Quoted literals can contain both decimal patterns and section separators.
+  return code.replace(/(?:"[^"]*"|[^";])+/g, (section) => {
+    const mask = section.replace(/"[^"]*"/g, (text) => " ".repeat(text.length));
+    const match = increase ? /0\.0*/.exec(mask) ?? /0/.exec(mask) : /0\.0+/.exec(mask);
+    if (!match) return section;
+    const [pattern] = match;
+    const replacement = increase
+      ? pattern === "0" ? "0.0" : pattern + "0"
+      : pattern === "0.0" ? "0" : pattern.slice(0, -1);
+    return section.slice(0, match.index) + replacement + section.slice(match.index + pattern.length);
+  });
+}
+
 /** Excel's "자릿수 늘림": one more decimal place in every numeric section. */
 export function increaseDecimals(code: string): string {
   if (!code || code.toLowerCase() === "general") return "0.0";
-  return code
-    .split(";")
-    .map((section) => {
-      if (/0\.0*/.test(section)) return section.replace(/(0\.0*)/, "$10");
-      return section.replace(/0(?![^"]*"(?:[^"]*"[^"]*")*[^"]*$)/, "0.0");
-    })
-    .join(";");
+  return adjustDecimals(code, true);
 }
 
 /** Excel's "자릿수 줄임". */
 export function decreaseDecimals(code: string): string {
   if (!code || code.toLowerCase() === "general") return "0";
-  return code
-    .split(";")
-    .map((section) => section.replace(/0\.(0*)0/, (_m, rest: string) => (rest.length ? `0.${rest}` : "0")))
-    .join(";");
+  return adjustDecimals(code, false);
 }
