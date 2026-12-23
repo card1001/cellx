@@ -1,6 +1,7 @@
 use crate::{
     types::{Style, StyleIncludes},
-    user_model::history::Diff,
+    user_model::history::{Diff, StyleTable},
+    Model,
     UserModel,
 };
 
@@ -70,6 +71,58 @@ impl<'a> UserModel<'a> {
             new_includes: includes,
         }]);
         Ok(())
+    }
+
+    /// CellX: a change to the style records (create, rewrite or delete a cell
+    /// style) as one undo step. Only records that changed are remembered.
+    pub fn edit_style_table<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Model<'a>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let styles = &self.model.workbook.styles;
+        let names = styles.cell_styles.clone();
+        let style_xfs = styles.cell_style_xfs.clone();
+        let cell_xfs = styles.cell_xfs.clone();
+        let result = edit(&mut self.model)?;
+        let styles = &self.model.workbook.styles;
+        fn changed<R: Clone + PartialEq>(before: &[R], after: &[R]) -> (Vec<(u32, R)>, Vec<(u32, R)>) {
+            let at = (0..before.len()).filter(|&i| before[i] != after[i]);
+            at.map(|i| ((i as u32, before[i].clone()), (i as u32, after[i].clone())))
+                .unzip()
+        }
+        let (old_style_xfs, new_style_xfs) = changed(&style_xfs, &styles.cell_style_xfs);
+        let (old_cell_xfs, new_cell_xfs) = changed(&cell_xfs, &styles.cell_xfs);
+        if names != styles.cell_styles || !old_style_xfs.is_empty() || !old_cell_xfs.is_empty() {
+            let new = StyleTable {
+                cell_styles: styles.cell_styles.clone(),
+                style_xfs: new_style_xfs,
+                cell_xfs: new_cell_xfs,
+            };
+            self.push_diff_list(vec![Diff::SetStyleTable {
+                old: Box::new(StyleTable {
+                    cell_styles: names,
+                    style_xfs: old_style_xfs,
+                    cell_xfs: old_cell_xfs,
+                }),
+                new: Box::new(new),
+            }]);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn restore_style_table(&mut self, table: &StyleTable) {
+        let styles = &mut self.model.workbook.styles;
+        styles.cell_styles = table.cell_styles.clone();
+        for (i, record) in &table.style_xfs {
+            if let Some(slot) = styles.cell_style_xfs.get_mut(*i as usize) {
+                *slot = record.clone();
+            }
+        }
+        for (i, xf) in &table.cell_xfs {
+            if let Some(slot) = styles.cell_xfs.get_mut(*i as usize) {
+                *slot = xf.clone();
+            }
+        }
     }
 
     /// Returns which formatting categories the named style includes.

@@ -23,6 +23,14 @@ const FONT_FILL_BORDER: StyleIncludes = includes(false, true, true, true);
 const FILL_BORDER: StyleIncludes = includes(false, false, true, true);
 const NUMBER_FORMAT_ONLY: StyleIncludes = includes(true, false, false, false);
 
+// CellX: theme light 1, as Excel writes it on dark accent fills.
+fn white_text() -> Font {
+    Font {
+        color: Color::Theme(0, 0.0),
+        ..Default::default()
+    }
+}
+
 fn solid_fill(color: Color) -> Fill {
     Fill { color }
 }
@@ -358,6 +366,7 @@ pub fn builtin_named_styles() -> Vec<(String, Style, StyleIncludes)> {
         result.push((
             format!("60% - {accent_name}"),
             Style {
+                font: white_text(),
                 fill: solid_fill(Color::Theme(idx, 0.4)),
                 ..Default::default()
             },
@@ -366,6 +375,7 @@ pub fn builtin_named_styles() -> Vec<(String, Style, StyleIncludes)> {
         result.push((
             accent_name.to_string(),
             Style {
+                font: white_text(),
                 fill: solid_fill(Color::Theme(idx, 0.0)),
                 ..Default::default()
             },

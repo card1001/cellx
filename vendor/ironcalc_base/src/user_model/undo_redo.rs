@@ -542,6 +542,9 @@ impl<'a> UserModel<'a> {
                 } => {
                     self.model.workbook.name = old_value.clone();
                 }
+                Diff::SetStyleTable { old, new: _ } => {
+                    self.restore_style_table(old);
+                }
                 Diff::CreateNamedStyle {
                     name,
                     style: _,
@@ -1003,6 +1006,9 @@ impl<'a> UserModel<'a> {
                     new_value,
                 } => {
                     self.model.workbook.name = new_value.clone();
+                }
+                Diff::SetStyleTable { old: _, new } => {
+                    self.restore_style_table(new);
                 }
                 Diff::CreateNamedStyle {
                     name,

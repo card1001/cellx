@@ -320,6 +320,15 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .table-styles button { border: 1px solid transparent; background: transparent; padding: 3px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; }
 .table-styles button:hover, .table-styles button.on { border-color: #a5b4fc; background: var(--accent-hover); }
 .table-styles.inline { grid-template-columns: repeat(5, 1fr); padding: 0; gap: 2px; background: transparent; }
+.cell-styles { width: 620px; max-height: 70vh; overflow: auto; padding: 8px; background: var(--panel); }
+.cell-styles h4 { margin: 6px 0 4px; font-size: 11px; }
+.cell-style-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.cell-style-item { position: relative; min-width: 0; }
+.cell-style { width: 100%; height: 30px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid var(--border); padding: 0 4px; text-align: left; }
+.cell-style.on { outline: 2px solid #6366f1; outline-offset: 1px; }
+.cell-style-tools { position: absolute; top: 0; right: 0; display: none; gap: 1px; }
+.cell-style-item:hover .cell-style-tools, .cell-style-item:focus-within .cell-style-tools { display: flex; }
+.cell-style-tools button { border: 1px solid var(--border); background: var(--panel); padding: 0 3px; font-size: 11px; }
 .table-swatch { display: grid; grid-template-rows: repeat(4, 6px); width: 40px; border: 1px solid var(--border); }
 .table-swatch span { display: block; }
 

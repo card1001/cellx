@@ -1,4 +1,5 @@
 //! Commands for selections of several ranges (Ctrl+click): each edit is one undo step.
+use cellx_core::cell_styles::CellStyleGallery;
 use cellx_core::datatools::Validation;
 use cellx_core::go_to_special::{GoToKind, GoToResult};
 use cellx_core::multi_range::{ClearWhat, FormatChange, LineEdit};
@@ -8,6 +9,36 @@ use cellx_core::workbook::{CellRange, RecalcStats, SelectionStats};
 use tauri::State;
 
 use crate::commands::{edit, read, AppState, CmdResult};
+
+#[tauri::command]
+pub async fn cell_style_gallery(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<CellStyleGallery> {
+    read(&state, |wb| wb.cell_style_gallery(sheet, row, col))
+}
+
+#[tauri::command]
+pub async fn apply_cell_style(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, name: String) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.apply_cell_style(sheet, &ranges, &name))
+}
+
+#[tauri::command]
+pub async fn create_cell_style(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, name: String) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.create_cell_style(sheet, row, col, &name))
+}
+
+#[tauri::command]
+pub async fn update_cell_style(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, name: String) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.update_cell_style(sheet, row, col, &name))
+}
+
+#[tauri::command]
+pub async fn rename_cell_style(state: State<'_, AppState>, name: String, new_name: String) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.rename_cell_style(&name, &new_name))
+}
+
+#[tauri::command]
+pub async fn delete_cell_style(state: State<'_, AppState>, name: String) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.delete_cell_style(&name))
+}
 
 #[tauri::command]
 pub async fn clear_ranges(state: State<'_, AppState>, sheet: u32, ranges: Vec<CellRange>, what: ClearWhat) -> CmdResult<RecalcStats> {

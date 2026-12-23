@@ -1750,13 +1750,12 @@ impl<'a> UserModel<'a> {
     }
 
     // Updates the style of a cell, adding the new style to the diff list
-    fn update_single_cell_style(
+    fn restyle_cell(
         &mut self,
         sheet: u32,
         row: i32,
         column: i32,
-        style_path: &str,
-        value: &str,
+        change: &mut impl FnMut(&mut Model<'a>, &Style) -> Result<Style, String>,
         diff_list: &mut Vec<Diff>,
     ) -> Result<(), String> {
         // This is the value in the cell itself
@@ -1765,7 +1764,7 @@ impl<'a> UserModel<'a> {
         // This takes into account row or column styles. We use the base style (no CF overlay)
         // because we are writing back a persistent style, not a transient CF result.
         let old_style = self.model.get_style_for_cell(sheet, row, column)?;
-        let new_style = update_style(&old_style, style_path, value)?;
+        let new_style = change(&mut self.model, &old_style)?;
         self.model.set_cell_style(sheet, row, column, &new_style)?;
         diff_list.push(Diff::SetCellStyle {
             sheet,
@@ -1786,6 +1785,16 @@ impl<'a> UserModel<'a> {
         style_path: &str,
         value: &str,
     ) -> Result<(), String> {
+        self.restyle_range(range, |_, style| update_style(style, style_path, value))
+    }
+
+    /// CellX: rewrites the style of every cell, row and column of the range
+    /// with `change`, as one undo step.
+    pub fn restyle_range(
+        &mut self,
+        range: &Area,
+        mut change: impl FnMut(&mut Model<'a>, &Style) -> Result<Style, String>,
+    ) -> Result<(), String> {
         let sheet = range.sheet;
         let mut diff_list = Vec::new();
         if range.row == 1 && range.height == LAST_ROW {
@@ -1801,7 +1810,7 @@ impl<'a> UserModel<'a> {
                     Some(s) => s,
                     None => &Style::default(),
                 };
-                let style = update_style(style, style_path, value)?;
+                let style = change(&mut self.model, style)?;
                 self.model.set_column_style(sheet, column, &style)?;
                 diff_list.push(Diff::SetColumnStyle {
                     sheet,
@@ -1813,14 +1822,7 @@ impl<'a> UserModel<'a> {
                 // We need to update the styles in all cells that have a row style
                 for row_s in styled_rows.iter() {
                     let row = row_s.r;
-                    self.update_single_cell_style(
-                        sheet,
-                        row,
-                        column,
-                        style_path,
-                        value,
-                        &mut diff_list,
-                    )?;
+                    self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
                 }
 
                 // Update style in all cells that have different styles
@@ -1834,14 +1836,7 @@ impl<'a> UserModel<'a> {
                         .is_some()
                     {
                         // If the cell has non empty content it will always have some style
-                        self.update_single_cell_style(
-                            sheet,
-                            row,
-                            column,
-                            style_path,
-                            value,
-                            &mut diff_list,
-                        )?;
+                        self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
                     }
                 }
             }
@@ -1857,27 +1852,13 @@ impl<'a> UserModel<'a> {
                     .sheet_data
                     .columns_in_row(row);
                 for column in columns {
-                    self.update_single_cell_style(
-                        sheet,
-                        row,
-                        column,
-                        style_path,
-                        value,
-                        &mut diff_list,
-                    )?;
+                    self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
                 }
 
                 // We need to go through all the cells that have a column style and merge the styles
                 for col in styled_columns.iter() {
                     for column in col.min..col.max + 1 {
-                        self.update_single_cell_style(
-                            sheet,
-                            row,
-                            column,
-                            style_path,
-                            value,
-                            &mut diff_list,
-                        )?;
+                        self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
                     }
                 }
 
@@ -1887,7 +1868,7 @@ impl<'a> UserModel<'a> {
                     Some(s) => s,
                     None => &Style::default(),
                 };
-                let style = update_style(style, style_path, value)?;
+                let style = change(&mut self.model, style)?;
                 self.model.set_row_style(sheet, row, &style)?;
                 diff_list.push(Diff::SetRowStyle {
                     sheet,
@@ -1899,14 +1880,7 @@ impl<'a> UserModel<'a> {
         } else {
             for row in range.row..range.row + range.height {
                 for column in range.column..range.column + range.width {
-                    self.update_single_cell_style(
-                        sheet,
-                        row,
-                        column,
-                        style_path,
-                        value,
-                        &mut diff_list,
-                    )?;
+                    self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
                 }
             }
         }
