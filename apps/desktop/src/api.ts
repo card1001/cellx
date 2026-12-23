@@ -364,6 +364,34 @@ export interface ChartData {
   /** The boxes of a box plot: for each series, one for each category. */
   boxes?: (BoxStats | null)[][] | null;
   error_bars?: DrawnErrorBars[];
+  /** Formatting of the xlsx file the chart came from. */
+  look?: ChartLook | null;
+}
+
+/** Colors as `#RRGGBB`, or `none` where the file turns them off. */
+export interface SeriesLook {
+  fill?: string;
+  line?: string;
+  /** In pixels. */
+  line_width?: number;
+  marker?: string;
+  /** Points with a formatting of their own, by index. */
+  points?: Record<number, SeriesLook>;
+}
+
+export interface AxisLook {
+  min?: number;
+  max?: number;
+  step?: number;
+  /** A number format of the axis itself, not the one of the cells. */
+  format?: string;
+}
+
+export interface ChartLook {
+  /** For each series of the chart data. */
+  series: (SeriesLook | null)[];
+  value_axis: AxisLook;
+  x_axis: AxisLook;
 }
 
 export interface BoxStats {

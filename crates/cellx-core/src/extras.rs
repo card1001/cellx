@@ -6,6 +6,7 @@ use crate::calcfield::PivotCalcField;
 use crate::errorbars::{DrawnErrorBars, ErrorBars};
 use serde::{Deserialize, Serialize};
 
+use crate::chartkeep::{ChartLook, ChartOriginal};
 use crate::chartkinds::{HistogramBins, WaterfallColors};
 use crate::refs;
 use crate::value::Scalar;
@@ -129,36 +130,10 @@ pub struct Chart {
     #[serde(default)]
     pub error_bars: Vec<ErrorBars>,
     pub anchor: Anchor,
-    /// The chart as an xlsx file had it, written back as it was while the
-    /// chart is not changed (keeps formatting CellX does not draw).
+    /// The chart part of the xlsx file it was read from, which saving changes
+    /// only where the chart was changed (`chartkeep`).
     #[serde(skip)]
     pub original: Option<ChartOriginal>,
-}
-
-/// A chart part of an xlsx file and the parts it refers to (style, colors).
-#[derive(Debug)]
-pub struct OriginalChart {
-    pub xml: String,
-    /// (relationship id, type, file name, bytes, content type).
-    pub parts: Vec<(String, String, String, Vec<u8>, Option<String>)>,
-    /// What the chart was when read: written back only while it still is.
-    pub signature: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct ChartOriginal(pub std::sync::Arc<OriginalChart>);
-
-impl PartialEq for ChartOriginal {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Chart {
-    /// What decides how the chart looks in CellX, with the name of its sheet.
-    pub(crate) fn signature(&self, sheet_name: &str) -> String {
-        format!("{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}", self.kind, self.title, self.range, self.series_in_rows, self.legend, self.trendline, self.series_kinds, self.secondary_axis_series, self.secondary_axis_min, self.secondary_axis_max, self.show_hidden, self.grouping, self.data_labels, self.category_axis_title, self.value_axis_title, self.error_bars, sheet_name)
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -214,6 +189,9 @@ pub struct ChartData {
     /// Error bars, lengths worked out (indexes into `series` and `categories`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub error_bars: Vec<DrawnErrorBars>,
+    /// Colors and axis scales of the xlsx file the chart came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<ChartLook>,
 }
 
 impl ChartData {
@@ -262,12 +240,16 @@ pub fn default_series_in_rows(r0: i32, c0: i32, r1: i32, c1: i32) -> bool {
 
 /// Resolves chart data from a range, finding header rows and columns as Excel does:
 /// a first row or column holding text is used for names and categories.
+/// `given` says that the first line is known to hold the categories, and the
+/// first cell of every line its name.
+#[allow(clippy::too_many_arguments)]
 pub fn chart_data(
     kind: ChartKind,
     title: &str,
     sheet: u32,
     (r0, c0, r1, c1): (i32, i32, i32, i32),
     series_in_rows: bool,
+    given: (bool, bool),
     value: impl Fn(i32, i32) -> Scalar,
     text: impl Fn(i32, i32) -> String,
 ) -> ChartData {
@@ -284,8 +266,9 @@ pub fn chart_data(
     let bubble_x = bubble && lines1 > lines0 && (lines1 - lines0) % 2 == 0;
     // Text x values without a header must not make the first row one.
     let names_from = if bubble_x { lines0 + 1 } else { lines0 };
-    let names_present = (names_from..=lines1).any(|l| is_label(&get(l, pos0)));
-    let mut categories_present = (pos0..=pos1).skip(1).any(|p| is_label(&get(lines0, p)))
+    let names_present = given.1 && pos1 > pos0 || (names_from..=lines1).any(|l| is_label(&get(l, pos0)));
+    let mut categories_present = given.0 && lines1 > lines0
+        || (pos0..=pos1).skip(1).any(|p| is_label(&get(lines0, p)))
         || (matches!(corner, Scalar::Empty) && names_present && lines1 > lines0);
     if kind == ChartKind::Scatter && lines1 > lines0 {
         // Scatter: the first line holds the x values.
@@ -349,7 +332,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new() }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new(), look: None }
 }
 
 // ---------------------------------------------------------------- pivot tables

@@ -42,6 +42,7 @@ pub mod analysis;
 pub mod audit;
 pub mod book;
 pub mod bubblebox;
+pub mod chartkeep;
 pub mod chartkinds;
 pub mod checkbox;
 pub mod pictures;
@@ -70,6 +71,7 @@ pub mod value;
 pub mod watch;
 pub mod whatif;
 pub mod workbook;
+mod xmltree;
 
 pub use error::{CellxError, Result};
 pub use value::Scalar;
