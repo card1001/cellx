@@ -760,6 +760,21 @@ mod tests {
         assert_eq!(again["xl/persons/person.xml"], p["xl/persons/person.xml"]);
     }
 
+    /// An older CellX would turn a comment into a plain note, so the project says it is newer.
+    #[test]
+    fn a_project_keeps_comments_and_asks_for_the_newer_format() {
+        let mut wb = Workbook::new().unwrap();
+        assert_eq!(crate::project::format_version_for(&wb), 1);
+        wb.add_comment(0, 1, 1, "나", "저장").unwrap();
+        assert_eq!(crate::project::format_version_for(&wb), 4);
+        let path = std::env::temp_dir().join(format!("cellx-threads-{}.cellx", new_guid()));
+        crate::project::save_project(&mut wb, &path).unwrap();
+        let back = crate::project::open_project(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(back.comment_threads(None), wb.comment_threads(None));
+        assert!(back.memos(0).unwrap().is_empty());
+    }
+
     /// A file as another program writes it: mentions, prefixes of its own, an
     /// attribute order unlike CellX's.
     #[test]
