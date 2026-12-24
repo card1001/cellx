@@ -57,6 +57,7 @@ import { CHART_KINDS, ChartLayer } from "./components/Chart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
+import { DocumentInspector } from "./components/DocumentInspector";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
@@ -2935,6 +2936,7 @@ export default function App() {
     },
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
+    inspectDocument: () => setDialog({ kind: "inspect" }),
     auditFormulas: () => setAuditOpen(true),
     watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
@@ -4163,6 +4165,22 @@ export default function App() {
             setDialog(null);
             focusGrid();
           }}
+        />
+      )}
+      {dialog?.kind === "inspect" && (
+        <DocumentInspector
+          onSaveCopy={async () => {
+            const before = (await api.bookInfo()).path;
+            await saveAs();
+            return (await api.bookInfo()).path !== before;
+          }}
+          onRemoved={(i, category) => {
+            // Sheets or data sheets went away: the open tab may be one of them.
+            if (category === "hidden_sheets" || category === "data_sheets") resetBook(i);
+            else setInfo(i);
+            void afterChange();
+          }}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}

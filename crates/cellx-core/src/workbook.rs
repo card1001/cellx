@@ -332,6 +332,9 @@ struct Action {
     /// Formula texts the action rewrote outside the undo manager (범위로
     /// 변환): (sheet, shared formula index, before, after).
     formulas: Vec<(usize, usize, String, String)>,
+    /// What the document inspector removed outside [`Side`], swapped back and
+    /// forth by undo and redo.
+    stash: Option<Box<crate::inspect::Stash>>,
 }
 
 // Dashboard filters share the edit timeline but do not touch the sheet model.
@@ -421,6 +424,9 @@ pub struct Workbook {
     /// 조사식 (saved in the project as watches.json).
     pub(crate) watches: Vec<crate::watch::Watch>,
     pub(crate) book_protection: Option<crate::book::BookProtection>,
+    /// Names the opened file marked hidden, as (lowercased name, sheet id of a
+    /// local one). Written back on save.
+    pub(crate) hidden_names: Vec<(String, Option<u32>)>,
     pub(crate) custom_views: Vec<crate::book::CustomView>,
     /// Links to other workbooks, kept from the opened file and written back.
     pub(crate) external_links: Vec<crate::ooxml::ExternalLinkPart>,
@@ -515,6 +521,7 @@ impl Workbook {
             solver_models: Vec::new(),
             watches: Vec::new(),
             book_protection: None,
+            hidden_names: Vec::new(),
             custom_views: Vec::new(),
             external_links: Vec::new(),
             power_query_parts: Default::default(),
@@ -566,6 +573,11 @@ impl Workbook {
 
     pub(crate) fn model_mut(&mut self) -> &mut Model<'static> {
         self.untracked = true;
+        self.um.get_model_mut()
+    }
+
+    /// The model without marking it changed: for what formulas do not read.
+    pub(crate) fn um_model_mut(&mut self) -> &mut Model<'static> {
         self.um.get_model_mut()
     }
 
@@ -730,10 +742,28 @@ impl Workbook {
         let changes = if start.1.affects_values(&after) { None } else { self.um.content_changes_since(start.0) };
         let formulas = std::mem::take(&mut self.pending_formulas);
         if steps > 0 || start.1 != after || !formulas.is_empty() {
-            self.undo.push(HistoryEntry::Sheet(Box::new(Action { steps, before: start.1, after, formulas })));
+            self.undo.push(HistoryEntry::Sheet(Box::new(Action { steps, before: start.1, after, formulas, stash: None })));
             self.redo.clear();
         }
         self.recalc_changes(changes)
+    }
+
+    /// Like [`Self::commit`], for an action that also changed what `stash`
+    /// holds the old values of.
+    pub(crate) fn commit_with_stash(&mut self, start: (usize, Side), stash: crate::inspect::Stash) -> Result<RecalcStats> {
+        let steps = self.um.undo_depth().saturating_sub(start.0);
+        let after = self.side();
+        self.pending_formulas.clear();
+        self.undo.push(HistoryEntry::Sheet(Box::new(Action { steps, before: start.1, after, formulas: Vec::new(), stash: Some(Box::new(stash)) })));
+        self.redo.clear();
+        self.untracked = true;
+        self.recalc()
+    }
+
+    /// Forgets undo and redo: after data was removed that they would need or bring back.
+    pub(crate) fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
     }
 
     /// Takes back what was written since `begin`, for an action that failed part way.
@@ -791,7 +821,7 @@ impl Workbook {
     }
 
     pub fn undo(&mut self) -> Result<RecalcStats> {
-        let Some(a) = self.take_sheet_action(false) else { return Ok(RecalcStats::default()) };
+        let Some(mut a) = self.take_sheet_action(false) else { return Ok(RecalcStats::default()) };
         let changes = if a.before.affects_values(&a.after) { None } else { self.um.content_changes_on_top(a.steps, false) };
         for _ in 0..a.steps {
             self.um.undo()?;
@@ -801,13 +831,16 @@ impl Workbook {
             let back: Vec<(usize, usize, &str)> = a.formulas.iter().rev().map(|(s, i, b, _)| (*s, *i, b.as_str())).collect();
             self.model_mut().set_shared_formulas(&back);
         }
+        if let Some(stash) = a.stash.as_mut() {
+            self.swap_stash(stash);
+        }
         self.redo.push(HistoryEntry::Sheet(a));
         self.mark_bridges_dirty();
         self.recalc_changes(changes)
     }
 
     pub fn redo(&mut self) -> Result<RecalcStats> {
-        let Some(a) = self.take_sheet_action(true) else { return Ok(RecalcStats::default()) };
+        let Some(mut a) = self.take_sheet_action(true) else { return Ok(RecalcStats::default()) };
         let changes = if a.before.affects_values(&a.after) { None } else { self.um.content_changes_on_top(a.steps, true) };
         for _ in 0..a.steps {
             self.um.redo()?;
@@ -816,6 +849,9 @@ impl Workbook {
         if !a.formulas.is_empty() {
             let again: Vec<(usize, usize, &str)> = a.formulas.iter().map(|(s, i, _, t)| (*s, *i, t.as_str())).collect();
             self.model_mut().set_shared_formulas(&again);
+        }
+        if let Some(stash) = a.stash.as_mut() {
+            self.swap_stash(stash);
         }
         self.undo.push(HistoryEntry::Sheet(a));
         self.mark_bridges_dirty();
@@ -2167,6 +2203,7 @@ impl Workbook {
             power_query: self.power_query_parts.clone(),
             persons: self.person_part(),
             color_dxfs: self.color_dxfs(),
+            hidden_names: self.hidden_name_parts(),
         };
         crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
     }

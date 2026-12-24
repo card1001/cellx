@@ -804,6 +804,7 @@ impl Workbook {
         self.import_shapes(xlsx);
         self.import_whatif(xlsx);
         self.import_book(xlsx);
+        self.import_hidden_names(xlsx);
         self.external_links = ooxml::read_external_links(xlsx);
         self.power_query_parts = crate::powerquery::read_power_query_parts(xlsx);
         self.model_mut().external_books = std::sync::Arc::new(ooxml::external_books(&self.external_links));

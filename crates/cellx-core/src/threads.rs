@@ -327,6 +327,11 @@ impl Workbook {
         self.persons.iter().find(|p| p.id == id).map_or("", |p| p.name.as_str())
     }
 
+    /// The people the file lists as comment authors.
+    pub(crate) fn person_names(&self) -> Vec<String> {
+        self.persons.iter().map(|p| p.name.clone()).collect()
+    }
+
     /// The threads of one sheet, or of the whole workbook, in sheet, row and column order.
     pub fn comment_threads(&self, sheet: Option<u32>) -> Vec<CommentThread> {
         let mut out: Vec<CommentThread> = self

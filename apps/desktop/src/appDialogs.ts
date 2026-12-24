@@ -46,6 +46,7 @@ export type Dialog =
   | { kind: "bookUnprotect" }
   | { kind: "customViews" }
   | { kind: "compare" }
+  | { kind: "inspect" }
   | { kind: "iteration" }
   | { kind: "customLists" }
   | { kind: "scenarios"; selection: string }
