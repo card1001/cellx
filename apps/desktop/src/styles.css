@@ -318,7 +318,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
   #root { display: none !important; }
   #print-root { display: block; }
   .print-table { border-collapse: collapse; table-layout: fixed; }
-  .print-table td { padding: 0 3px; overflow: hidden; }
+  .print-table td { padding: 0; overflow: hidden; }
   .print-table th { background: #f3f3f3; border: 1px solid var(--border); font: 11px "맑은 고딕", sans-serif; color: #444; }
   .print-table tr { page-break-inside: avoid; }
 }
@@ -362,7 +362,10 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-hf span:nth-child(3) { text-align: right; }
 .print-body { position: absolute; overflow: hidden; }
 .print-page .print-table { border-collapse: collapse; table-layout: fixed; }
-.print-page .print-table td { padding: 0 3px; overflow: hidden; }
+.print-page .print-table td { padding: 0; overflow: hidden; }
+.print-page .print-table td, .print-page .print-table th { position: relative; }
+.print-cell { position: absolute; inset: 0; padding: 0 3px; display: flex; overflow: hidden; }
+.print-cell > span { flex: 1; min-width: 0; }
 .print-page .print-table th { background: #f3f3f3; border: 1px solid #c8c8c8; font: 11px "맑은 고딕", sans-serif; color: #444; }
 @media print {
   .print-page { page-break-after: always; }
