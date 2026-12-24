@@ -133,6 +133,7 @@ xlsx를 열고 저장하는 Excel 호환 시트 위에 DuckDB 기반 **데이터
 
 - [IronCalc](https://github.com/ironcalc/IronCalc)(MIT OR Apache-2.0): 계산 엔진. CellX에 맞게 고친 사본을 `vendor/`에 둡니다. 고친 부분은 [ironcalc_base](vendor/ironcalc_base/VENDORED.md)와 [ironcalc](vendor/ironcalc/VENDORED.md), 제3자 고지는 [THIRD-PARTY-NOTICES](vendor/ironcalc_base/THIRD-PARTY-NOTICES.md)에 있습니다.
 - [DuckDB](https://duckdb.org)(MIT): 데이터 엔진.
+- [SCOWL](https://wordlist.aspell.net/) en_US hunspell 사전 2020.12.07(SCOWL 고지 유지 허가, 접사 파일은 BSD 계열): 맞춤법 검사. [고지](apps/desktop/src-tauri/dictionaries/en_US/LICENSE.txt)와 [가져온 곳](apps/desktop/src-tauri/dictionaries/en_US/NOTICE.md). 한국어 사전은 라이선스(GPL·CC BY-SA) 때문에 함께 배포하지 않으며 직접 불러와 씁니다.
 
 "Excel"은 Microsoft의 상표입니다. CellX는 Microsoft와 관련이 없으며, Excel 파일 형식(xlsx)과 호환됩니다.
 
