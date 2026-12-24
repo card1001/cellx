@@ -184,6 +184,7 @@ impl Shape {
 
 /// What a drawing's `<xdr:sp>` says, as read from a file.
 pub(crate) struct ImportedShape {
+    pub no_print: bool,
     pub kind: ShapeKind,
     pub name: String,
     pub fill: Option<String>,
@@ -275,6 +276,7 @@ pub(crate) fn read_sp(sp: roxmltree::Node) -> Option<ImportedShape> {
         .unwrap_or_default();
     let rpr = body.and_then(|b| b.descendants().find(|n| n.has_tag_name("rPr") || n.has_tag_name("endParaRPr")));
     Some(ImportedShape {
+        no_print: false,
         kind,
         name: sp.descendants().find(|n| n.has_tag_name("cNvPr")).and_then(|n| n.attribute("name")).unwrap_or("").to_string(),
         fill,
@@ -309,7 +311,7 @@ impl Workbook {
             k if k.is_line() => (160.0, 0.0),
             _ => (120.0, 80.0),
         };
-        let anchor = Anchor { row, col, dx: 0.0, dy: 0.0, width, height };
+        let anchor = Anchor { row, col, dx: 0.0, dy: 0.0, width, height, no_print: false };
         self.object_guard(sheet, &anchor)?;
         let id = self.next_object_id;
         self.next_object_id += 1;
@@ -366,7 +368,7 @@ impl Workbook {
             .map(|s| {
                 let (from, to) = self.to_marker(s.sheet, &s.anchor);
                 let (cx, cy) = ((s.anchor.width * EMU_PER_PX) as i64, (s.anchor.height * EMU_PER_PX) as i64);
-                (s.sheet, ShapeXml { from, to, sp: s.sp_xml(0, cx, cy) })
+                (s.sheet, ShapeXml { no_print: s.anchor.no_print, from, to, sp: s.sp_xml(0, cx, cy) })
             })
             .collect()
     }
@@ -386,7 +388,7 @@ impl Workbook {
             };
             let id = self.next_object_id;
             self.next_object_id += 1;
-            let anchor = Anchor { row: from.row + 1, col: from.col + 1, dx, dy, width: width.max(0.0), height: height.max(0.0) };
+            let anchor = Anchor { row: from.row + 1, col: from.col + 1, dx, dy, width: width.max(0.0), height: height.max(0.0), no_print: sp.no_print };
             let number = self.shapes.iter().filter(|s| s.sheet == sheet).count() + 1;
             let name = if sp.name.is_empty() { format!("{} {number}", sp.kind.label()) } else { sp.name.clone() };
             let mut shape = Shape::new(id, sheet, sp.kind, anchor, name);

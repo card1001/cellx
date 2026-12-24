@@ -20,6 +20,8 @@ const props = (over: Partial<Parameters<typeof ribbonView>[0]> = {}): Parameters
   functions: [],
   showMemos: false,
   hasMemo: false,
+  hasComment: false,
+  showComments: false,
   filterOn: false,
   table: { name: "표1", style: "TableStyleMedium2", totals: false, stripes: true } as never,
   protectedSheet: false,

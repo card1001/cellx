@@ -256,7 +256,8 @@ impl Workbook {
                 visible(&RangeSet::new(&area), &hidden_rows, &hidden_cols)
             }
             GoToKind::Comments => {
-                let cells = ws.comments.iter().flat_map(|c| sqref_parts(&c.cell_ref)).collect();
+                let threads = self.comment_threads(Some(sheet)).into_iter().map(|t| CellRange { r0: t.row, c0: t.col, r1: t.row, c1: t.col });
+                let cells = ws.comments.iter().flat_map(|c| sqref_parts(&c.cell_ref)).chain(threads).collect();
                 within(cells)
             }
             GoToKind::ConditionalFormats { same } => {
