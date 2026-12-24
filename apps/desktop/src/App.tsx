@@ -104,6 +104,7 @@ import {
   ExportEncodingDialog,
 } from "./components/DataDialogs";
 import { FIND_PAGE } from "./components/FindAll";
+import { SpellDialog } from "./components/SpellDialog";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
 import { extendToObjects } from "./components/printObjects";
@@ -278,6 +279,7 @@ export default function App() {
   const [gridBusy, setGridBusy] = useState(false);
   // 검토 → 수식 감사 (a floating window, not a modal dialog).
   const [auditOpen, setAuditOpen] = useState(false);
+  const [spellOpen, setSpellOpen] = useState(false);
   const [watchOpen, setWatchOpen] = useState(false);
   // The watch window reads its cells again after every change.
   const watchVersion = useMemo(() => ({}), [info, chartVersion]);
@@ -2174,6 +2176,9 @@ export default function App() {
     } else if (k === "F11" && e.shiftKey) {
       handled();
       void insertSheet();
+    } else if (k === "F7") {
+      handled();
+      actions.spelling();
     } else if (k === "F5") {
       handled();
       actions.goToDialog();
@@ -2948,6 +2953,9 @@ export default function App() {
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
     auditFormulas: () => setAuditOpen(true),
+    spelling: () => {
+      if (sheetOrSay() !== null) setSpellOpen(true);
+    },
     watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
     customLists: () => setDialog({ kind: "customLists" }),
@@ -4178,6 +4186,20 @@ export default function App() {
         />
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
+      {spellOpen && tabRef.current.kind === "sheet" && (
+        <SpellDialog
+          sheet={tabRef.current.index}
+          row={selectionRef.current.focus.r}
+          col={selectionRef.current.focus.c}
+          ranges={ranges().length > 1 || range().r0 !== range().r1 || range().c0 !== range().c1 ? ranges() : null}
+          onGoTo={(r, c) => setSelection({ anchor: { r, c }, focus: { r, c } })}
+          onChanged={afterChange}
+          onClose={() => {
+            setSpellOpen(false);
+            focusGrid();
+          }}
+        />
+      )}
       {showComments && (
         <CommentsPanel version={watchVersion} sheets={info?.sheets ?? []} onGoTo={goToComment} onClose={() => setShowComments(false)} />
       )}

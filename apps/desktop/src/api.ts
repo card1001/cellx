@@ -1753,3 +1753,32 @@ export function errorText(e: unknown): string {
   if (e instanceof Error) return e.message;
   return JSON.stringify(e);
 }
+
+// ---------------------------------------------------------------- spelling
+
+export type SpellScript = "latin" | "hangul" | "cyrillic" | "greek";
+export interface SpellOptions {
+  skip_uppercase: boolean;
+  skip_with_digits: boolean;
+}
+export interface SpellInfo {
+  dictionaries: { script: SpellScript; loaded: boolean; partial: boolean }[];
+  user_words: number;
+  folder: string;
+}
+export type SpellStep =
+  | { kind: "word"; row: number; col: number; word: string; text: string; suggestions: string[] }
+  | { kind: "working"; done: number; total: number }
+  | { kind: "wrap" }
+  | { kind: "done"; protected: number; unchecked: SpellScript[] };
+
+export const spellApi = {
+  start: (sheet: number, row: number, col: number, ranges: Range[] | null, options: SpellOptions) =>
+    invoke<SpellInfo>("spell_start", { sheet, row, col, ranges, options }),
+  next: () => invoke<SpellStep>("spell_next"),
+  act: (act: "ignore" | "ignore_all" | "add" | "wrap") => invoke<void>("spell_act", { act }),
+  change: (to: string, all: boolean) => invoke<[number, RecalcStats]>("spell_change", { to, all }),
+  loadDictionary: (path: string) => invoke<SpellInfo>("spell_load_dictionary", { path }),
+  removeDictionary: (script: SpellScript) => invoke<SpellInfo>("spell_remove_dictionary", { script }),
+  license: () => invoke<string>("spell_license"),
+};
