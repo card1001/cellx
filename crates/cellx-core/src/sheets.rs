@@ -113,6 +113,7 @@ impl Workbook {
             }
             self.charts.push(c);
         }
+        self.copy_pivots(from, to);
         let pictures: Vec<_> = self.pictures.iter().filter(|p| p.sheet == from).cloned().collect();
         for mut p in pictures {
             p.id = self.next_object_id;

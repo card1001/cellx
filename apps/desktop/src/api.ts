@@ -317,6 +317,8 @@ export interface Chart {
   /** Box plot quartiles with the median included (off: excluded, Excel's default). */
   quartile_inclusive?: boolean;
   error_bars?: ErrorBars[];
+  /** 피벗 차트: the pivot table it shows; `range` then follows the pivot. */
+  pivot?: number | null;
   anchor: ChartAnchor;
 }
 
@@ -366,6 +368,8 @@ export interface ChartData {
   error_bars?: DrawnErrorBars[];
   /** Formatting of the xlsx file the chart came from. */
   look?: ChartLook | null;
+  /** A pivot chart: the labels of each row field, outermost first, when there are several. */
+  pivot?: { levels: string[][] } | null;
 }
 
 /** Colors as `#RRGGBB`, or `none` where the file turns them off. */

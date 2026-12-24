@@ -5,6 +5,7 @@
 //! workbook.xlsx   the sheets, readable by Excel if extracted
 //! bridges.json    the original bridge formulas (the xlsx holds their results)
 //! pivots.json     pivot table definitions (the xlsx holds their output; memos and charts are in the xlsx)
+//! pivot_charts.json which charts of the xlsx show which pivot table (left out without any)
 //! slicers.json    pivot table slicers (table slicers are in the xlsx)
 //! watches.json    조사식 창: the watched cells
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
@@ -155,7 +156,7 @@ pub struct SavedTransformRun {
 /// Version 2 added model pivots and measure cards. Version 3 prevents older
 /// readers from silently discarding dashboard filters when saving a project.
 /// Version 4 does the same for what came after 0.1.1: timelines, 값 표시 형식,
-/// calculated fields and subtotals of pivots, solver models and watches.
+/// calculated fields and subtotals of pivots, pivot charts, solver models and watches.
 pub const FORMAT_VERSION: u32 = 4;
 
 /// Write the oldest format that preserves every feature in the workbook.
@@ -165,7 +166,7 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    if !wb.saved_lists().is_empty() || wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
+    if !wb.saved_lists().is_empty() || wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() {
         return 4;
     }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {
@@ -311,6 +312,12 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
 
         zip_err(zip.start_file("pivots.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivots()).map_err(json_err)?)?;
+
+        let links = wb.pivot_chart_links();
+        if !links.is_empty() {
+            zip_err(zip.start_file("pivot_charts.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&links).map_err(json_err)?)?;
+        }
 
         zip_err(zip.start_file("slicers.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivot_slicers()).map_err(json_err)?)?;
@@ -463,6 +470,11 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     if let Ok(bytes) = read_entry(&mut zip, "pivots.json") {
         let pivots: Vec<PivotDef> = serde_json::from_slice(&bytes).map_err(json_err)?;
         wb.set_pivots(pivots);
+        let links: Vec<crate::pivotchart::PivotChartLink> = match read_entry(&mut zip, "pivot_charts.json") {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(json_err)?,
+            Err(_) => Vec::new(),
+        };
+        wb.set_pivot_chart_links(&links);
         // Pivot slicers refer to the pivots by id: those of pivots.json, not the
         // ones read from the xlsx. Projects before pivot slicers have none.
         let slicers = match read_entry(&mut zip, "slicers.json") {

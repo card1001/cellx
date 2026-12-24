@@ -129,6 +129,9 @@ pub struct Chart {
     /// 오차 막대 of the series that have them.
     #[serde(default)]
     pub error_bars: Vec<ErrorBars>,
+    /// 피벗 차트: the pivot table it shows; `range` then follows the pivot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<u32>,
     pub anchor: Anchor,
     /// The chart part of the xlsx file it was read from, which saving changes
     /// only where the chart was changed (`chartkeep`).
@@ -192,6 +195,9 @@ pub struct ChartData {
     /// Colors and axis scales of the xlsx file the chart came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<ChartLook>,
+    /// The points of a pivot chart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<crate::pivotchart::PivotPoints>,
 }
 
 impl ChartData {
@@ -332,7 +338,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new(), look: None }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new(), look: None, pivot: None }
 }
 
 // ---------------------------------------------------------------- pivot tables

@@ -47,6 +47,7 @@ pub mod chartkinds;
 pub mod checkbox;
 pub mod pictures;
 pub mod pivot_subtotals;
+pub mod pivotchart;
 pub mod pivotxml;
 pub mod powerquery;
 pub mod quality;
