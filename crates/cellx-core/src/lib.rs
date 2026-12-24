@@ -25,6 +25,8 @@ pub mod error;
 pub mod errorbars;
 pub mod extras;
 pub mod fill_series;
+pub mod stockfunnel;
+pub mod treemap;
 pub mod find_all;
 pub mod folder;
 pub mod forecast;

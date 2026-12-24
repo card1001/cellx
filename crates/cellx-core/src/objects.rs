@@ -477,6 +477,11 @@ impl Workbook {
     /// A chart of a range with Excel's defaults, not yet in the workbook.
     pub(crate) fn new_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Chart {
         let r = range.normalized();
+        let series_in_rows = match kind.stock_series() {
+            Some(n) => crate::stockfunnel::series_in_rows(r, n),
+            // The last column of a treemap holds the values, the ones before it the labels.
+            None => kind != ChartKind::Treemap && default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
+        };
         let id = self.next_object_id;
         self.next_object_id += 1;
         Chart {
@@ -485,9 +490,9 @@ impl Workbook {
             kind,
             title: String::new(),
             range: range_a1(r),
-            series_in_rows: default_series_in_rows(r.r0, r.c0, r.r1, r.c1),
+            series_in_rows,
             // One series named in the title needs no legend.
-            legend: !matches!(kind, ChartKind::Histogram | ChartKind::BoxPlot),
+            legend: !matches!(kind, ChartKind::Histogram | ChartKind::BoxPlot | ChartKind::Funnel | ChartKind::Treemap),
             trendline: false,
             series_kinds: Vec::new(),
             secondary_axis_series: Vec::new(),
@@ -516,6 +521,9 @@ impl Workbook {
             return self.add_pivot_chart(pivot, kind);
         }
         let chart = self.new_chart(sheet, kind, range);
+        if kind.stock() || kind == ChartKind::Treemap {
+            crate::stockfunnel::check_series(kind, &self.resolve_chart(&chart)?)?;
+        }
         let start = self.begin();
         self.charts.push(chart.clone());
         self.commit(start)?;
@@ -542,6 +550,11 @@ impl Workbook {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
         crate::chartkinds::check(&chart)?;
+        // A change to a stock chart of the wrong shape is refused; data that
+        // lost a column later is told about instead (`ChartData::note`).
+        if self.charts.iter().any(|c| c.id == chart.id && (c.kind, &c.range, c.series_in_rows) != (chart.kind, &chart.range, chart.series_in_rows)) {
+            crate::stockfunnel::check_series(chart.kind, &resolved)?;
+        }
         self.check_error_bars(&mut chart, series)?;
         let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
@@ -550,7 +563,7 @@ impl Workbook {
                 return Err(CellxError::Calc("복합 차트는 세로 막대형, 꺾은선형, 영역형만 조합할 수 있습니다".into()));
             }
         }
-        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall | ChartKind::Bubble | ChartKind::BoxPlot) {
+        if !chart.secondary_axis_series.is_empty() && matches!(chart.kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter | ChartKind::Bar | ChartKind::Radar | ChartKind::Histogram | ChartKind::Waterfall | ChartKind::Bubble | ChartKind::BoxPlot | ChartKind::StockHlc | ChartKind::StockOhlc | ChartKind::StockVhlc | ChartKind::StockVohlc | ChartKind::Funnel | ChartKind::Treemap) {
             return Err(CellxError::Calc("현재 차트 종류에서는 보조축을 사용할 수 없습니다".into()));
         }
         if chart.secondary_axis_min.is_some_and(|v| !v.is_finite())
@@ -587,6 +600,9 @@ impl Workbook {
     /// The data of a chart with hidden cells marked, and bins or bars worked out.
     fn drawn_chart(&self, c: &Chart) -> Result<ChartData> {
         let mut data = self.resolve_chart(c)?;
+        if c.kind == ChartKind::Treemap {
+            return Ok(data);
+        }
         if !c.show_hidden {
             let (m, sheet) = (self.model(), data.sheet);
             data.mark_hidden(
@@ -606,6 +622,9 @@ impl Workbook {
                     data.title = self.model().get_formatted_cell_value(sheet, row, col).unwrap_or_default();
                 }
             }
+        }
+        if c.kind.stock() {
+            data.note = crate::stockfunnel::stock_note(c.kind, &data).map(String::from);
         }
         if !c.kind.derived() {
             data.error_bars = self.drawn_error_bars(c, &data);
@@ -627,6 +646,10 @@ impl Workbook {
     pub(crate) fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
         if let Some(data) = self.pivot_chart_data(c) {
             return Ok(data);
+        }
+        // A treemap reads its range its own way, and keeps nothing of a file's chart.
+        if c.kind == ChartKind::Treemap {
+            return self.treemap_data(c);
         }
         if let Some(data) = c.original.as_ref().and_then(|o| self.with_cells(c, |cells| o.data(c, cells))) {
             return Ok(data);
@@ -775,7 +798,8 @@ impl Workbook {
                 p.shapes.push(shape);
             }
         }
-        for c in &self.charts {
+        // A treemap has no chart part an xlsx file could hold.
+        for c in self.charts.iter().filter(|c| c.kind != ChartKind::Treemap) {
             let resolved = if c.kind.derived() { self.drawn_chart(c) } else { self.resolve_chart(c) };
             let Ok(data) = resolved else { continue };
             let Some(p) = parts.get_mut(c.sheet as usize) else { continue };
@@ -920,6 +944,7 @@ impl Workbook {
                 Some(n) if !n.eq_ignore_ascii_case(&own) => format!("{}!{a1}", quote_sheet(n)),
                 _ => a1,
             };
+            let stand_in = ic.source.as_ref().is_some_and(|s| s.kind.stock());
             // A histogram or waterfall CellX saved says itself what it is made from.
             let (range, rows_wise, bins, totals, waterfall_colors, quartile_inclusive) = match ic.source {
                 Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors, s.quartile_inclusive),
@@ -983,7 +1008,9 @@ impl Workbook {
                 pivot: None,
                 original: None,
             };
-            if let Some(xml) = ic.raw {
+            // A stock chart saved as a line chart, its columns not being those of a
+            // stock chart, is written anew once they are.
+            if let Some(xml) = ic.raw.filter(|_| !stand_in) {
                 chart.original = crate::chartkeep::keep(&chart, xml, ic.parts, ic.frame, &theme);
             }
             self.charts.push(chart);

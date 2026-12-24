@@ -543,7 +543,7 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
     setC({ ...c, secondary_axis_series: [...indexes].sort((a, b) => a - b) });
   };
   const stackable = STACKABLE_KINDS.includes(c.kind);
-  const hasAxes = c.kind !== "Pie" && c.kind !== "Doughnut" && c.kind !== "Radar";
+  const hasAxes = !["Pie", "Doughnut", "Radar", "Funnel", "Treemap"].includes(c.kind);
   const isCombo = seriesNames.length > 1 && comboKinds.includes(c.kind);
   return (
     <Modal title={tr("차트 편집")} onClose={() => props.onDone(null)}>

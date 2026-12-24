@@ -307,6 +307,8 @@ fn group_kind(g: &El) -> Option<(ChartKind, bool)> {
         "scatterChart" => ChartKind::Scatter,
         "radarChart" => ChartKind::Radar,
         "bubbleChart" => ChartKind::Bubble,
+        // Its series are lines; the chart's own kind says it is a stock chart.
+        "stockChart" => ChartKind::Line,
         _ => return None,
     };
     Some((kind, name.contains("3D")))
@@ -650,10 +652,15 @@ fn on_secondary(c: &Chart, count: usize, series: usize) -> bool {
 /// `None` when it cannot be; CellX then writes its own chart.
 pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells) -> Option<String> {
     let b = &o.followed.base;
-    let derived = c.kind.derived() || b.kind.derived();
+    // Turning a chart into a stock chart, or out of one, rewrites the plot.
+    let derived = c.kind.derived() || b.kind.derived() || (c.kind != b.kind && (c.kind.stock() || b.kind.stock()));
     let moved = ch.data.pivot.as_ref().is_some_and(|p| p.rewritten) && !same_cells(&o.file.xml, ch);
     if !derived && !moved && o.followed.refs == o.file.refs && c.same_as(b) {
         return Some(o.file.xml.clone());
+    }
+    // A stock chart that lost a series cannot stay one.
+    if c.kind.stock_series().is_some_and(|n| n != ch.data.series.len()) {
+        return None;
     }
     let (prolog, mut root) = parse(&o.file.xml)?;
     let names = Names::of(&mut root)?;
@@ -665,7 +672,7 @@ pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells
     let (_, mut own) = parse(&crate::ooxml::chart_xml(ch))?;
     names.adapt(&mut own);
     if derived {
-        replace_plot(&names, &mut root, own.clone(), b)?;
+        replace_plot(&names, &mut root, own.clone(), c, b)?;
     } else {
         drop_dead_series(plot_mut(&mut root)?);
         let edit = Edit { names: &names, c, b, ch, cells, own: &own };
@@ -832,7 +839,7 @@ fn fix_label_places(holder: &mut El, kind: ChartKind, stacked: bool, three_d: bo
 
 /// A histogram, waterfall or box plot is worked out by CellX: its plot is
 /// written new, in the frame (title, fonts, fills, legend) of the file's chart.
-fn replace_plot(names: &Names, root: &mut El, mut own: El, b: &Chart) -> Option<()> {
+fn replace_plot(names: &Names, root: &mut El, mut own: El, c: &Chart, b: &Chart) -> Option<()> {
     let old = plot(root)?.clone();
     let own_chart = own.child_mut("chart")?;
     let new = own_chart.child_mut("plotArea")?;
@@ -846,6 +853,10 @@ fn replace_plot(names: &Names, root: &mut El, mut own: El, b: &Chart) -> Option<
         let Some(from) = old.els().find(role).cloned() else { continue };
         if let Some(to) = new.els_mut().find(|a| role(&&**a)) {
             for part in ["majorGridlines", "minorGridlines", "spPr", "txPr"] {
+                // A funnel has no value axis to draw lines from.
+                if value && c.kind == ChartKind::Funnel {
+                    continue;
+                }
                 to.remove(part);
                 if let Some(p) = from.child(part) {
                     to.insert(p.clone(), AXIS);
@@ -1254,6 +1265,8 @@ impl Edit<'_> {
                     taken.push(idx);
                 }
                 let (from, group) = (old[model].kind, old[model].group);
+                // The series of a stock chart stay in their places.
+                let (kind, secondary) = if c.kind.stock() { (from, side(&old[model])) } else { (kind, secondary) };
                 let stays = kind == from && secondary == side(&old[model]);
                 slots.push(Slot { ser, now: j, was: *was, from, kind, secondary, group, stays });
             }
@@ -1548,7 +1561,8 @@ impl Edit<'_> {
         for (k, (new, old)) in titles.into_iter().enumerate() {
             // CellX's own axes have the title already.
             let Some(id) = primary.get(k).filter(|_| new != old && c.kind != ChartKind::Radar) else { continue };
-            let own = plot_of(self.own, c.kind, false).and_then(|g| ax_ids(g).get(k).cloned());
+            let own_kind = if c.kind.stock() { all.iter().find(|p| !p.secondary).map_or(ChartKind::Line, |p| p.kind) } else { c.kind };
+            let own = plot_of(self.own, own_kind, false).and_then(|g| ax_ids(g).get(k).cloned());
             let own = plot_axis(self.own, own).and_then(|a| a.child("title"));
             if let Some(a) = plot.els_mut().find(|a| is_axis(a) && a.child_val("axId").as_ref() == Some(id)) {
                 set_title(names, a, AXIS, new, own);
@@ -1902,6 +1916,8 @@ impl ChartOriginal {
             waterfall: None,
             boxes: None,
             error_bars: Vec::new(),
+            tree: None,
+            note: None,
             look: None,
             pivot: None,
         })

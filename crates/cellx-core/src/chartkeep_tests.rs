@@ -157,7 +157,7 @@ fn without(xml: &str, names: &[&str]) -> String {
 
 type Change = (&'static str, fn(&mut Chart));
 
-const CHANGES: [Change; 24] = [
+const CHANGES: [Change; 25] = [
     ("title", |c| c.title = "새 <제목> & \"글\"".into()),
     ("no-title", |c| c.title = String::new()),
     ("legend", |c| c.legend = !c.legend),
@@ -193,6 +193,7 @@ const CHANGES: [Change; 24] = [
     ("bubble", |c| set_kind(c, ChartKind::Bubble)),
     ("radar", |c| set_kind(c, ChartKind::Radar)),
     ("histogram", |c| set_kind(c, ChartKind::Histogram)),
+    ("funnel", |c| set_kind(c, ChartKind::Funnel)),
 ];
 
 fn set_kind(c: &mut Chart, kind: ChartKind) {
