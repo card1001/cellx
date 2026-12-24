@@ -2,16 +2,13 @@
 // (automatic and manual, down then over), print titles, page numbers and charts.
 // The system print dialog also saves PDF.
 import { tr, formatLocaleDate, formatLocaleTime, getActiveLocale } from "../i18n";
-import { ShapeFigure, ShapeText } from "./Shape";
-import { SlicerFace } from "./Slicer";
-import { SparklineSvg } from "./Sparkline";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SlicerView, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
 import type { Merge } from "../grid/sources";
-import { ChartSvg, chartSettings } from "./Chart";
 import { Modal } from "./Dialogs";
+import { axis, band, PageObjects } from "./printObjects";
 
 export interface PrintJob {
   title: string;
@@ -31,8 +28,8 @@ export interface PrintJob {
   /** Pictures with their image data. */
   pictures: { picture: Picture; url: string }[];
   shapes?: Shape[];
-  /** Slicers and timelines; `firstRow` is how far a slicer's buttons are scrolled. */
-  slicers?: (SlicerView & { firstRow?: number })[];
+  /** Slicers and timelines; `firstRow`/`timelineAt` are how far they are scrolled. */
+  slicers?: (SlicerView & { firstRow?: number; timelineAt?: number })[];
   sparklines?: SparklineView[];
 }
 
@@ -289,18 +286,14 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   for (let r = ra; r <= rb; r++) contentH += job.rowHeight(r);
   const offX = setup.center_h ? Math.max(0, (page.w - width * pag.scale) / 2) : 0;
   const offY = setup.center_v ? Math.max(0, (bodyH - contentH * pag.scale) / 2) : 0;
-  // Objects print on the page of their top-left cell, unless 「개체 인쇄」 is off.
-  const onPage = (a: Chart["anchor"]) => !a.no_print && a.row >= ra && a.row <= rb && a.col >= ca && a.col <= cb;
-  const charts = job.charts.filter((x) => onPage(x.chart.anchor));
-  const chartPos = (ch: { anchor: Chart["anchor"] }) => {
-    let left = headW + ch.anchor.dx;
-    for (let c = ca; c < ch.anchor.col; c++) left += job.colWidth(c);
-    let top = headH + titleH + ch.anchor.dy;
-    for (let r = ra; r < ch.anchor.row; r++) top += job.rowHeight(r);
-    return { left, top };
-  };
-  const shapes = (job.shapes ?? []).filter((x) => onPage(x.anchor));
-  const pictures = job.pictures.filter((x) => onPage(x.picture.anchor));
+  // Objects show the slice of the sheet this page covers, title rows included.
+  const x = axis(job.c0, job.colWidth);
+  const y = axis(job.r0, job.rowHeight);
+  // Without a print area the range reaches past every object, so its far edge may bleed.
+  const open = !setup.print_area;
+  const cols = band(x, ca, cb, headW, 1, open ? job.c1 : null);
+  const body = band(y, ra, rb, headH + titleH, 1, open ? job.r1 : null);
+  const rows = titleRows.length ? [band(y, titleRows[0], titleRows[titleRows.length - 1], headH, 1, null), { ...body, bleedStart: 0 }] : [body];
   return (
     <div className="print-page" style={{ width: paper.w, height: paper.h }}>
       {header.some((x) => x) && (
@@ -354,54 +347,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
             })}
           </tbody>
         </table>
-        {pictures.map(({ picture, url }) => {
-          const p = chartPos(picture);
-          return (
-            <div key={`p${picture.id}`} className="print-picture" style={{ left: p.left, top: p.top, width: picture.anchor.width, height: picture.anchor.height }}>
-              <img src={url} alt={picture.name} />
-            </div>
-          );
-        })}
-        {(job.sparklines ?? [])
-          .filter((x) => x.row >= ra && x.row <= rb && x.col >= ca && x.col <= cb)
-          .map((sp) => {
-            const p = chartPos({ anchor: { row: sp.row, col: sp.col, dx: 0, dy: 0, width: 0, height: 0 } });
-            const w = job.colWidth(sp.col);
-            const h = job.rowHeight(sp.row);
-            return (
-              <div key={`k${sp.row}:${sp.col}`} className="print-sparkline" style={{ left: p.left, top: p.top, width: w, height: h }}>
-                <SparklineSvg s={sp} w={w} h={h} />
-              </div>
-            );
-          })}
-        {shapes.map((shape) => {
-          const p = chartPos(shape);
-          return (
-            <div key={`s${shape.id}`} className="print-shape" style={{ left: p.left, top: p.top, width: shape.anchor.width, height: shape.anchor.height }}>
-              <ShapeFigure shape={shape} w={shape.anchor.width} h={shape.anchor.height} />
-              <ShapeText shape={shape} />
-            </div>
-          );
-        })}
-        {charts.map(({ chart, data }) => {
-          const p = chartPos(chart);
-          return (
-            <div key={chart.id} className="print-chart" style={{ left: p.left, top: p.top, width: chart.anchor.width, height: chart.anchor.height }}>
-              <ChartSvg {...chartSettings(chart)} data={data} width={chart.anchor.width} height={chart.anchor.height} />
-            </div>
-          );
-        })}
-        {(job.slicers ?? [])
-          .filter((v) => onPage(v.slicer.anchor))
-          .map((v) => {
-            const s = v.slicer;
-            const p = chartPos(s);
-            return (
-              <div key={`t${s.id}`} className="slicer" style={{ left: p.left, top: p.top, width: s.anchor.width, height: s.anchor.height, fontSize: 11 }}>
-                <SlicerFace view={v} zoom={1} width={s.anchor.width} firstRow={v.firstRow} />
-              </div>
-            );
-          })}
+        <PageObjects job={job} rows={rows} cols={cols} />
       </div>
       </div>
       {footer.some((x) => x) && (

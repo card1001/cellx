@@ -12,12 +12,23 @@ export const TIME_LEVELS: [TimeLevel, string][] = [
   ["Days", "일"],
 ];
 
+/** How far the printed strip is moved, in pixels; `target` is where the selection or data starts. */
+export function stillOffset(at: number | undefined, target: number, count: number, tile: number, width: number): number {
+  // The frame's border and the body's padding leave 14px less than the object for the strip.
+  const bar = width - 14;
+  const wanted = at !== undefined ? at * tile : target + tile > bar ? target : 0;
+  return Math.max(0, Math.min(wanted, count * tile - bar));
+}
+
 export function TimelineBody(props: {
   options: Timeline;
   view: TimelineView;
   zoom: number;
   /** Width of the object on screen. */
   width: number;
+  /** On paper: no scrolling, the strip starts `at` periods in (or where the screen would open). */
+  still?: { at?: number };
+  onScrolled?(periods: number): void;
   onPeriod(period: [string, string] | null): void;
   onLevel(level: TimeLevel): void;
 }) {
@@ -34,13 +45,14 @@ export function TimelineBody(props: {
   // Bring the selection (or else the data's start) into view.
   const target = view.from ?? view.min;
   useEffect(() => {
-    if (!bar.current || !target) return;
+    if (props.still || !bar.current || !target) return;
     const left = (periodIndex(level, target) - first) * tile;
     const now = bar.current.scrollLeft;
     if (left < now || left + tile > now + props.width) {
       bar.current.scrollLeft = left;
       setScroll(left);
     }
+    props.onScrolled?.(bar.current.scrollLeft / tile);
     // Only when what is shown changes, not on every scroll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [level, target, first, tile]);
@@ -55,8 +67,9 @@ export function TimelineBody(props: {
     return () => window.removeEventListener("mouseup", up);
   });
 
-  const from = Math.max(0, Math.floor(scroll / tile) - 2);
-  const to = Math.min(count, Math.ceil((scroll + props.width) / tile) + 2);
+  const offset = props.still ? stillOffset(props.still.at, target ? (periodIndex(level, target) - first) * tile : 0, count, tile, props.width) : scroll;
+  const from = Math.max(0, Math.floor(offset / tile) - 2);
+  const to = Math.min(count, Math.ceil((offset + props.width) / tile) + 2);
   const shown = drag ? spanOf(level, drag.anchor, drag.end) : selection;
   const tiles = [];
   for (let i = from; i < to; i++) {
@@ -114,12 +127,16 @@ export function TimelineBody(props: {
       <div
         ref={bar}
         className={`timeline-bar ${options.scrollbar ? "" : "no-scrollbar"}`}
-        onScroll={(e) => setScroll(e.currentTarget.scrollLeft)}
+        style={props.still ? { overflow: "hidden" } : undefined}
+        onScroll={(e) => {
+          setScroll(e.currentTarget.scrollLeft);
+          props.onScrolled?.(e.currentTarget.scrollLeft / tile);
+        }}
         onWheel={(e) => {
           if (bar.current && !e.deltaX) bar.current.scrollLeft += e.deltaY;
         }}
       >
-        {count ? <div style={{ position: "relative", width: count * tile, height: "100%" }}>{tiles}</div> : <div className="hint">{tr("날짜가 없습니다")}</div>}
+        {count ? <div style={{ position: "relative", left: props.still ? -offset : undefined, width: count * tile, height: "100%" }}>{tiles}</div> : <div className="hint">{tr("날짜가 없습니다")}</div>}
       </div>
     </div>
   );
