@@ -146,6 +146,7 @@ export interface RibbonActions {
   customLists(): void;
   customViews(): void;
   compareBooks(): void;
+  inspectDocument(): void;
   auditFormulas(): void;
   spelling(): void;
   orientation(landscape: boolean): void;
@@ -318,6 +319,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("인쇄 / PDF로 저장 (Ctrl+P)")} onClick={a.print}>
                 <span className="ic">🖨</span>{tr("인쇄")}
+              </Btn>
+              <Btn big title={tr("문서 검사: 파일에 담겨 받는 사람에게 전달되는 메모, 속성, 숨긴 내용, 연결 정보를 찾아 제거합니다")} onClick={a.inspectDocument}>
+                <span className="ic">🔎</span>{tr("문서 검사")}
               </Btn>
             </Group>
             <Group label={tr("옵션")}>

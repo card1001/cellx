@@ -15,6 +15,7 @@ mod ai_commands;
 mod transform_jobs;
 mod data_jobs;
 mod solver_commands;
+mod inspect_commands;
 mod spell_commands;
 mod watch_commands;
 
@@ -248,6 +249,8 @@ fn main() {
             commands::delete_scenario,
             commands::show_scenario,
             commands::scenario_summary,
+            inspect_commands::inspect_document,
+            inspect_commands::remove_inspected,
             watch_commands::watches,
             watch_commands::add_watches,
             watch_commands::delete_watches,

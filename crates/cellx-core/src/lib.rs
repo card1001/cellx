@@ -33,6 +33,7 @@ pub mod forecast;
 pub mod format_paint;
 pub mod formula_audit;
 pub mod go_to_special;
+pub mod inspect;
 pub mod job;
 pub mod measure;
 pub mod model;
@@ -84,3 +85,5 @@ mod xmltree;
 pub use error::{CellxError, Result};
 pub use value::Scalar;
 pub use workbook::Workbook;
+#[cfg(test)]
+mod inspect_tests;

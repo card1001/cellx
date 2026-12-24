@@ -113,7 +113,8 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
 
     zip.add_directory("xl", options)?;
     zip.start_file("xl/sharedStrings.xml", options)?;
-    zip.write_all(shared_strings::get_shared_strings_xml(workbook).as_bytes())?;
+    let used = shared_strings::used_strings(workbook);
+    zip.write_all(shared_strings::get_shared_strings_xml(workbook, &used).as_bytes())?;
     zip.start_file("xl/styles.xml", options)?;
     zip.write_all(styles::get_styles_xml(workbook).as_bytes())?;
     if has_checkbox(workbook) {
@@ -170,6 +171,7 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
                 &model.parsed_formulas[sheet_index],
                 sheet_dimension_str,
                 is_sheet_selected,
+                &used,
             )
             .as_bytes(),
         )?;

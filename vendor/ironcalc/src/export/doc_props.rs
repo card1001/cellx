@@ -4,6 +4,7 @@ use ironcalc_base::{
     types::Workbook,
 };
 
+use super::escape::escape_xml;
 use crate::error::XlsxError;
 
 // Application-Defined File Properties part
@@ -29,9 +30,18 @@ pub(crate) fn get_app_xml(_: &Workbook) -> String {
 pub(crate) fn get_core_xml(workbook: &Workbook, milliseconds: i64) -> Result<String, XlsxError> {
     // contains the name of the creator, last modified and date
     let metadata = &workbook.metadata;
-    let creator = metadata.creator.to_string();
+    // CellX: an author or creation date that is not there (the document
+    // inspector removes them) is left out; "Anonymous User" is the reader's
+    // stand-in for a missing one.
+    let creator = match metadata.creator.as_str() {
+        "" | "Anonymous User" => String::new(),
+        name => format!("<dc:creator>{}</dc:creator>", escape_xml(name)),
+    };
     let last_modified_by = IRONCALC_USER.to_string();
-    let created = metadata.created.to_string();
+    let created = match metadata.created.as_str() {
+        "" => String::new(),
+        at => format!("<dcterms:created xsi:type=\"dcterms:W3CDTF\">{at}</dcterms:created>"),
+    };
     // FIXME add now
 
     let seconds = milliseconds / 1000;
@@ -48,12 +58,12 @@ pub(crate) fn get_core_xml(workbook: &Workbook, milliseconds: i64) -> Result<Str
  xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" \
  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"> \
 <dc:title></dc:title><dc:subject></dc:subject>\
-<dc:creator>{creator}</dc:creator>\
+{creator}\
 <cp:keywords></cp:keywords>\
 <dc:description></dc:description>\
 <cp:lastModifiedBy>{last_modified_by}</cp:lastModifiedBy>\
 <cp:revision></cp:revision>\
-<dcterms:created xsi:type=\"dcterms:W3CDTF\">{created}</dcterms:created>\
+{created}\
 <dcterms:modified xsi:type=\"dcterms:W3CDTF\">{last_modified}</dcterms:modified>\
 <cp:category></cp:category>\
 <cp:contentStatus></cp:contentStatus>\

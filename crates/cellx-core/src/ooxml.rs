@@ -770,6 +770,8 @@ pub struct BookParts {
     pub power_query: crate::powerquery::PowerQueryParts,
     /// `xl/persons/person.xml`: who the threaded comments are by.
     pub persons: Option<String>,
+    /// (name, `localSheetId`) of the defined names to mark hidden.
+    pub hidden_names: Vec<(String, Option<usize>)>,
 }
 
 /// An `xl/externalLinks/externalLinkN.xml` part kept from the opened file.
@@ -906,6 +908,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         && book.power_query.is_empty()
         && book.persons.is_none()
         && book.color_dxfs.is_empty()
+        && book.hidden_names.is_empty()
     {
         return Ok(xlsx.to_vec());
     }
@@ -1487,6 +1490,17 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             let at = r.rfind("</Relationships>").unwrap_or(r.len());
             r.insert_str(at, &wb_rels_new);
             put(&mut map, &mut order, "xl/_rels/workbook.xml.rels".into(), r.into_bytes());
+        }
+    }
+    if !book.hidden_names.is_empty() {
+        if let Some(wb) = map.get("xl/workbook.xml") {
+            let mut wb = String::from_utf8_lossy(wb).to_string();
+            for (name, local) in &book.hidden_names {
+                let local = local.map(|i| format!(r#" localSheetId="{i}""#)).unwrap_or_default();
+                let start = format!(r#"<definedName name="{}"{local}"#, esc(name));
+                wb = wb.replacen(&format!("{start}>"), &format!(r#"{start} hidden="1">"#), 1);
+            }
+            put(&mut map, &mut order, "xl/workbook.xml".into(), wb.into_bytes());
         }
     }
     let area_names = format!("{area_names}{slicer_names}");

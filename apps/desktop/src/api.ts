@@ -1349,7 +1349,19 @@ export type FindingKind = "ref_error" | "missing_sheet" | "error_value" | "exter
 export interface AuditFinding { kind: FindingKind; sheet: number; sheet_name: string; row: number; col: number; cell: string; input: string; detail: string }
 export interface AuditReport { formula_cells: number; distinct_formulas: number; counts: Partial<Record<FindingKind, number>>; findings: AuditFinding[]; truncated: boolean }
 
+export interface InspectFinding { kind: string; place: string; detail: string; xlsx: boolean }
+export interface InspectCategory {
+  id: string;
+  count: number;
+  xlsx_count: number;
+  items: InspectFinding[];
+  undoable: boolean;
+  warnings: { code: string; count: number }[];
+}
+
 export const api = {
+  inspectDocument: () => invoke<InspectCategory[]>("inspect_document"),
+  removeInspected: (category: string) => invoke<BookInfo>("remove_inspected", { category }),
   bookInfo: () => invoke<BookInfo>("book_info"),
   newBook: () => invoke<BookInfo>("new_book"),
   openFile: (path: string) => invoke<BookInfo>("open_file", { path }),

@@ -214,6 +214,8 @@ pub(crate) fn get_worksheet_xml(
     parsed_formulas: &[(std::sync::Arc<Node>, StaticResult)],
     dimension: &str,
     is_sheet_selected: bool,
+    // CellX: see `shared_strings::used_strings`.
+    used_strings: &[Option<usize>],
 ) -> String {
     let mut sheet_data_str: Vec<String> = vec![];
     let mut cols_str: Vec<String> = vec![];
@@ -313,6 +315,11 @@ pub(crate) fn get_worksheet_xml(
                     // </c>
                     // Cell on A1 contains a string (t="s") of style="1". The string is the 6th in the list of shared strings
                     let style = get_cell_style_attribute(*s);
+                    let si = used_strings
+                        .get(*si as usize)
+                        .copied()
+                        .flatten()
+                        .unwrap_or_default();
                     row_data_str.push(format!(
                         "<c r=\"{cell_name}\" t=\"s\"{style}><v>{si}</v></c>"
                     ));
