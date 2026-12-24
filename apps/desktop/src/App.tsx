@@ -107,7 +107,7 @@ import { FIND_PAGE } from "./components/FindAll";
 import { SpellDialog } from "./components/SpellDialog";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
-import { extendToObjects } from "./components/printObjects";
+import { formatTitleCols, formatTitleRows, parseTitleCols, parseTitleRows, printRange, titleStrips } from "./components/printTitles";
 import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from "./components/Comments";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
@@ -1572,26 +1572,28 @@ export default function App() {
   };
 
   /** Builds what to print: the used range (or the selection), sizes, merges and charts. */
-  const buildPrintJob = async (selectionOnly: boolean): Promise<PrintJob | null> => {
+  const buildPrintJob = async (selectionOnly: boolean, setup = pageSetupState): Promise<PrintJob | null> => {
     const src = sourceRef.current;
     const t = tabRef.current;
     if (!(src instanceof SheetSource) || t.kind !== "sheet") {
       say("일반 시트만 인쇄할 수 있습니다", true);
       return null;
     }
-    const area = pageSetupState?.print_area ?? null;
-    let rg = selectionOnly ? range() : area ?? { r0: 1, c0: 1, r1: Math.max(1, src.lastRow), c1: Math.max(1, src.lastCol) };
-    if (!selectionOnly && !area) {
-      // Objects outside the cells widen the printed area, as in Excel.
-      const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
-      rg = extendToObjects(rg, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r));
-    }
-    const r1 = Math.min(rg.r1, rg.r0 + 20000);
+    // Objects outside the cells widen the printed area, as in Excel.
+    const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
+    const selected = range();
+    const rg = selectionOnly
+      ? { ...selected, r1: Math.min(selected.r1, selected.r0 + 20000) }
+      : printRange(setup?.print_area, src.lastRow, src.lastCol, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r));
+    const r1 = rg.r1;
     const [vp, layout, chartData] = await Promise.all([
       api.viewport(t.index, rg.r0, rg.c0, r1, rg.c1),
       api.layout(t.index),
       Promise.all(charts.map((c) => api.chartData(c.id).then((data) => ({ chart: c, data })).catch(() => null))),
     ]);
+    // 인쇄 제목 outside the range prints too.
+    const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
+    const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
     const pics = selectionOnly ? [] : await Promise.all(pictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
     return {
       title: sheetName(t.index),
@@ -1602,7 +1604,7 @@ export default function App() {
       c1: rg.c1,
       colWidth: (c) => src.cols.size(c),
       rowHeight: (r) => src.rows.size(r),
-      cells: new Map(vp.cells.map((c) => [`${c.row}:${c.col}`, c])),
+      cells: new Map([...vp.cells, ...titleCells].map((c) => [`${c.row}:${c.col}`, c])),
       merges: layout.merges.map(([r, c, h, w]) => ({ r, c, h, w })),
       font: src.font,
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
@@ -1640,13 +1642,11 @@ export default function App() {
   const pageBreakLines = useMemo(() => {
     const src = source;
     if (!showPageBreaks || !(src instanceof SheetSource) || !pageSetupState) return null;
+    const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
     const job: PrintJob = {
       title: "",
       file: "",
-      r0: 1,
-      c0: 1,
-      r1: Math.max(1, src.lastRow),
-      c1: Math.max(1, src.lastCol),
+      ...printRange(pageSetupState.print_area, src.lastRow, src.lastCol, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r)),
       colWidth: (c) => src.cols.size(c),
       rowHeight: (r) => src.rows.size(r),
       cells: new Map(),
@@ -1663,7 +1663,7 @@ export default function App() {
       manualCols: pageSetupState.col_breaks,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPageBreaks, source, pageSetupState, chartVersion]);
+  }, [showPageBreaks, source, pageSetupState, chartVersion, charts, pictures, shapes, slicers]);
 
   const changePageSetup = async (ps: PageSetup) => {
     await api.setPageSetup(ps).catch(fail);
@@ -2990,14 +2990,17 @@ export default function App() {
       say(set ? `인쇄 영역: ${selectionLabel(selection)}` : "인쇄 영역을 해제했습니다");
     },
     headerFooter: () => setSheetDialog({ kind: "headerFooter" }),
-    printTitles: async () => {
+    printTitles: async (cols) => {
       if (!pageSetupState) return;
-      const cur = pageSetupState.title_rows;
-      const v = await ask("인쇄 제목", "반복할 행 (예: 1:1, 비우면 없음)", cur ? `${cur[0]}:${cur[1]}` : "");
+      const v = cols
+        ? await ask("인쇄 제목", "반복할 열 (예: A:A)", formatTitleCols(pageSetupState.title_cols))
+        : await ask("인쇄 제목", "반복할 행 (예: 1:1)", formatTitleRows(pageSetupState.title_rows));
       if (v === null) return;
-      const m = /^\$?(\d+)(?::\$?(\d+))?$/.exec(v.trim());
-      void changePageSetup({ ...pageSetupState, title_rows: m ? [Number(m[1]), Number(m[2] ?? m[1])] : null });
+      const titles = cols ? parseTitleCols(v) : parseTitleRows(v);
+      if (!titles) return say("인쇄 제목의 범위를 읽을 수 없습니다", true);
+      void changePageSetup(cols ? { ...pageSetupState, title_cols: titles } : { ...pageSetupState, title_rows: titles });
     },
+    clearPrintTitles: () => pageSetupState && void changePageSetup({ ...pageSetupState, title_rows: null, title_cols: null }),
     pageBreak: async (kind) => {
       const t = tabRef.current;
       if (t.kind !== "sheet") return;
@@ -4514,8 +4517,14 @@ export default function App() {
             if (job) setPrintState((p) => (p ? { ...p, job, selection: sel } : p));
           }}
           onChange={(setup) => {
+            const titles = (s: PageSetup) => JSON.stringify([s.title_rows, s.title_cols]);
+            const reread = titles(setup) !== titles(printState.setup);
             setPrintState((p) => (p ? { ...p, setup } : p));
             void changePageSetup(setup);
+            // New titles may lie outside the range already read.
+            if (reread) {
+              void buildPrintJob(printState.selection, setup).then((job) => job && setPrintState((p) => (p ? { ...p, job } : p)));
+            }
           }}
           onPrint={doPrint}
           onClose={() => {
