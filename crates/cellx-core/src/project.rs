@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -197,13 +198,16 @@ struct StoredBridge {
 
 /// A fresh working directory for a project's data engine file.
 pub fn new_work_dir() -> Result<PathBuf> {
+    // Two threads can read the same time.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir()
         .join("cellx")
-        .join(format!("{}-{nanos}", std::process::id()));
+        .join(format!("{}-{nanos}-{count}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -780,6 +784,16 @@ mod tests {
         wb.save_dashboard(dashboard).unwrap();
         save_project(&mut wb, &path).unwrap();
         assert_eq!(manifest_version(&path), 1);
+    }
+
+    #[test]
+    fn work_dirs_made_at_the_same_time_differ() {
+        let make = || (0..500).map(|_| new_work_dir().unwrap()).collect::<Vec<_>>();
+        let threads: Vec<_> = (0..4).map(|_| std::thread::spawn(make)).collect();
+        let all: Vec<PathBuf> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+        let different: std::collections::HashSet<&PathBuf> = all.iter().collect();
+        assert_eq!(different.len(), all.len());
+        all.iter().for_each(|d| drop(std::fs::remove_dir(d)));
     }
 
     #[test]
