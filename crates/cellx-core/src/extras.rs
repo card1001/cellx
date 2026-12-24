@@ -97,6 +97,9 @@ pub struct Anchor {
     pub dy: f64,
     pub width: f64,
     pub height: f64,
+    /// 「개체 인쇄」 is off (xlsx `clientData fPrintsWithSheet="0"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_print: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -535,6 +538,9 @@ pub struct PivotDef {
     /// or the last row field, has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtotals: Vec<PivotSubtotal>,
+    /// 접기: the collapsed items of the row fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collapsed: Vec<crate::pivot_drill::PivotCollapse>,
     /// What each row and column of an Excel pivot table's cells stands for
     /// (its `rowItems` and `colItems`), while they are still the cells read
     /// from an xlsx file (CellX lays them out again when it refreshes).

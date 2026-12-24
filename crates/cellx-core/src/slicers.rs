@@ -137,7 +137,7 @@ impl Workbook {
         let name = self.new_slicer_name(&caption);
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
         let (row, col) = if sheet == def.sheet { (def.row, def.col + def.extent.1.max(1) + 1) } else { (1, 1) };
-        let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
+        let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0, no_print: false };
         let slicer = Slicer { id: self.next_object_id, sheet, name, caption, table: String::new(), column: field, anchor, columns: 1, linked_pivots: Vec::new(), pivot: Some(pivot), timeline: None };
         self.next_object_id += 1;
         self.guard_object(sheet, &slicer.anchor)?;
@@ -204,7 +204,7 @@ impl Workbook {
         let column = t.columns.iter().find(|c| c.eq_ignore_ascii_case(column)).cloned().ok_or_else(|| CellxError::Calc(format!("열이 없습니다: {column}")))?;
         let name = self.new_slicer_name(&column);
         let n = self.slicers.iter().filter(|s| s.sheet == sheet).count() as f64;
-        let anchor = Anchor { row: t.range.r0, col: t.range.c1 + 2, dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0 };
+        let anchor = Anchor { row: t.range.r0, col: t.range.c1 + 2, dx: n * 24.0, dy: n * 24.0, width: 192.0, height: 252.0, no_print: false };
         let slicer = Slicer { id: self.next_object_id, sheet, name, caption: column.clone(), table: t.name.clone(), column, anchor, columns: 1, linked_pivots: Vec::new(), pivot: None, timeline: None };
         self.next_object_id += 1;
         self.guard_object(sheet, &slicer.anchor)?;
@@ -311,6 +311,7 @@ impl Workbook {
                     return Some((
                         s.sheet,
                         SlicerXml {
+                            no_print: s.anchor.no_print,
                             name: s.caption.clone(),
                             cache: s.name.clone(),
                             caption: s.caption.clone(),
@@ -332,6 +333,7 @@ impl Workbook {
                 Some((
                     s.sheet,
                     SlicerXml {
+                        no_print: s.anchor.no_print,
                         name: s.caption.clone(),
                         cache: s.name.clone(),
                         caption: s.caption.clone(),
@@ -394,7 +396,7 @@ impl Workbook {
                 caption: if x.caption.is_empty() { x.column.clone() } else { x.caption },
                 table: x.table,
                 column: x.column,
-                anchor: Anchor { row: x.from.row + 1, col: x.from.col + 1, dx, dy, width: width.max(40.0), height: height.max(40.0) },
+                anchor: Anchor { row: x.from.row + 1, col: x.from.col + 1, dx, dy, width: width.max(40.0), height: height.max(40.0), no_print: x.no_print },
                 columns: x.columns.max(1),
                 linked_pivots,
                 pivot,
@@ -493,6 +495,7 @@ mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };

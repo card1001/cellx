@@ -63,6 +63,23 @@ export interface CellStyle {
   icon?: { name: string; color: string; count: number; max: number; show_value: boolean };
 }
 
+export interface CommentEntry {
+  id: string;
+  author: string;
+  /** UTC, ISO 8601 (empty when the file has none). */
+  date: string;
+  text: string;
+}
+
+export interface CommentThread {
+  sheet: number;
+  row: number;
+  col: number;
+  resolved: boolean;
+  /** The comment first, then the replies. */
+  entries: CommentEntry[];
+}
+
 export interface Memo {
   row: number;
   col: number;
@@ -89,6 +106,8 @@ export interface ChartAnchor {
   dy: number;
   width: number;
   height: number;
+  /** 「개체 인쇄」 is off. */
+  no_print?: boolean;
 }
 
 export interface RecoveredFile {
@@ -424,6 +443,17 @@ export type PivotSource = { kind: "Range"; range: string } | { kind: "Table"; na
 export type ShowAs = { kind: "PercentOfTotal" | "PercentOfColumn" | "PercentOfRow" | "PercentOfParentRow" | "PercentOfParentColumn" } | { kind: "RunningTotal"; field: string };
 
 /** A field with a formula over the sums of the source's fields; the formula has no leading `=`. */
+export interface PivotCollapse { field: string; items: string[] }
+export type PivotCollapseChange =
+  | { kind: "Item"; field: string; item: string; collapsed: boolean }
+  | { kind: "Field"; field: string; collapsed: boolean }
+  | { kind: "All"; collapsed: boolean };
+export interface PivotCell { pivot: number; kind: "value" | "label" | "other"; field: string | null; item: string | null; expandable: boolean; collapsed: boolean; groups: boolean }
+export interface PivotToggle { pivot: number; row: number; col: number; field: string; item: string; collapsed: boolean }
+export type PivotDrill =
+  | { kind: "Sheet"; sheet: number; rows: number }
+  | { kind: "Table"; name: string; rows: number }
+  | { kind: "TooLarge"; rows: number; limit: number; data_sheet: boolean };
 export interface PivotCalcField { name: string; formula: string }
 
 export interface PivotDef {
@@ -435,6 +465,8 @@ export interface PivotDef {
   values: { field: string; agg: Aggregate; measure?: string | null; show_as?: ShowAs | null }[];
   /** 계산 필드, used as values by their name (not in data model pivots). */
   calculated?: PivotCalcField[];
+  /** 접기: the collapsed items of the row fields. */
+  collapsed?: PivotCollapse[];
   sheet: number;
   row: number;
   col: number;
@@ -1431,6 +1463,12 @@ export const api = {
   setMemo: (sheet: number, row: number, col: number, text: string | null) =>
     invoke<RecalcStats>("set_memo", { sheet, row, col, text }),
   clearMemos: (sheet: number, range: Range) => invoke<RecalcStats>("clear_memos", { sheet, range }),
+  commentThreads: (sheet: number | null) => invoke<CommentThread[]>("comment_threads", { sheet }),
+  addComment: (sheet: number, row: number, col: number, author: string, text: string) =>
+    invoke<RecalcStats>("add_comment", { sheet, row, col, author, text }),
+  editComment: (id: string, author: string, text: string) => invoke<RecalcStats>("edit_comment", { id, author, text }),
+  deleteComment: (id: string, author: string) => invoke<RecalcStats>("delete_comment", { id, author }),
+  resolveComment: (id: string, resolved: boolean) => invoke<RecalcStats>("resolve_comment", { id, resolved }),
   moveSheet: (from: number, to: number) => invoke<BookInfo>("move_sheet", { from, to }),
   copySheet: (sheet: number, to: number) => invoke<BookInfo>("copy_sheet", { sheet, to }),
   setSheetColor: (sheet: number, color: string | null) => invoke<BookInfo>("set_sheet_color", { sheet, color }),
@@ -1476,6 +1514,10 @@ export const api = {
   savePivot: (def: PivotDef, newSheet: boolean) => invoke<PivotDef>("save_pivot", { def, newSheet }),
   checkPivotCalculated: (def: PivotDef) => invoke<PivotCalcField[]>("check_pivot_calculated", { def }),
   refreshPivots: () => invoke<RecalcStats>("refresh_pivots"),
+  pivotCell: (sheet: number, row: number, col: number) => invoke<PivotCell | null>("pivot_cell", { sheet, row, col }),
+  pivotToggles: (sheet: number) => invoke<PivotToggle[]>("pivot_toggles", { sheet }),
+  setPivotCollapsed: (id: number, change: PivotCollapseChange) => invoke<RecalcStats>("set_pivot_collapsed", { id, change }),
+  drillPivot: (sheet: number, row: number, col: number, asTable: boolean) => invoke<PivotDrill>("drill_pivot", { sheet, row, col, asTable }),
   deletePivot: (id: number) => invoke<RecalcStats>("delete_pivot", { id }),
   sortRange: (sheet: number, range: Range, keys: SortKey[], hasHeader: boolean) =>
     invoke<RecalcStats>("sort_range", { sheet, range, keys, hasHeader }),

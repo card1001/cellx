@@ -203,7 +203,7 @@ impl Workbook {
             .unwrap_or(name);
         let n = self.slicers.iter().filter(|s| s.sheet == sheet && s.timeline.is_some()).count() as f64;
         let (row, col) = if sheet == def.sheet { (def.row + def.extent.0 + 1, def.col) } else { (1, 1) };
-        let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 360.0, height: 130.0 };
+        let anchor = Anchor { row: row.max(1), col: col.max(1), dx: n * 24.0, dy: n * 24.0, width: 360.0, height: 130.0, no_print: false };
         self.guard_object(sheet, &anchor)?;
         let timeline = Slicer {
             id: self.next_object_id,
@@ -371,6 +371,7 @@ mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         }

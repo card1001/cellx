@@ -26,6 +26,8 @@ import { type Dashboard,
   type Direction,
   type PasteSpecial,
   type PivotDef,
+  type PivotCollapseChange,
+  type PivotToggle,
   errorText,
   isTauri,
   type RecalcStats,
@@ -58,7 +60,7 @@ import { AnalysisDialog } from "./components/AnalysisDialog";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
-import { SlicerInsertDialog, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
+import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
@@ -69,6 +71,7 @@ import { ConditionalColumnForm } from "./components/ConditionalColumnForm";
 import { ExtractTextForm } from "./components/ExtractTextForm";
 import { ComputedColumnForm } from "./components/ComputedColumnForm";
 import { PivotColumnForm } from "./components/PivotColumnForm";
+import { PivotToggleLayer, pivotCellMenu, toggled, tooLargeMessage } from "./components/PivotGroups";
 import { emptyPivotDraft, formatPivotValues, pivotDraft, pivotStep, pivotValueSteps, pivotValuesFromPreview, type PivotDraft } from "./pivotColumn";
 import { computedDraft, computedStep, emptyComputedDraft, type ComputedDraft } from "./computedColumn";
 import { emptyExtractDraft, extractDraft, extractStep, type ExtractDraft } from "./textExtract";
@@ -101,7 +104,9 @@ import {
 } from "./components/DataDialogs";
 import { FIND_PAGE } from "./components/FindAll";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
-import { type PrintJob, paginate, PrintPreviewDialog, PrintView } from "./components/Print";
+import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
+import { extendToObjects } from "./components/printObjects";
+import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from "./components/Comments";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
@@ -234,6 +239,7 @@ export default function App() {
   const [selectedPicture, setSelectedPicture] = useState<number | null>(null);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [sparklines, setSparklines] = useState<SparklineView[]>([]);
+  const [pivotToggles, setPivotToggles] = useState<PivotToggle[]>([]);
   const [slicers, setSlicers] = useState<SlicerView[]>([]);
   const [selectedSlicer, setSelectedSlicer] = useState<number | null>(null);
   const [selectedShape, setSelectedShape] = useState<number | null>(null);
@@ -241,6 +247,10 @@ export default function App() {
   const [hoverMemo, setHoverMemo] = useState<Pos | null>(null);
   const [editMemo, setEditMemo] = useState<Pos | null>(null);
   const [showMemos, setShowMemos] = useState(false);
+  const [openComment, setOpenComment] = useState<(Pos & { sheet: number }) | null>(null);
+  const [hoverComment, setHoverComment] = useState<Pos | null>(null);
+  const [showComments, setShowComments] = useState(false);
+  const [commentAuthor, setCommentAuthor] = useState(loadCommentAuthor);
   const [, force] = useState(0);
   const gridPerf = useRef({ renderMs: 0, commits: 0 });
   const onGridRender = useCallback((_id: string, _phase: string, actualDuration: number) => {
@@ -625,11 +635,13 @@ export default function App() {
     if (tab.kind !== "sheet") {
       setSparklines([]);
       setSlicers([]);
+      setPivotToggles([]);
       return;
     }
     let live = true;
     void api.sparklines(tab.index).then((v) => live && setSparklines(v)).catch(() => live && setSparklines([]));
     void api.slicers(tab.index).then((v) => live && setSlicers(v)).catch(() => live && setSlicers([]));
+    void api.pivotToggles(tab.index).then((v) => live && setPivotToggles(v)).catch(() => live && setPivotToggles([]));
     return () => {
       live = false;
     };
@@ -702,6 +714,34 @@ export default function App() {
     selectionRef.current = s;
     setSelectionState(s);
     focusGrid();
+  };
+
+  // ---------------------------------------------------------------- pivot groups and source rows
+  const collapsePivot = async (id: number, change: PivotCollapseChange) => {
+    const st = await run("피벗 테이블", () => api.setPivotCollapsed(id, change));
+    if (st) await afterChange(st);
+  };
+
+  const drillPivot = async (sheet: number, row: number, col: number, asTable = false): Promise<void> => {
+    const out = await run("원본 행 보기", () => api.drillPivot(sheet, row, col, asTable));
+    if (!out) return;
+    if (out.kind === "TooLarge") {
+      if (!out.data_sheet) return say(tooLargeMessage(out), true);
+      if (window.confirm(tooLargeMessage(out))) await drillPivot(sheet, row, col, true);
+      return;
+    }
+    await refreshInfo();
+    await afterChange();
+    if (out.kind === "Table") sources.current.delete(tabKey({ kind: "data", name: out.name }));
+    switchTab(out.kind === "Sheet" ? { kind: "sheet", index: out.sheet } : { kind: "data", name: out.name });
+    say(`${tr("원본 행 수")}: ${formatCount(out.rows)}`);
+  };
+
+  /** The pivot cell at the selection, for the ribbon. */
+  const activePivotCell = async () => {
+    const t = tabRef.current;
+    const at = selectionRef.current.focus;
+    return t.kind === "sheet" ? await api.pivotCell(t.index, at.r, at.c).catch(() => null) : null;
   };
 
   // ---------------------------------------------------------------- dashboard tabs
@@ -1539,16 +1579,9 @@ export default function App() {
     const area = pageSetupState?.print_area ?? null;
     let rg = selectionOnly ? range() : area ?? { r0: 1, c0: 1, r1: Math.max(1, src.lastRow), c1: Math.max(1, src.lastCol) };
     if (!selectionOnly && !area) {
-      // Charts and pictures outside the cells widen the printed area, as in Excel.
-      for (const c of [...charts, ...pictures, ...shapes, ...slicers.filter((v) => v.timeline).map((v) => v.slicer)]) {
-        let w = c.anchor.dx + c.anchor.width;
-        let col = c.anchor.col;
-        while (w > 0 && col < 16384) w -= src.cols.size(col++);
-        let h = c.anchor.dy + c.anchor.height;
-        let row = c.anchor.row;
-        while (h > 0 && row < 1048576) h -= src.rows.size(row++);
-        rg = { ...rg, r1: Math.max(rg.r1, row - 1), c1: Math.max(rg.c1, col - 1) };
-      }
+      // Objects outside the cells widen the printed area, as in Excel.
+      const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
+      rg = extendToObjects(rg, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r));
     }
     const r1 = Math.min(rg.r1, rg.r0 + 20000);
     const [vp, layout, chartData] = await Promise.all([
@@ -1572,7 +1605,7 @@ export default function App() {
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
       pictures: pics.filter((x): x is NonNullable<typeof x> => !!x),
       shapes: selectionOnly ? [] : shapes,
-      timelines: selectionOnly ? [] : slicers.filter((v) => v.timeline),
+      slicers: selectionOnly ? [] : slicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
       sparklines,
     };
   };
@@ -1849,6 +1882,29 @@ export default function App() {
     focusGrid();
   };
 
+  const threadAt = (p: Pos) => (sourceRef.current instanceof SheetSource ? sourceRef.current.threadAt(p.r, p.c) : undefined);
+
+  // The box closes once another cell or sheet is selected.
+  useEffect(() => {
+    if (!openComment) return;
+    const same = tab.kind === "sheet" && tab.index === openComment.sheet && selection.focus.r === openComment.r && selection.focus.c === openComment.c;
+    if (!same) setOpenComment(null);
+  }, [openComment, selection, tab]);
+
+  const commentEdit = async (label: string, edit: () => Promise<RecalcStats>) => {
+    const st = await run(label, edit);
+    if (st) await afterChange(st);
+    return !!st;
+  };
+
+  const goToComment = (c: import("./api").CommentThread) => {
+    const t = tabRef.current;
+    if (t.kind !== "sheet" || t.index !== c.sheet) switchTab({ kind: "sheet", index: c.sheet });
+    const at = { r: c.row, c: c.col };
+    setSelection({ anchor: at, focus: at });
+    setOpenComment({ ...at, sheet: c.sheet });
+  };
+
   const addCf = async (rule: Parameters<typeof api.addConditionalFormat>[2]) => {
     const st = await onSheetOnly("조건부 서식", (s) => api.addConditionalFormat(s, ranges(), rule));
     if (st) await afterChange(st);
@@ -1995,7 +2051,8 @@ export default function App() {
     }
     if (e.key === "F2" && e.shiftKey) {
       e.preventDefault();
-      actions.newMemo();
+      if (mod) actions.newComment();
+      else actions.newMemo();
       return;
     }
     if (mod && e.altKey && e.key === "F5") {
@@ -2433,8 +2490,11 @@ export default function App() {
       const memo = memoAt(at);
       const t = tabRef.current;
       const pivot = t.kind === "sheet" ? await api.pivotAt(t.index, at.r, at.c).catch(() => null) : null;
+      const pivotCell = pivot && t.kind === "sheet" ? await api.pivotCell(t.index, at.r, at.c).catch(() => null) : null;
+      const groupItems = t.kind === "sheet" ? pivotCellMenu(pivotCell, (c) => void collapsePivot(pivotCell!.pivot, c), () => void drillPivot(t.index, at.r, at.c)) : [];
       const pivotItems: MenuItem[] = pivot
         ? [
+            ...groupItems,
             { label: "새로 고침", onClick: () => actions.refreshAll() },
             { label: "피벗 테이블 필드...", onClick: () => setDialog({ kind: "pivot", def: pivot }) },
             {
@@ -2479,7 +2539,8 @@ export default function App() {
               { separator: true },
             ]
           : []),
-        { label: memo ? "메모 편집" : "새 메모", shortcut: "Shift+F2", onClick: () => actions.newMemo() },
+        ...(threadAt(at) ? [] : [{ label: memo ? "메모 편집" : "새 메모", shortcut: "Shift+F2", onClick: () => actions.newMemo() }]),
+        ...(memo ? [] : [{ label: threadAt(at) ? "댓글 보기" : "새 댓글", shortcut: "Ctrl+Shift+F2", onClick: () => actions.newComment() }]),
         ...(memo ? [{ label: "메모 삭제", onClick: () => actions.deleteMemo() }] : []),
         { separator: true },
         format,
@@ -2667,6 +2728,12 @@ export default function App() {
       setDialog({ kind: "forecast", sheet: t.index, range: await dataRange() });
     },
     insertPivot: () => void openPivotDialog(),
+    pivotGroups: async (collapsed, all) => {
+      const cell = await activePivotCell();
+      if (!cell?.groups) return say("행 필드가 둘 이상인 피벗 테이블 안의 셀을 선택하세요", true);
+      if (!all && !cell.field) return say("접거나 펼칠 필드의 항목 셀을 선택하세요", true);
+      await collapsePivot(cell.pivot, all ? { kind: "All", collapsed } : { kind: "Field", field: cell.field!, collapsed });
+    },
     refreshAll: async () => {
       const st = await run("새로 고침", api.refreshPivots);
       if (st) {
@@ -2676,6 +2743,8 @@ export default function App() {
     },
     newMemo: () => {
       if (tabRef.current.kind !== "sheet") return say("메모는 일반 시트에 넣을 수 있습니다", true);
+      // A cell has a memo or a comment, not both.
+      if (threadAt(selectionRef.current.focus)) return actions.newComment();
       setEditMemo(selectionRef.current.focus);
     },
     deleteMemo: async () => {
@@ -2686,6 +2755,14 @@ export default function App() {
       if (st) await afterChange(st);
     },
     toggleMemos: () => setShowMemos((v) => !v),
+    newComment: () => {
+      const t = tabRef.current;
+      const p = selectionRef.current.focus;
+      if (t.kind !== "sheet") return say("댓글은 일반 시트에 넣을 수 있습니다", true);
+      if (memoAt(p)) return say("메모가 있는 셀에는 댓글을 달 수 없습니다. 메모를 먼저 삭제하세요", true);
+      setOpenComment({ ...p, sheet: t.index });
+    },
+    toggleComments: () => setShowComments((v) => !v),
     sortAsc: () => void quickSort(false),
     sortDesc: () => void quickSort(true),
     sortDialog: async () => {
@@ -2816,6 +2893,9 @@ export default function App() {
     showDetail: async (show) => {
       const t = tabRef.current;
       const o = outline;
+      // On a pivot's item: expand or collapse it, as Excel does.
+      const cell = await activePivotCell();
+      if (cell?.kind === "label" && cell.expandable) return void (await collapsePivot(cell.pivot, toggled(cell.field!, cell.item!, show)));
       if (t.kind !== "sheet" || !o) return;
       const f = selectionRef.current.focus;
       // The group of the active row (or the one ending just above it).
@@ -3022,6 +3102,8 @@ export default function App() {
         functions={functions}
         showMemos={showMemos}
         hasMemo={onSheetTab && !!memoAt(selection.focus)}
+        hasComment={onSheetTab && !!threadAt(selection.focus)}
+        showComments={showComments}
         filterOn={!!filter}
         table={activeTable}
         protectedSheet={!!protection?.protected}
@@ -3220,6 +3302,11 @@ export default function App() {
               onDoubleClick={async (h) => {
                 if (sessionRef.current) return;
                 moveTo({ r: h.r, c: h.c });
+                // In a pivot table a value shows its source rows and a group's label collapses it.
+                const t = tabRef.current;
+                const cell = t.kind === "sheet" ? await api.pivotCell(t.index, h.r, h.c).catch(() => null) : null;
+                if (t.kind === "sheet" && cell?.kind === "value") return void drillPivot(t.index, h.r, h.c);
+                if (cell?.kind === "label" && cell.expandable) return void collapsePivot(cell.pivot, toggled(cell.field!, cell.item!, cell.collapsed));
                 const input = await currentInput();
                 startEdit(input, "edit", "cell", input);
               }}
@@ -3262,6 +3349,8 @@ export default function App() {
               onHover={(h) => {
                 const m = h && memoAt({ r: h.r, c: h.c }) ? { r: h.r, c: h.c } : null;
                 setHoverMemo((cur) => (cur?.r === m?.r && cur?.c === m?.c ? cur : m));
+                const c = h && threadAt({ r: h.r, c: h.c }) ? { r: h.r, c: h.c } : null;
+                setHoverComment((cur) => (cur?.r === c?.r && cur?.c === c?.c ? cur : c));
               }}
               renderOverlay={(geo) => {
                 const memoPositions: Pos[] = [];
@@ -3280,6 +3369,7 @@ export default function App() {
                 return (
                   <>
                     <SparklineLayer sparklines={sparklines} geo={geo} />
+                    <PivotToggleLayer toggles={pivotToggles} geo={geo} onToggle={(t) => void collapsePivot(t.pivot, toggled(t.field, t.item, t.collapsed))} />
                     <SlicerLayer
                       slicers={slicers}
                       geo={geo}
@@ -3297,6 +3387,13 @@ export default function App() {
                           items: [
                             { label: `"${s.caption}"에서 필터 해제`, onClick: () => void (s.timeline ? pickPeriod(s.id, null) : pickSlicer(s.id, null)) },
                             { label: s.timeline ? "시간 표시 막대 설정..." : "슬라이서 설정...", onClick: () => setDialog({ kind: "slicerSettings", slicer: s }) },
+                            {
+                              label: "개체 인쇄",
+                              checked: !s.anchor.no_print,
+                              onClick: async () => {
+                                if ((await run("슬라이서 설정", () => api.updateSlicer(togglePrint(s)))) !== null) await afterChange();
+                              },
+                            },
                             { separator: true },
                             {
                               label: `"${s.caption}" 제거`,
@@ -3333,6 +3430,7 @@ export default function App() {
                           items: [
                             ...(s.kind === "line" || s.kind === "arrow" ? [] : [{ label: "텍스트 편집", onClick: () => setEditingShape(s.id) }]),
                             { label: "도형 서식...", onClick: () => setDialog({ kind: "shapeFormat", shape: s }) },
+                            { label: "개체 인쇄", checked: !s.anchor.no_print, onClick: () => void updateShape(togglePrint(s)) },
                             { separator: true },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deleteShape(s.id) },
                           ],
@@ -3362,6 +3460,7 @@ export default function App() {
                               label: "가로세로 비율 맞추기",
                               onClick: () => void updatePicture({ ...p, anchor: { ...p.anchor, height: Math.round(p.anchor.width / (p.ratio || 1)) } }),
                             },
+                            { label: "개체 인쇄", checked: !p.anchor.no_print, onClick: () => void updatePicture(togglePrint(p)) },
                             { separator: true },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deletePicture(p.id) },
                           ],
@@ -3394,6 +3493,7 @@ export default function App() {
                             { separator: true },
                             { label: "범례", checked: c.legend, onClick: () => void updateChart({ ...c, legend: !c.legend }) },
                             { label: "데이터 레이블", checked: !!c.data_labels, onClick: () => void updateChart({ ...c, data_labels: !c.data_labels }) },
+                            { label: "개체 인쇄", checked: !c.anchor.no_print, onClick: () => void updateChart(togglePrint(c)) },
                             { label: "삭제", shortcut: "Delete", onClick: () => void deleteChart(c.id) },
                           ],
                         })
@@ -3405,6 +3505,34 @@ export default function App() {
                       const b = box(p);
                       return <MemoBox key={`m${p.r}:${p.c}`} x={b.x} y={b.y} text={m.text} author={m.author} editing={false} />;
                     })}
+                    {(() => {
+                      if (!(source instanceof SheetSource)) return null;
+                      // The open comment stays while its cell is selected; hovering previews the others.
+                      const open =
+                        openComment?.sheet === source.sheet && openComment.r === selection.focus.r && openComment.c === selection.focus.c ? openComment : null;
+                      const p = open ?? hoverComment;
+                      const thread = p ? source.threadAt(p.r, p.c) : undefined;
+                      if (!p || (!open && !thread)) return null;
+                      const sheet = source.sheet;
+                      return (
+                        <CommentBox
+                          key={`c${sheet}:${p.r}:${p.c}:${open ? 1 : 0}`}
+                          {...box(p)}
+                          thread={thread}
+                          author={commentAuthor}
+                          preview={!open}
+                          onAuthor={(name) => setCommentAuthor(saveCommentAuthor(name))}
+                          onAdd={(text) => commentEdit("댓글", () => api.addComment(sheet, p.r, p.c, commentAuthor, text))}
+                          onEdit={(id, text) => commentEdit("댓글 편집", () => api.editComment(id, commentAuthor, text))}
+                          onDelete={(id) => commentEdit("댓글 삭제", () => api.deleteComment(id, commentAuthor))}
+                          onResolve={(id, resolved) => commentEdit(resolved ? "댓글 해결" : "댓글 다시 열기", () => api.resolveComment(id, resolved))}
+                          onClose={() => {
+                            setOpenComment(null);
+                            focusGrid();
+                          }}
+                        />
+                      );
+                    })()}
                     {inputTip && !editMemo && !vAlert && (
                       <div
                         className="input-tip"
@@ -4031,6 +4159,9 @@ export default function App() {
         />
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
+      {showComments && (
+        <CommentsPanel version={watchVersion} sheets={info?.sheets ?? []} onGoTo={goToComment} onClose={() => setShowComments(false)} />
+      )}
       {auditOpen && <AuditPanel onGoTo={(ref) => void goTo(ref)} onClose={() => setAuditOpen(false)} />}
       {watchOpen && (
         <WatchPanel
