@@ -4,7 +4,7 @@ import {
   type CellStyle,
   type ColumnFilter,
   type ColumnKind,
-  type Memo,
+  type Memo, type CommentThread,
   type Page,
   type Scalar,
   type SheetLayout,
@@ -50,6 +50,8 @@ export interface GridSource {
   cell(r: number, c: number): CellData | undefined;
   /** The merged range a cell belongs to, if any. */
   mergeAt(r: number, c: number): Merge | undefined;
+  /** Cells with threaded comments (sheets only). */
+  threads?(): CommentThread[];
   /** Cells with memos (sheets only). */
   memos?(): Memo[];
   request(r0: number, c0: number, r1: number, c1: number): void;
@@ -96,6 +98,8 @@ export class SheetSource extends Emitter implements GridSource {
   private last: [number, number, number, number] = [1, 1, 40, 20];
   private memoList: Memo[] = [];
   private memoIndex = new Map<number, Memo>();
+  private threadList: CommentThread[] = [];
+  private threadIndex = new Map<number, CommentThread>();
 
   constructor(
     readonly sheet: number,
@@ -107,6 +111,25 @@ export class SheetSource extends Emitter implements GridSource {
     this.cols = new Axis(26, layout.default_col_width);
     this.applyLayout(layout);
     void this.loadMemos();
+    void this.loadThreads();
+  }
+
+  threads() {
+    return this.threadList;
+  }
+
+  threadAt(r: number, c: number): CommentThread | undefined {
+    return this.threadIndex.get(this.key(r, c));
+  }
+
+  private async loadThreads() {
+    try {
+      this.threadList = await api.commentThreads(this.sheet);
+      this.threadIndex = new Map(this.threadList.map((t) => [this.key(t.row, t.col), t]));
+      this.emit();
+    } catch {
+      /* the sheet may be gone */
+    }
   }
 
   memos() {
@@ -234,6 +257,7 @@ export class SheetSource extends Emitter implements GridSource {
     this.request(r0, c0, r1, c1);
     this.applyLayout(await api.layout(this.sheet));
     await this.loadMemos();
+    await this.loadThreads();
   }
 }
 

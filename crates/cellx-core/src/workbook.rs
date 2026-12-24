@@ -303,6 +303,8 @@ pub(crate) struct Side {
     custom_views: Vec<crate::book::CustomView>,
     pivots: Vec<PivotDef>,
     comments: Vec<Vec<Comment>>,
+    threads: Vec<crate::threads::Thread>,
+    persons: Vec<crate::threads::Person>,
     filters: Vec<AutoFilter>,
     validations: Vec<Validation>,
     outline_rows: BTreeMap<(u32, i32), u8>,
@@ -424,6 +426,9 @@ pub struct Workbook {
     pub(crate) external_links: Vec<crate::ooxml::ExternalLinkPart>,
     /// Power Query parts of the opened xlsx, put back on save.
     pub(crate) power_query_parts: crate::powerquery::PowerQueryParts,
+    pub(crate) threads: Vec<crate::threads::Thread>,
+    pub(crate) persons: Vec<crate::threads::Person>,
+    pub(crate) thread_sources: crate::threads::ThreadSources,
     pub(crate) pivots: Vec<PivotDef>,
     /// Dashboards (saved in the project as dashboards.json).
     pub(crate) dashboards: Vec<crate::dashboard::Dashboard>,
@@ -514,6 +519,9 @@ impl Workbook {
             external_links: Vec::new(),
             power_query_parts: Default::default(),
             pivots: Vec::new(),
+            threads: Vec::new(),
+            persons: Vec::new(),
+            thread_sources: Default::default(),
             dashboards: Vec::new(),
             quality_rules: BTreeMap::new(),
             data_model: crate::model::DataModel::default(),
@@ -610,6 +618,8 @@ impl Workbook {
             book_protection: self.book_protection.clone(),
             custom_views: self.custom_views.clone(),
             pivots: self.pivots.clone(),
+            threads: self.threads.clone(),
+            persons: self.persons.clone(),
             comments: self.model().workbook.worksheets.iter().map(|w| w.comments.clone()).collect(),
             filters: self.filters.clone(),
             validations: self.validations.clone(),
@@ -646,6 +656,8 @@ impl Workbook {
         self.book_protection = side.book_protection.clone();
         self.custom_views = side.custom_views.clone();
         self.pivots = side.pivots.clone();
+        self.threads = side.threads.clone();
+        self.persons = side.persons.clone();
         self.filters = side.filters.clone();
         self.validations = side.validations.clone();
         self.outline_rows = side.outline_rows.clone();
@@ -1111,6 +1123,7 @@ impl Workbook {
             if stored.cut {
                 let src_sheet = stored.clip.sheet();
                 let src = CellRange { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
+                self.comments_cut(src_sheet, src, sheet, at_row, at_col, false);
                 self.bridges.retain(|(s, r, c), _| !(*s == src_sheet && src.contains(*r, *c)));
             }
             self.bridges.retain(|(s, r, c), _| !(*s == sheet && target.contains(*r, *c)));
@@ -2152,6 +2165,7 @@ impl Workbook {
             pivot_caches: self.pivot_parts().into_iter().map(|p| (p.cache_id, p.cache)).collect::<std::collections::BTreeMap<_, _>>().into_values().collect(),
             external_links: self.external_links.clone(),
             power_query: self.power_query_parts.clone(),
+            persons: self.person_part(),
             color_dxfs: self.color_dxfs(),
         };
         crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)

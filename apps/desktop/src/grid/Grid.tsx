@@ -638,6 +638,27 @@ export function Grid(props: Props) {
         side(st.border_right, x + w, y, x + w, y + h);
       }
 
+      // Comment markers: a speech bubble in the corner, purple, grey once resolved.
+      const threads = source.threads?.() ?? [];
+      if (threads.length && reg.rs.length && reg.cs.length) {
+        const [ra, rb] = [reg.rs[0], reg.rs[reg.rs.length - 1]];
+        const [ca, cb] = [reg.cs[0], reg.cs[reg.cs.length - 1]];
+        for (const t of threads) {
+          if (t.row < ra || t.row > rb || t.col < ca || t.col > cb) continue;
+          const rect = cellRect(t.row, t.col, source.mergeAt(t.row, t.col));
+          const x = rect.x + rect.w - 1;
+          ctx.fillStyle = t.resolved ? "#9ca3af" : "#7c3aed";
+          ctx.beginPath();
+          ctx.moveTo(x - 9 * z, rect.y + z);
+          ctx.lineTo(x, rect.y + z);
+          ctx.lineTo(x, rect.y + 10 * z);
+          ctx.lineTo(x - 3 * z, rect.y + 7 * z);
+          ctx.lineTo(x - 9 * z, rect.y + 7 * z);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
       // Memo markers: a red triangle in the top-right corner, as in Excel.
       const memos = source.memos?.() ?? [];
       if (memos.length && reg.rs.length && reg.cs.length) {

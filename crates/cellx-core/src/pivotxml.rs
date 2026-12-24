@@ -226,6 +226,8 @@ impl Workbook {
             // Cache fields: shared items for the fields on an axis (their values, in order).
             let mut items: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
             let mut cache_fields = String::new();
+            // Their labels in the pivot, for the collapsed ones.
+            let mut keys: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
             // Date groups of axis fields: Excel groups the field itself (by
             // years, quarters or months); quarters and months within a year add
             // a years field to the cache, before the field on the axis.
@@ -312,6 +314,7 @@ impl Workbook {
                         }
                     }
                     vals.sort_by(|a, b| crate::datatools::compare_values(&a.0, &b.0, false));
+                    keys[i] = vals.iter().map(|(v, _)| crate::objects::key_text(v)).collect();
                     items[i] = vals.iter().map(|(_, t)| t.clone()).collect();
                     let shared: String = items[i].iter().map(|t| if t.is_empty() { "<m/>".to_string() } else { format!(r#"<s v="{}"/>"#, esc(t)) }).collect();
                     cache_fields.push_str(&format!(r#"<cacheField name="{}" numFmtId="0"><sharedItems containsBlank="{}" count="{}">{shared}</sharedItems></cacheField>"#, esc(name), items[i].iter().any(|t| t.is_empty()) as u8, items[i].len()));
@@ -386,7 +389,23 @@ impl Workbook {
                                         (Some(days), Some(dates)) => !dates[x].is_some_and(|d| in_period(d, days)),
                                         _ => group_of(i).is_none() && filter.is_some_and(|f| !f.values.is_empty() && !f.values.iter().any(|v| v == text)),
                                     };
-                                    if hidden { format!(r#"<item x="{x}" h="1"/>"#) } else { format!(r#"<item x="{x}"/>"#) }
+                                    // Collapsed: Excel's "hide details". Quarters and
+                                    // months within a year are not one item each, so
+                                    // those are not written.
+                                    let label = match group_of(i) {
+                                        _ if !axis.contains(&i) => None,
+                                        None => keys[i].get(x).or(Some(text)).cloned(),
+                                        Some(DateGroup::Year) => Some(text.clone()),
+                                        Some(DateGroup::Month) if (1..=12).contains(&x) => Some(format!("{x:02}")),
+                                        Some(_) => None,
+                                    };
+                                    let depth = def.rows.iter().position(|f| index(f) == Some(i));
+                                    let sd = match (depth, label) {
+                                        (Some(d), Some(label)) if def.is_collapsed(d, &label) => r#" sd="0""#,
+                                        _ => "",
+                                    };
+                                    let h = if hidden { r#" h="1""# } else { "" };
+                                    format!(r#"<item x="{x}"{h}{sd}/>"#)
                                 })
                                 .collect();
                             let multiple = if filter.is_some() || period.is_some() { r#" multipleItemSelectionAllowed="1""# } else { "" };
@@ -557,7 +576,8 @@ impl Workbook {
             }
             let now: Vec<usize> = line.items.iter().zip(&rows).map(|((_, text), of)| find(of, text)).collect::<Option<_>>()?;
             // A subtotal above its group is the group's own line in outline form.
-            let below = now.len() < rows.len() && def.subtotal_at(now.len() - 1) == Some(false);
+            let collapsed = def.is_collapsed(now.len() - 1, &line.items[now.len() - 1].1);
+            let below = !collapsed && now.len() < rows.len() && def.subtotal_at(now.len() - 1) == Some(false);
             // `r`: how many items are the previous line's.
             let same = now.iter().zip(&before).take_while(|(a, b)| a == b).count().min(now.len() - 1);
             let kind = if below { r#" t="default""# } else { "" };
@@ -600,11 +620,42 @@ impl Workbook {
         for (mut def, name) in pivot_defs_from_xlsx(xlsx, &self.sheet_names()) {
             def.id = self.next_object_id;
             self.next_object_id += 1;
+            self.collapsed_labels(&mut def);
             def.lookup = self.pivot_layout(&def).map(Arc::new);
             names.push((def.sheet, name, def.id));
             self.pivots.push(def);
         }
         names
+    }
+
+    /// The collapsed items of a file CellX wrote are the cells' formatted
+    /// texts ("1,000"); the pivot labels them by value ("1000").
+    fn collapsed_labels(&self, def: &mut PivotDef) {
+        let PivotSource::Range { range } = &def.source else { return };
+        let Some((sn, r0, c0, r1, c1)) = parse_range(range) else { return };
+        let names = self.sheet_names();
+        let src = sn.and_then(|n| names.iter().position(|x| x.eq_ignore_ascii_case(&n))).map_or(def.sheet, |i| i as u32);
+        let fields = crate::objects::header_names_pub(self, src, r0, c0, c1);
+        for c in &mut def.collapsed {
+            let Some(i) = fields.iter().position(|f| f.eq_ignore_ascii_case(&c.field)) else { continue };
+            if def.date_groups.iter().any(|g| g.field == c.field) {
+                continue;
+            }
+            let col = c0 + i as i32;
+            let mut labels: HashMap<String, String> = HashMap::new();
+            for row in (r0 + 1)..=r1.min(self.dimensions(src).map_or(r1, |d| d.0)) {
+                let value = self.value(src, row, col).unwrap_or(Scalar::Empty);
+                if !matches!(value, Scalar::Empty) {
+                    let text = self.model().get_formatted_cell_value(src, row, col).unwrap_or_default();
+                    labels.insert(text, crate::objects::key_text(&value));
+                }
+            }
+            for item in &mut c.items {
+                if let Some(label) = labels.get(item) {
+                    *item = label.clone();
+                }
+            }
+        }
     }
 
     /// What GETPIVOTDATA reads in a pivot table: the items Excel recorded for
@@ -851,6 +902,39 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 continue;
             }
             let name = t.root_element().attribute("name").unwrap_or("").to_string();
+            // `sd="0"`: the item's details are hidden (collapsed).
+            let collapsed: Vec<crate::pivot_drill::PivotCollapse> = rows
+                .iter()
+                .take(rows.len().saturating_sub(1))
+                .filter_map(|name| {
+                    let i = fields.iter().position(|f| f == name)?;
+                    let cache_field = cache_nodes.get(i)?;
+                    let by = group_by_of(cache_field);
+                    let items: Vec<String> = field_nodes
+                        .get(i)?
+                        .descendants()
+                        .filter(|n| n.has_tag_name("item") && n.attribute("t").is_none() && n.attribute("sd") == Some("0"))
+                        .filter_map(|n| n.attribute("x")?.parse::<usize>().ok())
+                        .filter_map(|x| match by.as_deref() {
+                            // A grouped field's items index its group items.
+                            Some(by) => {
+                                let group = cache_field.descendants().find(|n| n.has_tag_name("groupItems"))?;
+                                let text = group.children().filter(|n| n.is_element()).nth(x)?.attribute("v")?;
+                                match by {
+                                    "years" => Some(text.to_string()),
+                                    "months" if (1..=12).contains(&x) => Some(format!("{x:02}")),
+                                    _ => None,
+                                }
+                            }
+                            None => {
+                                let item = cache_field.children().find(|n| n.has_tag_name("sharedItems"))?.children().filter(|n| n.is_element()).nth(x)?;
+                                Some(if item.has_tag_name("m") { BLANK.to_string() } else { cache_item(&item) })
+                            }
+                        })
+                        .collect();
+                    (!items.is_empty()).then(|| crate::pivot_drill::PivotCollapse { field: name.clone(), items })
+                })
+                .collect();
             out.push((PivotDef {
                 id: 0,
                 source: PivotSource::Range { range: format!("{}!{reference}", crate::workbook::quote_sheet(&src_sheet)) },
@@ -868,6 +952,7 @@ fn pivot_defs_from_xlsx(xlsx: &[u8], names: &[String]) -> Vec<(PivotDef, String)
                 sort,
                 top,
                 subtotals: subtotals,
+                collapsed,
                 excel_items: excel_items(&t, &c),
                 lookup: None,
             }, name));
@@ -950,6 +1035,8 @@ pub(crate) fn cellx_layout(def: &PivotDef, cell: impl Fn(i32, i32) -> String) ->
             if let Some(d) = def.subtotal_depth(&labels) {
                 labels.truncate(d + 1);
                 labels[d] = subtotal_item(&labels[d]).to_string();
+            } else if let Some(d) = (0..labels.len()).find(|&d| def.is_collapsed(d, &labels[d])) {
+                labels.truncate(d + 1);
             }
             line(i, row_fields.iter().cloned().zip(labels).collect(), None)
         })
@@ -1289,6 +1376,7 @@ mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1353,6 +1441,7 @@ mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1416,6 +1505,7 @@ mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1543,6 +1633,7 @@ mod tests {
             sort: Some(PivotSort { value: 0, descending: true }),
             top: Some(2),
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -1615,6 +1706,7 @@ mod tests {
                 sort: None,
                 top: None,
                 subtotals: Vec::new(),
+                collapsed: Vec::new(),
                 excel_items: None,
                 lookup: None,
             };
@@ -1697,6 +1789,7 @@ fn write_feature_sample() {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         },

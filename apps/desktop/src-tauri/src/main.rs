@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod comment_commands;
 mod commands;
 mod compare_commands;
 mod selection_commands;
@@ -202,6 +203,11 @@ fn main() {
             commands::memos,
             commands::set_memo,
             commands::clear_memos,
+            comment_commands::comment_threads,
+            comment_commands::add_comment,
+            comment_commands::edit_comment,
+            comment_commands::delete_comment,
+            comment_commands::resolve_comment,
             commands::move_sheet,
             commands::copy_sheet,
             commands::set_sheet_color,
@@ -316,6 +322,10 @@ fn main() {
             commands::check_pivot_calculated,
             commands::refresh_pivots,
             commands::delete_pivot,
+            commands::pivot_cell,
+            commands::pivot_toggles,
+            commands::set_pivot_collapsed,
+            commands::drill_pivot,
             commands::sort_range,
             commands::toggle_auto_filter,
             commands::auto_filter,

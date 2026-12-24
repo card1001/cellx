@@ -79,6 +79,9 @@ impl Workbook {
         for x in &mut self.pivots {
             x.sheet = map(x.sheet);
         }
+        for x in &mut self.threads {
+            x.sheet = map(x.sheet);
+        }
         for x in &mut self.filters {
             x.sheet = map(x.sheet);
         }
@@ -102,6 +105,7 @@ impl Workbook {
     fn copy_sheet_state(&mut self, from: u32, to: u32) {
         let copied: Vec<_> = self.bridges.iter().filter(|((s, _, _), _)| *s == from).map(|((_, r, c), b)| ((to, *r, *c), b.clone())).collect();
         self.bridges.extend(copied);
+        self.copy_sheet_comments(from, to);
         let charts: Vec<_> = self.charts.iter().filter(|c| c.sheet == from).cloned().collect();
         let names = self.sheet_names();
         for mut c in charts {

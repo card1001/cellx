@@ -153,7 +153,7 @@ impl Workbook {
             sheet,
             name: format!("그림 {number}"),
             mime: mime.to_string(),
-            anchor: Anchor { row, col, dx: 0.0, dy: 0.0, width: (w * scale).round(), height: (h * scale).round() },
+            anchor: Anchor { row, col, dx: 0.0, dy: 0.0, width: (w * scale).round(), height: (h * scale).round(), no_print: false },
             ratio: w / h,
             data: Blob(Arc::new(bytes)),
         };
@@ -226,6 +226,7 @@ impl Workbook {
                 (
                     p.sheet,
                     PictureXml {
+                        no_print: p.anchor.no_print,
                         name: p.name.clone(),
                         ext: extension(&p.mime),
                         data: p.data.0.clone(),
@@ -265,7 +266,7 @@ impl Workbook {
                 sheet,
                 name: if ip.name.is_empty() { format!("그림 {number}") } else { ip.name },
                 mime: mime.to_string(),
-                anchor: Anchor { row: ip.from.row + 1, col: ip.from.col + 1, dx, dy, width: width.max(4.0), height: height.max(4.0) },
+                anchor: Anchor { row: ip.from.row + 1, col: ip.from.col + 1, dx, dy, width: width.max(4.0), height: height.max(4.0), no_print: ip.no_print },
                 ratio: if w > 0 && h > 0 { w as f64 / h as f64 } else { width / height.max(1.0) },
                 data: Blob(Arc::new(ip.data)),
             });
