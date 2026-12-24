@@ -240,6 +240,7 @@ impl Workbook {
         }
         self.charts.retain(|c| c.sheet != sheet);
         self.pivots.retain(|p| p.sheet != sheet);
+        self.unlink_pivot_charts();
         self.filters.retain(|f| f.sheet != sheet);
         self.validations.retain(|v| v.sheet != sheet);
         for f in &mut self.filters {
@@ -507,13 +508,18 @@ impl Workbook {
             waterfall_colors: Default::default(),
             quartile_inclusive: false,
             error_bars: Vec::new(),
+            pivot: None,
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0, no_print: false },
             original: None,
         }
     }
 
     /// Inserts a chart of `range` next to it (삽입 → 차트), 480×288 px like Excel's default.
+    /// Cells of a pivot table give a pivot chart.
     pub fn add_chart(&mut self, sheet: u32, kind: ChartKind, range: CellRange) -> Result<Chart> {
+        if let Some(pivot) = self.pivot_of_range(sheet, range) {
+            return self.add_pivot_chart(pivot, kind);
+        }
         let chart = self.new_chart(sheet, kind, range);
         if kind.stock() || kind == ChartKind::Treemap {
             crate::stockfunnel::check_series(kind, &self.resolve_chart(&chart)?)?;
@@ -525,6 +531,7 @@ impl Workbook {
     }
 
     pub fn update_chart(&mut self, mut chart: Chart) -> Result<()> {
+        let of_pivot = self.keep_pivot(&mut chart)?;
         if parse_range(&chart.range).is_none() {
             return Err(CellxError::Calc(format!("데이터 범위가 올바르지 않습니다: {}", chart.range)));
         }
@@ -533,11 +540,13 @@ impl Workbook {
             chart.original = old.original.clone();
         }
         let resolved = self.resolve_chart(&chart)?;
-        if chart.series_kinds.len() > resolved.series.len() {
+        // Settings of series a pivot does not show now wait for them to return.
+        let series = if of_pivot { usize::MAX } else { resolved.series.len() };
+        if chart.series_kinds.len() > series {
             return Err(CellxError::Calc("계열별 차트 설정 개수가 데이터 계열 수보다 많습니다".into()));
         }
         let mut seen = std::collections::HashSet::new();
-        if chart.secondary_axis_series.iter().any(|i| *i >= resolved.series.len() || !seen.insert(*i)) {
+        if chart.secondary_axis_series.iter().any(|i| *i >= series || !seen.insert(*i)) {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
         crate::chartkinds::check(&chart)?;
@@ -546,7 +555,7 @@ impl Workbook {
         if self.charts.iter().any(|c| c.id == chart.id && (c.kind, &c.range, c.series_in_rows) != (chart.kind, &chart.range, chart.series_in_rows)) {
             crate::stockfunnel::check_series(chart.kind, &resolved)?;
         }
-        self.check_error_bars(&mut chart, resolved.series.len())?;
+        self.check_error_bars(&mut chart, series)?;
         let has_combo = chart.series_kinds.iter().flatten().any(|kind| *kind != chart.kind);
         if has_combo {
             let supported = |kind: ChartKind| matches!(kind, ChartKind::Column | ChartKind::Line | ChartKind::Area);
@@ -601,6 +610,9 @@ impl Workbook {
                 |r| m.is_row_hidden(sheet, r).unwrap_or(false),
                 |col| m.is_column_hidden(sheet, col).unwrap_or(false),
             );
+            if let Some(p) = &data.pivot {
+                data.hidden_points = (0..p.rows.len()).filter(|i| m.is_row_hidden(sheet, p.rows[*i]).unwrap_or(false)).collect();
+            }
         }
         let mut data = crate::chartkinds::derive(c, data);
         if let Some(o) = &c.original {
@@ -631,7 +643,10 @@ impl Workbook {
         })
     }
 
-    fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
+    pub(crate) fn resolve_chart(&self, c: &Chart) -> Result<ChartData> {
+        if let Some(data) = self.pivot_chart_data(c) {
+            return Ok(data);
+        }
         // A treemap reads its range its own way, and keeps nothing of a file's chart.
         if c.kind == ChartKind::Treemap {
             return self.treemap_data(c);
@@ -806,6 +821,7 @@ impl Workbook {
                 error_bars: if c.kind.derived() { Vec::new() } else { self.error_bar_parts(c, &data) },
                 source: crate::chartkinds::ChartSource::of(c),
                 legend: c.legend,
+                pivot_source: c.pivot.and_then(|id| pivot_xml.iter().find(|x| x.id == id)).and_then(|x| Some(format!("{}!{}", names.get(x.sheet as usize)?, x.name))),
                 data_sheet: names.get(data.sheet as usize).cloned().unwrap_or_default(),
                 data,
                 from,
@@ -813,7 +829,7 @@ impl Workbook {
             };
             if let Some(o) = &c.original {
                 let part = self.with_cells(c, |cells| crate::chartkeep::patched(c, o, &xml, cells));
-                xml.original = part.map(|part| (part, o.file.clone()));
+                xml.original = part.map(|part| (crate::chartkeep::set_pivot_source(part, xml.pivot_source.as_deref()), o.file.clone()));
             }
             p.charts.push(xml);
         }
@@ -832,6 +848,7 @@ impl Workbook {
         self.power_query_parts = crate::powerquery::read_power_query_parts(xlsx);
         self.model_mut().external_books = std::sync::Arc::new(ooxml::external_books(&self.external_links));
         let pivot_names = self.import_pivot_tables(xlsx);
+        self.link_pivot_charts(&pivot_names);
         self.import_slicers(xlsx, &pivot_names);
         self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
         // CellX writes these names itself on save.
@@ -912,6 +929,8 @@ impl Workbook {
                     rows_wise = r0 == r1 && c1 > c0;
                     sheet_name = sn.clone();
                 }
+                // Also of a list of ranges, `(Sheet1!$A$2:$A$3,Sheet1!$A$5)`.
+                let (r1, c1) = refs::ref_spans(&format!("={f}")).iter().fold((r1, c1), |(r, c), s| (r.max(s.r1), c.max(s.c1)));
                 bounds = Some(match bounds {
                     None => (r0, c0, r1, c1),
                     Some((a, b, c, d)) => (a.min(r0), b.min(c0), c.max(r1), d.max(c1)),
@@ -985,6 +1004,7 @@ impl Workbook {
                     height: height.max(40.0),
                     no_print: ic.no_print,
                 },
+                pivot: None,
                 original: None,
             };
             // A stock chart saved as a line chart, its columns not being those of a
@@ -1446,6 +1466,7 @@ impl Workbook {
                 self.um.range_clear_all(&area.area(p.sheet))?;
             }
             self.pivots.retain(|x| x.id != id);
+            self.unlink_pivot_charts();
             for slicer in &mut self.slicers {
                 slicer.linked_pivots.retain(|p| *p != id);
                 if slicer.pivot == Some(id) && !slicer.linked_pivots.is_empty() {
@@ -1526,6 +1547,7 @@ impl Workbook {
         self.pivot_slicer_items.clear();
         let text = |r: i32, c: i32| crate::pivotxml::layout_text(grid.cells.get(r as usize).and_then(|row| row.get(c as usize)).unwrap_or(&Scalar::Empty));
         def.lookup = crate::pivotxml::cellx_layout(def, text).map(std::sync::Arc::new);
+        self.follow_pivot(def);
         Ok(())
     }
 

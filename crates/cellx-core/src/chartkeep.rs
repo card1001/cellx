@@ -189,13 +189,21 @@ impl Chart {
         }
     }
 
+    /// The chart as it now is counts as the one of the file.
+    pub(crate) fn rebase_original(&mut self) {
+        let base = Chart { original: None, ..self.clone() };
+        if let Some(o) = &mut self.original {
+            Arc::make_mut(&mut o.followed).base = base;
+        }
+    }
+
     fn kind_of(&self, series: usize) -> ChartKind {
         self.series_kinds.get(series).and_then(|k| *k).unwrap_or(self.kind)
     }
 
     /// Whether the user changed nothing but the place of the chart.
     fn same_as(&self, base: &Chart) -> bool {
-        let c = Chart { id: base.id, sheet: base.sheet, anchor: base.anchor.clone(), original: None, ..self.clone() };
+        let c = Chart { id: base.id, sheet: base.sheet, pivot: base.pivot, anchor: base.anchor.clone(), original: None, ..self.clone() };
         c == *base
     }
 }
@@ -646,7 +654,8 @@ pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells
     let b = &o.followed.base;
     // Turning a chart into a stock chart, or out of one, rewrites the plot.
     let derived = c.kind.derived() || b.kind.derived() || (c.kind != b.kind && (c.kind.stock() || b.kind.stock()));
-    if !derived && o.followed.refs == o.file.refs && c.same_as(b) {
+    let moved = ch.data.pivot.as_ref().is_some_and(|p| p.rewritten) && !same_cells(&o.file.xml, ch);
+    if !derived && !moved && o.followed.refs == o.file.refs && c.same_as(b) {
         return Some(o.file.xml.clone());
     }
     // A stock chart that lost a series cannot stay one.
@@ -657,7 +666,7 @@ pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells
     let names = Names::of(&mut root)?;
     // Other ends of the same range: every reference moves with them, also
     // those CellX does not know (levels of categories).
-    let refs = o.refs_for(c, cells).filter(|r| c.range == b.range || o.data_of(c, r, cells).is_some());
+    let refs = o.refs_for(c, cells).filter(|_| !moved).filter(|r| c.range == b.range || o.data_of(c, r, cells).is_some());
     let rebuild = refs.is_none();
     set_refs(&names, &mut root, refs.as_deref().unwrap_or(&o.followed.refs), cells);
     let (_, mut own) = parse(&crate::ooxml::chart_xml(ch))?;
@@ -682,6 +691,80 @@ pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells
     // Never write a part that is not XML.
     roxmltree::Document::parse(&out).ok()?;
     Some(out)
+}
+
+/// Whether the part `xml` shows the cells a pivot chart now has.
+fn same_cells(xml: &str, ch: &ChartXml) -> bool {
+    let cells = |xml: &str| -> Option<Vec<Option<String>>> {
+        let (_, root) = parse(xml)?;
+        let plot = plot(&root)?;
+        let of = |p: &Place| {
+            let s = series(plot, &p.idx);
+            ["tx", "cat", "val"].map(|part| s.and_then(|s| s.child(part)?.els().next()?.child("f")).map(|f| f.text()))
+        };
+        Some(places(plot).iter().flat_map(of).collect())
+    };
+    let own = cells(&crate::ooxml::chart_xml(ch));
+    own.is_some() && cells(xml) == own
+}
+
+/// The pivot table a chart part names: `[Book1.xlsx]Sheet1!PivotTable1`.
+pub(crate) fn pivot_source(xml: &str) -> Option<String> {
+    if !xml.contains("pivotSource") {
+        return None;
+    }
+    let (_, root) = parse(xml)?;
+    root.at(&["pivotSource", "name"]).map(|n| n.text())
+}
+
+/// Gives a chart part the pivot table it names (`Sheet1!피벗 테이블1`). Without
+/// one it becomes an ordinary chart: CellX writes the pivot tables of a file
+/// again, with names of their own or as plain cells, and Excel must not look
+/// for a table that is not there.
+pub(crate) fn set_pivot_source(xml: String, name: Option<&str>) -> String {
+    if name.is_none() && !xml.contains("pivotSource") {
+        return xml;
+    }
+    let Some((prolog, mut root)) = parse(&xml) else { return xml };
+    match name {
+        Some(name) => {
+            let old = root.at(&["pivotSource", "name"]).map(|n| n.text());
+            // The name of the book, as the file has it.
+            let book = old.as_ref().and_then(|t| Some(&t[..=t.find(']')?])).unwrap_or("[]");
+            let new = format!("{book}{name}");
+            if old.as_ref() == Some(&new) {
+                return xml;
+            }
+            let c = root.name.strip_suffix("chartSpace").unwrap_or("c:").to_string();
+            let source = root.child_mut("pivotSource").and_then(|s| s.child_mut("name"));
+            if let Some(n) = source {
+                n.set_text(&new);
+            } else {
+                let el = |name: &str| El { name: format!("{c}{name}"), attrs: Vec::new(), kids: Vec::new() };
+                let (mut source, mut name, mut fmt) = (el("pivotSource"), el("name"), el("fmtId"));
+                name.set_text(&new);
+                fmt.set_attr("val", "0");
+                source.kids = vec![Node::El(name), Node::El(fmt)];
+                root.put(source, CHART_SPACE);
+            }
+        }
+        None => {
+            root.remove("pivotSource");
+            if let Some(chart) = root.child_mut("chart") {
+                chart.remove("pivotFmts");
+            }
+            // `c14:pivotOptions`: the field buttons.
+            if let Some(list) = root.child_mut("extLst") {
+                list.retain_els(|e| e.child("pivotOptions").is_none());
+                if list.els().next().is_none() {
+                    root.remove("extLst");
+                }
+            }
+        }
+    }
+    let mut out = prolog;
+    root.write(&mut out);
+    if roxmltree::Document::parse(&out).is_ok() { out } else { xml }
 }
 
 /// Rows or columns holding a series were deleted: the series goes too.
@@ -1117,6 +1200,17 @@ impl Edit<'_> {
                 }
                 continue;
             };
+            if self.ch.data.pivot.is_some() {
+                // The cells between the subtotals of a pivot, as CellX cached them.
+                let mut new = new.clone();
+                let format = ser.child(part).and_then(|p| p.at(&["numRef", "numCache", "formatCode"])).map(|f| f.text());
+                let cache = new.child_mut("numRef").and_then(|r| r.child_mut("numCache")).and_then(|c| c.child_mut("formatCode"));
+                if let (Some(format), Some(code)) = (format, cache) {
+                    code.set_text(&format);
+                }
+                ser.put(new, order);
+                continue;
+            }
             let text = new_ref.child("f").map(|f| f.text()).unwrap_or_default();
             // Categories that are numbers or dates keep their number format.
             let numbers = || {
@@ -1825,6 +1919,7 @@ impl ChartOriginal {
             tree: None,
             note: None,
             look: None,
+            pivot: None,
         })
     }
 
@@ -1900,4 +1995,4 @@ impl ChartOriginal {
 
 #[cfg(test)]
 #[path = "chartkeep_tests.rs"]
-mod tests;
+pub(crate) mod tests;

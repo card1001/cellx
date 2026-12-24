@@ -214,6 +214,7 @@ impl Workbook {
             tree: Some(tree),
             note: negative.then(|| "negative".into()),
             look: None,
+            pivot: None,
         })
     }
 

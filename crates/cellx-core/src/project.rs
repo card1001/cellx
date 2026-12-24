@@ -5,6 +5,7 @@
 //! workbook.xlsx   the sheets, readable by Excel if extracted
 //! bridges.json    the original bridge formulas (the xlsx holds their results)
 //! pivots.json     pivot table definitions (the xlsx holds their output; memos and charts are in the xlsx)
+//! pivot_charts.json which charts of the xlsx show which pivot table (left out without any)
 //! slicers.json    pivot table slicers (table slicers are in the xlsx)
 //! watches.json    조사식 창: the watched cells
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
@@ -23,6 +24,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -156,7 +158,7 @@ pub struct SavedTransformRun {
 /// Version 2 added model pivots and measure cards. Version 3 prevents older
 /// readers from silently discarding dashboard filters when saving a project.
 /// Version 4 does the same for what came after 0.1.1: timelines, 값 표시 형식,
-/// calculated fields and subtotals of pivots, solver models and watches, and
+/// calculated fields and subtotals of pivots, pivot charts, solver models and watches, and
 /// objects with 개체 인쇄 off.
 pub const FORMAT_VERSION: u32 = 4;
 
@@ -167,7 +169,7 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || !p.collapsed.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    if !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
+    if !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() {
         return 4;
     }
     // Stock and funnel charts would be left out, and treemaps with their file.
@@ -201,13 +203,16 @@ struct StoredBridge {
 
 /// A fresh working directory for a project's data engine file.
 pub fn new_work_dir() -> Result<PathBuf> {
+    // Two threads can read the same time.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir()
         .join("cellx")
-        .join(format!("{}-{nanos}", std::process::id()));
+        .join(format!("{}-{nanos}-{count}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -322,6 +327,12 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
 
         zip_err(zip.start_file("pivots.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivots()).map_err(json_err)?)?;
+
+        let links = wb.pivot_chart_links();
+        if !links.is_empty() {
+            zip_err(zip.start_file("pivot_charts.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&links).map_err(json_err)?)?;
+        }
 
         zip_err(zip.start_file("slicers.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivot_slicers()).map_err(json_err)?)?;
@@ -477,6 +488,11 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     if let Ok(bytes) = read_entry(&mut zip, "pivots.json") {
         let pivots: Vec<PivotDef> = serde_json::from_slice(&bytes).map_err(json_err)?;
         wb.set_pivots(pivots);
+        let links: Vec<crate::pivotchart::PivotChartLink> = match read_entry(&mut zip, "pivot_charts.json") {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(json_err)?,
+            Err(_) => Vec::new(),
+        };
+        wb.set_pivot_chart_links(&links);
         // Pivot slicers refer to the pivots by id: those of pivots.json, not the
         // ones read from the xlsx. Projects before pivot slicers have none.
         let slicers = match read_entry(&mut zip, "slicers.json") {
@@ -781,6 +797,16 @@ mod tests {
         wb.save_dashboard(dashboard).unwrap();
         save_project(&mut wb, &path).unwrap();
         assert_eq!(manifest_version(&path), 1);
+    }
+
+    #[test]
+    fn work_dirs_made_at_the_same_time_differ() {
+        let make = || (0..500).map(|_| new_work_dir().unwrap()).collect::<Vec<_>>();
+        let threads: Vec<_> = (0..4).map(|_| std::thread::spawn(make)).collect();
+        let all: Vec<PathBuf> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+        let different: std::collections::HashSet<&PathBuf> = all.iter().collect();
+        assert_eq!(different.len(), all.len());
+        all.iter().for_each(|d| drop(std::fs::remove_dir(d)));
     }
 
     #[test]
