@@ -237,14 +237,28 @@ function cellCss(st: CellStyle | undefined, numeric: boolean, font: [string, num
     color: st?.color,
     background: st?.fill,
     textAlign: (st?.align ?? (numeric ? "right" : "left")) as React.CSSProperties["textAlign"],
-    verticalAlign: st?.valign === "top" ? "top" : st?.valign === "center" ? "middle" : "bottom",
     whiteSpace: st?.wrap ? "pre-wrap" : "pre",
-    textDecoration: [st?.underline ? "underline" : "", st?.strike ? "line-through" : ""].join(" ").trim() || undefined,
     borderTop: b(st?.border_top),
     borderRight: b(st?.border_right),
     borderBottom: b(st?.border_bottom),
     borderLeft: b(st?.border_left),
   };
+}
+
+/**
+ * A cell's text, out of the table's flow: a font taller than its row is cut, as
+ * in Excel, instead of stretching the row and pushing the page's last rows out.
+ */
+function CellText(props: { style?: CellStyle; children: string }) {
+  if (!props.children) return null;
+  const st = props.style;
+  return (
+    <div className="print-cell" style={{ alignItems: st?.valign === "top" ? "flex-start" : st?.valign === "center" ? "center" : "flex-end" }}>
+      <span style={{ textDecoration: [st?.underline ? "underline" : "", st?.strike ? "line-through" : ""].join(" ").trim() || undefined }}>
+        {props.children}
+      </span>
+    </div>
+  );
 }
 
 /**
@@ -344,7 +358,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
             {rowsToDraw.map((r) => {
               return (
                 <tr key={r} style={{ height: job.rowHeight(r) }}>
-                  {setup.headings && <th>{r}</th>}
+                  {setup.headings && <th><CellText style={{ valign: "center" }}>{String(r)}</CellText></th>}
                   {colsToDraw.map((c) => {
                     if (covered.has(`${r}:${c}`)) return null;
                     const m = spans.get(`${r}:${c}`);
@@ -353,7 +367,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     const cell = job.cells.get(m ? `${m.r}:${m.c}` : `${r}:${c}`);
                     return (
                       <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines)}>
-                        {!own ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}
+                        <CellText style={cell?.style}>{!own ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}</CellText>
                       </td>
                     );
                   })}
