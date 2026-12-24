@@ -7,6 +7,7 @@ import type { OverlayGeometry } from "../grid/Grid";
 import { boxNodes, bubbleNodes } from "./BubbleBox";
 import { errorBarNode, errorEnds } from "./ErrorBars";
 import { axisFormat, fixedScale, seriesPaint, visibleLook } from "../chartLook";
+import { DOWN_FILL, funnelNodes, groupColor, hasVolume, nodeName, noteText, stockNodes, stockSeries, treemapNodes, UP_FILL } from "./Chart3";
 import { radarNodes, WATERFALL_COLORS, waterfallColor } from "./ChartKinds";
 
 export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
@@ -22,6 +23,12 @@ export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
   { kind: "Waterfall", label: "폭포", icon: "▖▘" },
   { kind: "Bubble", label: "거품형", icon: "∘○" },
   { kind: "BoxPlot", label: "상자 수염", icon: "╂╂" },
+  { kind: "StockHlc", label: "주식형(고가-저가-종가)", icon: "┼┼" },
+  { kind: "StockOhlc", label: "주식형(시가-고가-저가-종가)", icon: "╪╪" },
+  { kind: "StockVhlc", label: "주식형(거래량-고가-저가-종가)", icon: "▮┼" },
+  { kind: "StockVohlc", label: "주식형(거래량-시가-고가-저가-종가)", icon: "▮╪" },
+  { kind: "Funnel", label: "깔때기", icon: "▼" },
+  { kind: "Treemap", label: "트리맵", icon: "▦" },
 ];
 
 /** Kinds Excel can stack; the others ignore the grouping. */
@@ -150,18 +157,33 @@ function onColor(hex: string): string {
 const labelText = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
 
 export function ChartSvg(props: ChartSettings & { data: ChartData; width: number; height: number; zoom?: number }) {
-  const { kind, width: W, height: H } = props;
+  const { width: W, height: H } = props;
+  // A stock chart short of a series (or with one hidden) is drawn as lines.
+  const short = (stockSeries(props.kind) ?? 0) > 0
+    && props.data.series.length - (props.data.hidden_series?.length ?? 0) !== stockSeries(props.kind);
+  const kind: ChartKind = short ? "Line" : props.kind;
+  const stock = stockSeries(kind) !== null;
+  const note = noteText(short ? "stock_count" : props.data.note);
   const visible = visibleChartData(props.data, props.seriesKinds, props.secondaryAxisSeries);
   const data = visible.data;
   const kindFor = (index: number): ChartKind => visible.seriesKinds?.[index] ?? kind;
   const secondary = new Set(visible.secondaryAxisSeries ?? []);
   const z = props.zoom ?? 1;
   const fs = 11 * z;
-  const titleH = data.title ? 30 * z : 10 * z;
+  const titleH = (data.title ? 30 * z : 10 * z) + (note ? 18 * z : 0);
   const legendH = props.legend ? 22 * z : 0;
   const pie = kind === "Pie" || kind === "Doughnut";
   const fallColors = props.waterfallColors ?? WATERFALL_COLORS;
-  const items = kind === "Waterfall"
+  const items: { name: string; color: string; border?: string }[] = stock
+    ? [
+        ...(hasVolume(kind) && data.series[0] ? [{ name: data.series[0].name, color: seriesPaint(data, 0, "Column").color }] : []),
+        ...(kind === "StockOhlc" || kind === "StockVohlc"
+          ? [{ name: tr("상승"), color: UP_FILL, border: DOWN_FILL }, { name: tr("하락"), color: DOWN_FILL }]
+          : [{ name: data.series[data.series.length - 1]?.name ?? "", color: DOWN_FILL }]),
+      ]
+    : kind === "Treemap"
+    ? (data.tree ?? []).map((n, i) => ({ name: nodeName(n), color: groupColor(i) }))
+    : kind === "Waterfall"
     ? [{ name: tr("증가"), color: fallColors.up }, { name: tr("감소"), color: fallColors.down }, { name: tr("총계"), color: fallColors.total }]
     : pie
     ? data.categories.map((c, i) => ({ name: c, color: seriesPaint(data, 0, kind, i).color }))
@@ -207,6 +229,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       }
       a0 = a1;
     });
+  } else if (stock || kind === "Funnel" || kind === "Treemap") {
+    const box = { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) };
+    const at = { data, box, zoom: z, fontSize: fs, font: FONT, fmt, label };
+    out.push(...(stock ? stockNodes({ ...at, kind }) : kind === "Funnel" ? funnelNodes(at) : treemapNodes({ ...at, dataLabels: !!props.dataLabels })));
   } else if (kind === "Radar") {
     out.push(...radarNodes({ data, box: { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label }));
   } else if (kind === "Bubble" || kind === "BoxPlot") {
@@ -519,7 +545,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     items.forEach((it, i) => {
       out.push(
         <g key={`lg${i}`}>
-          <rect x={x} y={y - sw / 2} width={sw} height={sw} fill={it.color} />
+          <rect x={x} y={y - sw / 2} width={sw} height={sw} fill={it.color} stroke={it.border} />
           <text x={x + sw + 4 * z} y={y + fs * 0.35} fontSize={fs} fill="#595959" fontFamily={FONT}>
             {it.name}
           </text>
@@ -535,6 +561,11 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       {data.title && (
         <text x={W / 2} y={21 * z} textAnchor="middle" fontSize={14 * z} fill="#595959" fontFamily={FONT}>
           {data.title}
+        </text>
+      )}
+      {note && (
+        <text className="chart-note" x={8 * z} y={titleH - 9 * z} fontSize={fs} fill="#C55A11" fontFamily={FONT}>
+          {`⚠ ${note}`}
         </text>
       )}
       {out}

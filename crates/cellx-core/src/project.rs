@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 
 use crate::data::DataStore;
+use crate::extras::ChartKind;
 use crate::error::{CellxError, Result};
 use crate::extras::PivotDef;
 use crate::report::ReportSpec;
@@ -166,6 +167,10 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
     if !wb.saved_lists().is_empty() || wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() {
+        return 4;
+    }
+    // Stock and funnel charts would be left out, and treemaps with their file.
+    if wb.charts.iter().any(|c| c.kind.stock() || matches!(c.kind, ChartKind::Funnel | ChartKind::Treemap)) {
         return 4;
     }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {
@@ -309,6 +314,11 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("workbook.xlsx", opts))?;
         zip.write_all(&xlsx)?;
 
+        if let Some(treemaps) = wb.saved_treemaps() {
+            zip_err(zip.start_file("treemaps.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&treemaps).map_err(json_err)?)?;
+        }
+
         zip_err(zip.start_file("pivots.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.pivots()).map_err(json_err)?)?;
 
@@ -437,6 +447,9 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     let mut wb = Workbook::from_model(model, store, Some(data_path))?;
     wb.set_bridges(bridges);
     wb.import_extras(&xlsx);
+    if let Ok(bytes) = read_entry(&mut zip, "treemaps.json") {
+        wb.restore_treemaps(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
     // Projects before the watch window have no watches.json.
     if let Ok(bytes) = read_entry(&mut zip, "watches.json") {
         wb.set_watches(serde_json::from_slice(&bytes).map_err(json_err)?);

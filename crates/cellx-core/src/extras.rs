@@ -32,6 +32,19 @@ pub enum ChartKind {
     Bubble,
     /// 상자 수염: quartiles, mean and outliers of each group of values.
     BoxPlot,
+    /// 주식형: 고가-저가-종가.
+    StockHlc,
+    /// 주식형: 시가-고가-저가-종가.
+    StockOhlc,
+    /// 주식형: 거래량-고가-저가-종가.
+    StockVhlc,
+    /// 주식형: 거래량-시가-고가-저가-종가.
+    StockVohlc,
+    /// 깔때기: centred bars, one under the other.
+    Funnel,
+    /// 트리맵: nested rectangles with areas proportional to the values
+    /// (`treemap`); kept in `.cellx` only.
+    Treemap,
 }
 
 /// How the series of a chart share the value axis (묶은·누적·100% 기준 누적).
@@ -52,12 +65,26 @@ impl ChartKind {
 
     /// Draws numbers worked out from the cells (`chartkinds`).
     pub fn derived(self) -> bool {
-        matches!(self, ChartKind::Histogram | ChartKind::Waterfall | ChartKind::BoxPlot)
+        matches!(self, ChartKind::Histogram | ChartKind::Waterfall | ChartKind::BoxPlot | ChartKind::Funnel | ChartKind::Treemap)
+    }
+
+    /// The value series a stock chart takes, in its fixed order.
+    pub fn stock_series(self) -> Option<usize> {
+        match self {
+            ChartKind::StockHlc => Some(3),
+            ChartKind::StockOhlc | ChartKind::StockVhlc => Some(4),
+            ChartKind::StockVohlc => Some(5),
+            _ => None,
+        }
+    }
+
+    pub fn stock(self) -> bool {
+        self.stock_series().is_some()
     }
 
     /// Kinds Excel has a linear trendline for, when not stacked.
     pub fn trendline(self) -> bool {
-        !self.derived() && !matches!(self, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Radar | ChartKind::Bubble)
+        !self.derived() && !self.stock() && !matches!(self, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Radar | ChartKind::Bubble)
     }
 }
 
@@ -189,6 +216,13 @@ pub struct ChartData {
     /// Error bars, lengths worked out (indexes into `series` and `categories`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub error_bars: Vec<DrawnErrorBars>,
+    /// The rectangles of a treemap: the top groups, largest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<Vec<crate::treemap::TreeNode>>,
+    /// What the user should know about the data (`stock_count`, `stock_order`,
+    /// `negative`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Colors and axis scales of the xlsx file the chart came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<ChartLook>,
@@ -281,6 +315,14 @@ pub fn chart_data(
         // One line is the values, even with a text among them.
         categories_present = false;
     }
+    // Excel's stock charts take exactly their series, and one line of
+    // categories (often dates, which are numbers) before them.
+    if let Some(n) = kind.stock_series() {
+        let lines = (lines1 - lines0 + 1) as usize;
+        if lines == n || lines == n + 1 {
+            categories_present = lines == n + 1;
+        }
+    }
     let first_pos = if names_present { pos0 + 1 } else { pos0 };
     let first_line = if categories_present { lines0 + 1 } else { lines0 };
 
@@ -332,7 +374,7 @@ pub fn chart_data(
     } else {
         String::new()
     };
-    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new(), look: None }
+    ChartData { title, categories, x_values, categories_ref, series, sheet, hidden_series: Vec::new(), hidden_points: Vec::new(), first_point: (first_pos - pos0) as usize, waterfall: None, boxes: None, error_bars: Vec::new(), tree: None, note: None, look: None }
 }
 
 // ---------------------------------------------------------------- pivot tables

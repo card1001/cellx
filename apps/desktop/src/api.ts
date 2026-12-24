@@ -70,7 +70,7 @@ export interface Memo {
   author: string;
 }
 
-export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall" | "Bubble" | "BoxPlot";
+export type ChartKind = "Column" | "Bar" | "Line" | "Pie" | "Doughnut" | "Area" | "Scatter" | "Radar" | "Histogram" | "Waterfall" | "Bubble" | "BoxPlot" | "StockHlc" | "StockOhlc" | "StockVhlc" | "StockVohlc" | "Funnel" | "Treemap";
 
 /** Bins of a histogram: automatic (Scott's rule), or a chosen width or number. */
 export type HistogramBins = "Auto" | { Width: number } | { Count: number };
@@ -348,6 +348,14 @@ export interface DrawnErrorBars {
   minus: (number | null)[];
 }
 
+/** A group or item of a treemap; `others` counts the small items summed in one. */
+export interface TreeNode {
+  label: string;
+  value: number;
+  others?: number;
+  children?: TreeNode[];
+}
+
 export interface ChartData {
   title: string;
   categories: string[];
@@ -366,6 +374,10 @@ export interface ChartData {
   error_bars?: DrawnErrorBars[];
   /** Formatting of the xlsx file the chart came from. */
   look?: ChartLook | null;
+  /** The rectangles of a treemap, largest first. */
+  tree?: TreeNode[] | null;
+  /** What the core tells about the data (`stock_count`, `stock_order`, `negative`). */
+  note?: string | null;
 }
 
 /** Colors as `#RRGGBB`, or `none` where the file turns them off. */
