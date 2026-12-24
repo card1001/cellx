@@ -54,6 +54,8 @@ import { CF_STYLES, COLOR_SCALES, colorScaleRule, DATA_BARS, dataBarRule, highli
 import { QuickAnalysis, type QuickFormat, type QuickTab } from "./components/QuickAnalysis";
 import { loadQuickButton, planTotals, sampleRange, saveQuickButton, shapeOf, type TotalDir, type TotalFn } from "./quickAnalysis";
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
+import { ChartFormatPanel } from "./components/ChartFormatPanel";
+import type { FormatPart } from "./chartFormat";
 import { kindsFor } from "./components/PivotChart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
@@ -253,6 +255,8 @@ export default function App() {
   const [openComment, setOpenComment] = useState<(Pos & { sheet: number }) | null>(null);
   const [hoverComment, setHoverComment] = useState<Pos | null>(null);
   const [showComments, setShowComments] = useState(false);
+  /** 차트 서식: the chart it is open for, and the part shown. */
+  const [chartFormat, setChartFormat] = useState<{ id: number; part: FormatPart | null } | null>(null);
   const [commentAuthor, setCommentAuthor] = useState(loadCommentAuthor);
   const [, force] = useState(0);
   const gridPerf = useRef({ renderMs: 0, commits: 0 });
@@ -3514,12 +3518,14 @@ export default function App() {
                       }}
                       onChange={(c) => void updateChart(c)}
                       onEdit={(c) => setDialog({ kind: "chart", chart: c })}
-                      onContextMenu={(c, x, y) =>
+                      onFormat={(c, part) => setChartFormat({ id: c.id, part })}
+                      onContextMenu={(c, x, y, part) =>
                         setMenu({
                           x,
                           y,
                           items: [
                             { label: "차트 편집...", onClick: () => setDialog({ kind: "chart", chart: c }) },
+                            { label: "차트 서식...", onClick: () => setChartFormat({ id: c.id, part }) },
                             { separator: true },
                             ...kindsFor(CHART_KINDS, c).map((k) => ({ label: k.label, checked: c.kind === k.kind, onClick: () => void updateChart({ ...c, kind: k.kind }) })),
                             { separator: true },
@@ -4221,6 +4227,21 @@ export default function App() {
           }}
         />
       )}
+      {charts.filter((c) => c.id === chartFormat?.id).map((c) => (
+        <ChartFormatPanel
+          key={c.id}
+          chart={c}
+          part={chartFormat!.part}
+          version={chartVersion}
+          onPart={(part) => setChartFormat({ id: c.id, part })}
+          onChange={(next) => void updateChart(next)}
+          onEdit={(chart) => setDialog({ kind: "chart", chart })}
+          onClose={() => {
+            setChartFormat(null);
+            focusGrid();
+          }}
+        />
+      ))}
       {showComments && (
         <CommentsPanel version={watchVersion} sheets={info?.sheets ?? []} onGoTo={goToComment} onClose={() => setShowComments(false)} />
       )}

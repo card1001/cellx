@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::chartkeep::format::ChartFormat;
 use crate::extras::{Chart, ChartData, ChartKind, Series, WaterfallBar};
 use crate::ooxml::{abs_range, esc, str_cache, ChartXml};
 use crate::{CellxError, Result};
@@ -234,6 +235,9 @@ pub struct ChartSource {
     pub waterfall_colors: WaterfallColors,
     #[serde(default)]
     pub quartile_inclusive: bool,
+    /// Kept here because the plot is made anew from these settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<ChartFormat>,
 }
 
 impl ChartSource {
@@ -247,6 +251,7 @@ impl ChartSource {
             totals: c.totals.clone(),
             waterfall_colors: c.waterfall_colors.clone(),
             quartile_inclusive: c.quartile_inclusive,
+            format: c.format.clone(),
         })
     }
 
@@ -258,7 +263,8 @@ impl ChartSource {
     pub(crate) fn read(doc: &roxmltree::Document) -> Option<ChartSource> {
         let ext = doc.root_element().children().find(|n| n.has_tag_name("extLst"))?
             .children().find(|n| n.has_tag_name("ext") && n.attribute("uri") == Some(EXT_URI))?;
-        let source: ChartSource = serde_json::from_str(ext.children().find(|n| n.has_tag_name((EXT_NS, "source")))?.text()?).ok()?;
+        let mut source: ChartSource = serde_json::from_str(ext.children().find(|n| n.has_tag_name((EXT_NS, "source")))?.text()?).ok()?;
+        source.format = source.format.filter(|f| f.check().is_ok());
         let c = &source.waterfall_colors;
         let colors_ok = [&c.up, &c.down, &c.total].into_iter().all(|s| is_color(s));
         ((source.kind.derived() && source.kind != ChartKind::Treemap || source.kind.stock()) && colors_ok && crate::extras::parse_range(&source.range).is_some()).then_some(source)

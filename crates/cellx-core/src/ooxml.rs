@@ -10,7 +10,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::datatools::{AutoFilter, ColumnFilter, ErrorStyle, FilterCondition, FilterOp, Validation, ValidationKind, ValidationOp};
 use crate::error::{CellxError, Result};
-use crate::chartkeep::{Frame, RelatedPart};
+use crate::chartkeep::{format::ChartFormat, Frame, RelatedPart};
 use crate::chartkinds::ChartSource;
 use crate::extras::{ChartData, ChartGrouping, ChartKind};
 use crate::sheetopts::{FitMode, PageSetup, SheetProtection};
@@ -46,6 +46,8 @@ pub struct ChartXml {
     pub original: Option<(String, std::sync::Arc<crate::chartkeep::ChartFile>)>,
     pub trendline: bool,
     pub kind: ChartKind,
+    /// What the user set in 차트 서식.
+    pub format: Option<ChartFormat>,
     pub series_kinds: Vec<Option<ChartKind>>,
     pub secondary_axis_series: Vec<usize>,
     pub secondary_axis_min: Option<f64>,
@@ -1789,7 +1791,12 @@ fn axis_title_xml(title: &str, vertical: bool) -> String {
     format!(r#"<c:title><c:tx><c:rich>{body}<a:p><a:pPr><a:defRPr sz="1000" b="0"/></a:pPr><a:r><a:rPr lang="ko-KR" sz="1000" b="0"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#, esc(title))
 }
 
+/// The chart part CellX writes, with the formatting the user gave the chart.
 pub(crate) fn chart_xml(ch: &ChartXml) -> String {
+    crate::chartkeep::format::formatted(plain_chart_xml(ch), ch)
+}
+
+pub(crate) fn plain_chart_xml(ch: &ChartXml) -> String {
     let d = &ch.data;
     let sheet = &ch.data_sheet;
     // A stock chart takes exactly its series; with others Excel calls the file

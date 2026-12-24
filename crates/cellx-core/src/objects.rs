@@ -509,6 +509,7 @@ impl Workbook {
             quartile_inclusive: false,
             error_bars: Vec::new(),
             pivot: None,
+            format: None,
             anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0, no_print: false },
             original: None,
         }
@@ -550,6 +551,13 @@ impl Workbook {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
         crate::chartkinds::check(&chart)?;
+        chart.format = chart.format.take().filter(|f| *f != Default::default());
+        if let Some(f) = &chart.format {
+            f.check()?;
+            if let Some(look) = self.chart_look(&chart, &resolved) {
+                crate::chartkeep::format::check_scales(&look)?;
+            }
+        }
         // A change to a stock chart of the wrong shape is refused; data that
         // lost a column later is told about instead (`ChartData::note`).
         if self.charts.iter().any(|c| c.id == chart.id && (c.kind, &c.range, c.series_in_rows) != (chart.kind, &chart.range, chart.series_in_rows)) {
@@ -594,13 +602,25 @@ impl Workbook {
             .iter()
             .find(|c| c.id == id)
             .ok_or_else(|| CellxError::Calc("차트가 없습니다".into()))?;
-        self.drawn_chart(c)
+        let mut data = self.drawn_chart(c)?;
+        data.theme = crate::chartkeep::format::theme_palette(&self.model().workbook.theme);
+        Ok(data)
+    }
+
+    /// The formatting to draw: the file's, with what the user set on top.
+    fn chart_look(&self, c: &Chart, data: &ChartData) -> Option<crate::chartkeep::ChartLook> {
+        let of_file = c.original.as_ref().and_then(|o| o.look(c, data));
+        match &c.format {
+            Some(f) => f.over(of_file, c, data.series.len(), &self.model().workbook.theme),
+            None => of_file,
+        }
     }
 
     /// The data of a chart with hidden cells marked, and bins or bars worked out.
     fn drawn_chart(&self, c: &Chart) -> Result<ChartData> {
         let mut data = self.resolve_chart(c)?;
         if c.kind == ChartKind::Treemap {
+            data.look = self.chart_look(c, &data);
             return Ok(data);
         }
         if !c.show_hidden {
@@ -615,8 +635,8 @@ impl Workbook {
             }
         }
         let mut data = crate::chartkinds::derive(c, data);
+        data.look = self.chart_look(c, &data);
         if let Some(o) = &c.original {
-            data.look = o.look(c, &data);
             if let Some((sheet, row, col)) = o.title_cell(c) {
                 if let Ok(sheet) = self.sheet_index(Some(&sheet), c.sheet) {
                     data.title = self.model().get_formatted_cell_value(sheet, row, col).unwrap_or_default();
@@ -809,6 +829,7 @@ impl Workbook {
                 no_print: c.anchor.no_print,
                 trendline: c.trendline,
                 kind: c.kind,
+                format: c.format.clone(),
                 series_kinds: c.series_kinds.clone(),
                 secondary_axis_series: c.secondary_axis_series.clone(),
                 secondary_axis_min: c.secondary_axis_min,
@@ -946,9 +967,9 @@ impl Workbook {
             };
             let stand_in = ic.source.as_ref().is_some_and(|s| s.kind.stock());
             // A histogram or waterfall CellX saved says itself what it is made from.
-            let (range, rows_wise, bins, totals, waterfall_colors, quartile_inclusive) = match ic.source {
-                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors, s.quartile_inclusive),
-                None => (range, rows_wise, Default::default(), Vec::new(), Default::default(), false),
+            let (range, rows_wise, bins, totals, waterfall_colors, quartile_inclusive, format) = match ic.source {
+                Some(s) => (s.range, s.series_in_rows, s.bins, s.totals, s.waterfall_colors, s.quartile_inclusive, s.format),
+                None => (range, rows_wise, Default::default(), Vec::new(), Default::default(), false, None),
             };
             let dx = ic.from.col_off as f64 / EMU_PER_PX;
             let dy = ic.from.row_off as f64 / EMU_PER_PX;
@@ -1006,6 +1027,7 @@ impl Workbook {
                     no_print: ic.no_print,
                 },
                 pivot: None,
+                format,
                 original: None,
             };
             // A stock chart saved as a line chart, its columns not being those of a

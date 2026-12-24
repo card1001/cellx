@@ -215,6 +215,7 @@ impl Workbook {
             note: negative.then(|| "negative".into()),
             look: None,
             pivot: None,
+            theme: Vec::new(),
         })
     }
 

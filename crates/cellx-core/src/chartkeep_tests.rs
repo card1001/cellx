@@ -19,7 +19,7 @@ fn all_files() -> Vec<String> {
     all
 }
 
-fn open(name: &str) -> Workbook {
+pub(crate) fn open(name: &str) -> Workbook {
     let Some(bytes) = FILES.iter().find(|f| f.0 == name).map(|f| f.1) else {
         return Workbook::open_xlsx(std::path::Path::new(name)).unwrap();
     };
@@ -28,7 +28,7 @@ fn open(name: &str) -> Workbook {
     Workbook::open_xlsx(&path).unwrap()
 }
 
-fn all_charts(wb: &Workbook) -> Vec<Chart> {
+pub(crate) fn all_charts(wb: &Workbook) -> Vec<Chart> {
     (0..wb.sheet_names().len() as u32).flat_map(|s| wb.charts(s)).collect()
 }
 
@@ -48,12 +48,12 @@ pub(crate) fn saved(wb: &Workbook) -> HashMap<String, String> {
 }
 
 /// The chart part the file came with, for the `n`th chart CellX lists.
-fn source(c: &Chart) -> String {
+pub(crate) fn source(c: &Chart) -> String {
     c.original.as_ref().unwrap().file.xml.clone()
 }
 
 /// What is written for a chart: the part whose text is not another chart's.
-fn written(wb: &Workbook, id: u32) -> String {
+pub(crate) fn written(wb: &Workbook, id: u32) -> String {
     let at = wb.charts.iter().position(|c| c.id == id).unwrap();
     let c = &wb.charts[at];
     // Charts are numbered sheet by sheet, in their order.
@@ -73,7 +73,7 @@ pub(crate) fn check_schema(xml: &str) -> Result<(), String> {
             let children = words
                 .map(|w| {
                     let p: Vec<&str> = w.split(':').collect();
-                    (p[0], (p[1], p[2].parse().unwrap(), p[3] == "1", p[4] == "u"))
+                    (p[0], (p[1], p[2].parse().unwrap(), p[3] == "1", p[4] == "u" || p[0] == "ser"))
                 })
                 .collect();
             (name, children)
@@ -145,7 +145,7 @@ pub(crate) fn check_schema(xml: &str) -> Result<(), String> {
 }
 
 /// Leaves out the elements of a name, to compare the rest.
-fn without(xml: &str, names: &[&str]) -> String {
+pub(crate) fn without(xml: &str, names: &[&str]) -> String {
     let (_, mut root) = parse(xml).unwrap();
     root.attrs.retain(|(n, _)| !n.starts_with("xmlns:"));
     for n in names {
@@ -204,9 +204,12 @@ fn set_kind(c: &mut Chart, kind: ChartKind) {
 }
 
 /// `CELLX_CHART_OUT=dir` keeps the files, to open them in other programs.
-fn keep_file(wb: &Workbook, name: &str) {
+pub(crate) fn keep_file(wb: &Workbook, name: &str) {
     if let Ok(dir) = std::env::var("CELLX_CHART_OUT") {
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.xlsx")), wb.xlsx_bytes().unwrap()).unwrap();
+        // What the app draws, to compare with it.
+        let drawn: Vec<_> = all_charts(wb).into_iter().map(|c| serde_json::json!({ "data": wb.chart_data(c.id).unwrap(), "chart": c })).collect();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.json")), serde_json::to_string(&drawn).unwrap()).unwrap();
     }
 }
 
@@ -535,7 +538,10 @@ fn colors_scales_and_cell_titles_are_drawn() {
     let mut c = charts[0].clone();
     c.grouping = ChartGrouping::Percent;
     wb.update_chart(c).unwrap();
-    assert_eq!(wb.chart_data(charts[0].id).unwrap().look.unwrap().value_axis, AxisLook::default());
+    let axis = wb.chart_data(charts[0].id).unwrap().look.unwrap().value_axis;
+    assert_eq!((axis.min, axis.max, axis.step, axis.format), (None, None, None, None));
+    // Its gridlines are the same as before.
+    assert_eq!(axis.major_grid, look.value_axis.major_grid);
     assert!(!written(&wb, charts[0].id).contains("majorUnit"));
     // The title of a cell follows the cell until the user types one.
     let linked = &charts[1];

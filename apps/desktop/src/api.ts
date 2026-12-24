@@ -338,6 +338,7 @@ export interface Chart {
   error_bars?: ErrorBars[];
   /** 피벗 차트: the pivot table it shows; `range` then follows the pivot. */
   pivot?: number | null;
+  format?: ChartFormat | null;
   anchor: ChartAnchor;
 }
 
@@ -401,6 +402,8 @@ export interface ChartData {
   note?: string | null;
   /** A pivot chart: the labels of each row field, outermost first, when there are several. */
   pivot?: { levels: string[][] } | null;
+  /** Theme colors of the workbook: bg1, tx1, bg2, tx2, accent1 to accent6. */
+  theme?: string[];
 }
 
 /** Colors as `#RRGGBB`, or `none` where the file turns them off. */
@@ -410,6 +413,12 @@ export interface SeriesLook {
   /** In pixels. */
   line_width?: number;
   marker?: string;
+  /** A dash of the file format (`sysDot`, `dash`...); solid when absent. */
+  dash?: string;
+  /** Shape of the markers, when one is set. */
+  symbol?: string;
+  /** Of the markers, in points. */
+  size?: number;
   /** Points with a formatting of their own, by index. */
   points?: Record<number, SeriesLook>;
 }
@@ -420,13 +429,80 @@ export interface AxisLook {
   step?: number;
   /** A number format of the axis itself, not the one of the cells. */
   format?: string;
+  /** The base of a logarithmic scale. */
+  log?: number;
+  reversed?: boolean;
+  hidden?: boolean;
+  /** Gridlines unlike those drawn without any formatting. */
+  major_grid?: GridLook;
+  minor_grid?: GridLook;
+}
+
+export interface GridLook {
+  show: boolean;
+  color?: string;
+  /** In pixels. */
+  width?: number;
+  dash?: string;
 }
 
 export interface ChartLook {
   /** For each series of the chart data. */
   series: (SeriesLook | null)[];
   value_axis: AxisLook;
+  /** The category axis, or the X axis of scatter and bubble charts. */
   x_axis: AxisLook;
+  /** Of the bars, in %, when not the default. */
+  gap_width?: number;
+  overlap?: number;
+  /** `t`, `l`, `r` or `tr`; the bottom when absent. */
+  legend_position?: string;
+}
+
+/** A setting of 차트 서식: a value, or "Auto" to undo the file's own. */
+export type FormatSet<T> = T | "Auto";
+
+/** Colors: `none`, `#RRGGBB` or a theme color (`accent1`, `accent1+40`, `accent1-25`). */
+export interface SeriesFormat {
+  /** Of the markers in kinds drawn with lines. */
+  fill?: FormatSet<string>;
+  line?: FormatSet<string>;
+  /** In points. */
+  width?: FormatSet<number>;
+  dash?: FormatSet<string>;
+  symbol?: FormatSet<string>;
+  size?: FormatSet<number>;
+  points?: Record<number, SeriesFormat>;
+}
+
+export interface GridFormat {
+  show?: boolean;
+  color?: FormatSet<string>;
+  /** In points. */
+  width?: FormatSet<number>;
+  dash?: FormatSet<string>;
+}
+
+export interface AxisFormat {
+  min?: FormatSet<number>;
+  max?: FormatSet<number>;
+  step?: FormatSet<number>;
+  format?: FormatSet<string>;
+  log?: FormatSet<number>;
+  reversed?: boolean;
+  hidden?: boolean;
+  major_grid?: GridFormat;
+  minor_grid?: GridFormat;
+}
+
+/** What the user set in 차트 서식; what is absent stays as the file has it. */
+export interface ChartFormat {
+  series?: Record<number, SeriesFormat>;
+  gap_width?: FormatSet<number>;
+  overlap?: FormatSet<number>;
+  category_axis?: AxisFormat;
+  value_axis?: AxisFormat;
+  legend_position?: string;
 }
 
 export interface BoxStats {

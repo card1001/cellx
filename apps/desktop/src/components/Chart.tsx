@@ -6,7 +6,10 @@ import { api, type Chart, type ChartData, type ChartGrouping, type ChartKind, ty
 import type { OverlayGeometry } from "../grid/Grid";
 import { boxNodes, bubbleNodes } from "./BubbleBox";
 import { errorBarNode, errorEnds } from "./ErrorBars";
-import { axisFormat, fixedScale, seriesPaint, visibleLook } from "../chartLook";
+import { axisFormat, seriesMarker, seriesPaint, visibleLook } from "../chartLook";
+import { along, axisScale, dashArray, gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf, type Scale } from "../chartScale";
+import { parsePart, type FormatPart } from "../chartFormat";
+import { legendNodes, legendRoom, lineNodes, markerNode, type LegendItem } from "./ChartMarks";
 import { DOWN_FILL, funnelNodes, groupColor, hasVolume, nodeName, noteText, stockNodes, stockSeries, treemapNodes, UP_FILL } from "./Chart3";
 import { axisLevels, levelNodes } from "./PivotChart";
 import { radarNodes, WATERFALL_COLORS, waterfallColor } from "./ChartKinds";
@@ -68,7 +71,7 @@ const FONT = '"맑은 고딕", "Malgun Gothic", sans-serif';
 export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | null)[], secondaryAxisSeries?: number[]) {
   const hiddenSeries = new Set(data.hidden_series ?? []);
   const hiddenPoints = new Set(data.hidden_points ?? []);
-  if (!hiddenSeries.size && !hiddenPoints.size) return { data, seriesKinds, secondaryAxisSeries };
+  if (!hiddenSeries.size && !hiddenPoints.size) return { data, seriesKinds, secondaryAxisSeries, seriesAt: null, pointAt: null };
   const keepPoint = (_: unknown, i: number) => !hiddenPoints.has(i);
   const kept = data.series.map((_, i) => i).filter((i) => !hiddenSeries.has(i));
   return {
@@ -87,6 +90,9 @@ export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | nul
       hidden_series: [],
       hidden_points: [],
     },
+    // The numbers the remaining series and points have in the whole data.
+    seriesAt: kept,
+    pointAt: data.categories.map((_, i) => i).filter((i) => !hiddenPoints.has(i)),
     seriesKinds: seriesKinds && kept.map((i) => seriesKinds[i] ?? null),
     secondaryAxisSeries: secondaryAxisSeries && kept.flatMap((i, j) => (secondaryAxisSeries.includes(i) ? [j] : [])),
   };
@@ -172,11 +178,14 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
   const secondary = new Set(visible.secondaryAxisSeries ?? []);
   const z = props.zoom ?? 1;
   const fs = 11 * z;
-  const titleH = (data.title ? 30 * z : 10 * z) + (note ? 18 * z : 0);
-  const legendH = props.legend ? 22 * z : 0;
+  // What a double click on an element formats (`chartFormat.ts`).
+  const partOf = (si: number, i?: number) => {
+    const s = visible.seriesAt ? visible.seriesAt[si] : si;
+    return i === undefined ? `series:${s}` : `series:${s}:${visible.pointAt ? visible.pointAt[i] : i}`;
+  };
   const pie = kind === "Pie" || kind === "Doughnut";
   const fallColors = props.waterfallColors ?? WATERFALL_COLORS;
-  const items: { name: string; color: string; border?: string }[] = stock
+  const items: LegendItem[] = stock
     ? [
         ...(hasVolume(kind) && data.series[0] ? [{ name: data.series[0].name, color: seriesPaint(data, 0, "Column").color }] : []),
         ...(kind === "StockOhlc" || kind === "StockVohlc"
@@ -190,6 +199,13 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     : pie
     ? data.categories.map((c, i) => ({ name: c, color: seriesPaint(data, 0, kind, i).color }))
     : data.series.map((s, i) => ({ name: s.name, color: seriesPaint(data, i, kindFor(i)).color }));
+  const legendAt = data.look?.legend_position ?? "b";
+  const room = props.legend ? legendRoom(legendAt, items, { w: W }, fs, z) : { top: 0, right: 0, bottom: 0, left: 0 };
+  const underTitle = (data.title ? 30 * z : 10 * z) + (note ? 18 * z : 0);
+  const titleH = underTitle + room.top;
+  const legendH = room.bottom;
+  /** Left of the plot, and the width of the chart, without a legend at a side. */
+  const [L, aw] = [room.left, W - room.left - room.right];
   const out: React.ReactNode[] = [];
   // Drawn last, so that no later series covers them.
   const labels: React.ReactNode[] = [];
@@ -206,9 +222,9 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const s = data.series[0];
     const vals = (s?.values ?? []).map((v) => Math.max(0, v ?? 0));
     const total = vals.reduce((a, b) => a + b, 0) || 1;
-    const cx = W / 2;
+    const cx = L + aw / 2;
     const cy = titleH + (H - titleH - legendH) / 2;
-    const r = Math.max(10, Math.min(W, H - titleH - legendH) / 2 - 12 * z);
+    const r = Math.max(10, Math.min(aw, H - titleH - legendH) / 2 - 12 * z);
     const inner = kind === "Doughnut" ? r * 0.5 : 0;
     let a0 = -Math.PI / 2;
     vals.forEach((v, i) => {
@@ -223,7 +239,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
             ? `M${p(a0, r)}A${r},${r} 0 ${large} 1 ${p(a1, r)}L${p(a1, inner)}A${inner},${inner} 0 ${large} 0 ${p(a0, inner)}Z`
             : `M${cx},${cy}L${p(a0, r)}A${r},${r} 0 ${large} 1 ${p(a1, r)}Z`;
       const slice = seriesPaint(data, 0, kind, i);
-      out.push(<path key={`p${i}`} d={d} fill={slice.color} stroke={slice.outline ?? "#fff"} strokeWidth={(slice.width ?? 1.5) * z} fillRule="evenodd" />);
+      out.push(<path key={`p${i}`} d={d} fill={slice.color} stroke={slice.outline ?? "#fff"} strokeWidth={(slice.width ?? 1.5) * z} strokeDasharray={dashArray(slice.dash, (slice.width ?? 1.5) * z)} fillRule="evenodd" data-part={partOf(0, i)} />);
       if (s?.values[i] != null) {
         const mid = (a0 + a1) / 2;
         const lr = inner ? (r + inner) / 2 : r * 0.78;
@@ -232,15 +248,15 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       a0 = a1;
     });
   } else if (stock || kind === "Funnel" || kind === "Treemap") {
-    const box = { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) };
+    const box = { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) };
     const at = { data, box, zoom: z, fontSize: fs, font: FONT, fmt, label };
     out.push(...(stock ? stockNodes({ ...at, kind }) : kind === "Funnel" ? funnelNodes(at) : treemapNodes({ ...at, dataLabels: !!props.dataLabels })));
   } else if (kind === "Radar") {
-    out.push(...radarNodes({ data, box: { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label }));
+    out.push(...radarNodes({ data, box: { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label, part: partOf }));
   } else if (kind === "Bubble" || kind === "BoxPlot") {
     const nodes = kind === "Bubble" ? bubbleNodes : boxNodes;
-    const box = { x: 0, y: titleH, w: W, h: Math.max(10, H - titleH - legendH) };
-    out.push(...nodes({ data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, xTitle: props.categoryAxisTitle ?? "", yTitle: props.valueAxisTitle ?? "" }));
+    const box = { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) };
+    out.push(...nodes({ data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, xTitle: props.categoryAxisTitle ?? "", yTitle: props.valueAxisTitle ?? "", part: partOf }));
   } else {
     const horizontal = kind === "Bar";
     // Series of the chart's own kind are stacked, separately on each axis.
@@ -275,13 +291,16 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       });
     }
     const stepFor = (span: number) => niceScale(0, span).step;
-    const sc = fixedScale(niceScale(lowest(primaryValues, 0), highest(primaryValues, 0)), data.look?.value_axis, stepFor);
+    const positive = (values: number[]) => lowest(values.filter((v) => v > 0), Infinity);
+    const valueLook = data.look?.value_axis ?? {};
+    const catLook = data.look?.x_axis ?? {};
+    const sc = axisScale(niceScale(lowest(primaryValues, 0), highest(primaryValues, 0)), data.look?.value_axis, stepFor, valueLook.log ? positive(primaryValues) : 0, highest(primaryValues, 0));
     const autoSecondary = niceScale(lowest(secondaryValues, 0), highest(secondaryValues, 0));
     const secondaryMin = props.secondaryAxisMin ?? autoSecondary.min;
     const secondaryMax = props.secondaryAxisMax ?? autoSecondary.max;
     // Fixed bounds get a step of their own; reusing the automatic step would
     // draw thousands of ticks when the bounds are far wider than the data.
-    const secondaryScale = secondaryValues.length && secondaryMax > secondaryMin
+    const secondaryScale: Scale | null = secondaryValues.length && secondaryMax > secondaryMin
       ? { min: secondaryMin, max: secondaryMax, step: niceScale(0, secondaryMax - secondaryMin).step }
       : null;
     const catTitle = props.categoryAxisTitle ?? "";
@@ -292,100 +311,142 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const levels = horizontal ? null : axisLevels(data);
     const levelsH = levels ? (levels.length - 1) * fs * 1.5 : 0;
     const bottomTitleH = (bottomTitle ? fs * 1.6 : 0) + levelsH;
-    const labelW = Math.max(...[sc.min, sc.max].map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
+    // The axis running up the chart, and the one running along it. Each stands
+    // at the far side when the other axis is reversed, as in Excel.
+    const [upLook, alongLook] = horizontal ? [catLook, valueLook] : [valueLook, catLook];
+    const [upFar, alongFar] = [!!alongLook.reversed, !!upLook.reversed];
+    const labelW = Math.max(...(data.look ? ticksOf(sc) : [sc.min, sc.max]).map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
     const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => axisText(v, true).length)) * fs * 0.62 + 10 * z : 0;
-    const catLabelW = horizontal ? Math.min(W * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
-    const left = (horizontal ? catLabelW : labelW) + leftTitleW;
+    const catLabelW = horizontal ? Math.min(aw * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
+    const upW = (upLook.hidden ? 14 * z : horizontal ? catLabelW : labelW) + leftTitleW;
     // Half of the last value label hangs over the end of a horizontal value axis.
     const rightPad = horizontal ? Math.max(14 * z, axisText(sc.max).length * fs * 0.35) : 14 * z;
-    const plot = { x: left, y: titleH, w: Math.max(10, W - left - rightLabelW - rightPad), h: Math.max(10, H - titleH - legendH - bottomTitleH - 24 * z) };
+    const left = L + (upFar ? rightLabelW + rightPad : upW);
+    const alongH = bottomTitleH + (alongLook.hidden ? 8 : 24) * z;
+    const plot = {
+      x: left,
+      y: titleH + (alongFar ? alongH : 0),
+      w: Math.max(10, aw - upW - rightLabelW - rightPad),
+      h: Math.max(10, H - titleH - legendH - bottomTitleH - (alongLook.hidden ? 8 : 24) * z - (alongFar ? 8 * z : 0)),
+    };
+    // Where the labels and the title of each axis stand.
+    const upLabel = upFar ? { x: plot.x + plot.w + 5 * z, anchor: "start" as const } : { x: plot.x - 5 * z, anchor: "end" as const };
+    const alongY = alongFar ? plot.y - 6 * z : plot.y + plot.h + 14 * z;
+    const labelsBelow = alongLook.hidden ? 16 * z : 0;
+    const [catPart, valuePart] = ["axis:category", "axis:value"];
     if (bottomTitle) {
+      const y = alongFar ? plot.y - 12 * z - fs * 0.6 - levelsH + labelsBelow : plot.y + plot.h + 20 * z + fs * 1.1 + levelsH - labelsBelow;
       out.push(
-        <text key="bt" x={plot.x + plot.w / 2} y={plot.y + plot.h + 20 * z + fs * 1.1 + levelsH} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+        <text key="bt" x={plot.x + plot.w / 2} y={y} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={horizontal ? valuePart : catPart}>
           {bottomTitle}
         </text>,
       );
     }
     if (leftTitle) {
-      const [tx, ty] = [fs * 1.2, plot.y + plot.h / 2];
+      const [tx, ty] = [upFar ? L + aw - fs * 0.6 : L + fs * 1.2, plot.y + plot.h / 2];
       out.push(
-        <text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+        <text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={horizontal ? catPart : valuePart}>
           {leftTitle}
         </text>,
       );
     }
     const n = Math.max(1, data.categories.length);
-    const ticks: number[] = [];
-    for (let v = sc.min; v <= sc.max + sc.step / 2; v += sc.step) ticks.push(v);
+    const ticks = ticksOf(sc);
     const scatter = kind === "Scatter";
     const xs = scatter ? (data.x_values ?? data.categories.map((_, i) => i + 1)).map((v) => v ?? 0) : [];
-    const xsc = scatter ? fixedScale(niceScale(lowest(xEnds, lowest(xs, Infinity)), highest(xEnds, highest(xs, -Infinity))), data.look?.x_axis, stepFor) : null;
+    const xsc = scatter
+      ? axisScale(niceScale(lowest(xEnds, lowest(xs, Infinity)), highest(xEnds, highest(xs, -Infinity))), data.look?.x_axis, stepFor, catLook.log ? positive(xs) : 0, highest(xs, 0))
+      : null;
     const xFormat = axisFormat(data.look?.x_axis.format) ?? fmt;
     const valuePos = (v: number, useSecondary = false) => {
       const scale = useSecondary && secondaryScale ? secondaryScale : sc;
-      return horizontal ? plot.x + ((v - scale.min) / (scale.max - scale.min)) * plot.w : plot.y + plot.h - ((v - scale.min) / (scale.max - scale.min)) * plot.h;
+      const at = along(scale, v);
+      return horizontal
+        ? scale.reversed ? plot.x + plot.w - at * plot.w : plot.x + at * plot.w
+        : scale.reversed ? plot.y + at * plot.h : plot.y + plot.h - at * plot.h;
     };
     // Gridlines and value labels.
+    const across = (key: string, p: number, vertical: boolean, line: ReturnType<typeof gridLine>, part: string) =>
+      line && (vertical ? <line key={key} x1={p} x2={p} y1={plot.y} y2={plot.y + plot.h} {...line} data-part={part} /> : <line key={key} x1={plot.x} x2={plot.x + plot.w} y1={p} y2={p} {...line} data-part={part} />);
+    const minorLine = gridLine(valueLook.minor_grid, false, MINOR_GRID, z);
+    if (minorLine) minorTicksOf(sc).forEach((t, i) => out.push(across(`mg${i}`, valuePos(t), horizontal, minorLine, "grid:value:minor")));
+    const majorLine = gridLine(valueLook.major_grid, true, MAJOR_GRID, z);
     ticks.forEach((t, i) => {
       const p = valuePos(t);
+      const text = valueLook.hidden ? null : horizontal ? (
+        <text x={p} y={alongY} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={valuePart}>
+          {axisText(t)}
+        </text>
+      ) : (
+        <text x={upLabel.x} y={p + fs * 0.35} textAnchor={upLabel.anchor} fontSize={fs} fill="#595959" fontFamily={FONT} data-part={valuePart}>
+          {axisText(t)}
+        </text>
+      );
       out.push(
-        horizontal ? (
-          <g key={`t${i}`}>
-            <line x1={p} x2={p} y1={plot.y} y2={plot.y + plot.h} stroke="#D9D9D9" strokeWidth={z} />
-            <text x={p} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
-              {axisText(t)}
-            </text>
-          </g>
-        ) : (
-          <g key={`t${i}`}>
-            <line x1={plot.x} x2={plot.x + plot.w} y1={p} y2={p} stroke="#D9D9D9" strokeWidth={z} />
-            <text x={plot.x - 5 * z} y={p + fs * 0.35} textAnchor="end" fontSize={fs} fill="#595959" fontFamily={FONT}>
-              {axisText(t)}
-            </text>
-          </g>
-        ),
+        <g key={`t${i}`}>
+          {across("line", p, horizontal, majorLine, "grid:value:major")}
+          {text}
+        </g>,
       );
     });
     // Bars start at the end of the axis nearest zero when it is outside.
     const zero = valuePos(Math.min(sc.max, Math.max(sc.min, 0)));
     const band = (horizontal ? plot.h : plot.w) / n;
-    const catPos = (i: number) => (horizontal ? plot.y + band * (i + 0.5) : plot.x + band * (i + 0.5));
-    const xPos = (v: number) => (xsc ? plot.x + ((v - xsc.min) / (xsc.max - xsc.min)) * plot.w : 0);
+    const mirrored = !horizontal && !!catLook.reversed;
+    // The categories of bars that run across start at the top either way, as a
+    // reversed axis has them in Excel.
+    const catPos = (i: number) => (horizontal ? plot.y + band * (i + 0.5) : mirrored ? plot.x + plot.w - band * (i + 0.5) : plot.x + band * (i + 0.5));
+    const xPos = (v: number) => (xsc ? (xsc.reversed ? plot.x + (1 - along(xsc, v)) * plot.w : plot.x + along(xsc, v) * plot.w) : 0);
+    // Gridlines of the categories: between them, and with minor ones through them.
+    const catMajor = gridLine(catLook.major_grid, false, MAJOR_GRID, z);
+    const catMinor = gridLine(catLook.minor_grid, false, MINOR_GRID, z);
+    if (catMinor) {
+      const at = xsc ? minorTicksOf(xsc).map(xPos) : data.categories.slice(0, 500).map((_, i) => catPos(i));
+      at.forEach((p, i) => out.push(across(`cn${i}g`, p, !horizontal, catMinor, "grid:category:minor")));
+    }
+    if (catMajor) {
+      const start = horizontal ? plot.y : plot.x;
+      const at = xsc ? ticksOf(xsc).map(xPos) : Array.from({ length: Math.min(n, 500) + 1 }, (_, i) => start + band * i);
+      at.forEach((p, i) => out.push(across(`cm${i}g`, p, !horizontal, catMajor, "grid:category:major")));
+    }
     // Category labels (thinned when crowded).
-    if (!scatter) {
+    if (catLook.hidden) {
+      // No labels, and no line.
+    } else if (!scatter) {
       // Bin labels are longer than the usual ones.
       const wide = kind === "Histogram" ? Math.max(2.6, data.categories.reduce((a, c) => Math.max(a, c.length), 0) * 0.55 + 0.6) : 2.6;
       const every = Math.max(1, Math.ceil((n * fs * wide) / (horizontal ? plot.h * 2.2 : plot.w)));
-      if (levels) out.push(...levelNodes({ levels, x: plot.x, y: plot.y + plot.h, band, every, lineHeight: fs * 1.5, fontSize: fs, font: FONT, zoom: z }));
+      // The fields of a pivot chart are placed for an axis from left to right, below the plot.
+      if (levels && !mirrored) out.push(<g key="levels" data-part={catPart}>{levelNodes({ levels, x: plot.x, y: alongFar ? plot.y - 20 * z - levelsH : plot.y + plot.h, band, every, lineHeight: fs * 1.5, fontSize: fs, font: FONT, zoom: z })}</g>);
       else data.categories.forEach((c, i) => {
         if (i % every) return;
         out.push(
           horizontal ? (
-            <text key={`c${i}`} x={plot.x - 5 * z} y={catPos(i) + fs * 0.35} textAnchor="end" fontSize={fs} fill="#595959" fontFamily={FONT}>
+            <text key={`c${i}`} x={upLabel.x} y={catPos(i) + fs * 0.35} textAnchor={upLabel.anchor} fontSize={fs} fill="#595959" fontFamily={FONT} data-part={catPart}>
               {c}
             </text>
           ) : (
-            <text key={`c${i}`} x={catPos(i)} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+            <text key={`c${i}`} x={catPos(i)} y={alongY} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={catPart}>
               {c}
             </text>
           ),
         );
       });
     } else if (xsc) {
-      for (let v = xsc.min; v <= xsc.max + xsc.step / 2; v += xsc.step) {
+      for (const v of ticksOf(xsc)) {
         out.push(
-          <text key={`x${v}`} x={xPos(v)} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+          <text key={`x${v}`} x={xPos(v)} y={alongY} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={catPart}>
             {xFormat(v)}
           </text>,
         );
       }
     }
     // Axis line.
-    out.push(
+    if (!catLook.hidden) out.push(
       horizontal ? (
-        <line key="axis" x1={zero} x2={zero} y1={plot.y} y2={plot.y + plot.h} stroke="#BFBFBF" strokeWidth={z} />
+        <line key="axis" x1={zero} x2={zero} y1={plot.y} y2={plot.y + plot.h} stroke="#BFBFBF" strokeWidth={z} data-part={catPart} />
       ) : (
-        <line key="axis" x1={plot.x} x2={plot.x + plot.w} y1={zero} y2={zero} stroke="#BFBFBF" strokeWidth={z} />
+        <line key="axis" x1={plot.x} x2={plot.x + plot.w} y1={zero} y2={zero} stroke="#BFBFBF" strokeWidth={z} data-part={catPart} />
       ),
     );
     // Bars next to each other share the category's band; a stack takes one place.
@@ -397,17 +458,30 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       if (isBar(k) && !slots.has(slotKey(si))) slots.set(slotKey(si), slots.size);
     });
     const ns = Math.max(1, slots.size);
+    // Without a gap or overlap of its own a chart has CellX's bars.
+    const spaced = isBar(kind) && kind !== "Histogram" && kind !== "Waterfall" && (data.look?.gap_width !== undefined || data.look?.overlap !== undefined);
+    const barRoom = (histogram: boolean) => {
+      if (!spaced || histogram) {
+        const inner = histogram ? band : band * 0.62;
+        return { inner, bw: inner / ns, thick: (inner / ns) * (histogram ? 1 : 0.92) };
+      }
+      const pitch = 1 - (grouping === "Clustered" ? (data.look?.overlap ?? 0) : 0) / 100;
+      const all = 1 + (ns - 1) * pitch;
+      const thick = band / (all + (data.look?.gap_width ?? 150) / 100);
+      return { inner: thick * all, bw: thick * pitch, thick };
+    };
+    const slotOf = (si: number) => (mirrored ? ns - 1 - slots.get(slotKey(si))! : slots.get(slotKey(si))!);
     // From the end of each bar of a waterfall to the start of the next.
     bars?.slice(1).forEach((_, i) => {
       const y = valuePos(bars[i].to);
       out.push(<line key={`cn${i}`} className="waterfall-link" x1={catPos(i)} x2={catPos(i + 1)} y1={y} y2={y} stroke="#A6A6A6" strokeWidth={z} />);
     });
     if (secondaryScale && !horizontal) {
-      const rightTicks: number[] = [];
-      for (let v = secondaryScale.min; v <= secondaryScale.max + secondaryScale.step / 2; v += secondaryScale.step) rightTicks.push(v);
-      rightTicks.forEach((tick, i) => {
+      // Across from the primary axis.
+      const [edge, out1, anchor] = upFar ? [plot.x, -1, "end" as const] : [plot.x + plot.w, 1, "start" as const];
+      ticksOf(secondaryScale).forEach((tick, i) => {
         const p = valuePos(tick, true);
-        out.push(<g key={`rt${i}`}><line x1={plot.x + plot.w} x2={plot.x + plot.w + 3 * z} y1={p} y2={p} stroke="#808080"/><text x={plot.x + plot.w + 5 * z} y={p + fs * 0.35} textAnchor="start" fontSize={fs} fill="#595959" fontFamily={FONT}>{axisText(tick, true)}</text></g>);
+        out.push(<g key={`rt${i}`}><line x1={edge} x2={edge + out1 * 3 * z} y1={p} y2={p} stroke="#808080"/><text x={edge + out1 * 5 * z} y={p + fs * 0.35} textAnchor={anchor} fontSize={fs} fill="#595959" fontFamily={FONT}>{axisText(tick, true)}</text></g>);
       });
     }
     // Fixed bounds can leave out part of the data; it is cut off at the plot.
@@ -439,68 +513,64 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       if (isBar(seriesKind)) {
         // The bins of a histogram touch, told apart by a thin white edge.
         const histogram = seriesKind === "Histogram";
-        const inner = histogram ? band : band * 0.62;
-        const bw = inner / ns;
-        const thick = bw * (histogram ? 1 : 0.92);
-        errorBars(si, (i) => catPos(i) - inner / 2 + bw * slots.get(slotKey(si))! + thick / 2);
+        const { inner, bw, thick } = barRoom(histogram);
+        // Under a reversed axis, or below zero, a bar grows the other way.
+        const back = (v: number) => v < 0 !== (!useSecondary && !!sc.reversed);
+        errorBars(si, (i) => catPos(i) - inner / 2 + bw * slotOf(si) + thick / 2);
         s.values.forEach((v, i) => {
           if (v === null) return;
-          const start = catPos(i) - inner / 2 + bw * slots.get(slotKey(si))!;
+          const start = catPos(i) - inner / 2 + bw * slotOf(si);
           const span = spans[si][i]!;
           const p = seriesValuePos(span.to);
           const seriesZero = seriesValuePos(span.from);
           const mid = start + thick / 2;
           const own = seriesPaint(data, si, seriesKind, i);
           const barColor = bars ? waterfallColor(fallColors, v, bars[i].total) : own.color;
-          const outline = own.outline ? { stroke: own.outline, strokeWidth: (own.width ?? 1) * z } : {};
+          const outline = own.outline ? { stroke: own.outline, strokeWidth: (own.width ?? 1) * z, strokeDasharray: dashArray(own.dash, (own.width ?? 1) * z) } : {};
           if (stacked) {
             const c = (p + seriesZero) / 2;
             if (horizontal) label(`dl${si}-${i}`, c, mid + fs * 0.35, v, onColor(barColor));
             else label(`dl${si}-${i}`, mid, c + fs * 0.35, v, onColor(barColor));
-          } else if (horizontal) label(`dl${si}-${i}`, p + (v < 0 ? -3 : 3) * z, mid + fs * 0.35, v, undefined, v < 0 ? "end" : "start");
-          else label(`dl${si}-${i}`, mid, v < 0 ? p + fs : p - 3 * z, v);
+          } else if (horizontal) label(`dl${si}-${i}`, p + (back(v) ? -3 : 3) * z, mid + fs * 0.35, v, undefined, back(v) ? "end" : "start");
+          else label(`dl${si}-${i}`, mid, back(v) ? p + fs : p - 3 * z, v);
           out.push(
             horizontal ? (
-              <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={thick} fill={barColor} {...outline} />
+              <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={thick} fill={barColor} {...outline} data-part={partOf(si, i)} />
             ) : (
-              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, seriesZero)} width={thick} height={Math.abs(p - seriesZero)} fill={barColor} stroke={histogram ? "#fff" : undefined} strokeWidth={histogram ? 0.75 * z : undefined} {...outline} />
+              <rect key={`b${si}-${i}`} x={start} y={Math.min(p, seriesZero)} width={thick} height={Math.abs(p - seriesZero)} fill={barColor} stroke={histogram ? "#fff" : undefined} strokeWidth={histogram ? 0.75 * z : undefined} {...outline} data-part={partOf(si, i)} />
             ),
           );
         });
       } else if (seriesKind === "Line" || seriesKind === "Area") {
         errorBars(si, catPos);
-        const pts = spans[si].map((p, i) => (p === null ? null : [catPos(i), seriesValuePos(p.to)] as const));
+        // A logarithmic axis has no place for zero and what is below.
+        const pts = spans[si].map((p, i) => (p === null || (sc.log && !useSecondary && p.to <= 0) ? null : [catPos(i), seriesValuePos(p.to)] as const));
         s.values.forEach((v, i) => {
           const span = spans[si][i];
           if (v === null || !span) return;
           if (seriesKind === "Line") label(`dl${si}-${i}`, catPos(i), seriesValuePos(span.to) - 5 * z, v);
           else label(`dl${si}-${i}`, catPos(i), (seriesValuePos(span.from) + seriesValuePos(span.to)) / 2 + fs * 0.35, v);
         });
-        const segs: string[] = [];
-        let cur = "";
-        pts.forEach((p) => {
-          if (!p) {
-            if (cur) segs.push(cur);
-            cur = "";
-          } else cur += `${cur ? "L" : "M"}${p[0]},${p[1]}`;
-        });
-        if (cur) segs.push(cur);
         if (seriesKind === "Area") {
           const valid = pts.filter((p): p is readonly [number, number] => !!p);
           if (valid.length) {
             // Back along the zero line, or along the top of the area below.
             const base = spans[si].flatMap((p, i) => (p ? [[catPos(i), seriesValuePos(p.from)] as const] : [])).reverse();
             const d = `M${valid.map((p) => `${p[0]},${p[1]}`).join("L")}` + base.map((p) => `L${p[0]},${p[1]}`).join("") + "Z";
-            out.push(<path key={`a${si}`} d={d} fill={color} opacity={0.85} />);
+            out.push(<path key={`a${si}`} d={d} fill={color} opacity={0.85} stroke={paint.outline} strokeWidth={paint.outline && (paint.width ?? 1) * z} strokeDasharray={dashArray(paint.dash, (paint.width ?? 1) * z)} data-part={partOf(si)} />);
           }
         } else {
-          segs.forEach((d, k) => out.push(<path key={`l${si}-${k}`} d={d} fill="none" stroke={color} strokeWidth={(paint.width ?? 2.25) * z} strokeLinejoin="round" />));
+          out.push(...lineNodes({ key: `l${si}`, points: pts, paint: (i) => seriesPaint(data, si, "Line", i), zoom: z, part: (i) => partOf(si, i) }));
+          pts.forEach((p, i) => {
+            const m = p && seriesMarker(data, si, "Line", i);
+            if (m) out.push(markerNode({ ...m, key: `mk${si}-${i}`, x: p[0], y: p[1], zoom: z, part: partOf(si, i) }));
+          });
         }
       } else if (seriesKind === "Scatter" && scatter) {
         errorBars(si, (i) => xPos(xs[i] ?? 0));
         s.values.forEach((v, i) => {
-          if (v === null) return;
-          out.push(<circle key={`s${si}-${i}`} cx={xPos(xs[i] ?? 0)} cy={valuePos(v)} r={3.5 * z} fill={seriesPaint(data, si, seriesKind, i).color} />);
+          if (v === null || (sc.log && v <= 0) || (xsc?.log && (xs[i] ?? 0) <= 0)) return;
+          out.push(markerNode({ ...seriesMarker(data, si, "Scatter", i)!, key: `s${si}-${i}`, x: xPos(xs[i] ?? 0), y: valuePos(v), zoom: z, part: partOf(si, i) }));
           label(`dl${si}-${i}`, xPos(xs[i] ?? 0), valuePos(v) - 6 * z, v);
         });
       }
@@ -517,7 +587,14 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
           const x0 = scatter ? Math.min(...pts.map((p) => p[0])) : 1;
           const x1 = scatter ? Math.max(...pts.map((p) => p[0])) : n;
           const pos = (x: number) => (scatter ? xPos(x) : catPos(x - 1));
-          const [a, b] = [x0, x1].map((x) => (horizontal ? [seriesValuePos(at(x)), pos(x)] : [pos(x), seriesValuePos(at(x))]));
+          const spot = (x: number) => (horizontal ? [seriesValuePos(at(x)), pos(x)] : [pos(x), seriesValuePos(at(x))]);
+          if (sc.log || xsc?.log) {
+            // The line is a curve there; it ends where it would cross zero.
+            const steps = Array.from({ length: 41 }, (_, k) => x0 + ((x1 - x0) * k) / 40).filter((x) => (!sc.log || at(x) > 0) && (!xsc?.log || x > 0));
+            if (steps.length > 1) out.push(<path key={`tr${si}`} d={`M${steps.map((x) => spot(x).join(",")).join("L")}`} fill="none" stroke={color} strokeWidth={1.5 * z} strokeDasharray={`${2 * z} ${2 * z}`} />);
+            return;
+          }
+          const [a, b] = [x0, x1].map(spot);
           out.push(<line key={`tr${si}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={1.5 * z} strokeDasharray={`${2 * z} ${2 * z}`} />);
         }
       }
@@ -543,22 +620,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
 
   // Legend.
   if (props.legend && items.length) {
-    const sw = 9 * z;
-    const widths = items.map((it) => sw + 4 * z + it.name.length * fs * 0.75 + 12 * z);
-    const total = widths.reduce((a, b) => a + b, 0);
-    let x = Math.max(4 * z, (W - total) / 2);
-    const y = H - legendH / 2 - 2 * z;
-    items.forEach((it, i) => {
-      out.push(
-        <g key={`lg${i}`}>
-          <rect x={x} y={y - sw / 2} width={sw} height={sw} fill={it.color} stroke={it.border} />
-          <text x={x + sw + 4 * z} y={y + fs * 0.35} fontSize={fs} fill="#595959" fontFamily={FONT}>
-            {it.name}
-          </text>
-        </g>,
-      );
-      x += widths[i];
-    });
+    out.push(...legendNodes({ place: legendAt, items, box: { x: 0, y: underTitle, w: W, h: H - underTitle }, width: W, height: H, fontSize: fs, zoom: z, font: FONT }));
   }
 
   return (
@@ -579,6 +641,16 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
   );
 }
 
+/** The part of a chart under the pointer, or a few pixels beside it: lines are thin. */
+function partAt(e: React.MouseEvent<HTMLElement>): FormatPart | null {
+  for (const [dx, dy] of [[0, 0], [0, -3], [0, 3], [-3, 0], [3, 0], [0, -6], [0, 6], [-6, 0], [6, 0]]) {
+    const at = document.elementsFromPoint(e.clientX + dx, e.clientY + dy).find((el) => e.currentTarget.contains(el) && el.closest("[data-part]"));
+    const part = parsePart(at?.closest("[data-part]")?.getAttribute("data-part"));
+    if (part) return part;
+  }
+  return null;
+}
+
 /** Charts of one sheet, placed over the cells. */
 export function ChartLayer(props: {
   charts: Chart[];
@@ -588,8 +660,10 @@ export function ChartLayer(props: {
   selected: number | null;
   onSelect(id: number | null): void;
   onChange(chart: Chart): void;
-  onContextMenu(chart: Chart, x: number, y: number): void;
+  onContextMenu(chart: Chart, x: number, y: number, part: FormatPart | null): void;
   onEdit(chart: Chart): void;
+  /** A part of the chart was double-clicked. */
+  onFormat(chart: Chart, part: FormatPart): void;
 }) {
   const [data, setData] = useState<Record<number, ChartData>>({});
   const [live, setLive] = useState<Chart | null>(null);
@@ -678,7 +752,11 @@ export function ChartLayer(props: {
             className={`chart-box ${sel ? "selected" : ""}`}
             style={{ left: x, top: y, width: w, height: h }}
             onMouseDown={(e) => begin(c0, "move", e)}
-            onDoubleClick={() => props.onEdit(c0)}
+            onDoubleClick={(e) => {
+              const part = partAt(e);
+              if (part) props.onFormat(c0, part);
+              else props.onEdit(c0);
+            }}
             onWheel={(e) => {
               // Scrolling over a chart scrolls the sheet, as in Excel.
               document.querySelector(".grid-scroll")?.dispatchEvent(new WheelEvent("wheel", e.nativeEvent));
@@ -687,7 +765,7 @@ export function ChartLayer(props: {
               e.preventDefault();
               e.stopPropagation();
               props.onSelect(c0.id);
-              props.onContextMenu(c0, e.clientX, e.clientY);
+              props.onContextMenu(c0, e.clientX, e.clientY, partAt(e));
             }}
           >
             {d ? (

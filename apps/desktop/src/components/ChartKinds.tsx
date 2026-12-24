@@ -5,7 +5,9 @@ import type { Chart, ChartData, WaterfallColors } from "../api";
 import { tr } from "../i18n";
 import { niceScale } from "./Chart";
 import { noteText } from "./Chart3";
-import { seriesPaint } from "../chartLook";
+import { axisFormat, seriesMarker, seriesPaint } from "../chartLook";
+import { along, axisScale, dashArray, gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf } from "../chartScale";
+import { lineNodes, markerNode } from "./ChartMarks";
 
 /** Office accents, as the core's default. */
 export const WATERFALL_COLORS: WaterfallColors = { up: "#4472C4", down: "#ED7D31", total: "#A5A5A5" };
@@ -22,6 +24,7 @@ export function radarNodes(p: {
   font: string;
   fmt(v: number): string;
   label(key: string, x: number, y: number, v: number): void;
+  part(series: number, point?: number): string;
 }): React.ReactNode[] {
   const { data, box, zoom: z, fontSize: fs, font } = p;
   const n = data.categories.length;
@@ -29,7 +32,9 @@ export function radarNodes(p: {
   const values = data.series.flatMap((s) => s.values).filter((v): v is number => v !== null);
   // Not Math.min(...values): a long series is too many arguments.
   const [lo, hi] = values.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [0, 0]);
-  const scale = niceScale(lo, hi);
+  const look = data.look?.value_axis;
+  const scale = axisScale(niceScale(lo, hi), look && { ...look, log: undefined, reversed: undefined }, (span) => niceScale(0, span).step, 0, hi);
+  const fmt = axisFormat(look?.format) ?? p.fmt;
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
   const longest = data.categories.reduce((a, c) => Math.max(a, c.length), 0);
@@ -39,16 +44,17 @@ export function radarNodes(p: {
     const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
     return [cx + dist * Math.cos(a), cy + dist * Math.sin(a)];
   };
-  const dist = (v: number) => ((v - scale.min) / (scale.max - scale.min)) * r;
+  // Fixed bounds can leave out part of the data; it stays inside the rings.
+  const dist = (v: number) => (look?.min === undefined && look?.max === undefined ? along(scale, v) : Math.min(1, Math.max(0, along(scale, v)))) * r;
   const out: React.ReactNode[] = [];
   // Rings and spokes; with very many categories they would only be a smudge.
   const every = Math.max(1, Math.ceil((n * fs * 1.4) / (2 * Math.PI * r)));
   const spokes = data.categories.map((_, i) => i).filter((i) => i % every === 0);
-  const ticks: number[] = [];
-  for (let v = scale.min; v <= scale.max + scale.step / 2; v += scale.step) ticks.push(v);
-  ticks.forEach((t, k) => {
-    out.push(<path key={`ring${k}`} className="radar-ring" d={`M${spokes.map((i) => at(i, dist(t)).join(",")).join("L")}Z`} fill="none" stroke="#D9D9D9" strokeWidth={z} />);
-  });
+  const ticks = ticksOf(scale);
+  const rings = (values: number[], line: ReturnType<typeof gridLine>, name: string) =>
+    line && values.forEach((t, k) => out.push(<path key={`${name}${k}`} className="radar-ring" d={`M${spokes.map((i) => at(i, dist(t)).join(",")).join("L")}Z`} fill="none" {...line} data-part={`grid:value:${name === "ring" ? "major" : "minor"}`} />));
+  rings(minorTicksOf(scale), gridLine(look?.minor_grid, false, MINOR_GRID, z), "minor");
+  rings(ticks, gridLine(look?.major_grid, true, MAJOR_GRID, z), "ring");
   spokes.forEach((i) => {
     const [x, y] = at(i, r);
     out.push(<line key={`spoke${i}`} x1={cx} y1={cy} x2={x} y2={y} stroke="#D9D9D9" strokeWidth={z} />);
@@ -61,29 +67,34 @@ export function radarNodes(p: {
     );
   });
   data.series.forEach((s, si) => {
-    const { color, width } = seriesPaint(data, si, "Radar");
+    const points = s.values.map((v, i) => (v === null ? null : at(i, dist(v))));
     const whole = s.values.length === n && s.values.every((v) => v !== null);
     let d = "";
-    let pen = false;
-    s.values.forEach((v, i) => {
-      if (v === null) {
-        pen = false;
-        return;
-      }
-      const [x, y] = at(i, dist(v));
-      d += `${pen ? "L" : "M"}${x},${y}`;
-      pen = true;
-      p.label(`dl${si}-${i}`, x, y - 5 * z, v);
+    points.forEach((q, i) => {
+      if (!q) return;
+      d += `${points[i - 1] ? "L" : "M"}${q[0]},${q[1]}`;
+      p.label(`dl${si}-${i}`, q[0], q[1] - 5 * z, s.values[i]!);
     });
     // The last point joins the first unless a blank lies between them.
+    const joined = n > 1 && s.values[0] != null && s.values[n - 1] != null;
     if (whole) d += "Z";
-    else if (n > 1 && s.values[0] != null && s.values[n - 1] != null) d += `L${at(0, dist(s.values[0]!)).join(",")}`;
-    if (d) out.push(<path key={`r${si}`} className="radar-series" d={d} fill="none" stroke={color} strokeWidth={(width ?? 2.25) * z} strokeLinejoin="round" />);
+    else if (joined) d += `L${points[0]!.join(",")}`;
+    const paint = seriesPaint(data, si, "Radar");
+    const width = (paint.width ?? 2.25) * z;
+    if (Object.keys(data.look?.series[si]?.points ?? {}).length) {
+      // Points with a line of their own: the segments are drawn one by one.
+      const of = (i?: number) => (i === undefined ? undefined : i % n);
+      out.push(...lineNodes({ key: `r${si}`, points: joined ? [...points, points[0]] : points, paint: (i) => seriesPaint(data, si, "Radar", of(i)), zoom: z, part: (i) => p.part(si, of(i)) }));
+    } else if (d) out.push(<path key={`r${si}`} className="radar-series" d={d} fill="none" stroke={paint.color} strokeWidth={width} strokeDasharray={dashArray(paint.dash, width)} strokeLinejoin="round" data-part={p.part(si)} />);
+    points.forEach((q, i) => {
+      const m = q && seriesMarker(data, si, "Radar", i);
+      if (m) out.push(markerNode({ ...m, key: `mk${si}-${i}`, x: q[0], y: q[1], zoom: z, part: p.part(si, i) }));
+    });
   });
-  ticks.forEach((t, k) =>
+  if (!look?.hidden) ticks.forEach((t, k) =>
     out.push(
-      <text key={`t${k}`} x={cx - 4 * z} y={cy - dist(t) + fs * 0.35} textAnchor="end" fontSize={fs} fill="#595959" fontFamily={font}>
-        {p.fmt(t)}
+      <text key={`t${k}`} x={cx - 4 * z} y={cy - dist(t) + fs * 0.35} textAnchor="end" fontSize={fs} fill="#595959" fontFamily={font} data-part="axis:value">
+        {fmt(t)}
       </text>,
     ),
   );

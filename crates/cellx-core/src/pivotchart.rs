@@ -252,6 +252,7 @@ impl Workbook {
             note: None,
             look: None,
             pivot: Some(PivotPoints { levels: if depth > 1 { levels } else { Vec::new() }, rows, rewritten: def.excel_items.is_none() }),
+            theme: Vec::new(),
         })
     }
 

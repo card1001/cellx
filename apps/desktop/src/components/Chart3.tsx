@@ -2,7 +2,8 @@
 import type { ChartData, ChartKind, TreeNode } from "../api";
 import { tr } from "../i18n";
 import { niceScale } from "./Chart";
-import { fixedScale, seriesPaint } from "../chartLook";
+import { axisFormat, fixedScale, seriesPaint } from "../chartLook";
+import { gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf } from "../chartScale";
 
 export interface NodeProps {
   data: ChartData;
@@ -58,7 +59,14 @@ export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[
   const stepFor = (span: number) => niceScale(0, span).step;
   if (volume) volumeAxis = fixedScale(volumeAxis, data.look?.value_axis, stepFor);
   else priceAxis = fixedScale(priceAxis, data.look?.value_axis, stepFor);
-  const width = (s: typeof priceAxis) => Math.max(p.fmt(s.min).length, p.fmt(s.max).length) * fs * 0.62 + 10 * z;
+  const [look, xLook] = [data.look?.value_axis, data.look?.x_axis];
+  // The first axis alone has the formatting.
+  const first = (v: number) => (axisFormat(look?.format) ?? p.fmt)(v);
+  const width = (s: typeof priceAxis) => {
+    const [fmt, off] = s === (volume ? volumeAxis : priceAxis) ? [first, look?.hidden] : [p.fmt, false];
+    return off ? 14 * z : Math.max(...(look ? ticksOf(s) : [s.min, s.max]).map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
+  };
+  const [major, minor] = [gridLine(look?.major_grid, true, MAJOR_GRID, z), gridLine(look?.minor_grid, false, MINOR_GRID, z)];
   const leftW = width(volume ? volumeAxis : priceAxis);
   const rightW = volume ? width(priceAxis) : 14 * z;
   const plot = { x: box.x + leftW, y: box.y + 6 * z, w: Math.max(10, box.w - leftW - rightW), h: Math.max(10, box.h - 30 * z) };
@@ -67,10 +75,12 @@ export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[
   const [py, vy] = [place(priceAxis), place(volumeAxis)];
   const out: React.ReactNode[] = [];
   const axis = (s: typeof priceAxis, key: string, x: number, anchor: "start" | "end", pos: (v: number) => number, grid: boolean) => {
+    if (grid && minor) minorTicksOf(s).forEach((t, i) => out.push(<line key={`mg${i}`} x1={plot.x} x2={plot.x + plot.w} y1={pos(t)} y2={pos(t)} {...minor} data-part="grid:value:minor" />));
     for (let i = 0; i <= 100 && s.min + i * s.step <= s.max + s.step / 2; i++) {
       const t = s.min + i * s.step;
-      if (grid) out.push(<line key={`g${i}`} x1={plot.x} x2={plot.x + plot.w} y1={pos(t)} y2={pos(t)} stroke="#D9D9D9" strokeWidth={z} />);
-      out.push(<text key={`${key}${i}`} x={x} y={pos(t) + fs * 0.35} textAnchor={anchor} fontSize={fs} fill="#595959" fontFamily={font}>{p.fmt(t)}</text>);
+      if (grid && major) out.push(<line key={`g${i}`} x1={plot.x} x2={plot.x + plot.w} y1={pos(t)} y2={pos(t)} {...major} data-part="grid:value:major" />);
+      if (grid && look?.hidden) continue;
+      out.push(<text key={`${key}${i}`} x={x} y={pos(t) + fs * 0.35} textAnchor={anchor} fontSize={fs} fill="#595959" fontFamily={font} data-part={grid ? "axis:value" : undefined}>{(grid ? first : p.fmt)(t)}</text>);
     }
   };
   if (volume) {
@@ -83,9 +93,11 @@ export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[
   const longest = data.categories.reduce((a, c) => Math.max(a, c.length), 0);
   const every = Math.max(1, Math.ceil((n * fs * Math.max(2.6, longest * 0.6 + 0.6)) / plot.w));
   data.categories.forEach((c, i) => {
-    if (i % every === 0) out.push(<text key={`c${i}`} x={at(i)} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={font}>{c}</text>);
+    if (i % every === 0 && !xLook?.hidden) out.push(<text key={`c${i}`} x={at(i)} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={font} data-part="axis:category">{c}</text>);
   });
-  out.push(<line key="axis" x1={plot.x} x2={plot.x + plot.w} y1={plot.y + plot.h} y2={plot.y + plot.h} stroke="#BFBFBF" strokeWidth={z} />);
+  const xMajor = gridLine(xLook?.major_grid, false, MAJOR_GRID, z);
+  if (xMajor) for (let i = 0; i <= Math.min(n, 500); i++) out.push(<line key={`xg${i}`} x1={plot.x + band * i} x2={plot.x + band * i} y1={plot.y} y2={plot.y + plot.h} {...xMajor} data-part="grid:category:major" />);
+  if (!xLook?.hidden) out.push(<line key="axis" x1={plot.x} x2={plot.x + plot.w} y1={plot.y + plot.h} y2={plot.y + plot.h} stroke="#BFBFBF" strokeWidth={z} data-part="axis:category" />);
   if (volume) {
     const fill = seriesPaint(data, 0, "Column").color;
     volume.values.forEach((v, i) => {
