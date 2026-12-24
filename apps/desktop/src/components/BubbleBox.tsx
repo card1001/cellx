@@ -3,6 +3,7 @@ import type { AxisLook, ChartData } from "../api";
 import { niceScale } from "./Chart";
 import { axisFormat, SERIES_COLORS, seriesPaint } from "../chartLook";
 import { axisScale, dashArray, gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, type Scale } from "../chartScale";
+import { around, textStyle, type LabelSpot } from "./ChartText";
 import { errorBarNode, errorEnds } from "./ErrorBars";
 
 /** Largest bubble across, as a share of the smaller side of the plot (Excel's). */
@@ -16,7 +17,8 @@ interface Props {
   fontSize: number;
   font: string;
   fmt(v: number): string;
-  label(key: string, x: number, y: number, v: number, fill?: string, anchor?: "start" | "middle" | "end"): void;
+  label(key: string, x: number, y: number, v: number, fill?: string, anchor?: "start" | "middle" | "end", spot?: LabelSpot): void;
+  plotNode(box: { x: number; y: number; w: number; h: number }): React.ReactNode;
   xTitle: string;
   yTitle: string;
   part(series: number, point?: number): string;
@@ -52,33 +54,35 @@ function cut(p: Props, plot: { x: number; y: number; w: number; h: number }, out
 
 /** The plot inside the labels and titles, with the gridlines and value axis. */
 function frame(p: Props, scale: { min: number; max: number; step: number }) {
-  const { box, zoom: z, fontSize: fs, font } = p;
-  const look = p.data.look?.value_axis;
+  const { box, zoom: z } = p;
+  const [look, xLook] = [p.data.look?.value_axis, p.data.look?.x_axis];
+  const [valueText, text] = [textStyle(look?.text, z), textStyle(xLook?.text, z)];
+  const [xTitle, yTitle] = [textStyle(xLook?.title, z, "axisTitle"), textStyle(look?.title, z, "axisTitle")];
+  const fs = valueText.fontSize;
   const [major, minor] = [gridLine(look?.major_grid, true, MAJOR_GRID, z), gridLine(look?.minor_grid, false, MINOR_GRID, z)];
   const fmt = axisFormat(look?.format) ?? p.fmt;
   const labelW = look?.hidden ? 14 * z : Math.max(...(look ? ticksOf(scale) : [scale.min, scale.max]).map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
-  const left = box.x + labelW + (p.yTitle ? fs * 1.6 : 0);
-  const plot = { x: left, y: box.y, w: Math.max(10, box.w - (left - box.x) - 14 * z), h: Math.max(10, box.h - (p.xTitle ? fs * 1.6 : 0) - 24 * z) };
+  const left = box.x + labelW + (p.yTitle ? yTitle.fontSize * 1.6 : 0);
+  const plot = { x: left, y: box.y, w: Math.max(10, box.w - (left - box.x) - 14 * z), h: Math.max(10, box.h - (p.xTitle ? xTitle.fontSize * 1.6 : 0) - (13 * z + text.fontSize)) };
   const y = (v: number) => plot.y + plot.h - ((v - scale.min) / (scale.max - scale.min)) * plot.h;
-  const text = { fontSize: fs, fill: "#595959", fontFamily: font };
-  const out: React.ReactNode[] = [];
+  const out: React.ReactNode[] = [p.plotNode(plot)];
   if (minor) minorTicksOf(scale).forEach((t, i) => out.push(<line key={`mg${i}`} x1={plot.x} x2={plot.x + plot.w} y1={y(t)} y2={y(t)} {...minor} data-part="grid:value:minor" />));
   ticksOf(scale).forEach((t, i) => {
     out.push(
       <g key={`t${i}`}>
         {major && <line x1={plot.x} x2={plot.x + plot.w} y1={y(t)} y2={y(t)} {...major} data-part="grid:value:major" />}
         {!look?.hidden && (
-          <text x={plot.x - 5 * z} y={y(t) + fs * 0.35} textAnchor="end" {...text} data-part="axis:value">
+          <text x={plot.x - 5 * z} y={y(t) + fs * 0.35} textAnchor="end" {...valueText} data-part="axis:value">
             {fmt(t)}
           </text>
         )}
       </g>,
     );
   });
-  if (p.xTitle) out.push(<text key="bt" x={plot.x + plot.w / 2} y={plot.y + plot.h + 20 * z + fs * 1.1} textAnchor="middle" {...text}>{p.xTitle}</text>);
+  if (p.xTitle) out.push(<text key="bt" x={plot.x + plot.w / 2} y={plot.y + plot.h + (9 * z + text.fontSize) + xTitle.fontSize * 1.1} textAnchor="middle" {...xTitle} data-part="axis:category">{p.xTitle}</text>);
   if (p.yTitle) {
-    const [tx, ty] = [box.x + fs * 1.2, plot.y + plot.h / 2];
-    out.push(<text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" {...text}>{p.yTitle}</text>);
+    const [tx, ty] = [box.x + yTitle.fontSize * 1.2, plot.y + plot.h / 2];
+    out.push(<text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" {...yTitle} data-part="axis:value">{p.yTitle}</text>);
   }
   return { plot, y, out, text };
 }
@@ -103,7 +107,7 @@ export function boxNodes(p: Props): React.ReactNode[] {
   const every = Math.max(1, Math.ceil((ng * fs * 2.6) / plot.w));
   data.categories.forEach((name, g) => {
     const under = (key: string, x: number, t: string) =>
-      out.push(<text key={key} x={x} y={plot.y + plot.h + 14 * z} textAnchor="middle" {...text} data-part="axis:category">{t}</text>);
+      out.push(<text key={key} x={x} y={plot.y + plot.h + (3 * z + text.fontSize)} textAnchor="middle" {...text} data-part="axis:category">{t}</text>);
     if (data.look?.x_axis.hidden) return;
     if (ng === 1 && !name) data.series.forEach((series, s) => under(`n${s}`, center(0, s), series.name));
     else if (g % every === 0) under(`c${g}`, center(g, (ns - 1) / 2), name);
@@ -183,7 +187,7 @@ export function bubbleNodes(p: Props): React.ReactNode[] {
   if (xMinor) minorTicksOf(xs).forEach((t, i) => upright(`xm${i}`, t, xMinor, "minor"));
   if (xMajor) ticksOf(xs).forEach((t, i) => upright(`xg${i}`, t, xMajor, "major"));
   if (!xLook?.hidden) ticksOf(xs).forEach((t, i) => {
-    out.push(<text key={`x${i}`} x={xPos(t)} y={plot.y + plot.h + 14 * z} textAnchor="middle" {...text} data-part="axis:category">{xFmt(t)}</text>);
+    out.push(<text key={`x${i}`} x={xPos(t)} y={plot.y + plot.h + (3 * z + text.fontSize)} textAnchor="middle" {...text} data-part="axis:category">{xFmt(t)}</text>);
   });
   // The axes cross at zero, or at the end nearest to it.
   const near = (s: Scale) => Math.min(s.max, Math.max(s.min, 0));
@@ -194,7 +198,15 @@ export function bubbleNodes(p: Props): React.ReactNode[] {
     const paint = seriesPaint(data, q.si, "Bubble", q.i);
     const edge = (paint.width ?? 1) * z;
     out.push(<circle key={`u${q.si}-${q.i}`} className="bubble" cx={xPos(q.x)} cy={y(q.y)} r={radius(q.size)} fill={paint.color} fillOpacity={0.75} stroke={paint.outline} strokeWidth={paint.outline && edge} strokeDasharray={dashArray(paint.dash, edge)} data-part={p.part(q.si, q.i)} />);
-    p.label(`dl${q.si}-${q.i}`, xPos(q.x), y(q.y) + fs * 0.35, q.y, "#262626");
+    p.label(`dl${q.si}-${q.i}`, xPos(q.x), y(q.y) + fs * 0.35, q.y, "#262626", "middle", {
+      series: q.si,
+      point: q.i,
+      usual: "ctr",
+      at: (place, f) => {
+        const spot = around(xPos(q.x), y(q.y), place === "ctr" ? 0 : radius(q.size) + 3 * z)(place, f);
+        return spot && { ...spot, fill: place === "ctr" ? "#262626" : undefined };
+      },
+    });
   }
   for (const e of errors) {
     const at = e.bar.x ? xPos : y;

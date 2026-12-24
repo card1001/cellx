@@ -2515,9 +2515,9 @@ fn parse_chart(xml: &str) -> Option<ImportedChart> {
             .map(|t| t.trim().to_string())
     };
     let child_val = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.attribute("val")).map(str::to_string);
-    // Labels showing values; a deleted set has no showVal.
+    // Labels showing anything CellX draws; a deleted set shows nothing.
     let labelled = |n: roxmltree::Node| n.children().find(|c| c.has_tag_name("dLbls"))
-        .map(|l| matches!(child_val(l, "showVal").as_deref(), Some("1" | "true")));
+        .map(|l| ["showVal", "showCatName", "showSerName", "showPercent"].iter().any(|s| matches!(child_val(l, s).as_deref(), Some("1" | "true"))));
     let ax_id = |axis: roxmltree::Node| axis.children().find(|n| n.has_tag_name("axId")).and_then(|n| n.attribute("val")).map(str::to_string);
     // Excel's secondary value axis crosses its category axis at the maximum.
     let secondary_value_axes: Vec<String> = plot.children()

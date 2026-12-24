@@ -251,7 +251,8 @@ impl ChartSource {
             totals: c.totals.clone(),
             waterfall_colors: c.waterfall_colors.clone(),
             quartile_inclusive: c.quartile_inclusive,
-            format: c.format.clone(),
+            // The file no longer has what was taken away.
+            format: c.format.clone().map(|f| ChartFormat { reset: false, ..f }).filter(|f| *f != ChartFormat::default()),
         })
     }
 

@@ -9,6 +9,7 @@ import { errorBarNode, errorEnds } from "./ErrorBars";
 import { axisFormat, seriesMarker, seriesPaint, visibleLook } from "../chartLook";
 import { along, axisScale, dashArray, gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf, type Scale } from "../chartScale";
 import { parsePart, type FormatPart } from "../chartFormat";
+import { areaNode, around, FONT, labelNode, labelsOf, labelText, textStyle, type LabelSpot } from "./ChartText";
 import { legendNodes, legendRoom, lineNodes, markerNode, type LegendItem } from "./ChartMarks";
 import { DOWN_FILL, funnelNodes, groupColor, hasVolume, nodeName, noteText, stockNodes, stockSeries, treemapNodes, UP_FILL } from "./Chart3";
 import { axisLevels, levelNodes } from "./PivotChart";
@@ -63,8 +64,6 @@ function fmt(n: number): string {
   if (a >= 1e6) return `${+(n / 1e6).toFixed(1)}M`;
   return n.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
 }
-
-const FONT = '"맑은 고딕", "Malgun Gothic", sans-serif';
 
 /** Drops the series and points in hidden rows or columns, as Excel draws only
  *  visible cells, and maps per-series settings to the series that remain. */
@@ -162,8 +161,6 @@ function onColor(hex: string): string {
   return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#262626" : "#fff";
 }
 
-const labelText = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
-
 export function ChartSvg(props: ChartSettings & { data: ChartData; width: number; height: number; zoom?: number }) {
   const { width: W, height: H } = props;
   // A stock chart short of a series (or with one hidden) is drawn as lines.
@@ -200,8 +197,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     ? data.categories.map((c, i) => ({ name: c, color: seriesPaint(data, 0, kind, i).color }))
     : data.series.map((s, i) => ({ name: s.name, color: seriesPaint(data, i, kindFor(i)).color }));
   const legendAt = data.look?.legend_position ?? "b";
-  const room = props.legend ? legendRoom(legendAt, items, { w: W }, fs, z) : { top: 0, right: 0, bottom: 0, left: 0 };
-  const underTitle = (data.title ? 30 * z : 10 * z) + (note ? 18 * z : 0);
+  const legendText = textStyle(data.look?.legend, z);
+  const titleText = textStyle(data.look?.title, z, "title");
+  const room = props.legend ? legendRoom(legendAt, items, { w: W }, legendText.fontSize, z) : { top: 0, right: 0, bottom: 0, left: 0 };
+  const underTitle = (data.title ? 16 * z + titleText.fontSize : 10 * z) + (note ? 18 * z : 0);
   const titleH = underTitle + room.top;
   const legendH = room.bottom;
   /** Left of the plot, and the width of the chart, without a legend at a side. */
@@ -209,14 +208,17 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
   const out: React.ReactNode[] = [];
   // Drawn last, so that no later series covers them.
   const labels: React.ReactNode[] = [];
-  const label = (key: string, x: number, y: number, v: number, fill = "#404040", anchor: "start" | "middle" | "end" = "middle") => {
-    if (!props.dataLabels) return;
-    labels.push(
-      <text key={key} className="chart-label" x={x} y={y} textAnchor={anchor} fontSize={fs} fill={fill} fontFamily={FONT}>
-        {labelText(v)}
-      </text>,
-    );
+  const label = (key: string, x: number, y: number, v: number, fill = "#404040", anchor: "start" | "middle" | "end" = "middle", spot?: LabelSpot) => {
+    const look = labelsOf(data, props.dataLabels, spot?.series);
+    if (!look) return;
+    const size = textStyle(look.text, z).fontSize;
+    // Another place, or the usual one for text of another size.
+    const moved = spot?.at && (look.position || size !== fs) ? spot.at(look.position ?? spot.usual ?? "", size) : null;
+    const place = moved ?? { x, y, anchor, fill };
+    const text = labelText(look, v, spot ? (data.series[spot.series]?.name ?? "") : "", spot ? (data.categories[spot.point] ?? "") : "", spot?.total);
+    if (text) labels.push(labelNode(key, place, text, textStyle(look.text, z, "text", place.fill ?? "#404040")));
   };
+  const plotNode = (box: { x: number; y: number; w: number; h: number }) => areaNode("plotarea", data.look?.plot_area, box, z, "plot");
 
   if (pie) {
     const s = data.series[0];
@@ -224,7 +226,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const total = vals.reduce((a, b) => a + b, 0) || 1;
     const cx = L + aw / 2;
     const cy = titleH + (H - titleH - legendH) / 2;
-    const r = Math.max(10, Math.min(aw, H - titleH - legendH) / 2 - 12 * z);
+    // Labels outside the slices need room around them.
+    const outside = kind === "Pie" && labelsOf(data, props.dataLabels, 0)?.position === "outEnd" ? textStyle(labelsOf(data, props.dataLabels, 0)?.text, z).fontSize * 1.6 : 0;
+    const r = Math.max(10, Math.min(aw, H - titleH - legendH) / 2 - 12 * z - outside);
+    out.push(plotNode({ x: cx - r, y: cy - r, w: 2 * r, h: 2 * r }));
     const inner = kind === "Doughnut" ? r * 0.5 : 0;
     let a0 = -Math.PI / 2;
     vals.forEach((v, i) => {
@@ -243,20 +248,31 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       if (s?.values[i] != null) {
         const mid = (a0 + a1) / 2;
         const lr = inner ? (r + inner) / 2 : r * 0.78;
-        label(`pl${i}`, cx + lr * Math.cos(mid), cy + lr * Math.sin(mid) + fs * 0.35, s.values[i]!, onColor(slice.color));
+        label(`pl${i}`, cx + lr * Math.cos(mid), cy + lr * Math.sin(mid) + fs * 0.35, s.values[i]!, onColor(slice.color), "middle", {
+          series: 0,
+          point: i,
+          total,
+          usual: "inEnd",
+          at: (place, f) => {
+            const [cos, sin] = [Math.cos(mid), Math.sin(mid)];
+            if (place === "outEnd") return { x: cx + (r + 5 * z) * cos, y: cy + (r + 5 * z) * sin + f * (0.35 + 0.35 * sin), anchor: Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end" };
+            const d = place === "ctr" && !inner ? r * 0.5 : lr;
+            return { x: cx + d * cos, y: cy + d * sin + f * 0.35, fill: onColor(slice.color) };
+          },
+        });
       }
       a0 = a1;
     });
   } else if (stock || kind === "Funnel" || kind === "Treemap") {
     const box = { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) };
-    const at = { data, box, zoom: z, fontSize: fs, font: FONT, fmt, label };
+    const at = { data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, plotNode };
     out.push(...(stock ? stockNodes({ ...at, kind }) : kind === "Funnel" ? funnelNodes(at) : treemapNodes({ ...at, dataLabels: !!props.dataLabels })));
   } else if (kind === "Radar") {
-    out.push(...radarNodes({ data, box: { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label, part: partOf }));
+    out.push(...radarNodes({ data, box: { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) }, zoom: z, fontSize: fs, font: FONT, fmt, label, part: partOf, plotNode }));
   } else if (kind === "Bubble" || kind === "BoxPlot") {
     const nodes = kind === "Bubble" ? bubbleNodes : boxNodes;
     const box = { x: L, y: titleH, w: aw, h: Math.max(10, H - titleH - legendH) };
-    out.push(...nodes({ data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, xTitle: props.categoryAxisTitle ?? "", yTitle: props.valueAxisTitle ?? "", part: partOf }));
+    out.push(...nodes({ data, box, zoom: z, fontSize: fs, font: FONT, fmt, label, xTitle: props.categoryAxisTitle ?? "", yTitle: props.valueAxisTitle ?? "", part: partOf, plotNode }));
   } else {
     const horizontal = kind === "Bar";
     // Series of the chart's own kind are stacked, separately on each axis.
@@ -306,46 +322,54 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const catTitle = props.categoryAxisTitle ?? "";
     const valTitle = props.valueAxisTitle ?? "";
     const [bottomTitle, leftTitle] = horizontal ? [valTitle, catTitle] : [catTitle, valTitle];
-    const leftTitleW = leftTitle ? fs * 1.6 : 0;
+    const [valueText, catText] = [textStyle(valueLook.text, z), textStyle(catLook.text, z)];
+    const [valueTitle, catTitleText] = [textStyle(valueLook.title, z, "axisTitle"), textStyle(catLook.title, z, "axisTitle")];
+    const [leftText, bottomText] = horizontal ? [catTitleText, valueTitle] : [valueTitle, catTitleText];
+    /** Of the labels along the chart. */
+    const af = (horizontal ? valueText : catText).fontSize;
+    const [vf, cf] = [valueText.fontSize, catText.fontSize];
+    const leftTitleW = leftTitle ? leftText.fontSize * 1.6 : 0;
     // The row fields of a pivot chart, one line each below the axis.
     const levels = horizontal ? null : axisLevels(data);
-    const levelsH = levels ? (levels.length - 1) * fs * 1.5 : 0;
-    const bottomTitleH = (bottomTitle ? fs * 1.6 : 0) + levelsH;
+    const levelsH = levels ? (levels.length - 1) * cf * 1.5 : 0;
+    const bottomTitleH = (bottomTitle ? bottomText.fontSize * 1.6 : 0) + levelsH;
     // The axis running up the chart, and the one running along it. Each stands
     // at the far side when the other axis is reversed, as in Excel.
     const [upLook, alongLook] = horizontal ? [catLook, valueLook] : [valueLook, catLook];
     const [upFar, alongFar] = [!!alongLook.reversed, !!upLook.reversed];
-    const labelW = Math.max(...(data.look ? ticksOf(sc) : [sc.min, sc.max]).map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
+    const labelW = Math.max(...(data.look ? ticksOf(sc) : [sc.min, sc.max]).map((v) => axisText(v).length)) * vf * 0.62 + 10 * z;
     const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => axisText(v, true).length)) * fs * 0.62 + 10 * z : 0;
-    const catLabelW = horizontal ? Math.min(aw * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
+    const catLabelW = horizontal ? Math.min(aw * 0.3, Math.max(20, ...data.categories.map((c) => c.length * cf * 0.75)) + 8 * z) : 0;
     const upW = (upLook.hidden ? 14 * z : horizontal ? catLabelW : labelW) + leftTitleW;
     // Half of the last value label hangs over the end of a horizontal value axis.
-    const rightPad = horizontal ? Math.max(14 * z, axisText(sc.max).length * fs * 0.35) : 14 * z;
+    const rightPad = horizontal ? Math.max(14 * z, axisText(sc.max).length * vf * 0.35) : 14 * z;
     const left = L + (upFar ? rightLabelW + rightPad : upW);
-    const alongH = bottomTitleH + (alongLook.hidden ? 8 : 24) * z;
+    const alongRoom = alongLook.hidden ? 8 * z : 13 * z + af;
+    const alongH = bottomTitleH + alongRoom;
     const plot = {
       x: left,
       y: titleH + (alongFar ? alongH : 0),
       w: Math.max(10, aw - upW - rightLabelW - rightPad),
-      h: Math.max(10, H - titleH - legendH - bottomTitleH - (alongLook.hidden ? 8 : 24) * z - (alongFar ? 8 * z : 0)),
+      h: Math.max(10, H - titleH - legendH - bottomTitleH - alongRoom - (alongFar ? 8 * z : 0)),
     };
     // Where the labels and the title of each axis stand.
     const upLabel = upFar ? { x: plot.x + plot.w + 5 * z, anchor: "start" as const } : { x: plot.x - 5 * z, anchor: "end" as const };
-    const alongY = alongFar ? plot.y - 6 * z : plot.y + plot.h + 14 * z;
-    const labelsBelow = alongLook.hidden ? 16 * z : 0;
+    const alongY = alongFar ? plot.y - 6 * z : plot.y + plot.h + (3 * z + af);
+    const labelsBelow = alongLook.hidden ? 5 * z + af : 0;
+    out.push(plotNode(plot));
     const [catPart, valuePart] = ["axis:category", "axis:value"];
     if (bottomTitle) {
-      const y = alongFar ? plot.y - 12 * z - fs * 0.6 - levelsH + labelsBelow : plot.y + plot.h + 20 * z + fs * 1.1 + levelsH - labelsBelow;
+      const y = alongFar ? plot.y - (z + af) - bottomText.fontSize * 0.6 - levelsH + labelsBelow : plot.y + plot.h + (9 * z + af) + bottomText.fontSize * 1.1 + levelsH - labelsBelow;
       out.push(
-        <text key="bt" x={plot.x + plot.w / 2} y={y} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={horizontal ? valuePart : catPart}>
+        <text key="bt" x={plot.x + plot.w / 2} y={y} textAnchor="middle" {...bottomText} data-part={horizontal ? valuePart : catPart}>
           {bottomTitle}
         </text>,
       );
     }
     if (leftTitle) {
-      const [tx, ty] = [upFar ? L + aw - fs * 0.6 : L + fs * 1.2, plot.y + plot.h / 2];
+      const [tx, ty] = [upFar ? L + aw - leftText.fontSize * 0.6 : L + leftText.fontSize * 1.2, plot.y + plot.h / 2];
       out.push(
-        <text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={horizontal ? catPart : valuePart}>
+        <text key="lt" x={tx} y={ty} transform={`rotate(-90 ${tx} ${ty})`} textAnchor="middle" {...leftText} data-part={horizontal ? catPart : valuePart}>
           {leftTitle}
         </text>,
       );
@@ -374,11 +398,11 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     ticks.forEach((t, i) => {
       const p = valuePos(t);
       const text = valueLook.hidden ? null : horizontal ? (
-        <text x={p} y={alongY} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={valuePart}>
+        <text x={p} y={alongY} textAnchor="middle" {...valueText} data-part={valuePart}>
           {axisText(t)}
         </text>
       ) : (
-        <text x={upLabel.x} y={p + fs * 0.35} textAnchor={upLabel.anchor} fontSize={fs} fill="#595959" fontFamily={FONT} data-part={valuePart}>
+        <text x={upLabel.x} y={p + vf * 0.35} textAnchor={upLabel.anchor} {...valueText} data-part={valuePart}>
           {axisText(t)}
         </text>
       );
@@ -415,18 +439,18 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     } else if (!scatter) {
       // Bin labels are longer than the usual ones.
       const wide = kind === "Histogram" ? Math.max(2.6, data.categories.reduce((a, c) => Math.max(a, c.length), 0) * 0.55 + 0.6) : 2.6;
-      const every = Math.max(1, Math.ceil((n * fs * wide) / (horizontal ? plot.h * 2.2 : plot.w)));
+      const every = Math.max(1, Math.ceil((n * cf * wide) / (horizontal ? plot.h * 2.2 : plot.w)));
       // The fields of a pivot chart are placed for an axis from left to right, below the plot.
-      if (levels && !mirrored) out.push(<g key="levels" data-part={catPart}>{levelNodes({ levels, x: plot.x, y: alongFar ? plot.y - 20 * z - levelsH : plot.y + plot.h, band, every, lineHeight: fs * 1.5, fontSize: fs, font: FONT, zoom: z })}</g>);
+      if (levels && !mirrored) out.push(<g key="levels" data-part={catPart}>{levelNodes({ levels, x: plot.x, y: alongFar ? plot.y - (9 * z + cf) - levelsH : plot.y + plot.h, band, every, lineHeight: cf * 1.5, text: catText, zoom: z })}</g>);
       else data.categories.forEach((c, i) => {
         if (i % every) return;
         out.push(
           horizontal ? (
-            <text key={`c${i}`} x={upLabel.x} y={catPos(i) + fs * 0.35} textAnchor={upLabel.anchor} fontSize={fs} fill="#595959" fontFamily={FONT} data-part={catPart}>
+            <text key={`c${i}`} x={upLabel.x} y={catPos(i) + cf * 0.35} textAnchor={upLabel.anchor} {...catText} data-part={catPart}>
               {c}
             </text>
           ) : (
-            <text key={`c${i}`} x={catPos(i)} y={alongY} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={catPart}>
+            <text key={`c${i}`} x={catPos(i)} y={alongY} textAnchor="middle" {...catText} data-part={catPart}>
               {c}
             </text>
           ),
@@ -435,7 +459,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     } else if (xsc) {
       for (const v of ticksOf(xsc)) {
         out.push(
-          <text key={`x${v}`} x={xPos(v)} y={alongY} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT} data-part={catPart}>
+          <text key={`x${v}`} x={xPos(v)} y={alongY} textAnchor="middle" {...catText} data-part={catPart}>
             {xFormat(v)}
           </text>,
         );
@@ -527,12 +551,31 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
           const own = seriesPaint(data, si, seriesKind, i);
           const barColor = bars ? waterfallColor(fallColors, v, bars[i].total) : own.color;
           const outline = own.outline ? { stroke: own.outline, strokeWidth: (own.width ?? 1) * z, strokeDasharray: dashArray(own.dash, (own.width ?? 1) * z) } : {};
+          const spot: LabelSpot = {
+            series: si,
+            point: i,
+            usual: stacked ? "ctr" : "outEnd",
+            at: (place, f) => {
+              const inside = onColor(barColor);
+              const [down, middle] = [back(v), mid + f * 0.35];
+              if (horizontal) {
+                if (place === "outEnd") return { x: p + (down ? -3 : 3) * z, y: middle, anchor: down ? "end" : "start" };
+                if (place === "inEnd") return { x: p + (down ? 3 : -3) * z, y: middle, anchor: down ? "start" : "end", fill: inside };
+                if (place === "inBase") return { x: seriesZero + (down ? -3 : 3) * z, y: middle, anchor: down ? "end" : "start", fill: inside };
+                return { x: (p + seriesZero) / 2, y: middle, fill: inside };
+              }
+              if (place === "outEnd") return { x: mid, y: down ? p + f : p - 3 * z };
+              if (place === "inEnd") return { x: mid, y: down ? p - 3 * z : p + f, fill: inside };
+              if (place === "inBase") return { x: mid, y: down ? seriesZero + f : seriesZero - 3 * z, fill: inside };
+              return { x: mid, y: (p + seriesZero) / 2 + f * 0.35, fill: inside };
+            },
+          };
           if (stacked) {
             const c = (p + seriesZero) / 2;
-            if (horizontal) label(`dl${si}-${i}`, c, mid + fs * 0.35, v, onColor(barColor));
-            else label(`dl${si}-${i}`, mid, c + fs * 0.35, v, onColor(barColor));
-          } else if (horizontal) label(`dl${si}-${i}`, p + (back(v) ? -3 : 3) * z, mid + fs * 0.35, v, undefined, back(v) ? "end" : "start");
-          else label(`dl${si}-${i}`, mid, back(v) ? p + fs : p - 3 * z, v);
+            if (horizontal) label(`dl${si}-${i}`, c, mid + fs * 0.35, v, onColor(barColor), "middle", spot);
+            else label(`dl${si}-${i}`, mid, c + fs * 0.35, v, onColor(barColor), "middle", spot);
+          } else if (horizontal) label(`dl${si}-${i}`, p + (back(v) ? -3 : 3) * z, mid + fs * 0.35, v, undefined, back(v) ? "end" : "start", spot);
+          else label(`dl${si}-${i}`, mid, back(v) ? p + fs : p - 3 * z, v, undefined, "middle", spot);
           out.push(
             horizontal ? (
               <rect key={`b${si}-${i}`} x={Math.min(p, seriesZero)} y={start} width={Math.abs(p - seriesZero)} height={thick} fill={barColor} {...outline} data-part={partOf(si, i)} />
@@ -548,8 +591,8 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
         s.values.forEach((v, i) => {
           const span = spans[si][i];
           if (v === null || !span) return;
-          if (seriesKind === "Line") label(`dl${si}-${i}`, catPos(i), seriesValuePos(span.to) - 5 * z, v);
-          else label(`dl${si}-${i}`, catPos(i), (seriesValuePos(span.from) + seriesValuePos(span.to)) / 2 + fs * 0.35, v);
+          if (seriesKind === "Line") label(`dl${si}-${i}`, catPos(i), seriesValuePos(span.to) - 5 * z, v, undefined, "middle", { series: si, point: i, usual: "t", at: around(catPos(i), seriesValuePos(span.to), 5 * z) });
+          else label(`dl${si}-${i}`, catPos(i), (seriesValuePos(span.from) + seriesValuePos(span.to)) / 2 + fs * 0.35, v, undefined, "middle", { series: si, point: i });
         });
         if (seriesKind === "Area") {
           const valid = pts.filter((p): p is readonly [number, number] => !!p);
@@ -571,7 +614,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
         s.values.forEach((v, i) => {
           if (v === null || (sc.log && v <= 0) || (xsc?.log && (xs[i] ?? 0) <= 0)) return;
           out.push(markerNode({ ...seriesMarker(data, si, "Scatter", i)!, key: `s${si}-${i}`, x: xPos(xs[i] ?? 0), y: valuePos(v), zoom: z, part: partOf(si, i) }));
-          label(`dl${si}-${i}`, xPos(xs[i] ?? 0), valuePos(v) - 6 * z, v);
+          label(`dl${si}-${i}`, xPos(xs[i] ?? 0), valuePos(v) - 6 * z, v, undefined, "middle", { series: si, point: i, usual: "t", at: around(xPos(xs[i] ?? 0), valuePos(v), 6 * z) });
         });
       }
       // 추세선 (선형): least squares over the points, as Excel draws it.
@@ -620,14 +663,15 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
 
   // Legend.
   if (props.legend && items.length) {
-    out.push(...legendNodes({ place: legendAt, items, box: { x: 0, y: underTitle, w: W, h: H - underTitle }, width: W, height: H, fontSize: fs, zoom: z, font: FONT }));
+    out.push(...legendNodes({ place: legendAt, items, box: { x: 0, y: underTitle, w: W, h: H - underTitle }, width: W, height: H, text: legendText, zoom: z }));
   }
 
   return (
     <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: "block" }}>
-      <rect x={0} y={0} width={W} height={H} fill="#fff" />
+      <rect x={0} y={0} width={W} height={H} fill={data.look?.chart_area?.fill ?? "#fff"} pointerEvents={data.look?.chart_area?.fill === "none" ? "all" : undefined} data-part="chart" />
+      {areaNode("chart", data.look?.chart_area?.line ? { ...data.look.chart_area, fill: undefined } : undefined, { x: 0, y: 0, w: W, h: H }, z, "chart")}
       {data.title && (
-        <text x={W / 2} y={21 * z} textAnchor="middle" fontSize={14 * z} fill="#595959" fontFamily={FONT}>
+        <text x={W / 2} y={7 * z + titleText.fontSize} textAnchor="middle" {...titleText} data-part="title">
           {data.title}
         </text>
       )}
@@ -643,12 +687,15 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
 
 /** The part of a chart under the pointer, or a few pixels beside it: lines are thin. */
 function partAt(e: React.MouseEvent<HTMLElement>): FormatPart | null {
+  let behind: FormatPart | null = null;
   for (const [dx, dy] of [[0, 0], [0, -3], [0, 3], [-3, 0], [3, 0], [0, -6], [0, 6], [-6, 0], [6, 0]]) {
     const at = document.elementsFromPoint(e.clientX + dx, e.clientY + dy).find((el) => e.currentTarget.contains(el) && el.closest("[data-part]"));
     const part = parsePart(at?.closest("[data-part]")?.getAttribute("data-part"));
-    if (part) return part;
+    // What lies behind counts only when nothing else is near.
+    if (part && part.type !== "chart" && part.type !== "plot") return part;
+    behind ??= part;
   }
-  return null;
+  return behind;
 }
 
 /** Charts of one sheet, placed over the cells. */
@@ -750,7 +797,7 @@ export function ChartLayer(props: {
           <div
             key={c.id}
             className={`chart-box ${sel ? "selected" : ""}`}
-            style={{ left: x, top: y, width: w, height: h }}
+            style={{ left: x, top: y, width: w, height: h, background: d?.look?.chart_area?.fill === "none" ? "transparent" : undefined }}
             onMouseDown={(e) => begin(c0, "move", e)}
             onDoubleClick={(e) => {
               const part = partAt(e);

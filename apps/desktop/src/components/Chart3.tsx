@@ -2,6 +2,7 @@
 import type { ChartData, ChartKind, TreeNode } from "../api";
 import { tr } from "../i18n";
 import { niceScale } from "./Chart";
+import { textStyle, type LabelSpot } from "./ChartText";
 import { axisFormat, fixedScale, seriesPaint } from "../chartLook";
 import { gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf } from "../chartScale";
 
@@ -13,7 +14,8 @@ export interface NodeProps {
   fontSize: number;
   font: string;
   fmt(v: number): string;
-  label(key: string, x: number, y: number, v: number, fill?: string, anchor?: "start" | "middle" | "end"): void;
+  label(key: string, x: number, y: number, v: number, fill?: string, anchor?: "start" | "middle" | "end", spot?: LabelSpot): void;
+  plotNode(box: { x: number; y: number; w: number; h: number }): React.ReactNode;
 }
 
 /** The value series a stock chart takes (as the core's). */
@@ -45,7 +47,8 @@ export function priceScale(lo: number, hi: number): { min: number; max: number; 
 }
 
 export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[] {
-  const { data, box, zoom: z, fontSize: fs, font, kind } = p;
+  const { data, box, zoom: z, fontSize: fs, kind } = p;
+  const [valueText, catText] = [textStyle(data.look?.value_axis.text, z), textStyle(data.look?.x_axis.text, z)];
   const volume = hasVolume(kind) ? data.series[0] : null;
   const prices = data.series.slice(volume ? 1 : 0);
   const open = hasOpen(kind) ? prices[0] : null;
@@ -64,23 +67,23 @@ export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[
   const first = (v: number) => (axisFormat(look?.format) ?? p.fmt)(v);
   const width = (s: typeof priceAxis) => {
     const [fmt, off] = s === (volume ? volumeAxis : priceAxis) ? [first, look?.hidden] : [p.fmt, false];
-    return off ? 14 * z : Math.max(...(look ? ticksOf(s) : [s.min, s.max]).map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
+    return off ? 14 * z : Math.max(...(look ? ticksOf(s) : [s.min, s.max]).map((v) => fmt(v).length)) * (fmt === first ? valueText.fontSize : fs) * 0.62 + 10 * z;
   };
   const [major, minor] = [gridLine(look?.major_grid, true, MAJOR_GRID, z), gridLine(look?.minor_grid, false, MINOR_GRID, z)];
   const leftW = width(volume ? volumeAxis : priceAxis);
   const rightW = volume ? width(priceAxis) : 14 * z;
-  const plot = { x: box.x + leftW, y: box.y + 6 * z, w: Math.max(10, box.w - leftW - rightW), h: Math.max(10, box.h - 30 * z) };
+  const plot = { x: box.x + leftW, y: box.y + 6 * z, w: Math.max(10, box.w - leftW - rightW), h: Math.max(10, box.h - (19 * z + catText.fontSize)) };
   const place = (s: typeof priceAxis) => (v: number) =>
     plot.y + plot.h - ((Math.min(s.max, Math.max(s.min, v)) - s.min) / (s.max - s.min)) * plot.h;
   const [py, vy] = [place(priceAxis), place(volumeAxis)];
-  const out: React.ReactNode[] = [];
+  const out: React.ReactNode[] = [p.plotNode(plot)];
   const axis = (s: typeof priceAxis, key: string, x: number, anchor: "start" | "end", pos: (v: number) => number, grid: boolean) => {
     if (grid && minor) minorTicksOf(s).forEach((t, i) => out.push(<line key={`mg${i}`} x1={plot.x} x2={plot.x + plot.w} y1={pos(t)} y2={pos(t)} {...minor} data-part="grid:value:minor" />));
     for (let i = 0; i <= 100 && s.min + i * s.step <= s.max + s.step / 2; i++) {
       const t = s.min + i * s.step;
       if (grid && major) out.push(<line key={`g${i}`} x1={plot.x} x2={plot.x + plot.w} y1={pos(t)} y2={pos(t)} {...major} data-part="grid:value:major" />);
       if (grid && look?.hidden) continue;
-      out.push(<text key={`${key}${i}`} x={x} y={pos(t) + fs * 0.35} textAnchor={anchor} fontSize={fs} fill="#595959" fontFamily={font} data-part={grid ? "axis:value" : undefined}>{(grid ? first : p.fmt)(t)}</text>);
+      out.push(<text key={`${key}${i}`} x={x} y={pos(t) + fs * 0.35} textAnchor={anchor} {...(grid ? valueText : textStyle(undefined, z))} data-part={grid ? "axis:value" : undefined}>{(grid ? first : p.fmt)(t)}</text>);
     }
   };
   if (volume) {
@@ -91,9 +94,9 @@ export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[
   const band = plot.w / n;
   const at = (i: number) => plot.x + band * (i + 0.5);
   const longest = data.categories.reduce((a, c) => Math.max(a, c.length), 0);
-  const every = Math.max(1, Math.ceil((n * fs * Math.max(2.6, longest * 0.6 + 0.6)) / plot.w));
+  const every = Math.max(1, Math.ceil((n * catText.fontSize * Math.max(2.6, longest * 0.6 + 0.6)) / plot.w));
   data.categories.forEach((c, i) => {
-    if (i % every === 0 && !xLook?.hidden) out.push(<text key={`c${i}`} x={at(i)} y={plot.y + plot.h + 14 * z} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={font} data-part="axis:category">{c}</text>);
+    if (i % every === 0 && !xLook?.hidden) out.push(<text key={`c${i}`} x={at(i)} y={plot.y + plot.h + (3 * z + catText.fontSize)} textAnchor="middle" {...catText} data-part="axis:category">{c}</text>);
   });
   const xMajor = gridLine(xLook?.major_grid, false, MAJOR_GRID, z);
   if (xMajor) for (let i = 0; i <= Math.min(n, 500); i++) out.push(<line key={`xg${i}`} x1={plot.x + band * i} x2={plot.x + band * i} y1={plot.y} y2={plot.y + plot.h} {...xMajor} data-part="grid:category:major" />);
