@@ -315,7 +315,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     // at the far side when the other axis is reversed, as in Excel.
     const [upLook, alongLook] = horizontal ? [catLook, valueLook] : [valueLook, catLook];
     const [upFar, alongFar] = [!!alongLook.reversed, !!upLook.reversed];
-    const labelW = Math.max(...[sc.min, sc.max].map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
+    const labelW = Math.max(...(data.look ? ticksOf(sc) : [sc.min, sc.max]).map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
     const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => axisText(v, true).length)) * fs * 0.62 + 10 * z : 0;
     const catLabelW = horizontal ? Math.min(aw * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
     const upW = (upLook.hidden ? 14 * z : horizontal ? catLabelW : labelW) + leftTitleW;
@@ -485,7 +485,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       });
     }
     // Fixed bounds can leave out part of the data; it is cut off at the plot.
-    const clipped = !!data.look && [data.look.value_axis, scatter ? data.look.x_axis : {}].some((a) => a.min !== undefined || a.max !== undefined || a.log !== undefined);
+    const clipped = !!data.look && [data.look.value_axis, scatter ? data.look.x_axis : {}].some((a) => a.min !== undefined || a.max !== undefined);
     const [firstDrawn, firstLabel] = [out.length, labels.length];
     // Error bars, drawn over every series.
     const errors: React.ReactNode[] = [];

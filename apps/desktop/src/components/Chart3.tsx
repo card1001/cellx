@@ -3,7 +3,7 @@ import type { ChartData, ChartKind, TreeNode } from "../api";
 import { tr } from "../i18n";
 import { niceScale } from "./Chart";
 import { axisFormat, fixedScale, seriesPaint } from "../chartLook";
-import { gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf } from "../chartScale";
+import { gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf } from "../chartScale";
 
 export interface NodeProps {
   data: ChartData;
@@ -64,7 +64,7 @@ export function stockNodes(p: NodeProps & { kind: ChartKind }): React.ReactNode[
   const first = (v: number) => (axisFormat(look?.format) ?? p.fmt)(v);
   const width = (s: typeof priceAxis) => {
     const [fmt, off] = s === (volume ? volumeAxis : priceAxis) ? [first, look?.hidden] : [p.fmt, false];
-    return off ? 14 * z : Math.max(fmt(s.min).length, fmt(s.max).length) * fs * 0.62 + 10 * z;
+    return off ? 14 * z : Math.max(...(look ? ticksOf(s) : [s.min, s.max]).map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
   };
   const [major, minor] = [gridLine(look?.major_grid, true, MAJOR_GRID, z), gridLine(look?.minor_grid, false, MINOR_GRID, z)];
   const leftW = width(volume ? volumeAxis : priceAxis);

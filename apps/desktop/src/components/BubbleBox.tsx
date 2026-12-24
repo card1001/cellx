@@ -56,7 +56,7 @@ function frame(p: Props, scale: { min: number; max: number; step: number }) {
   const look = p.data.look?.value_axis;
   const [major, minor] = [gridLine(look?.major_grid, true, MAJOR_GRID, z), gridLine(look?.minor_grid, false, MINOR_GRID, z)];
   const fmt = axisFormat(look?.format) ?? p.fmt;
-  const labelW = look?.hidden ? 14 * z : Math.max(...[scale.min, scale.max].map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
+  const labelW = look?.hidden ? 14 * z : Math.max(...(look ? ticksOf(scale) : [scale.min, scale.max]).map((v) => fmt(v).length)) * fs * 0.62 + 10 * z;
   const left = box.x + labelW + (p.yTitle ? fs * 1.6 : 0);
   const plot = { x: left, y: box.y, w: Math.max(10, box.w - (left - box.x) - 14 * z), h: Math.max(10, box.h - (p.xTitle ? fs * 1.6 : 0) - 24 * z) };
   const y = (v: number) => plot.y + plot.h - ((v - scale.min) / (scale.max - scale.min)) * plot.h;

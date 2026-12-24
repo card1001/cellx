@@ -331,3 +331,34 @@ fn source_names_are_matched_however_excel_quotes_them() {
     assert!(!names_table("[a.xlsx]My Sheet1!T1", "Sheet1", "T1"));
     assert!(!names_table("[a.xlsx]Sheet1!T11", "Sheet1", "T1"));
 }
+
+/// 차트 서식 of a pivot chart, just set and read from a file, survives a refresh.
+#[test]
+fn formatting_stays_when_the_pivot_changes() {
+    use crate::chartkeep::format::ChartFormat;
+    let mut wb = book();
+    let p = wb.save_pivot(pivot(&["지역"], Some("상품")), false).unwrap();
+    let c = wb.add_chart(0, ChartKind::Column, at(p.row + 2, p.col)).unwrap();
+    let json = r##"{"series":{"1":{"fill":"#112233"}},"gap_width":50,"value_axis":{"max":900,"major_grid":{"color":"#445566"}},"legend_position":"r"}"##;
+    wb.update_chart(Chart { format: Some(serde_json::from_str::<ChartFormat>(json).unwrap()), ..c.clone() }).unwrap();
+    let check = |wb: &Workbook| {
+        let look = wb.chart_data(wb.charts(0)[0].id).unwrap().look.unwrap();
+        assert_eq!(look.series[1].as_ref().unwrap().fill.as_deref(), Some("#112233"));
+        assert_eq!((look.gap_width, look.value_axis.max, look.legend_position.as_deref()), (Some(50.0), Some(900.0), Some("r")));
+        assert_eq!(look.value_axis.major_grid.unwrap().color.as_deref(), Some("#445566"));
+        let xml = chart_part(wb);
+        check_schema(&xml).unwrap();
+        assert!(["112233", r#"gapWidth val="50""#, r#"max val="900""#, "445566"].iter().all(|t| xml.contains(t)), "{xml}");
+    };
+    check(&wb);
+    let mut back = reopened(&wb);
+    for wb in [&mut wb, &mut back] {
+        wb.set_inputs(0, &[(7, 1, "광주".into()), (7, 3, "700".into())]).unwrap();
+        wb.refresh_pivots().unwrap();
+        assert_eq!(wb.chart_data(wb.charts(0)[0].id).unwrap().categories.len(), 3);
+        check(wb);
+        let id = wb.pivots()[0].id;
+        wb.set_pivot_filters(&[id], "지역", Some(vec!["서울".into(), "광주".into()])).unwrap();
+        check(wb);
+    }
+}

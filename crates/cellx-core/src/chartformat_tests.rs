@@ -191,7 +191,7 @@ fn a_setting_touches_only_its_own_elements() {
         ("scale", &["scaling", "numFmt", "majorUnit"]),
         ("grids", &["majorGridlines", "minorGridlines"]),
         ("legend", &["legend"]),
-        ("fill", &["spPr", "marker"]),
+        ("fill", &["spPr", "marker", "varyColors"]),
     ];
     for file in ["xlsxwriter", "openpyxl"] {
         for (name, touched) in cases {
@@ -207,6 +207,55 @@ fn a_setting_touches_only_its_own_elements() {
             }
         }
     }
+}
+
+/// Settings of every sort at once, as a user might leave a chart; kept with
+/// `CELLX_CHART_OUT` to look at in CellX and in other programs.
+#[test]
+fn settings_go_together() {
+    let mut wb = own_charts();
+    for (i, mut c) in wb.charts(0).into_iter().enumerate() {
+        // Side by side, to be seen in other programs.
+        c.anchor = crate::extras::Anchor { row: 8 + 14 * (i as i32 / 4), col: 1 + 5 * (i as i32 % 4), dx: 0.0, dy: 0.0, width: 400.0, height: 250.0, no_print: false };
+        let mut f = ChartFormat::default();
+        let shape = SeriesFormat { fill: text("accent5-25"), line: text("tx2"), width: to(1.5), dash: text("sysDash"), symbol: text("diamond"), size: to(8.0), points: [(1, SeriesFormat { fill: text("#C00000"), line: text("#C00000"), ..Default::default() })].into() };
+        f.series.insert(0, shape);
+        f.series.insert(1, SeriesFormat { fill: text("accent6"), line: text("accent6"), symbol: text("triangle"), ..Default::default() });
+        f.gap_width = to(60.0);
+        f.overlap = to(0.0);
+        let grid = |color: &str, dash: &str| GridFormat { show: Some(true), color: text(color), dash: text(dash), ..Default::default() };
+        f.value_axis = AxisFormat { min: to(0.0), max: to(100.0), step: to(25.0), format: text("0.0"), major_grid: grid("accent1+60", "dash"), minor_grid: grid("#E0E0E0", "solid"), ..Default::default() };
+        f.category_axis = AxisFormat { reversed: Some(true), major_grid: grid("#BFBFBF", "sysDot"), ..Default::default() };
+        f.legend_position = Some("r".into());
+        wb.update_chart(Chart { format: Some(f), title: format!("{:?}", c.kind), ..c }).unwrap();
+    }
+    keep_file(&wb, "together");
+    let back = reopened(&wb);
+    for (now, then) in all_charts(&wb).iter().zip(all_charts(&back)) {
+        assert_eq!(check_schema(&written(&wb, now.id)), Ok(()), "{:?}", now.kind);
+        let axis = |wb: &Workbook, id| wb.chart_data(id).unwrap().look.unwrap().value_axis;
+        assert_eq!(axis(&wb, now.id), axis(&back, then.id), "{:?}", now.kind);
+    }
+}
+
+/// A column is deleted, and comes back: the settings stay
+/// with their series.
+#[test]
+fn settings_follow_their_series() {
+    let mut wb = open("xlsxwriter");
+    let c = wb.charts(0)[0].clone();
+    let count = wb.chart_data(c.id).unwrap().series.len();
+    assert!(count > 1);
+    let mut f = ChartFormat::default();
+    f.series.insert(count - 1, SeriesFormat { fill: text("#010203"), ..Default::default() });
+    wb.update_chart(Chart { format: Some(f), ..c.clone() }).unwrap();
+    let first = wb.chart_data(c.id).unwrap().series[0].values_ref.0 .1;
+    wb.delete_columns(0, first, 1).unwrap();
+    let data = wb.chart_data(c.id).unwrap();
+    assert_eq!(data.series.len(), count - 1);
+    assert_eq!(data.look.unwrap().series[count - 2].as_ref().unwrap().fill.as_deref(), Some("#010203"));
+    wb.undo().unwrap();
+    assert_eq!(wb.chart_data(c.id).unwrap().look.unwrap().series[count - 1].as_ref().unwrap().fill.as_deref(), Some("#010203"));
 }
 
 #[test]

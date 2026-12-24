@@ -207,6 +207,9 @@ fn set_kind(c: &mut Chart, kind: ChartKind) {
 pub(crate) fn keep_file(wb: &Workbook, name: &str) {
     if let Ok(dir) = std::env::var("CELLX_CHART_OUT") {
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.xlsx")), wb.xlsx_bytes().unwrap()).unwrap();
+        // What the app draws, to compare with it.
+        let drawn: Vec<_> = all_charts(wb).into_iter().map(|c| serde_json::json!({ "data": wb.chart_data(c.id).unwrap(), "chart": c })).collect();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.json")), serde_json::to_string(&drawn).unwrap()).unwrap();
     }
 }
 

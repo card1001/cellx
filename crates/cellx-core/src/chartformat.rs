@@ -555,6 +555,10 @@ impl Writer<'_> {
         if kind == ChartKind::Line && !three_d && (symbols(f) || f.points.values().any(symbols)) {
             self.names.set(g, "marker", "1", GROUP);
         }
+        if let (ChartKind::Pie | ChartKind::Doughnut, Some(fill)) = (kind, &f.fill) {
+            // Slices of one color, or of a color each: some programs look here first.
+            self.names.set(g, "varyColors", if *fill == Set::Auto { "1" } else { "0" }, GROUP);
+        }
         let Some(ser) = g.els_mut().find(|e| is_series(e, &s.idx)) else { return };
         self.shape(ser, f, kind, order, own);
         for (i, pf) in f.points.iter().filter(|(i, _)| with_points && **i < s.points) {
