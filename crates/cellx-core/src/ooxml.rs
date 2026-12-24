@@ -505,18 +505,39 @@ pub(crate) fn parse_print_area(text: &str) -> Option<CellRange> {
     crate::extras::parse_range(first.trim()).map(|(_, r0, c0, r1, c1)| CellRange { r0, c0, r1, c1 })
 }
 
-/// `Sheet1!$1:$2` (rows repeated at the top; a column part is ignored).
+/// The row part of `Sheet1!$A:$B,Sheet1!$1:$2` (rows repeated at the top).
 pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
+    title_span(text, |s| s.parse().ok())
+}
+
+/// Its column part (columns repeated at the left).
+pub(crate) fn parse_title_cols(text: &str) -> Option<(i32, i32)> {
+    title_span(text, |s| {
+        (!s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+            .then(|| s.bytes().fold(0, |n, b| n * 26 + i32::from(b.to_ascii_uppercase() - b'A' + 1)))
+    })
+}
+
+fn title_span(text: &str, line: impl Fn(&str) -> Option<i32>) -> Option<(i32, i32)> {
     let mut out = None;
     for part in text.split(',') {
-        let rows = part.rsplit('!').next().unwrap_or("").replace('$', "");
-        if let Some((a, b)) = rows.split_once(':') {
-            if let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) {
+        let span = part.rsplit('!').next().unwrap_or("").replace('$', "");
+        if let Some((a, b)) = span.split_once(':') {
+            if let (Some(a), Some(b)) = (line(a), line(b)) {
                 out = Some((a, b));
             }
         }
     }
     out
+}
+
+/// What `_xlnm.Print_Titles` (or a view's `PrintTitles`) holds, columns first as
+/// Excel writes it; `None` when nothing repeats.
+pub(crate) fn print_titles_text(sheet: &str, rows: Option<(i32, i32)>, cols: Option<(i32, i32)>) -> Option<String> {
+    let cols = cols.map(|(a, b)| format!("{sheet}!${}:${}", column_name(a), column_name(b)));
+    let rows = rows.map(|(a, b)| format!("{sheet}!${a}:${b}"));
+    let parts: Vec<String> = cols.into_iter().chain(rows).collect();
+    (!parts.is_empty()).then(|| parts.join(","))
 }
 
 fn table_xml(id: usize, t: &TableXml, dxfs: &crate::color_filter::ColorDxfs, qt: Option<&crate::powerquery::preserve::QueryTablePart>) -> String {
@@ -1344,10 +1365,10 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let title_names: String = parts
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| p.page.as_ref().and_then(|pg| pg.title_rows).map(|t| (i, t)))
-        .filter_map(|(i, (a, b))| {
-            let n = sheet_names.get(i)?;
-            Some(format!(r#"<definedName name="_xlnm.Print_Titles" localSheetId="{i}">{}!${a}:${b}</definedName>"#, esc(&sheet_ref(n))))
+        .filter_map(|(i, p)| {
+            let pg = p.page.as_ref()?;
+            let text = print_titles_text(&sheet_ref(sheet_names.get(i)?), pg.title_rows, pg.title_cols)?;
+            Some(format!(r#"<definedName name="_xlnm.Print_Titles" localSheetId="{i}">{}</definedName>"#, esc(&text)))
         })
         .collect();
     let area_names: String = parts
@@ -2682,8 +2703,8 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
         .filter(|n| n.has_tag_name("sheet"))
         .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
         .collect();
-    // Print titles: _xlnm.Print_Titles = Sheet1!$1:$2.
-    let mut titles: std::collections::HashMap<usize, (i32, i32)> = std::collections::HashMap::new();
+    // Print titles: _xlnm.Print_Titles = Sheet1!$A:$B,Sheet1!$1:$2.
+    let mut titles = std::collections::HashMap::new();
     let mut areas: std::collections::HashMap<usize, CellRange> = std::collections::HashMap::new();
     for dn in wb_doc.descendants().filter(|n| n.has_tag_name("definedName")) {
         let name = dn.attribute("name");
@@ -2694,9 +2715,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
                 areas.insert(i, r);
             }
         } else if name == Some("_xlnm.Print_Titles") {
-            if let Some(t) = parse_title_rows(text) {
-                titles.insert(i, t);
-            }
+            titles.insert(i, (parse_title_rows(text), parse_title_cols(text)));
         }
     }
     // Styles whose protection is locked="0".
@@ -2784,7 +2803,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
             .find(|n| n.has_tag_name("pageSetUpPr"))
             .is_some_and(|n| matches!(n.attribute("fitToPage"), Some("1") | Some("true")));
         let mut page = parse_page(root, si as u32, fit_to_page);
-        page.title_rows = titles.get(&si).copied();
+        (page.title_rows, page.title_cols) = titles.get(&si).copied().unwrap_or_default();
         page.print_area = areas.get(&si).copied();
         if !page.is_default() {
             o.page = Some(page);

@@ -318,6 +318,12 @@ impl Workbook {
         format!("<customSheetViews>{body}</customSheetViews>")
     }
 
+    /// 인쇄 제목의 반복할 열, of a sheet or of a custom view.
+    pub(crate) fn has_title_columns(&self) -> bool {
+        let views = self.custom_views.iter().flat_map(|v| &v.sheets).filter_map(|s| s.page.as_ref());
+        self.page_setups.iter().chain(views).any(|p| p.title_cols.is_some())
+    }
+
     /// Excel keeps a view's print area, print titles and hidden rows and
     /// columns in hidden names: `Z_<guid with _ for ->_.wvu.PrintArea`,
     /// `.wvu.PrintTitles`, `.wvu.Rows` and `.wvu.Cols`, local to the sheet.
@@ -339,8 +345,8 @@ impl Workbook {
                     if let Some(r) = p.print_area {
                         put("PrintArea", format!("{sr}!${}${}:${}${}", crate::refs::column_name(r.c0), r.r0, crate::refs::column_name(r.c1), r.r1));
                     }
-                    if let Some((a, b)) = p.title_rows {
-                        put("PrintTitles", format!("{sr}!${a}:${b}"));
+                    if let Some(t) = crate::ooxml::print_titles_text(&sr, p.title_rows, p.title_cols) {
+                        put("PrintTitles", t);
                     }
                 }
                 let runs = |v: &[i32]| -> Vec<(i32, i32)> {
@@ -429,6 +435,7 @@ impl Workbook {
                     let mut p = crate::ooxml::parse_page(csv, sheet, fit);
                     p.print_area = name("printarea").and_then(crate::ooxml::parse_print_area);
                     p.title_rows = name("printtitles").and_then(crate::ooxml::parse_title_rows);
+                    p.title_cols = name("printtitles").and_then(crate::ooxml::parse_title_cols);
                     p
                 });
                 if sheet == list[at].active_sheet {
@@ -565,6 +572,7 @@ mod tests {
             landscape: true,
             fit: FitMode::Width,
             title_rows: Some((1, 2)),
+            title_cols: Some((1, 1)),
             print_area: Some(CellRange { r0: 1, c0: 1, r1: 20, c1: 4 }),
             row_breaks: vec![10],
             footer: [String::new(), "&P".into(), String::new()],
@@ -588,7 +596,7 @@ mod tests {
         let wbxml = crate::ooxml::workbook_xml(&bytes).unwrap();
         let g = wb.custom_views()[1].guid.trim_matches(|c| c == '{' || c == '}').replace('-', "_");
         assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.PrintArea" localSheetId="0" hidden="1">Sheet1!$A$1:$D$20<"#)), "{wbxml}");
-        assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.PrintTitles" localSheetId="0" hidden="1">Sheet1!$1:$2<"#)));
+        assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.PrintTitles" localSheetId="0" hidden="1">Sheet1!$A:$A,Sheet1!$1:$2<"#)));
         assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.Rows" localSheetId="0" hidden="1">Sheet1!$3:$5<"#)));
         assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.Cols" localSheetId="0" hidden="1">Sheet1!$B:$C<"#)));
         let sheet = crate::ooxml::sheet_xmls(&bytes, "customSheetView").remove(0).1;
