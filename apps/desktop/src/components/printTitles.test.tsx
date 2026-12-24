@@ -17,7 +17,7 @@ const cells = (j: PrintJob) => {
 const html = (j: PrintJob, s: PageSetup, i: number) => renderToStaticMarkup(<PageView job={j} setup={s} pag={paginate(j, s)} index={i} />);
 /** The cell texts of each table row of a page. */
 const table = (j: PrintJob, s: PageSetup, i: number) =>
-  [...html(j, s, i).matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].map((tr) => [...tr[1].matchAll(/<td([^>]*)>(.*?)<\/td>/g)].map((td) => td[2]));
+  [...html(j, s, i).matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].map((tr) => [...tr[1].matchAll(/<td([^>]*)>(.*?)<\/td>/g)].map((td) => td[2].replace(/<[^>]+>/g, "")));
 
 describe("print title text", () => {
   it("reads rows and columns, with or without $", () => {
@@ -100,7 +100,7 @@ describe("columns repeated at the left", () => {
   it("clips a merged cell to what the page shows", () => {
     const j = job({ merges: [{ r: 1, c: 1, h: 1, w: 12 }] });
     j.cells = cells(j);
-    const spans = (i: number) => [...html(j, s, i).split("</tr>")[0].matchAll(/<td(?: colSpan| colspan)?[^>]*?col[sS]pan="(\d+)"[^>]*>(.*?)<\/td>/g)].map((m) => [Number(m[1]), m[2]]);
+    const spans = (i: number) => [...html(j, s, i).split("</tr>")[0].matchAll(/<td(?: colSpan| colspan)?[^>]*?col[sS]pan="(\d+)"[^>]*>(.*?)<\/td>/g)].map((m) => [Number(m[1]), m[2].replace(/<[^>]+>/g, "")]);
     const pag = paginate(j, s);
     expect(spans(0)).toEqual([[6, "[1,1]"]]);
     // The second column page: A, B and G to J, one piece, its text on the first page.
