@@ -446,10 +446,13 @@ impl Workbook {
                 lines.add("cols", format!("{}!{}:{}", name_of(s), column_name(a), column_name(b)), n.to_string(), true);
             }
             for (r, c, why) in self.invisible_cells(s) {
-                invisible.add(why, at(s, r, c), self.input(s, r, c)?, true);
+                // Only what is listed needs its text.
+                let text = if invisible.count < LISTED { self.input(s, r, c)? } else { String::new() };
+                invisible.add(why, at(s, r, c), text, true);
             }
             for (r, c) in self.far_cells(s) {
-                far.add("far", at(s, r, c), self.input(s, r, c)?, true);
+                let text = if far.count < LISTED { self.input(s, r, c)? } else { String::new() };
+                far.add("far", at(s, r, c), text, true);
             }
         }
         if lines.count > 0 {

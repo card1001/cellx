@@ -116,7 +116,7 @@ fn loaded(dir: &Path) -> (Workbook, ProjectAssets) {
         pipelines: vec![SavedPipeline {
             id: "p1".into(),
             name: "zzpipeline".into(),
-            pipeline: serde_json::from_value(serde_json::json!({"source": "sales", "steps": []})).unwrap(),
+            pipeline: serde_json::from_value(serde_json::json!({"source_table": "sales", "steps": []})).unwrap(),
             last_incremental_source_rid: None,
             incremental_output_table: None,
             incremental_source_signature: None,
@@ -128,6 +128,10 @@ fn loaded(dir: &Path) -> (Workbook, ProjectAssets) {
         xml: br#"<?xml version="1.0"?><externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><externalBook r:id="rId1"><sheetNames><sheetName val="S"/></sheetNames></externalBook></externalLink>"#.to_vec(),
         rels: Some(br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="zztarget.xlsx" TargetMode="External"/></Relationships>"#.to_vec()),
     });
+    // A formula over the data sheet and one that reads another workbook.
+    wb.set_input(0, 8, 1, "=SUM(sales[qty])").unwrap();
+    wb.model_mut().external_books = std::sync::Arc::new(crate::ooxml::external_books(&wb.external_links));
+    wb.set_input(0, 9, 1, "=[1]S!A1").unwrap();
     wb.recalc().unwrap();
     (wb, assets)
 }
@@ -141,6 +145,10 @@ fn removed_content_is_nowhere_in_the_saved_packages() {
         assert!(count(&before, id) > 0, "{id}");
     }
     assert_eq!(before.iter().find(|c| c.id == "hidden_sheets").unwrap().warnings[0].code, "formulas_break");
+
+    let warned = |id: &str, code: &str| before.iter().find(|c| c.id == id).unwrap().warnings.iter().find(|w| w.code == code).map(|w| w.count);
+    assert_eq!(warned("external_links", "formulas_to_values"), Some(1));
+    assert_eq!(warned("data_sheets", "bridges_to_values"), Some(1));
 
     let (cellx, xlsx) = saved(&mut wb, &assets, &dir, "before");
     for token in BOTH {
@@ -161,6 +169,9 @@ fn removed_content_is_nowhere_in_the_saved_packages() {
         assert_eq!(holding(&xlsx, token), Vec::<String>::new(), "{token} in xlsx");
     }
     assert_eq!(wb.input(0, 1, 1).unwrap(), "shown");
+    // The rows of A5 are gone, so what was below moved up.
+    assert_eq!(wb.input(0, 7, 1).unwrap(), "3");
+    assert!(!wb.input(0, 8, 1).unwrap().starts_with('='), "{}", wb.input(0, 8, 1).unwrap());
     let _ = std::fs::remove_dir_all(dir);
 }
 
