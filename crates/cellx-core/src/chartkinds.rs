@@ -175,7 +175,9 @@ pub fn derive(chart: &Chart, mut data: ChartData) -> ChartData {
     }
     let hidden: std::collections::HashSet<usize> = data.hidden_points.iter().copied().collect();
     let Some(s) = data.series.first_mut() else { return data };
-    if chart.kind == ChartKind::Histogram {
+    if chart.kind == ChartKind::Funnel {
+        data.note = crate::stockfunnel::drop_negatives(s, &hidden).then(|| "negative".into());
+    } else if chart.kind == ChartKind::Histogram {
         let values: Vec<f64> =
             s.values.iter().enumerate().filter(|(i, _)| !hidden.contains(i)).filter_map(|(_, v)| *v).filter(|v| v.is_finite()).collect();
         let (labels, counts) = histogram(&values, chart.bins);
@@ -259,7 +261,7 @@ impl ChartSource {
         let source: ChartSource = serde_json::from_str(ext.children().find(|n| n.has_tag_name((EXT_NS, "source")))?.text()?).ok()?;
         let c = &source.waterfall_colors;
         let colors_ok = [&c.up, &c.down, &c.total].into_iter().all(|s| is_color(s));
-        (source.kind.derived() && colors_ok && crate::extras::parse_range(&source.range).is_some()).then_some(source)
+        ((source.kind.derived() && source.kind != ChartKind::Treemap || source.kind.stock()) && colors_ok && crate::extras::parse_range(&source.range).is_some()).then_some(source)
     }
 }
 
@@ -304,6 +306,7 @@ pub(crate) fn plot_xml(ch: &ChartXml, source: &ChartSource) -> (String, Vec<usiz
     match source.kind {
         ChartKind::BoxPlot => crate::bubblebox::box_xml(ch, source.data_labels),
         ChartKind::Histogram => (histogram_xml(ch, s, source.data_labels), Vec::new(), None),
+        ChartKind::Funnel => crate::stockfunnel::funnel_xml(ch, s, source.data_labels),
         _ => {
             let (plot, unlisted) = waterfall_xml(ch, s, source);
             (plot, unlisted, None)

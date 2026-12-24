@@ -248,6 +248,8 @@ impl Workbook {
             waterfall: None,
             boxes: None,
             error_bars: Vec::new(),
+            tree: None,
+            note: None,
             look: None,
             pivot: Some(PivotPoints { levels: if depth > 1 { levels } else { Vec::new() }, rows, rewritten: def.excel_items.is_none() }),
         })

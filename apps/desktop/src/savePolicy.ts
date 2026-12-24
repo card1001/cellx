@@ -39,6 +39,7 @@ const FEATURE_LABELS: Record<string, string> = {
   "Timeline": "시간 표시 막대",
   "Data Model": "데이터 모델",
   "Solver": "해 찾기 모델",
+  "Treemap": "트리맵 차트",
   "Connections": "연결",
   "Pipelines": "변환",
   "Reports": "보고서",

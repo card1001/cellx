@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Chart, ChartData, WaterfallColors } from "../api";
 import { tr } from "../i18n";
 import { niceScale } from "./Chart";
+import { noteText } from "./Chart3";
 import { seriesPaint } from "../chartLook";
 
 /** Office accents, as the core's default. */
@@ -143,6 +144,21 @@ export function ChartKindFields(props: { chart: Chart; saved: Chart; data: Chart
       </label>
     );
   }
+  if (c.kind.startsWith("Stock")) {
+    const order = c.kind === "StockHlc" ? tr("고가, 저가, 종가")
+      : c.kind === "StockOhlc" ? tr("시가, 고가, 저가, 종가")
+      : c.kind === "StockVhlc" ? tr("거래량, 고가, 저가, 종가")
+      : tr("거래량, 시가, 고가, 저가, 종가");
+    const note = c.kind === props.saved.kind ? noteText(data?.note) : null;
+    return (
+      <>
+        <p className="muted">{`${tr("날짜 열 뒤에 다음 순서의 값 열이 있어야 합니다:")} ${order}`}</p>
+        {note && <p className="muted">⚠ {note}</p>}
+      </>
+    );
+  }
+  if (c.kind === "Funnel") return <p className="muted">{tr("첫 값 계열만 그립니다. 0과 빈 값은 막대 없이 자리만 두고, 음수는 그리지 않습니다.")}</p>;
+  if (c.kind === "Treemap") return <p className="muted">{tr("마지막 열(행)이 값이고 그 앞의 3개까지가 이름표입니다. 0보다 큰 값만 그립니다. 트리맵은 .cellx에만 저장되고 xlsx에는 저장되지 않습니다.")}</p>;
   if (c.kind !== "Waterfall") return null;
   const colors = c.waterfall_colors ?? WATERFALL_COLORS;
   const totals = new Set(c.totals ?? []);
