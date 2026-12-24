@@ -1,4 +1,3 @@
-import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChartSvg } from "./Chart";
@@ -14,14 +13,8 @@ const high = series("고가", [106, 107, 105, 112, 111, 114]);
 const low = series("저가", [98, 101, 99, 102, 106, 108]);
 const close = series("종가", [104, 102, 103, 111, 108, 113]);
 
-/** `CELLX_SVG_OUT=dir` keeps the drawings, to look at them. */
 function draw(name: string, kind: ChartKind, data: ChartData, legend = true) {
   const html = renderToStaticMarkup(<ChartSvg kind={kind} data={data} width={480} height={288} legend={legend} dataLabels={name.endsWith("labels")} />);
-  const dir = process.env.CELLX_SVG_OUT;
-  if (dir) {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(`${dir}/${name}.svg`, html.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '));
-  }
   expect(html).not.toContain("NaN");
   return html;
 }
