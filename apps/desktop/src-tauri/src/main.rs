@@ -16,6 +16,7 @@ mod transform_jobs;
 mod data_jobs;
 mod solver_commands;
 mod inspect_commands;
+mod spell_commands;
 mod watch_commands;
 
 use std::sync::{Arc, Mutex};
@@ -65,6 +66,7 @@ fn main() {
         .manage(schedule_commands::SchedulerState::default())
         .manage(data_jobs::DataJobState::default())
         .manage(compare_commands::CompareState::default())
+        .manage(spell_commands::SpellState::default())
         .setup(|app| {
             // 자동 복구 files live with the app's local data.
             let dir = app
@@ -101,6 +103,13 @@ fn main() {
             commands::autosum_formula,
             commands::find,
             commands::find_all,
+            spell_commands::spell_start,
+            spell_commands::spell_next,
+            spell_commands::spell_act,
+            spell_commands::spell_change,
+            spell_commands::spell_load_dictionary,
+            spell_commands::spell_remove_dictionary,
+            spell_commands::spell_license,
             commands::set_cell,
             commands::set_cells,
             commands::calculated_column_offer,

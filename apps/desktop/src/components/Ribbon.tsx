@@ -75,6 +75,7 @@ export interface RibbonActions {
   clearCf(scope: "selection" | "sheet"): void;
   manageCf(): void;
   insertChart(kind: ChartKind): void;
+  insertPivotChart(): void;
   insertPicture(): void;
   insertCheckbox(): void;
   insertShape(kind: import("../api").ShapeKind): void;
@@ -147,6 +148,7 @@ export interface RibbonActions {
   compareBooks(): void;
   inspectDocument(): void;
   auditFormulas(): void;
+  spelling(): void;
   orientation(landscape: boolean): void;
   fitWidth(fit: FitMode): void;
   printGrid(v: boolean): void;
@@ -770,6 +772,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   {tr(k.label)}
                 </Btn>
               ))}
+              <Btn big title={tr("피벗 차트: 선택한 셀의 피벗 테이블로 차트를 만듭니다")} onClick={a.insertPivotChart}>
+                <span className="ic">⊞</span>{tr("피벗 차트")}
+              </Btn>
             </Group>
             <Group label={tr("스파크라인")}>
               {SPARK_KINDS.map((k) => (
@@ -1139,6 +1144,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
             </Group>
             <Group label={tr("검사")}>
+              <Btn big title={tr("맞춤법 검사 (F7)")} onClick={a.spelling}>
+                <span className="ic">✓</span>{tr("맞춤법 검사")}
+              </Btn>
               <Btn big title={tr("통합 문서 비교: 두 xlsx 파일(또는 파일과 열린 통합 문서)의 값·수식·서식 차이를 나란히 봅니다")} onClick={a.compareBooks}>
                 <span className="ic">⇆</span>{tr("통합 문서 비교")}
               </Btn>

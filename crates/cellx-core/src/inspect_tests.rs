@@ -205,7 +205,8 @@ fn pivot_caches_go_and_the_cells_stay() {
         "values": Vec::<PivotValue>::new(), "sheet": 0, "row": 1, "col": 4
     }))
     .unwrap();
-    wb.save_pivot(def, false).unwrap();
+    let pivot = wb.save_pivot(def, false).unwrap();
+    wb.add_pivot_chart(pivot.id, crate::extras::ChartKind::Column).unwrap();
     let mut assets = ProjectAssets::default();
     let (_, xlsx) = saved(&mut wb, &assets, &dir, "pivot");
     assert!(xlsx.iter().any(|p| p.0.contains("pivotCache")));
@@ -214,6 +215,7 @@ fn pivot_caches_go_and_the_cells_stay() {
     let (cellx, xlsx) = saved(&mut wb, &assets, &dir, "no-pivot");
     assert!(!xlsx.iter().chain(cellx.iter()).any(|p| p.0.contains("pivotCache")));
     assert_eq!(wb.input(0, 2, 4).unwrap(), shown);
+    assert!(wb.charts(0).iter().all(|c| c.pivot.is_none()));
     wb.undo().unwrap();
     assert_eq!(wb.pivots().len(), 1);
     let _ = std::fs::remove_dir_all(dir);

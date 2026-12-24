@@ -708,6 +708,8 @@ impl Workbook {
     fn drop_pivots(&mut self, which: impl Fn(&crate::extras::PivotDef) -> bool) {
         let gone: Vec<u32> = self.pivots.iter().filter(|p| which(p)).map(|p| p.id).collect();
         self.pivots.retain(|p| !gone.contains(&p.id));
+        // A pivot chart goes on as a chart over the cells.
+        self.unlink_pivot_charts();
         for slicer in &mut self.slicers {
             slicer.linked_pivots.retain(|p| !gone.contains(p));
             if slicer.pivot.is_some_and(|p| gone.contains(&p)) && !slicer.linked_pivots.is_empty() {

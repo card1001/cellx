@@ -33,7 +33,7 @@ fn all_charts(wb: &Workbook) -> Vec<Chart> {
 }
 
 /// The text parts of a saved workbook.
-fn saved(wb: &Workbook) -> HashMap<String, String> {
+pub(crate) fn saved(wb: &Workbook) -> HashMap<String, String> {
     let bytes = wb.xlsx_bytes().unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut out = HashMap::new();
@@ -63,7 +63,7 @@ fn written(wb: &Workbook, id: u32) -> String {
 
 /// Element orders of the schema (ISO/IEC 29500-4, `dml-chart.xsd`), one type
 /// a line: `Type child:Type:place:least:most …`.
-fn check_schema(xml: &str) -> Result<(), String> {
+pub(crate) fn check_schema(xml: &str) -> Result<(), String> {
     type Children = HashMap<&'static str, (&'static str, usize, bool, bool)>;
     let table: HashMap<&str, Children> = include_str!("../tests/fixtures/chart_schema.txt")
         .lines()
