@@ -130,6 +130,15 @@ export function firstShownRow(rows: number): number {
   return Math.max(0, Math.ceil(rows - 0.1));
 }
 
+/** How many periods each timeline is scrolled along, per time level. */
+const timelines = new Map<string, number>();
+const timelineKey = (s: Slicer) => `${scrollKey(s)}:${s.timeline?.level}`;
+
+/** Where the timeline was last scrolled to; undefined if it has not been on screen. */
+export function timelineScroll(s: Slicer): number | undefined {
+  return timelines.get(timelineKey(s));
+}
+
 export function slicerFirstRow(s: Slicer): number {
   return firstShownRow(scrolled.get(scrollKey(s)) ?? 0);
 }
@@ -173,6 +182,8 @@ export function SlicerFace(props: {
   zoom: number;
   width: number;
   firstRow?: number;
+  /** For print: the timeline's scroll position in periods. */
+  timelineAt?: number;
   onHeadDown?(e: React.MouseEvent): void;
   onClear?(): void;
   onPick?(text: string, e: React.MouseEvent): void;
@@ -216,6 +227,8 @@ export function SlicerFace(props: {
           view={v.timeline}
           zoom={props.zoom}
           width={props.width}
+          still={screen ? undefined : { at: props.timelineAt }}
+          onScrolled={(at) => timelines.set(timelineKey(s), at)}
           onPeriod={(p) => props.onPeriod?.(p)}
           onLevel={(level) => props.onLevel?.(level)}
         />
