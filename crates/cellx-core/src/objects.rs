@@ -551,6 +551,10 @@ impl Workbook {
             return Err(CellxError::Calc("보조축 계열 인덱스가 올바르지 않거나 중복되었습니다".into()));
         }
         crate::chartkinds::check(&chart)?;
+        // There is only a file's formatting to take away.
+        if let Some(f) = chart.format.as_mut().filter(|_| chart.original.is_none()) {
+            f.reset = false;
+        }
         chart.format = chart.format.take().filter(|f| *f != Default::default());
         if let Some(f) = &chart.format {
             f.check()?;

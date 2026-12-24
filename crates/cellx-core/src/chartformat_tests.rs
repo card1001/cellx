@@ -12,7 +12,7 @@ fn text(v: &str) -> Option<Set<String>> {
 
 type Change = (&'static str, fn(&mut ChartFormat));
 
-const CHANGES: [Change; 14] = [
+const CHANGES: [Change; 21] = [
     ("fill", |f| {
         f.series.insert(0, SeriesFormat { fill: text("accent3-25"), ..Default::default() });
     }),
@@ -58,7 +58,46 @@ const CHANGES: [Change; 14] = [
         f.category_axis = AxisFormat { major_grid: line, ..Default::default() };
     }),
     ("legend", |f| f.legend_position = Some("tr".into())),
+    ("text", |f| {
+        let t = |size: f64, color: &str| TextFormat { size: to(size), color: text(color), bold: Some(true) };
+        f.title = t(20.0, "accent2");
+        f.legend = t(12.0, "tx1");
+        f.value_axis = AxisFormat { text: t(8.0, "accent1-50"), title: t(11.5, "#990000"), ..Default::default() };
+        f.category_axis = AxisFormat { text: t(10.0, "#009900"), title: t(12.0, "tx2"), ..Default::default() };
+        f.labels.text = t(7.5, "#000099");
+    }),
+    ("plain-text", |f| {
+        let t = TextFormat { size: Some(Set::Auto), color: Some(Set::Auto), bold: Some(false) };
+        f.title = t.clone();
+        f.legend = t.clone();
+        f.value_axis = AxisFormat { text: t.clone(), title: t.clone(), ..Default::default() };
+        f.category_axis = f.value_axis.clone();
+        f.labels.text = t;
+    }),
+    ("labels", |f| f.labels = LabelFormat { value: Some(false), category: Some(true), series: Some(true), percent: Some(true), position: text("ctr"), format: text("0.0%"), ..Default::default() }),
+    ("labels-end", |f| f.labels = LabelFormat { category: Some(true), position: text("inEnd"), format: Some(Set::Auto), ..Default::default() }),
+    ("labels-auto", |f| f.labels = LabelFormat { position: Some(Set::Auto), format: text("#,##0"), ..Default::default() }),
+    ("areas", |f| {
+        f.chart_area = AreaFormat { fill: text("accent4+80"), line: text("accent4"), width: to(2.25), dash: text("dash") };
+        f.plot_area = AreaFormat { fill: text("bg1"), line: text("none"), ..Default::default() };
+    }),
+    ("reset", |f| {
+        f.reset = true;
+        f.plot_area.fill = text("#FAFAFA");
+    }),
 ];
+
+/// The labels change with them turned on, the titles with titles.
+fn with(name: &str, change: fn(&mut ChartFormat), c: Chart) -> Chart {
+    let mut f = ChartFormat::default();
+    change(&mut f);
+    let mut c = Chart { format: Some(f), ..c };
+    c.data_labels |= name.starts_with("labels") || name.contains("text");
+    if name.contains("text") {
+        (c.category_axis_title, c.value_axis_title, c.title) = ("가로".into(), "세로".into(), "제목".into());
+    }
+    c
+}
 
 fn reopened(wb: &Workbook) -> Workbook {
     let path = crate::project::new_work_dir().unwrap().join("back.xlsx");
@@ -99,9 +138,7 @@ fn every_setting_is_valid_and_drawn_the_same_after_saving() {
         for (name, change) in CHANGES {
             let mut wb = make();
             for c in all_charts(&wb) {
-                let mut f = ChartFormat::default();
-                change(&mut f);
-                wb.update_chart(Chart { format: Some(f), ..c }).unwrap();
+                wb.update_chart(with(name, change, c)).unwrap();
             }
             keep_file(&wb, &format!("format-{book}-{name}"));
             let mut back = reopened(&wb);
@@ -114,8 +151,22 @@ fn every_setting_is_valid_and_drawn_the_same_after_saving() {
                 let (now, then) = (&looks(&wb)[i], &looks(&back)[i]);
                 let plain = |l: &Option<ChartLook>| {
                     let mut l = l.clone().unwrap_or_default();
+                    // The labels each series is drawn with.
+                    let all = l.labels.take().or(c.data_labels.then(|| LabelLook { value: true, ..Default::default() }));
+                    let places = |k: ChartKind| match k {
+                        ChartKind::Column | ChartKind::Bar => ["outEnd", "ctr"][usize::from(c.grouping != ChartGrouping::Clustered)],
+                        ChartKind::Line | ChartKind::Scatter => "t",
+                        ChartKind::Pie => "inEnd",
+                        _ => "ctr",
+                    };
+                    l.series.resize(wb.chart_data(c.id).unwrap().series.len(), None);
+                    for (i, s) in l.series.iter_mut().enumerate() {
+                        let mut look = s.take().unwrap_or_default();
+                        look.labels = look.labels.or(all.clone()).map(|l| LabelLook { position: l.position.filter(|p| p != places(c.kind_of(i))), ..l });
+                        *s = Some(look);
+                    }
                     l.series = if series_kind(c.kind) || c.kind == ChartKind::Histogram { l.series } else { Vec::new() };
-                    l.series = l.series.into_iter().map(|s| s.map(|s| seen(s, c.kind)).filter(|s| *s != SeriesLook::default())).collect();
+                    l.series = l.series.into_iter().enumerate().map(|(i, s)| s.map(|s| seen(s, c.kind_of(i))).filter(|s| *s != SeriesLook::default())).collect();
                     while l.series.last() == Some(&None) {
                         l.series.pop();
                     }
@@ -179,6 +230,7 @@ fn seen(mut s: SeriesLook, kind: ChartKind) -> SeriesLook {
         symbol: p.symbol.filter(|v| Some(v) != whole.symbol.as_ref()),
         size: p.size.filter(|v| Some(*v) != whole.size),
         points: Default::default(),
+        labels: None,
     };
     s.points = s.points.into_iter().map(|(i, p)| (i, own(seen(p, kind)))).collect();
     s
@@ -186,7 +238,10 @@ fn seen(mut s: SeriesLook, kind: ChartKind) -> SeriesLook {
 
 #[test]
 fn a_setting_touches_only_its_own_elements() {
-    let cases: [(&str, &[&str]); 5] = [
+    let cases: [(&str, &[&str]); 8] = [
+        ("areas", &["spPr"]),
+        ("text", &["txPr", "rPr", "defRPr", "pPr", "dLbls"]),
+        ("labels", &["dLbls"]),
         ("gap", &["gapWidth", "overlap"]),
         ("scale", &["scaling", "numFmt", "majorUnit"]),
         ("grids", &["majorGridlines", "minorGridlines"]),
@@ -198,9 +253,7 @@ fn a_setting_touches_only_its_own_elements() {
             let mut wb = open(file);
             let change = CHANGES.iter().find(|c| c.0 == name).unwrap().1;
             for c in all_charts(&wb) {
-                let mut f = ChartFormat::default();
-                change(&mut f);
-                wb.update_chart(Chart { format: Some(f), ..c }).unwrap();
+                wb.update_chart(with("", change, c)).unwrap();
             }
             for c in all_charts(&wb) {
                 assert_eq!(without(&source(&c), touched), without(&written(&wb, c.id), touched), "{file} {name} {:?}", c.kind);
@@ -256,6 +309,48 @@ fn settings_follow_their_series() {
     assert_eq!(data.look.unwrap().series[count - 2].as_ref().unwrap().fill.as_deref(), Some("#010203"));
     wb.undo().unwrap();
     assert_eq!(wb.chart_data(c.id).unwrap().look.unwrap().series[count - 1].as_ref().unwrap().fill.as_deref(), Some("#010203"));
+}
+
+#[test]
+fn a_reset_takes_the_formatting_of_a_file_away() {
+    for file in ["xlsxwriter", "openpyxl"] {
+        let mut wb = open(file);
+        for c in all_charts(&wb) {
+            wb.update_chart(Chart { format: Some(ChartFormat { reset: true, ..Default::default() }), ..c }).unwrap();
+        }
+        let back = reopened(&wb);
+        for (c, b) in all_charts(&wb).iter().zip(all_charts(&back)) {
+            // Cells, titles and what else is no formatting stay.
+            assert_eq!((c.kind, &c.title, &c.range, c.legend, c.data_labels, &c.value_axis_title), (b.kind, &b.title, &b.range, b.legend, b.data_labels, &b.value_axis_title));
+            assert!(wb.chart_data(c.id).unwrap().look.is_none(), "{file} {:?}", c.kind);
+            let look = back.chart_data(b.id).unwrap().look.unwrap_or_default();
+            // What is left is what CellX writes for every chart.
+            let outside = ChartLook { series: Vec::new(), ..look };
+            assert_eq!(outside, ChartLook::default(), "{file} {:?}", c.kind);
+        }
+    }
+    // A chart of CellX's own has nothing to take away.
+    let mut wb = own_charts();
+    let c = wb.charts(0)[0].clone();
+    wb.update_chart(Chart { format: Some(ChartFormat { reset: true, ..Default::default() }), ..c }).unwrap();
+    assert!(wb.charts(0)[0].format.is_none());
+}
+
+/// Labels that say something else than the value are labels all the same.
+#[test]
+fn labels_of_a_file_are_read_with_what_they_say() {
+    let mut wb = own_charts();
+    let pie = wb.charts(0).into_iter().find(|c| c.kind == ChartKind::Pie).unwrap();
+    let f = ChartFormat { labels: LabelFormat { value: Some(false), percent: Some(true), position: text("outEnd"), ..Default::default() }, ..Default::default() };
+    wb.update_chart(Chart { data_labels: true, format: Some(f), ..pie.clone() }).unwrap();
+    let mut back = reopened(&wb);
+    let c = back.charts(0).into_iter().find(|c| c.kind == ChartKind::Pie).unwrap();
+    let labels = |wb: &Workbook, id| wb.chart_data(id).unwrap().look.and_then(|l| l.series[0].as_ref()?.labels.clone());
+    assert!(c.data_labels);
+    let l = labels(&back, c.id).unwrap();
+    assert_eq!((l.value, l.percent, l.position.as_deref()), (false, true, Some("outEnd")));
+    back.update_chart(Chart { data_labels: false, ..c.clone() }).unwrap();
+    assert!(labels(&back, c.id).is_none() && !written(&back, c.id).contains(r#"showPercent val="1""#));
 }
 
 #[test]

@@ -60,6 +60,41 @@ settings! {
 }
 
 settings! {
+    /// A size in points.
+    TextFormat {
+        size: Option<Set<f64>>,
+        color: Option<Set<String>>,
+        bold: Option<bool>,
+    }
+}
+
+settings! {
+    /// The chart area or the plot area.
+    AreaFormat {
+        fill: Option<Set<String>>,
+        line: Option<Set<String>>,
+        /// In points.
+        width: Option<Set<f64>>,
+        dash: Option<Set<String>>,
+    }
+}
+
+settings! {
+    /// 데이터 레이블 of every series, while they are on (`Chart::data_labels`).
+    LabelFormat {
+        value: Option<bool>,
+        category: Option<bool>,
+        series: Option<bool>,
+        /// Pies and doughnuts only.
+        percent: Option<bool>,
+        /// `c:dLblPos`.
+        position: Option<Set<String>>,
+        format: Option<Set<String>>,
+        text: TextFormat,
+    }
+}
+
+settings! {
     GridFormat {
         show: Option<bool>,
         color: Option<Set<String>>,
@@ -82,11 +117,16 @@ settings! {
         hidden: Option<bool>,
         major_grid: GridFormat,
         minor_grid: GridFormat,
+        text: TextFormat,
+        title: TextFormat,
     }
 }
 
 settings! {
     ChartFormat {
+        /// 서식 다시 설정: the formatting of the file is gone, and what follows
+        /// stands on CellX's own.
+        reset: bool,
         /// By the number of the series in the chart data.
         series: BTreeMap<usize, SeriesFormat>,
         /// Between the bars of neighboring categories, in % of a bar.
@@ -97,6 +137,11 @@ settings! {
         value_axis: AxisFormat,
         /// `t`, `b`, `l`, `r` or `tr`.
         legend_position: Option<String>,
+        legend: TextFormat,
+        title: TextFormat,
+        labels: LabelFormat,
+        chart_area: AreaFormat,
+        plot_area: AreaFormat,
     }
 }
 
@@ -106,6 +151,7 @@ const OVERLAP: f64 = -27.0;
 
 const DASHES: [&str; 11] = ["solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot", "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"];
 const SYMBOLS: [&str; 10] = ["none", "circle", "square", "diamond", "triangle", "x", "star", "plus", "dash", "dot"];
+const LABEL_PLACES: [&str; 9] = ["bestFit", "ctr", "inBase", "inEnd", "outEnd", "l", "r", "t", "b"];
 const LEGEND_PLACES: [&str; 5] = ["t", "b", "l", "r", "tr"];
 /// Theme colors as a chart names them.
 const THEME: [&str; 10] = ["bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6"];
@@ -113,6 +159,14 @@ const THEME: [&str; 10] = ["bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "ac
 const SHAPE: &[&str] = &["xfrm", "custGeom", "prstGeom", "noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill", "ln", "effectLst", "effectDag", "scene3d", "sp3d", "extLst"];
 const LINE: &[&str] = &["noFill", "solidFill", "gradFill", "pattFill", "prstDash", "custDash", "round", "bevel", "miter", "headEnd", "tailEnd", "extLst"];
 const FILLS: [&str; 6] = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"];
+/// `a:rPr` and `a:defRPr`.
+const FONT: &[&str] = &["ln", "noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill", "effectLst", "effectDag", "highlight", "uLnTx", "uLn", "uFillTx", "uFill", "latin", "ea", "cs", "sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"];
+/// Sizes CellX writes for text without a setting, and draws in its own sizes.
+const TEXT_SIZE: f64 = 9.0;
+const AXIS_TITLE_SIZE: f64 = 10.0;
+const TITLE_SIZE: f64 = 14.0;
+/// Excel's text color, which CellX draws by itself.
+const TEXT_COLOR: &str = "#595959";
 const MARKER: &[&str] = &["symbol", "size", "spPr", "extLst"];
 const POINT: &[&str] = &["idx", "invertIfNegative", "marker", "bubble3D", "explosion", "spPr", "pictureOptions", "extLst"];
 
@@ -249,6 +303,64 @@ fn one_of(v: &Option<Set<String>>, list: &[&str]) -> bool {
     !matches!(v, Some(Set::To(v)) if !list.contains(&v.as_str()))
 }
 
+impl TextFormat {
+    /// `automatic`: the size that counts as none.
+    fn over(&self, look: &mut TextLook, automatic: f64, theme: &Theme) {
+        lay(&self.size, &mut look.size, |v| Some(*v).filter(|v| *v != automatic));
+        lay(&self.color, &mut look.color, |c| color_value(c, theme).filter(|c| c != TEXT_COLOR));
+        look.bold = self.bold.unwrap_or(look.bold);
+    }
+
+    fn check(&self) -> bool {
+        within(&self.size, 1.0, 409.0) && color_ok(&self.color) && !matches!(&self.color, Some(Set::To(c)) if c == "none")
+    }
+}
+
+impl AreaFormat {
+    fn over(&self, look: &mut AreaLook, theme: &Theme) {
+        lay(&self.fill, &mut look.fill, |c| color_value(c, theme));
+        lay(&self.line, &mut look.line, |c| color_value(c, theme));
+        lay(&self.width, &mut look.line_width, px);
+        lay(&self.dash, &mut look.dash, dash_look);
+    }
+
+    fn check(&self) -> bool {
+        color_ok(&self.fill) && color_ok(&self.line) && within(&self.width, 0.0, 1584.0) && one_of(&self.dash, &DASHES)
+    }
+}
+
+/// Kinds whose labels can say more than the value, and sit elsewhere.
+fn label_kind(kind: ChartKind) -> bool {
+    series_kind(kind)
+}
+
+fn pie(kind: ChartKind) -> bool {
+    matches!(kind, ChartKind::Pie | ChartKind::Doughnut)
+}
+
+impl LabelFormat {
+    fn over(&self, look: &mut LabelLook, kind: ChartKind, places: &[&str], theme: &Theme) {
+        self.text.over(&mut look.text, TEXT_SIZE, theme);
+        if !label_kind(kind) {
+            return;
+        }
+        look.value = self.value.unwrap_or(look.value);
+        look.category = self.category.unwrap_or(look.category);
+        look.series = self.series.unwrap_or(look.series);
+        look.percent = self.percent.unwrap_or(look.percent) && pie(kind);
+        lay(&self.format, &mut look.format, |f| Some(f.clone()).filter(|f| !f.eq_ignore_ascii_case("general")));
+        lay(&self.position, &mut look.position, |p| Some(p.clone()).filter(|p| places.contains(&p.as_str())));
+    }
+
+    fn check(&self) -> bool {
+        one_of(&self.position, &LABEL_PLACES) && format_ok(&self.format) && self.text.check()
+    }
+}
+
+fn format_ok(f: &Option<Set<String>>) -> bool {
+    !matches!(f, Some(Set::To(f)) if f.is_empty() || f.chars().count() > 255 || f.chars().any(|c| c.is_control()))
+}
+
 impl GridFormat {
     /// `shown`: whether CellX draws these lines by itself.
     fn over(&self, look: &mut Option<GridLook>, shown: bool, theme: &Theme) {
@@ -290,11 +402,19 @@ impl AxisFormat {
         look.hidden = self.hidden.unwrap_or(look.hidden);
         self.major_grid.over(&mut look.major_grid, own_grid, theme);
         self.minor_grid.over(&mut look.minor_grid, false, theme);
+        self.text(look, kind, theme);
+    }
+
+    fn text(&self, look: &mut AxisLook, kind: ChartKind, theme: &Theme) {
+        self.text.over(&mut look.text, TEXT_SIZE, theme);
+        if kind != ChartKind::Radar {
+            self.title.over(&mut look.title, AXIS_TITLE_SIZE, theme);
+        }
     }
 
     fn check(&self) -> bool {
         let any = |v: &Option<Set<f64>>| within(v, f64::MIN, f64::MAX);
-        let text = !matches!(&self.format, Some(Set::To(f)) if f.is_empty() || f.chars().count() > 255 || f.chars().any(|c| c.is_control()));
+        let text = format_ok(&self.format) && self.text.check() && self.title.check();
         any(&self.min) && any(&self.max) && within(&self.step, f64::MIN_POSITIVE, f64::MAX) && within(&self.log, 2.0, 1000.0) && text && self.major_grid.check() && self.minor_grid.check()
     }
 }
@@ -302,7 +422,7 @@ impl AxisFormat {
 impl ChartFormat {
     /// The formatting of the file with these settings on top.
     pub(crate) fn over(&self, look: Option<ChartLook>, c: &Chart, series: usize, theme: &Theme) -> Option<ChartLook> {
-        let mut look = look.unwrap_or_default();
+        let mut look = look.filter(|_| !self.reset).unwrap_or_default();
         look.series.resize(series, None);
         for (i, f) in self.series.iter().filter(|(i, _)| **i < series) {
             let kind = c.kind_of(*i);
@@ -319,8 +439,10 @@ impl ChartFormat {
         if bars(c.kind) {
             lay(&self.gap_width, &mut look.gap_width, |v| Some(*v));
             // Bars of a 3-D chart stand one by one, though CellX draws them flat.
-            if !c.original.as_ref().is_some_and(|o| o.file.xml.contains("bar3DChart")) {
+            if !solid(c) {
                 lay(&self.overlap, &mut look.overlap, |v| Some(*v));
+            } else if look.gap_width.is_none() {
+                look.overlap = None;
             }
         }
         if c.grouping != ChartGrouping::Clustered && c.kind.stackable() {
@@ -335,10 +457,29 @@ impl ChartFormat {
             // The spokes of a radar have no settings.
             if c.kind != ChartKind::Radar {
                 self.category_axis.over(&mut look.x_axis, c.kind, xy(c.kind), false, theme);
+            } else {
+                self.category_axis.text(&mut look.x_axis, c.kind, theme);
             }
         }
         if let Some(p) = &self.legend_position {
             look.legend_position = Some(p.clone()).filter(|p| p != "b");
+        }
+        self.title.over(&mut look.title, TITLE_SIZE, theme);
+        self.legend.over(&mut look.legend, TEXT_SIZE, theme);
+        self.chart_area.over(&mut look.chart_area, theme);
+        self.plot_area.over(&mut look.plot_area, theme);
+        if c.data_labels && self.labels != LabelFormat::default() {
+            let value = || LabelLook { value: true, ..LabelLook::default() };
+            if label_kind(c.kind) {
+                for (i, s) in look.series.iter_mut().enumerate() {
+                    let places = label_places(c.kind_of(i), stacked(c, i), solid(c));
+                    self.labels.over(s.get_or_insert_default().labels.get_or_insert_with(value), c.kind_of(i), places, theme);
+                }
+            } else {
+                let mut l = value();
+                self.labels.over(&mut l, c.kind, &[], theme);
+                look.labels = Some(l);
+            }
         }
         look.drawn()
     }
@@ -350,7 +491,12 @@ impl ChartFormat {
             && within(&self.overlap, -100.0, 100.0)
             && self.category_axis.check()
             && self.value_axis.check()
-            && self.legend_position.as_ref().is_none_or(|p| LEGEND_PLACES.contains(&p.as_str()));
+            && self.legend_position.as_ref().is_none_or(|p| LEGEND_PLACES.contains(&p.as_str()))
+            && self.legend.check()
+            && self.title.check()
+            && self.labels.check()
+            && self.chart_area.check()
+            && self.plot_area.check();
         if ok { Ok(()) } else { Err(CellxError::Calc("차트 서식 값이 올바르지 않습니다".into())) }
     }
 
@@ -358,6 +504,16 @@ impl ChartFormat {
     pub(crate) fn forget_series(&mut self, i: usize) {
         self.series = std::mem::take(&mut self.series).into_iter().filter(|(s, _)| *s != i).map(|(s, f)| (if s > i { s - 1 } else { s }, f)).collect();
     }
+}
+
+/// Whether the file has the chart in 3-D, which CellX draws flat.
+fn solid(c: &Chart) -> bool {
+    c.original.as_ref().is_some_and(|o| o.file.xml.contains("3DChart>"))
+}
+
+/// Whether the series `i` is stacked.
+fn stacked(c: &Chart, i: usize) -> bool {
+    c.grouping != ChartGrouping::Clustered && c.kind.stackable() && c.kind_of(i) == c.kind
 }
 
 /// The bounds an axis ends up with: Excel calls a file with others corrupt.
@@ -414,7 +570,8 @@ pub(super) fn gaps(plot: &El) -> (Option<f64>, Option<f64>) {
     let (gap, overlap) = (number("gapWidth").unwrap_or(150.0), number("overlap").unwrap_or(0.0));
     if group_stacked(g) {
         (Some(gap).filter(|g| *g != 150.0), None)
-    } else if (gap, overlap) == (GAP, OVERLAP) {
+    } else if (gap, overlap) == (GAP, OVERLAP) || (gap == GAP && !g.is("barChart")) {
+        // Bars of a 3-D chart have no overlap.
         (None, None)
     } else {
         (Some(gap), Some(overlap))
@@ -424,6 +581,72 @@ pub(super) fn gaps(plot: &El) -> (Option<f64>, Option<f64>) {
 pub(super) fn legend_place(root: &El) -> Option<String> {
     let l = root.at(&["chart", "legend"])?;
     Some(l.child_val("legendPos").unwrap_or_else(|| "r".into())).filter(|p| p != "b" && LEGEND_PLACES.contains(&p.as_str()))
+}
+
+fn font_look(font: Option<&El>, theme: &Theme) -> (Option<f64>, Option<String>, Option<bool>) {
+    let Some(f) = font else { return (None, None, None) };
+    let size = f.attr("sz").and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100.0).filter(|v| (1.0..=409.0).contains(v));
+    (size, paint(f, theme).filter(|c| c != "none"), f.attr("b").map(|b| b == "1" || b == "true"))
+}
+
+/// Text of `holder` (a legend, axis, title or set of labels). `base`: the text
+/// of the whole chart, for those that take over its size.
+pub(super) fn text_look(holder: Option<&El>, base: Option<&El>, automatic: f64, theme: &Theme) -> TextLook {
+    let para = |body: Option<&El>| body.and_then(|b| b.child("p")).cloned();
+    let own = holder.and_then(|h| h.at(&["tx", "rich"]).or_else(|| h.child("txPr")));
+    let own = para(own);
+    let of_base = para(base.and_then(|b| b.child("txPr")));
+    let default = |p: &Option<El>| font_look(p.as_ref().and_then(|p| p.at(&["pPr", "defRPr"])), theme);
+    let run = font_look(own.as_ref().and_then(|p| p.at(&["r", "rPr"])), theme);
+    let (d, b) = (default(&own), default(&of_base));
+    TextLook {
+        size: run.0.or(d.0).or(b.0).filter(|s| *s != automatic),
+        color: run.1.or(d.1).or(b.1).filter(|c| c != TEXT_COLOR),
+        bold: run.2.or(d.2).or(b.2).unwrap_or(false),
+    }
+}
+
+pub(super) fn area_look(holder: Option<&El>, theme: &Theme) -> AreaLook {
+    let sp = holder.and_then(|h| h.child("spPr"));
+    let l = shape_look(sp, None, theme);
+    AreaLook { fill: l.fill, line: l.line, line_width: l.line_width, dash: l.dash }
+}
+
+/// The labels of a series, shown or not. `None`: the file says nothing of them.
+pub(super) fn label_look(ser: &El, group: &El, root: &El, theme: &Theme) -> Option<LabelLook> {
+    let l = ser.child("dLbls").or_else(|| group.child("dLbls"))?;
+    if l.child("delete").is_some() {
+        return None;
+    }
+    let on = |part: &str| matches!(l.child_val(part).as_deref(), Some("1" | "true"));
+    let linked = |f: &&El| matches!(f.attr("sourceLinked").as_deref(), Some("1" | "true"));
+    Some(LabelLook {
+        value: on("showVal"),
+        category: on("showCatName"),
+        series: on("showSerName"),
+        percent: on("showPercent"),
+        position: l.child_val("dLblPos"),
+        format: l.child("numFmt").filter(|f| !linked(f)).and_then(|f| f.attr("formatCode")).filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("general")),
+        separator: l.child("separator").map(|s| s.text()).filter(|s| s != ", "),
+        text: text_look(Some(l), Some(root), TEXT_SIZE, theme),
+    })
+}
+
+/// Title, legend and areas: what the plot has no part in.
+pub(super) fn outer_look(root: &El, theme: &Theme) -> ChartLook {
+    let at = |path: &[&str]| root.at(path);
+    ChartLook {
+        // The title is larger than the text of the chart, so it does not take over its size.
+        title: text_look(at(&["chart", "title"]), None, TITLE_SIZE, theme),
+        legend: text_look(at(&["chart", "legend"]), Some(root), TEXT_SIZE, theme),
+        legend_position: legend_place(root),
+        chart_area: area_look(Some(root), theme),
+        ..ChartLook::default()
+    }
+}
+
+pub(super) fn axis_texts(axis: &El, root: &El, theme: &Theme) -> (TextLook, TextLook) {
+    (text_look(Some(axis), Some(root), TEXT_SIZE, theme), text_look(axis.child("title"), None, AXIS_TITLE_SIZE, theme))
 }
 
 // ---------------------------------------------------------------- writing
@@ -445,6 +668,9 @@ struct Writer<'a> {
 /// elements they name are changed.
 pub(super) fn apply(names: &Names, root: &mut El, own: &El, c: &ChartXml, series: &[Numbered]) {
     let Some(f) = &c.format else { return };
+    if f.reset {
+        reset(names, root, own, c, series);
+    }
     let kind_of = |i: usize| c.series_kinds.get(i).and_then(|k| *k).unwrap_or(c.kind);
     let w = Writer { names, own };
     let Some(plot) = plot_mut(root) else { return };
@@ -458,15 +684,24 @@ pub(super) fn apply(names: &Names, root: &mut El, own: &El, c: &ChartXml, series
     if bars(c.kind) {
         w.gaps(plot, f);
     }
+    if c.data_labels && f.labels != LabelFormat::default() {
+        w.labels(plot, &f.labels, c.kind, series);
+    }
     if has_axes(c.kind) && value_axis_kind(c.kind) {
         let all = places(plot);
         let first = all.iter().find(|p| !p.secondary).or(all.first()).and_then(|p| plot.els().nth(p.group)).or_else(|| plot.els().find(|g| g.local().ends_with("Chart")));
         let ids = first.map(ax_ids).unwrap_or_default();
         for (k, (af, values)) in [(&f.category_axis, xy(c.kind)), (&f.value_axis, true)].into_iter().enumerate() {
-            let Some(id) = ids.get(k).filter(|_| k == 1 || c.kind != ChartKind::Radar) else { continue };
+            let Some(id) = ids.get(k) else { continue };
             let own_axis = plot_axis_at(own, k);
             if let Some(a) = plot.els_mut().find(|a| is_axis(a) && a.child_val("axId").as_ref() == Some(id)) {
-                w.axis(a, af, own_axis, c.kind, values);
+                if k == 1 || c.kind != ChartKind::Radar {
+                    w.axis(a, af, own_axis, c.kind, values);
+                }
+                w.text(a, &af.text, AXIS, None);
+                if let Some(t) = a.child_mut("title") {
+                    w.text(t, &af.title, TITLE, Some(AXIS_TITLE_SIZE));
+                }
             }
         }
     }
@@ -476,6 +711,91 @@ pub(super) fn apply(names: &Names, root: &mut El, own: &El, c: &ChartXml, series
             l.remove("layout");
         }
         names.set(l, "legendPos", p, super::LEGEND);
+    }
+    if let Some(plot) = plot_mut(root) {
+        w.area(plot, &f.plot_area, PLOT);
+    }
+    if let Some(chart) = root.child_mut("chart") {
+        if let Some(l) = chart.child_mut("legend") {
+            w.text(l, &f.legend, super::LEGEND, None);
+        }
+        if let Some(t) = chart.child_mut("title") {
+            w.text(t, &f.title, TITLE, Some(TITLE_SIZE));
+        }
+    }
+    w.area(root, &f.chart_area, CHART_SPACE);
+}
+
+/// `c:plotArea` ends with its formatting, after the groups and axes.
+const PLOT: &[&str] = &["layout", "dTable", "spPr", "extLst"];
+
+/// 서식 다시 설정: takes the formatting of the file away, so that the chart is
+/// as CellX makes one. The cells, axis titles, trendlines and error bars stay.
+fn reset(names: &Names, root: &mut El, own: &El, c: &ChartXml, series: &[Numbered]) {
+    let w = Writer { names, own };
+    let kind_of = |i: usize| c.series_kinds.get(i).and_then(|k| *k).unwrap_or(c.kind);
+    // As `own` has it, or not at all.
+    let as_own = |to: &mut El, own: Option<&El>, parts: &[&str], order: &[&str]| {
+        for part in parts {
+            match own.and_then(|o| o.child(part)) {
+                Some(e) => to.put(e.clone(), order),
+                None => to.remove(part),
+            }
+        }
+    };
+    let plain = |t: &mut El| {
+        t.remove("spPr");
+        t.remove("layout");
+        t.remove("txPr");
+        t.walk_mut(&mut |e| {
+            if matches!(e.local(), "rPr" | "defRPr") {
+                e.attrs.retain(|(n, _)| n == "lang" || n == "altLang");
+                e.kids.clear();
+            }
+        });
+    };
+    as_own(root, Some(own), &["spPr", "txPr", "style", "AlternateContent"], CHART_SPACE);
+    if let Some(chart) = root.child_mut("chart") {
+        if let Some(t) = chart.child_mut("title") {
+            plain(t);
+            w.text(t, &TextFormat { size: Some(Set::Auto), bold: Some(false), ..TextFormat::default() }, TITLE, Some(TITLE_SIZE));
+        }
+        if let Some(l) = chart.child_mut("legend") {
+            as_own(l, own.at(&["chart", "legend"]), &["layout", "spPr", "txPr"], super::LEGEND);
+            names.set(l, "legendPos", "b", super::LEGEND);
+        }
+    }
+    let Some(plot) = plot_mut(root) else { return };
+    plot.remove("spPr");
+    let own_plot = self::plot(own);
+    for s in series.iter().filter(|s| series_kind(kind_of(s.now))) {
+        let own_ser = own_plot.and_then(|p| super::series(p, &s.now.to_string()));
+        let Some(g) = plot.els_mut().find(|g| g.els().any(|e| is_series(e, &s.idx))) else { continue };
+        let Some((kind, three_d)) = group_kind(g) else { continue };
+        let (stacked, own_group) = (group_stacked(g), own_plot.and_then(|p| p.els().find(|o| group_kind(o).is_some_and(|(k, _)| k == kind))));
+        g.remove("dLbls");
+        as_own(g, own_group, if three_d { &["varyColors", "gapWidth"] } else { &["varyColors", "gapWidth", "overlap"] }, GROUP);
+        let Some(ser) = g.els_mut().find(|e| is_series(e, &s.idx)) else { continue };
+        ser.remove("dPt");
+        as_own(ser, own_ser, &["spPr", "marker", "dLbls"], series_order(kind));
+        fix_label_places(ser, kind, stacked, three_d);
+    }
+    let all = places(plot);
+    let ids = all.iter().find(|p| !p.secondary).or(all.first()).and_then(|p| plot.els().nth(p.group)).map(ax_ids).unwrap_or_default();
+    for (k, id) in ids.iter().take(2).enumerate() {
+        let own_axis = plot_axis_at(own, k);
+        let Some(a) = plot.els_mut().find(|a| is_axis(a) && a.child_val("axId").as_ref() == Some(id)) else { continue };
+        if let (Some(s), Some(o)) = (a.child_mut("scaling"), own_axis.and_then(|o| o.child("scaling"))) {
+            as_own(s, Some(o), &["logBase", "orientation", "max", "min"], SCALING);
+        }
+        as_own(a, own_axis, &["delete", "majorGridlines", "minorGridlines", "majorTickMark", "minorTickMark", "tickLblPos", "spPr", "txPr"], AXIS);
+        if a.is("valAx") {
+            as_own(a, own_axis, &["numFmt", "majorUnit", "minorUnit", "dispUnits"], AXIS);
+        }
+        if let Some(t) = a.child_mut("title") {
+            plain(t);
+            w.text(t, &TextFormat { size: Some(Set::Auto), bold: Some(false), ..TextFormat::default() }, TITLE, Some(AXIS_TITLE_SIZE));
+        }
     }
 }
 
@@ -653,6 +973,129 @@ impl Writer<'_> {
                     m.insert(sp, MARKER);
                 }
             }
+        }
+    }
+
+    fn area(&self, holder: &mut El, f: &AreaFormat, order: &[&str]) {
+        if *f == AreaFormat::default() {
+            return;
+        }
+        let Some(sp) = self.ensure(holder, "c:spPr", order) else { return };
+        self.paint(sp, &f.fill, None, SHAPE, false);
+        self.line(sp, &f.line, &f.width, &f.dash, None);
+    }
+
+    /// Size, color and weight of the text of `holder`. `title`: the size a
+    /// title without a setting has, which programs do not agree on.
+    fn text(&self, holder: &mut El, f: &TextFormat, order: &[&str], title: Option<f64>) {
+        if *f == TextFormat::default() {
+            return;
+        }
+        let set = |font: &mut El| {
+            match (&f.size, title) {
+                (None, _) => {}
+                (Some(Set::To(v)), _) => font.set_attr("sz", &((v * 100.0).round() as i64).to_string()),
+                (Some(Set::Auto), Some(own)) => font.set_attr("sz", &((own * 100.0) as i64).to_string()),
+                (Some(Set::Auto), None) => font.attrs.retain(|(n, _)| n != "sz"),
+            }
+            if let Some(b) = f.bold {
+                font.set_attr("b", if b { "1" } else { "0" });
+            }
+            self.paint(font, &f.color, None, FONT, false);
+        };
+        let rich = holder.child("tx").is_some_and(|t| t.child("rich").is_some());
+        if !rich && holder.child("txPr").is_none() {
+            let new = self.el(r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr>"#);
+            let Some(new) = new else { return };
+            holder.insert(new, order);
+        }
+        let body = if rich { holder.child_mut("tx").and_then(|t| t.child_mut("rich")) } else { holder.child_mut("txPr") };
+        for p in body.into_iter().flat_map(|b| b.els_mut()).filter(|e| e.is("p")) {
+            let first = |to: &mut El, name: &str, xml: &str| {
+                if to.child(name).is_none() {
+                    if let Some(e) = self.el(xml) {
+                        to.kids.insert(0, Node::El(e));
+                    }
+                }
+            };
+            first(p, "pPr", "<a:pPr/>");
+            if let Some(pr) = p.child_mut("pPr") {
+                if let Some(font) = self.ensure(pr, "a:defRPr", &["lnSpc", "spcBef", "spcAft", "buClrTx", "buClr", "buSzTx", "buFontTx", "buNone", "buAutoNum", "buChar", "tabLst", "defRPr", "extLst"]) {
+                    set(font);
+                }
+            }
+            for r in p.els_mut().filter(|e| e.is("r") || e.is("fld")) {
+                first(r, "rPr", r#"<a:rPr lang="ko-KR"/>"#);
+                if let Some(font) = r.child_mut("rPr") {
+                    set(font);
+                }
+            }
+        }
+    }
+
+    fn labels(&self, plot: &mut El, f: &LabelFormat, kind: ChartKind, series: &[Numbered]) {
+        let shows = [("showVal", f.value), ("showCatName", f.category), ("showSerName", f.series), ("showPercent", f.percent)];
+        if !label_kind(kind) {
+            // Values worked out by CellX: only their font.
+            plot.walk_mut(&mut |e| if e.is("dLbls") && e.child("delete").is_none() {
+                self.text(e, &f.text, LABELS, None);
+            });
+            return;
+        }
+        for s in series {
+            let Some(g) = plot.els_mut().find(|g| g.els().any(|e| is_series(e, &s.idx))) else { continue };
+            let Some((kind, three_d)) = group_kind(g) else { continue };
+            let (stacked, of_group) = (group_stacked(g), g.child("dLbls").cloned());
+            let Some(ser) = g.els_mut().find(|e| is_series(e, &s.idx)) else { continue };
+            if ser.child("dLbls").is_none() {
+                let own = of_group.or_else(|| self.el(&crate::ooxml::data_labels_xml(kind, stacked)));
+                if let Some(l) = own {
+                    ser.insert(l, series_order(kind));
+                }
+            }
+            let Some(l) = ser.child_mut("dLbls").filter(|l| l.child("delete").is_none()) else { continue };
+            for (part, on) in shows {
+                let Some(on) = on.map(|on| on && (part != "showPercent" || pie(kind))) else { continue };
+                let val = if on { "1" } else { "0" };
+                self.names.set(l, part, val, LABELS);
+                for d in l.els_mut().filter(|d| d.is("dLbl")) {
+                    if let Some(e) = d.child_mut(part) {
+                        e.set_attr("val", val);
+                    }
+                }
+            }
+            let several = LABEL_SHOWS.iter().filter(|p| matches!(l.child_val(p).as_deref(), Some("1" | "true"))).count() > 1;
+            if several && l.child("separator").is_none() {
+                if let Some(e) = self.el("<c:separator>, </c:separator>") {
+                    l.insert(e, LABELS);
+                }
+            }
+            match &f.format {
+                None => {}
+                Some(Set::Auto) => l.remove("numFmt"),
+                Some(Set::To(code)) => {
+                    if let Some(mut e) = self.el(r#"<c:numFmt formatCode="" sourceLinked="0"/>"#) {
+                        e.set_attr("formatCode", code);
+                        l.put(e, LABELS);
+                    }
+                }
+            }
+            match &f.position {
+                None => {}
+                Some(Set::Auto) => {
+                    let own = self.el(&crate::ooxml::data_labels_xml(kind, stacked)).and_then(|o| o.child_val("dLblPos")).filter(|_| !three_d);
+                    match own {
+                        Some(p) => self.names.set(l, "dLblPos", &p, LABELS),
+                        None => l.remove("dLblPos"),
+                    }
+                }
+                Some(Set::To(p)) => {
+                    if label_places(kind, stacked, three_d).contains(&p.as_str()) {
+                        self.names.set(l, "dLblPos", p, LABELS);
+                    }
+                }
+            }
+            self.text(l, &f.text, LABELS, None);
         }
     }
 

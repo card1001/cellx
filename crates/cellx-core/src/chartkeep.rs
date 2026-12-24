@@ -65,7 +65,9 @@ pub struct ChartFile {
     x_axis: AxisLook,
     gap_width: Option<f64>,
     overlap: Option<f64>,
-    legend_position: Option<String>,
+    /// Title, legend and chart area, whatever the plot becomes.
+    outer: ChartLook,
+    plot_area: AreaLook,
 }
 
 /// A series of the file; the numbers are indexes into `refs`.
@@ -78,6 +80,8 @@ struct FileSeries {
     values: usize,
     sizes: Option<usize>,
     look: SeriesLook,
+    /// Its labels, also those not shown.
+    labels: Option<LabelLook>,
 }
 
 /// What changes with the workbook while the chart is the one of the file.
@@ -121,9 +125,69 @@ pub struct SeriesLook {
     /// Size of the markers in points.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<LabelLook>,
     /// Points with a formatting of their own.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub points: BTreeMap<usize, SeriesLook>,
+}
+
+fn plain<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// Text unlike the one CellX draws by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct TextLook {
+    /// In points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub bold: bool,
+}
+
+/// What the labels of a series say, and how.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct LabelLook {
+    pub value: bool,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub category: bool,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub series: bool,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub percent: bool,
+    /// `c:dLblPos`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// Between the parts, when not a comma.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub text: TextLook,
+}
+
+impl LabelLook {
+    fn shown(&self) -> bool {
+        self.value || self.category || self.series || self.percent
+    }
+}
+
+/// The chart area or the plot area.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct AreaLook {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// In pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -149,6 +213,11 @@ pub struct AxisLook {
     pub major_grid: Option<GridLook>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minor_grid: Option<GridLook>,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub text: TextLook,
+    /// Of the axis title.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub title: TextLook,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -179,6 +248,17 @@ pub struct ChartLook {
     /// `t`, `l`, `r` or `tr`; nothing for the bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legend_position: Option<String>,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub legend: TextLook,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub title: TextLook,
+    /// Of the series that have none of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<LabelLook>,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub chart_area: AreaLook,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub plot_area: AreaLook,
 }
 
 /// The cells a cache is filled from.
@@ -731,7 +811,6 @@ pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells
         let points = |i: usize| ch.data.series.get(i).map_or(0, |s| s.values.len());
         edit.apply(&mut root, rebuild)?.into_iter().map(|s| format::Numbered { points: points(s.now), idx: s.idx, now: s.now }).collect()
     };
-    format::apply(&names, &mut root, &own, ch, &numbered);
     let chart = root.child_mut("chart")?;
     if c.title != b.title || (derived && !ch.data.title.is_empty() && chart.child("title").is_none()) {
         set_title(&names, chart, CHART, &ch.data.title, own.at(&["chart", "title"]));
@@ -740,6 +819,7 @@ pub(crate) fn patched(c: &Chart, o: &ChartOriginal, ch: &ChartXml, cells: &Cells
     if c.show_hidden != b.show_hidden {
         names.set(chart, "plotVisOnly", if c.show_hidden { "0" } else { "1" }, CHART);
     }
+    format::apply(&names, &mut root, &own, ch, &numbered);
     let mut out = prolog;
     root.write(&mut out);
     // Never write a part that is not XML.
@@ -1027,8 +1107,15 @@ fn convert_series(names: &Names, ser: &mut El, from: ChartKind, to: ChartKind, o
         if pie(from) && !pie(to) {
             l.remove("showLeaderLines");
             l.remove("leaderLines");
+            let had_percent = matches!(l.child_val("showPercent").as_deref(), Some("1" | "true"));
             if let Some(p) = l.child_mut("showPercent") {
                 p.set_attr("val", "0");
+            }
+            // Shares mean nothing elsewhere; the labels stay, with the values.
+            if !LABEL_SHOWS.iter().any(|s| matches!(l.child_val(s).as_deref(), Some("1" | "true"))) && had_percent {
+                if let Some(v) = l.child_mut("showVal") {
+                    v.set_attr("val", "1");
+                }
             }
         }
     }
@@ -1786,16 +1873,20 @@ fn shape_look(sp: Option<&El>, marker: Option<&El>, theme: &Theme) -> SeriesLook
         dash: format::dash_of(ln),
         symbol: format::symbol_of(marker),
         size: marker.and_then(|m| m.child_val("size")).and_then(|v| v.parse().ok()).filter(|_| format::symbol_of(marker).is_some()),
+        labels: None,
         points: BTreeMap::new(),
     }
 }
 
 /// `values`: the value axis; the other holds categories or X values.
-fn axis_look(plot: &El, id: Option<&String>, values: bool, theme: &Theme) -> AxisLook {
+fn axis_look(root: &El, plot: &El, id: Option<&String>, values: bool, theme: &Theme) -> AxisLook {
     let Some(a) = plot.els().find(|a| is_axis(a) && a.child_val("axId").as_ref() == id && id.is_some()) else { return AxisLook::default() };
     let number = |e: Option<&El>, part: &str| e.and_then(|e| e.child_val(part)).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
     let scale = a.child("scaling");
+    let (text, title) = format::axis_texts(a, root, theme);
     let look = AxisLook {
+        text,
+        title,
         reversed: scale.is_some_and(|s| s.child_val("orientation").as_deref() == Some("maxMin")),
         hidden: matches!(a.child("delete"), Some(d) if !matches!(d.attr("val").as_deref(), Some("0" | "false"))) || a.child_val("tickLblPos").as_deref() == Some("none"),
         major_grid: format::grid_look(a, "majorGridlines", values, theme),
@@ -1849,17 +1940,18 @@ pub(crate) fn keep(chart: &Chart, xml: String, parts: Vec<RelatedPart>, frame: F
                 values: index(s.and_then(values_ref))?,
                 sizes: part(["bubbleSize", "bubbleSize"]),
                 look,
+                labels: s.and_then(|s| format::label_look(s, plot.els().nth(p.group)?, &root, theme)),
             })
         })
         .collect::<Option<Vec<_>>>()?;
     let axes = all.iter().find(|p| !p.secondary).or(all.first()).and_then(|p| plot.els().nth(p.group)).map(ax_ids).unwrap_or_default();
-    let (x_axis, value_axis) = (axis_look(plot, axes.first(), false, theme), axis_look(plot, axes.get(1), true, theme));
+    let (x_axis, value_axis) = (axis_look(&root, plot, axes.first(), false, theme), axis_look(&root, plot, axes.get(1), true, theme));
     let (gap_width, overlap) = format::gaps(plot);
     let title_ref = index(root.at(&["chart", "title", "tx", "strRef", "f"]));
     let base = Chart { original: None, ..chart.clone() };
     Some(ChartOriginal {
         followed: Arc::new(Followed { base, refs: refs.clone() }),
-        file: Arc::new(ChartFile { xml, parts, frame, refs, series, title_ref, value_axis, x_axis, gap_width, overlap, legend_position: format::legend_place(&root) }),
+        file: Arc::new(ChartFile { xml, parts, frame, refs, series, title_ref, value_axis, x_axis, gap_width, overlap, outer: format::outer_look(&root, theme), plot_area: format::area_look(Some(plot), theme) }),
     })
 }
 
@@ -2014,10 +2106,13 @@ impl ChartOriginal {
     /// The formatting of the file for the chart as it now is.
     pub(crate) fn look(&self, c: &Chart, data: &ChartData) -> Option<ChartLook> {
         let b = &self.followed.base;
-        // Drawn while the legend is still the file's.
-        let legend_position = self.file.legend_position.clone().filter(|_| b.legend);
+        let mut outer = self.file.outer.clone();
+        if !b.legend {
+            // A legend turned on since is CellX's.
+            (outer.legend_position, outer.legend) = Default::default();
+        }
         if c.kind.derived() || b.kind.derived() {
-            return ChartLook { legend_position, ..ChartLook::default() }.drawn();
+            return outer.drawn();
         }
         // Without the series whose cells were deleted.
         let alive: Vec<&FileSeries> = self.file.series.iter().filter(|s| !self.followed.refs[s.values].contains("#REF!")).collect();
@@ -2041,6 +2136,18 @@ impl ChartOriginal {
                         SeriesLook { line: seen(&look.fill), ..SeriesLook::default() }
                     };
                 }
+                look.labels = alive[i?].labels.clone().and_then(|mut l| {
+                    if c.data_labels != b.data_labels {
+                        l.value = true;
+                    }
+                    if l.percent && !matches!(to, ChartKind::Pie | ChartKind::Doughnut) {
+                        l.percent = false;
+                        l.value |= !l.shown();
+                    }
+                    let stacked = c.grouping != ChartGrouping::Clustered && c.kind.stackable() && to == c.kind;
+                    l.position = l.position.filter(|p| label_places(to, stacked, false).contains(&p.as_str()));
+                    (l.shown() && (c.data_labels || !b.data_labels)).then_some(l)
+                });
                 (look != SeriesLook::default()).then_some(look)
             })
             .collect();
@@ -2057,7 +2164,7 @@ impl ChartOriginal {
             a
         };
         // The spokes of a radar are always drawn.
-        let spokes = |a: AxisLook| if c.kind == ChartKind::Radar { AxisLook::default() } else { a };
+        let spokes = |a: AxisLook| if c.kind == ChartKind::Radar { AxisLook { text: a.text, ..AxisLook::default() } } else { a };
         let axes = has_axes(c.kind) && has_axes(b.kind);
         let same_x = axes && xy(c.kind) == xy(b.kind);
         let look = ChartLook {
@@ -2066,7 +2173,8 @@ impl ChartOriginal {
             x_axis: if same_x { spokes(axis(&self.file.x_axis, xy(c.kind), format::log_kind(c.kind))) } else { AxisLook::default() },
             gap_width: self.file.gap_width.filter(|_| format::bars(b.kind) && format::bars(c.kind)),
             overlap: self.file.overlap.filter(|_| format::bars(b.kind) && format::bars(c.kind) && c.grouping == b.grouping),
-            legend_position,
+            plot_area: self.file.plot_area.clone(),
+            ..outer
         };
         look.drawn()
     }
