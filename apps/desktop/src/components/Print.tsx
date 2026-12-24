@@ -9,6 +9,7 @@ import { fontCss } from "../grid/Grid";
 import type { Merge } from "../grid/sources";
 import { Modal } from "./Dialogs";
 import { axis, band, PageObjects } from "./printObjects";
+import { columnName, formatTitleCols, formatTitleRows, parseTitleCols, parseTitleRows, repeating, type Span } from "./printTitles";
 
 export interface PrintJob {
   title: string;
@@ -119,16 +120,19 @@ export interface Pagination {
   colPages: [number, number][];
   /** (row page, column page) in printing order: down, then over. */
   order: [number, number][];
+  /** 인쇄 제목 repeated above each row page and left of each column page. */
+  titleRows: (Span | null)[];
+  titleCols: (Span | null)[];
 }
 
-function split(from: number, to: number, size: (i: number) => number, avail: (page: number) => number, breaks: number[]): [number, number][] {
+function split(from: number, to: number, size: (i: number) => number, avail: (start: number) => number, breaks: number[]): [number, number][] {
   const out: [number, number][] = [];
   let start = from;
   let used = 0;
   for (let i = from; i <= to; i++) {
     const s = size(i);
     const forced = i > start && breaks.includes(i);
-    if (i > start && (forced || used + s > avail(out.length))) {
+    if (i > start && (forced || used + s > avail(start) + 1e-6)) {
       out.push([start, i - 1]);
       start = i;
       used = 0;
@@ -185,9 +189,12 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   const page = pageSize(setup);
   const headW = setup.headings ? 40 : 0;
   const headH = setup.headings ? 20 : 0;
-  let totalW = headW;
+  const repeatRows = repeating(setup.title_rows, job.rowHeight);
+  const repeatCols = repeating(setup.title_cols, job.colWidth);
+  // Titles outside the range print on the first page too, so fitting counts them.
+  let totalW = headW + repeatCols(job.c0, Infinity).length;
   for (let c = job.c0; c <= job.c1; c++) totalW += job.colWidth(c);
-  let totalH = headH;
+  let totalH = headH + repeatRows(job.r0, Infinity).length;
   for (let r = job.r0; r <= job.r1; r++) totalH += job.rowHeight(r);
   // The header and footer print in the margins; only text that does not fit there takes body room.
   const hf = headerFooterLayout(setup);
@@ -196,14 +203,11 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   let scale = fit
     ? Math.min(1, fit[0] ? (fit[0] * page.w) / totalW : 1, fit[1] ? (fit[1] * (page.h - footer)) / totalH : 1)
     : Math.min(4, Math.max(0.1, (setup.scale ?? 100) / 100));
-  const titles = setup.title_rows;
-  let titleH = 0;
-  if (titles) for (let r = titles[0]; r <= titles[1]; r++) titleH += job.rowHeight(r);
-  const inRange = (r: number) => r >= job.r0 && r <= job.r1;
-  // Title rows repeat on every page that does not already start with them.
-  const splitRows = (breaks: number[]) =>
-    split(job.r0, job.r1, job.rowHeight, (n) => (page.h - footer) / scale - headH - (titles && (n > 0 || !inRange(titles[0])) ? titleH : 0), breaks);
-  const splitCols = (breaks: number[]) => split(job.c0, job.c1, job.colWidth, () => page.w / scale - headW, breaks);
+  // Titles repeat on every page that starts after them and take their room there.
+  const rowRoom = () => (page.h - footer) / scale - headH;
+  const colRoom = () => page.w / scale - headW;
+  const splitRows = (breaks: number[]) => split(job.r0, job.r1, job.rowHeight, (start) => rowRoom() - repeatRows(start, rowRoom()).length, breaks);
+  const splitCols = (breaks: number[]) => split(job.c0, job.c1, job.colWidth, (start) => colRoom() - repeatCols(start, colRoom()).length, breaks);
   // Several pages break between whole rows and columns, so shrink until they fit.
   if (fit && (fit[0] > 1 || fit[1] > 1)) {
     while (scale > 0.1 && ((fit[0] && splitCols([]).length > fit[0]) || (fit[1] && splitRows([]).length > fit[1]))) scale = Math.max(0.1, scale - 0.005);
@@ -216,17 +220,9 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   } else {
     for (let cp = 0; cp < colPages.length; cp++) for (let rp = 0; rp < rowPages.length; rp++) order.push([rp, cp]);
   }
-  return { scale, rowPages, colPages, order };
-}
-
-function colName(c: number): string {
-  let s = "";
-  while (c > 0) {
-    const m = (c - 1) % 26;
-    s = String.fromCharCode(65 + m) + s;
-    c = Math.floor((c - 1) / 26);
-  }
-  return s;
+  const titleRows = rowPages.map((p) => repeatRows(p[0], rowRoom()).lines);
+  const titleCols = colPages.map((p) => repeatCols(p[0], colRoom()).lines);
+  return { scale, rowPages, colPages, order, titleRows, titleCols };
 }
 
 function cellCss(st: CellStyle | undefined, numeric: boolean, font: [string, number], grid: boolean): React.CSSProperties {
@@ -251,6 +247,25 @@ function cellCss(st: CellStyle | undefined, numeric: boolean, font: [string, num
   };
 }
 
+/**
+ * The merged cells as one page shows them: only the rows and columns it draws,
+ * keyed by the first of those (`r`/`c` stay the merge's own top left).
+ */
+function pageMerges(merges: Merge[], rows: number[], cols: number[]) {
+  const covered = new Set<string>();
+  const spans = new Map<string, { r: number; c: number; rows: number; cols: number }>();
+  const outside = (list: number[], from: number, n: number) => !list.length || from > list[list.length - 1] || from + n <= Math.min(list[0], list[list.length - 1]);
+  for (const m of merges) {
+    if (outside(rows, m.r, m.h) || outside(cols, m.c, m.w)) continue;
+    const rs = rows.filter((r) => r >= m.r && r < m.r + m.h);
+    const cs = cols.filter((c) => c >= m.c && c < m.c + m.w);
+    if (!rs.length || !cs.length) continue;
+    for (const r of rs) for (const c of cs) if (r !== rs[0] || c !== cs[0]) covered.add(`${r}:${c}`);
+    spans.set(`${rs[0]}:${cs[0]}`, { r: m.r, c: m.c, rows: rs.length, cols: cs.length });
+  }
+  return { covered, spans };
+}
+
 /** One printed page. */
 export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Pagination; index: number }) {
   const { job, setup, pag } = props;
@@ -264,36 +279,36 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const hf = headerFooterLayout(setup);
   const { header, footer } = pageTexts(setup, props.index);
   const number = pageNumber(setup, props.index);
-  const t = setup.title_rows;
-  const titleRows: number[] = [];
-  if (t && (rp > 0 || t[0] < job.r0)) for (let r = t[0]; r <= t[1]; r++) if (r < ra) titleRows.push(r);
-  const rowsToDraw = [...titleRows, ...Array.from({ length: rb - ra + 1 }, (_, i) => ra + i)];
-  const covered = new Set<string>();
-  const mergeAt = new Map<string, Merge>();
-  for (const m of job.merges) {
-    mergeAt.set(`${m.r}:${m.c}`, m);
-    for (let r = m.r; r < m.r + m.h; r++) for (let c = m.c; c < m.c + m.w; c++) if (r !== m.r || c !== m.c) covered.add(`${r}:${c}`);
-  }
-  const colsToDraw = Array.from({ length: cb - ca + 1 }, (_, i) => ca + i).filter((c) => job.colWidth(c) > 0);
+  const lines = (from: number, to: number, size: (i: number) => number) => Array.from({ length: to - from + 1 }, (_, i) => from + i).filter((i) => size(i) > 0);
+  const titleR = pag.titleRows[rp];
+  const titleC = pag.titleCols[cp];
+  const rowsToDraw = [...(titleR ? lines(titleR[0], titleR[1], job.rowHeight) : []), ...lines(ra, rb, job.rowHeight)];
+  const colsToDraw = [...(titleC ? lines(titleC[0], titleC[1], job.colWidth) : []), ...lines(ca, cb, job.colWidth)];
+  const { covered, spans } = pageMerges(job.merges, rowsToDraw, colsToDraw);
   const headW = setup.headings ? 40 : 0;
   const headH = setup.headings ? 20 : 0;
   const width = colsToDraw.reduce((a, c) => a + job.colWidth(c), headW);
   let titleH = 0;
-  for (const r of titleRows) titleH += job.rowHeight(r);
+  if (titleR) for (let r = titleR[0]; r <= titleR[1]; r++) titleH += job.rowHeight(r);
+  let titleW = 0;
+  if (titleC) for (let c = titleC[0]; c <= titleC[1]; c++) titleW += job.colWidth(c);
   // 페이지 가운데 맞춤: the printed cells sit in the middle of the body.
   const bodyH = Math.max(0, page.h - hf.topReserve - hf.bottomReserve);
   let contentH = headH + titleH;
   for (let r = ra; r <= rb; r++) contentH += job.rowHeight(r);
   const offX = setup.center_h ? Math.max(0, (page.w - width * pag.scale) / 2) : 0;
   const offY = setup.center_v ? Math.max(0, (bodyH - contentH * pag.scale) / 2) : 0;
-  // Objects show the slice of the sheet this page covers, title rows included.
+  // Objects show the slice of the sheet this page covers, titles included.
   const x = axis(job.c0, job.colWidth);
   const y = axis(job.r0, job.rowHeight);
   // Without a print area the range reaches past every object, so its far edge may bleed.
   const open = !setup.print_area;
-  const cols = band(x, ca, cb, headW, 1, open ? job.c1 : null);
-  const body = band(y, ra, rb, headH + titleH, 1, open ? job.r1 : null);
-  const rows = titleRows.length ? [band(y, titleRows[0], titleRows[titleRows.length - 1], headH, 1, null), { ...body, bleedStart: 0 }] : [body];
+  const bands = (pos: typeof x, title: Span | null, a: number, b: number, head: number, size: number, last: number | null) => {
+    const body = band(pos, a, b, head + size, 1, last);
+    return title ? [band(pos, title[0], title[1], head, 1, null), { ...body, bleedStart: 0 }] : [body];
+  };
+  const rows = bands(y, titleR, ra, rb, headH, titleH, open ? job.r1 : null);
+  const cols = bands(x, titleC, ca, cb, headW, titleW, open ? job.c1 : null);
   return (
     <div className="print-page" style={{ width: paper.w, height: paper.h }}>
       {header.some((x) => x) && (
@@ -320,25 +335,25 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
               <tr style={{ height: headH }}>
                 <th />
                 {colsToDraw.map((c) => (
-                  <th key={c}>{colName(c)}</th>
+                  <th key={c}>{columnName(c)}</th>
                 ))}
               </tr>
             </thead>
           )}
           <tbody>
-            {rowsToDraw.map((r, k) => {
-              const h = job.rowHeight(r);
-              if (h === 0) return null;
+            {rowsToDraw.map((r) => {
               return (
-                <tr key={`${k}:${r}`} style={{ height: h }}>
+                <tr key={r} style={{ height: job.rowHeight(r) }}>
                   {setup.headings && <th>{r}</th>}
                   {colsToDraw.map((c) => {
                     if (covered.has(`${r}:${c}`)) return null;
-                    const cell = job.cells.get(`${r}:${c}`);
-                    const m = mergeAt.get(`${r}:${c}`);
+                    const m = spans.get(`${r}:${c}`);
+                    // A merge cut by the page keeps its look; its text stays where it starts.
+                    const own = !m || (m.r === r && m.c === c);
+                    const cell = job.cells.get(m ? `${m.r}:${m.c}` : `${r}:${c}`);
                     return (
-                      <td key={c} rowSpan={m?.h} colSpan={m?.w} style={cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines)}>
-                        {cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}
+                      <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines)}>
+                        {!own ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}
                       </td>
                     );
                   })}
@@ -409,7 +424,8 @@ export function PrintPreviewDialog(props: {
   const i = Math.min(index, pag.order.length - 1);
   const page = paperSize(s);
   const viewScale = Math.min(0.62, 440 / page.h, 520 / page.w);
-  const [titles, setTitles] = useState(s.title_rows ? `${s.title_rows[0]}:${s.title_rows[1]}` : "");
+  const [titles, setTitles] = useState(formatTitleRows(s.title_rows));
+  const [titleCols, setTitleCols] = useState(formatTitleCols(s.title_cols));
   const [customMargins, setCustomMargins] = useState(false);
   const custom = customMargins || marginPreset(s) === "";
   const fit = fitPages(s);
@@ -546,8 +562,23 @@ export function PrintPreviewDialog(props: {
               placeholder={tr("예: 1:1")}
               onChange={(e) => setTitles(e.target.value)}
               onBlur={() => {
-                const m = /^\$?(\d+)(?::\$?(\d+))?$/.exec(titles.trim());
-                props.onChange({ ...s, title_rows: m ? [Number(m[1]), Number(m[2] ?? m[1])] : null });
+                const t = parseTitleRows(titles);
+                // Text that names no rows leaves the setting as it was.
+                if (!t && titles.trim()) setTitles(formatTitleRows(s.title_rows));
+                else props.onChange({ ...s, title_rows: t });
+              }}
+            />
+          </label>
+          <label>
+            {tr("인쇄 제목 (반복할 열)")}
+            <input
+              value={titleCols}
+              placeholder={tr("예: A:A")}
+              onChange={(e) => setTitleCols(e.target.value)}
+              onBlur={() => {
+                const t = parseTitleCols(titleCols);
+                if (!t && titleCols.trim()) setTitleCols(formatTitleCols(s.title_cols));
+                else props.onChange({ ...s, title_cols: t });
               }}
             />
           </label>

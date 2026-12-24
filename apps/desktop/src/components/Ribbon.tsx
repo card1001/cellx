@@ -150,7 +150,8 @@ export interface RibbonActions {
   fitWidth(fit: FitMode): void;
   printGrid(v: boolean): void;
   printHeadings(v: boolean): void;
-  printTitles(): void;
+  printTitles(cols: boolean): void;
+  clearPrintTitles(): void;
   printArea(set: boolean): void;
   headerFooter(): void;
   cellStyles: CellStyleActions;
@@ -828,9 +829,16 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   { label: tr("인쇄 영역 해제"), disabled: !props.pageSetup?.print_area, onClick: () => a.printArea(false) },
                 ]}
               />
-              <Btn big title={tr("모든 페이지에 반복할 행")} onClick={a.printTitles}>
-                <span className="ic">☰</span>{tr("인쇄 제목")}
-              </Btn>
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">☰</span>{tr("인쇄 제목")}</span>}
+                title={tr("모든 페이지에 반복할 행과 열")}
+                className="big-dd"
+                items={[
+                  { label: tr("반복할 행…"), onClick: () => a.printTitles(false) },
+                  { label: tr("반복할 열…"), onClick: () => a.printTitles(true) },
+                  { label: tr("인쇄 제목 해제"), disabled: !props.pageSetup?.title_rows && !props.pageSetup?.title_cols, onClick: a.clearPrintTitles },
+                ]}
+              />
               <Btn big title={tr("머리글과 바닥글 (페이지 번호, 날짜, 시트 이름…)")} onClick={a.headerFooter}>
                 <span className="ic">▤</span>{tr("머리글/바닥글")}
               </Btn>

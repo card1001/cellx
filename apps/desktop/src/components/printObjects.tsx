@@ -124,36 +124,37 @@ export function drawings(job: PrintJob): Drawing[] {
   return out;
 }
 
-/** The objects of one page: one clipped window per band of rows (title rows, then the page's own). */
-export function PageObjects(props: { job: PrintJob; rows: Band[]; cols: Band }) {
+/** The objects of one page: one clipped window per band of rows and of columns (titles, then the page's own). */
+export function PageObjects(props: { job: PrintJob; rows: Band[]; cols: Band[] }) {
   const all = drawings(props.job);
-  const c = props.cols;
   return (
     <>
-      {props.rows.map((r, i) => {
-        const here = all.filter((d) => inBand(c, d.x, d.w) && inBand(r, d.y, d.h));
-        if (!here.length) return null;
-        return (
-          <div
-            key={i}
-            className="print-objects"
-            style={{
-              left: c.at - c.bleedStart,
-              top: r.at - r.bleedStart,
-              width: c.to - c.from + c.bleedStart + c.bleedEnd,
-              height: r.to - r.from + r.bleedStart + r.bleedEnd,
-            }}
-          >
-            <div style={{ position: "absolute", left: c.bleedStart, top: r.bleedStart }}>
-              {here.map((d) => (
-                <div key={d.key} className={d.className} style={{ position: "absolute", left: d.x - c.from, top: d.y - r.from, width: d.w, height: d.h, fontSize: d.fontSize }}>
-                  {d.node}
-                </div>
-              ))}
+      {props.rows.flatMap((r, i) =>
+        props.cols.map((c, j) => {
+          const here = all.filter((d) => inBand(c, d.x, d.w) && inBand(r, d.y, d.h));
+          if (!here.length) return null;
+          return (
+            <div
+              key={`${i}:${j}`}
+              className="print-objects"
+              style={{
+                left: c.at - c.bleedStart,
+                top: r.at - r.bleedStart,
+                width: c.to - c.from + c.bleedStart + c.bleedEnd,
+                height: r.to - r.from + r.bleedStart + r.bleedEnd,
+              }}
+            >
+              <div style={{ position: "absolute", left: c.bleedStart, top: r.bleedStart }}>
+                {here.map((d) => (
+                  <div key={d.key} className={d.className} style={{ position: "absolute", left: d.x - c.from, top: d.y - r.from, width: d.w, height: d.h, fontSize: d.fontSize }}>
+                    {d.node}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        }),
+      )}
     </>
   );
 }

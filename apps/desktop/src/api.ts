@@ -686,6 +686,7 @@ export interface PageSetup {
   gridlines: boolean;
   headings: boolean;
   title_rows: [number, number] | null;
+  title_cols?: [number, number] | null;
   row_breaks: number[];
   col_breaks: number[];
   page_numbers: boolean;

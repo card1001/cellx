@@ -162,6 +162,9 @@ pub struct PageSetup {
     pub headings: bool,
     /// Rows repeated at the top of every page (인쇄 제목).
     pub title_rows: Option<(i32, i32)>,
+    /// Columns repeated at the left of every page (인쇄 제목의 반복할 열).
+    #[serde(default)]
+    pub title_cols: Option<(i32, i32)>,
     /// Manual page breaks: a new page starts at these rows / columns.
     pub row_breaks: Vec<i32>,
     pub col_breaks: Vec<i32>,
@@ -241,6 +244,7 @@ impl PageSetup {
             gridlines: false,
             headings: false,
             title_rows: None,
+            title_cols: None,
             row_breaks: Vec::new(),
             col_breaks: Vec::new(),
             page_numbers: false,
@@ -381,6 +385,18 @@ fn shift_index(v: i32, at: i32, count: i32) -> Option<i32> {
     } else {
         Some(v)
     }
+}
+
+/// Rows or columns `lo..=hi` after an insert or delete, as Excel moves a name:
+/// it grows with lines inserted inside, shrinks with deleted ones and is gone
+/// when all of them are.
+fn shift_span(lo: i32, hi: i32, at: i32, count: i32) -> Option<(i32, i32)> {
+    if count < 0 && lo >= at && hi < at - count {
+        return None;
+    }
+    let lo = shift_index(lo, at, count).unwrap_or(at);
+    let hi = shift_index(hi, at, count).unwrap_or(at - 1).max(lo);
+    Some((lo, hi))
 }
 
 impl Workbook {
@@ -908,29 +924,15 @@ impl Workbook {
         }
         for p in self.page_setups.iter_mut().filter(|p| p.sheet == sheet) {
             if let Some(a) = p.print_area {
-                let (lo, hi) = if axis == Axis::Row { (a.r0, a.r1) } else { (a.c0, a.c1) };
-                // The area grows with rows inserted inside it and shrinks with rows deleted.
-                let nlo = shift_index(lo, at, count).unwrap_or(at);
-                let nhi = shift_index(hi, at, count).unwrap_or(at + count.min(0)).max(nlo);
-                let gone = count < 0 && lo >= at && hi < at - count;
-                p.print_area = if gone {
-                    None
-                } else if axis == Axis::Row {
-                    Some(CellRange { r0: nlo, r1: nhi, ..a })
+                p.print_area = if axis == Axis::Row {
+                    shift_span(a.r0, a.r1, at, count).map(|(r0, r1)| CellRange { r0, r1, ..a })
                 } else {
-                    Some(CellRange { c0: nlo, c1: nhi, ..a })
+                    shift_span(a.c0, a.c1, at, count).map(|(c0, c1)| CellRange { c0, c1, ..a })
                 };
             }
-            let list = if axis == Axis::Row { &mut p.row_breaks } else { &mut p.col_breaks };
-            *list = list.iter().filter_map(|b| shift_index(*b, at, count)).collect();
-            if axis == Axis::Row {
-                if let Some((a, b)) = p.title_rows {
-                    p.title_rows = match (shift_index(a, at, count), shift_index(b, at, count)) {
-                        (Some(a), Some(b)) => Some((a, b)),
-                        _ => None,
-                    };
-                }
-            }
+            let (breaks, titles) = if axis == Axis::Row { (&mut p.row_breaks, &mut p.title_rows) } else { (&mut p.col_breaks, &mut p.title_cols) };
+            *breaks = breaks.iter().filter_map(|b| shift_index(*b, at, count)).collect();
+            *titles = titles.and_then(|(a, b)| shift_span(a, b, at, count));
         }
     }
 
@@ -970,6 +972,9 @@ impl Workbook {
         s.row_breaks.dedup();
         s.col_breaks.sort_unstable();
         s.col_breaks.dedup();
+        let span = |t: Option<(i32, i32)>, max: i32| t.map(|(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a >= 1 && b <= max);
+        s.title_rows = span(s.title_rows, 1_048_576);
+        s.title_cols = span(s.title_cols, 16_384);
         if !s.is_default() {
             self.page_setups.push(s);
         }
@@ -1281,6 +1286,59 @@ mod tests {
         let p = back.page_setup(0);
         assert_eq!((p.landscape, p.fit, p.gridlines, p.title_rows, p.row_breaks.clone()), (true, FitMode::Width, true, Some((1, 1)), vec![4]));
         assert!(back.names().is_empty());
+    }
+
+    #[test]
+    fn title_columns_save_with_rows_and_follow_edits() {
+        let mut wb = book();
+        wb.rename_sheet(0, "매출, 'A'!").unwrap();
+        let both = PageSetup { title_rows: Some((1, 2)), title_cols: Some((2, 3)), ..PageSetup::new(0) };
+        wb.set_page_setup(both).unwrap();
+        let dir = crate::project::new_work_dir().unwrap();
+        let reopen = |wb: &mut Workbook, name: &str| {
+            let path = dir.join(name);
+            wb.save_xlsx(&path).unwrap();
+            let back = Workbook::open_xlsx(&path).unwrap();
+            assert!(back.names().is_empty());
+            let p = back.page_setup(0);
+            (p.title_rows, p.title_cols)
+        };
+        let xml = crate::ooxml::workbook_xml(&wb.xlsx_bytes().unwrap()).unwrap();
+        assert!(xml.contains("!$B:$C,") && xml.contains("!$1:$2</definedName>"), "{xml}");
+        assert_eq!(reopen(&mut wb, "a.xlsx"), (Some((1, 2)), Some((2, 3))));
+        assert_eq!(crate::project::format_version_for(&wb), 4);
+        let path = dir.join("a.cellx");
+        crate::project::save_project(&mut wb, &path).unwrap();
+        let back = crate::project::open_project(&path).unwrap();
+        assert_eq!(back.page_setup(0).title_cols, Some((2, 3)));
+
+        // Columns only, one of them.
+        wb.set_page_setup(PageSetup { title_cols: Some((1, 1)), ..PageSetup::new(0) }).unwrap();
+        assert_eq!(reopen(&mut wb, "b.xlsx"), (None, Some((1, 1))));
+        wb.undo().unwrap();
+        assert_eq!(wb.page_setup(0).title_cols, Some((2, 3)));
+
+        // Inside, before and across the columns.
+        wb.insert_columns(0, 3, 2).unwrap();
+        assert_eq!(wb.page_setup(0).title_cols, Some((2, 5)));
+        wb.insert_columns(0, 1, 1).unwrap();
+        assert_eq!(wb.page_setup(0).title_cols, Some((3, 6)));
+        wb.delete_columns(0, 5, 4).unwrap();
+        assert_eq!(wb.page_setup(0).title_cols, Some((3, 4)));
+        wb.delete_columns(0, 1, 3).unwrap();
+        assert_eq!(wb.page_setup(0).title_cols, Some((1, 1)));
+        wb.delete_columns(0, 1, 1).unwrap();
+        assert_eq!((wb.page_setup(0).title_cols, wb.page_setup(0).title_rows), (None, Some((1, 2))));
+        wb.undo().unwrap();
+        assert_eq!(wb.page_setup(0).title_cols, Some((1, 1)));
+    }
+
+    #[test]
+    fn print_spans_shift_like_names() {
+        assert_eq!(shift_span(1, 6, 5, -2), Some((1, 4)));
+        assert_eq!(shift_span(5, 8, 3, -3), Some((3, 5)));
+        assert_eq!(shift_span(2, 3, 2, -2), None);
+        assert_eq!(shift_span(2, 3, 3, 1), Some((2, 4)));
     }
 
     #[test]
