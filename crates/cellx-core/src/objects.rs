@@ -190,6 +190,12 @@ impl Workbook {
 
     pub(crate) fn objects_after_sheet_delete(&mut self, sheet: u32) {
         self.watches_after_sheet_delete(sheet);
+        self.threads.retain(|t| t.sheet != sheet);
+        for t in &mut self.threads {
+            if t.sheet > sheet {
+                t.sheet -= 1;
+            }
+        }
         self.pictures.retain(|p| p.sheet != sheet);
         for p in &mut self.pictures {
             if p.sheet > sheet {
@@ -380,6 +386,13 @@ impl Workbook {
                 None => f.columns.clear(),
             }
         }
+        self.threads.retain_mut(|t| {
+            if t.sheet != sheet {
+                return true;
+            }
+            let v = if axis == Axis::Row { &mut t.row } else { &mut t.col };
+            shift_index(*v, at, count).map(|to| *v = to).is_some()
+        });
         if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
             let old = std::mem::take(&mut ws.comments);
             for mut c in old {
@@ -413,6 +426,10 @@ impl Workbook {
 
     /// Adds, changes (`Some`) or deletes (`None`) the memo of a cell.
     pub fn set_memo(&mut self, sheet: u32, row: i32, col: i32, text: Option<&str>) -> Result<RecalcStats> {
+        self.guard(sheet, CellRange { r0: row, c0: col, r1: row, c1: col }, crate::sheetopts::Guard::Objects)?;
+        if text.is_some() && self.thread_at(sheet, row, col).is_some() {
+            return Err(CellxError::Calc("댓글이 있는 셀에는 메모를 넣을 수 없습니다".into()));
+        }
         let start = self.begin();
         let cell_ref = format!("{}{}", column_name(col), row);
         let author = author_name();
@@ -439,9 +456,11 @@ impl Workbook {
         self.commit(start)
     }
 
-    /// Deletes the memos inside a range.
+    /// Deletes the memos and comments inside a range.
     pub fn clear_memos(&mut self, sheet: u32, range: CellRange) -> Result<RecalcStats> {
+        self.guard(sheet, range, crate::sheetopts::Guard::Objects)?;
         let start = self.begin();
+        self.threads.retain(|t| !(t.sheet == sheet && range.contains(t.row, t.col)));
         if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
             ws.comments
                 .retain(|c| !parse_cell_ref(&c.cell_ref).is_some_and(|(r, col)| range.contains(r, col)));
@@ -485,7 +504,7 @@ impl Workbook {
             quartile_inclusive: false,
             error_bars: Vec::new(),
             pivot: None,
-            anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0 },
+            anchor: Anchor { row: r.r0, col: r.c1 + 2, dx: 0.0, dy: 0.0, width: 480.0, height: 288.0, no_print: false },
             original: None,
         }
     }
@@ -675,12 +694,19 @@ impl Workbook {
             if let Ok(memos) = self.memos(i as u32) {
                 p.memos = memos
                     .into_iter()
-                    .map(|m| MemoXml { row: m.row, col: m.col, text: m.text, author: m.author })
+                    .map(|m| MemoXml { row: m.row, col: m.col, text: m.text, author: m.author, uid: None })
                     .collect();
             }
         }
         for (i, p) in parts.iter_mut().enumerate() {
             let sheet = i as u32;
+            // A comment also goes out as the note Excel writes for older
+            // versions, in place of any note on its cell.
+            p.threads = self.thread_part(sheet);
+            for (row, col, id, text) in self.thread_placeholders(sheet) {
+                p.memos.retain(|m| (m.row, m.col) != (row, col));
+                p.memos.push(MemoXml { row, col, text, author: format!("tc={id}"), uid: Some(id) });
+            }
             let outline = self.outline(sheet);
             p.outline_rows = outline.rows;
             p.outline_cols = outline.cols;
@@ -756,6 +782,7 @@ impl Workbook {
             let (from, to) = self.to_marker(c.sheet, &c.anchor);
             let mut xml = ChartXml {
                 original: None,
+                no_print: c.anchor.no_print,
                 trendline: c.trendline,
                 kind: c.kind,
                 series_kinds: c.series_kinds.clone(),
@@ -787,6 +814,7 @@ impl Workbook {
 
     /// Objects IronCalc does not read from xlsx: charts, AutoFilter, data validation.
     pub(crate) fn import_extras(&mut self, xlsx: &[u8]) {
+        self.import_threads(xlsx);
         self.import_charts(xlsx);
         self.import_pictures(xlsx);
         self.import_shapes(xlsx);
@@ -949,6 +977,7 @@ impl Workbook {
                     dy,
                     width: width.max(60.0),
                     height: height.max(40.0),
+                    no_print: ic.no_print,
                 },
                 pivot: None,
                 original: None,
@@ -1156,6 +1185,10 @@ impl Workbook {
             self.select(sheet, target)?;
             self.um.on_paste_styles(&styles)?;
         }
+        if stored.cut && opts.what == PasteWhat::All {
+            let src = CellRange { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
+            self.comments_cut(src_sheet, src, sheet, at_row, at_col, opts.transpose);
+        }
         self.commit(start)
     }
 
@@ -1277,6 +1310,9 @@ impl Workbook {
             for s in &mut def.subtotals {
                 canon(&mut s.field)?;
             }
+            for c in &mut def.collapsed {
+                canon(&mut c.field)?;
+            }
             for v in &mut def.values {
                 if let Some(m) = &v.measure {
                     let name = self.measure_name(m)?;
@@ -1287,6 +1323,7 @@ impl Workbook {
         }
         def.calculated = self.check_pivot_calculated(&def)?;
         def.tidy_subtotals();
+        def.tidy_collapsed();
         for k in 0..def.values.len() {
             // Excel always sums a calculated field.
             if def.calculated_of(&def.values[k]).is_some() {
@@ -1524,7 +1561,12 @@ impl Workbook {
         result
     }
 
-    fn load_range_table(&mut self, range: &str, default_sheet: u32) -> Result<()> {
+    pub(crate) fn load_range_table(&mut self, range: &str, default_sheet: u32) -> Result<()> {
+        self.load_range_table_numbered(range, default_sheet, None)
+    }
+
+    /// `load_range_table`, with each row's sheet row in a column `number`.
+    pub(crate) fn load_range_table_numbered(&mut self, range: &str, default_sheet: u32, number: Option<&str>) -> Result<()> {
         let (sn, r0, c0, r1, c1) = parse_range(range).ok_or_else(|| CellxError::Calc(format!("범위가 올바르지 않습니다: {range}")))?;
         let sheet = self.sheet_index(sn.as_deref(), default_sheet)?;
         let (last_row, last_col) = self.dimensions(sheet)?;
@@ -1532,12 +1574,14 @@ impl Workbook {
         let names = header_names(self, sheet, r0, c0, c1);
         let width = names.len();
         let mut rows: Vec<Vec<Scalar>> = Vec::new();
+        let mut sheet_rows: Vec<i32> = Vec::new();
         for r in (r0 + 1)..=r1 {
             let row: Vec<Scalar> = (c0..=c1).map(|c| self.value(sheet, r, c).unwrap_or(Scalar::Empty)).collect();
             if row.iter().all(|v| matches!(v, Scalar::Empty)) {
                 continue;
             }
             rows.push(row);
+            sheet_rows.push(r);
         }
         let numeric: Vec<bool> = (0..width)
             .map(|j| {
@@ -1558,11 +1602,16 @@ impl Workbook {
             .map(|(n, num)| format!("{} {}", quote_ident(n), if *num { "DOUBLE" } else { "VARCHAR" }))
             .collect();
         let t = quote_ident(PIVOT_TABLE);
+        let mut cols = cols;
+        if let Some(n) = number {
+            cols.push(format!("{} INTEGER", quote_ident(n)));
+        }
         let mut sql = format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", "));
-        for chunk in rows.chunks(500) {
+        for (at, chunk) in rows.chunks(500).enumerate() {
             let values: Vec<String> = chunk
                 .iter()
-                .map(|row| {
+                .zip(&sheet_rows[at * 500..])
+                .map(|(row, sheet_row)| {
                     let vals: Vec<String> = row
                         .iter()
                         .zip(&numeric)
@@ -1571,6 +1620,7 @@ impl Workbook {
                             Scalar::Number(n) if *num => format!("{n}"),
                             other => format!("'{}'", key_text(other).replace('\'', "''")),
                         })
+                        .chain(number.map(|_| sheet_row.to_string()))
                         .collect();
                     format!("({})", vals.join(", "))
                 })
@@ -1582,7 +1632,7 @@ impl Workbook {
 
     /// The rows a pivot reads: the source with its filters applied and its
     /// date fields replaced by their group (year, quarter, month).
-    fn pivot_source(&mut self, def: &PivotDef, table: &str) -> Result<String> {
+    pub(crate) fn pivot_source(&mut self, def: &PivotDef, table: &str) -> Result<String> {
         if def.filters.is_empty() && def.date_groups.is_empty() && def.periods.is_empty() {
             return Ok(table.to_string());
         }
@@ -1728,7 +1778,7 @@ impl Workbook {
     /// value's column), each joining the tables of the row, column and filter
     /// fields along the relationships, with the indexes of the values it gives.
     /// The sources expose each field as a column named by the field itself.
-    fn model_pivot_sources(&mut self, def: &PivotDef) -> Result<Vec<(String, Vec<usize>)>> {
+    pub(crate) fn model_pivot_sources(&mut self, def: &PivotDef) -> Result<Vec<(String, Vec<usize>)>> {
         // Fields that slice the values: every query must reach their tables.
         let mut slicers: Vec<&String> = def.rows.iter().chain(def.columns.iter()).collect();
         slicers.extend(def.filters.iter().filter(|f| !f.values.is_empty()).map(|f| &f.field));
@@ -1880,7 +1930,7 @@ impl Workbook {
 
     /// The data sheet and column of a data model field (`table[column]`),
     /// spelled as the data sheet spells them.
-    fn model_column(&mut self, field: &str) -> Result<(String, String)> {
+    pub(crate) fn model_column(&mut self, field: &str) -> Result<(String, String)> {
         let (table, column) = parse_model_field(field).ok_or_else(|| {
             CellxError::Calc(format!("데이터 모델 피벗의 필드는 표[열] 모양이어야 합니다: {field}"))
         })?;
@@ -2073,7 +2123,8 @@ impl Workbook {
         self.note_pivot_lists(def.id, orders.iter().chain([&column_order]).flatten().map(|o| o.list()));
         col_keys.sort_by(|a, b| by_list(&column_order, a, b));
         // Sorting by a value's row total (stable, so ties keep label order), then the top N.
-        if def.has_subtotals() {
+        // Collapsed groups sort by their own totals, so they are sorted as groups.
+        if def.has_subtotals() || (def.has_collapsed() && def.sort.is_some()) {
             let sort = def.sort.filter(|s| s.value < nv);
             crate::pivot_subtotals::sort_groups(&mut row_keys, |group| {
                 let n = match row_totals.get(&id(group)).and_then(|v| v.get(sort?.value)) {
@@ -2177,7 +2228,7 @@ impl Workbook {
     }
 }
 
-const PIVOT_TABLE: &str = "_cellx_pivot_source";
+pub(crate) const PIVOT_TABLE: &str = "_cellx_pivot_source";
 
 /// A date field's group (year, quarter, month) as SQL. Dates from a sheet
 /// range are Excel serial numbers; from a data sheet, dates.
@@ -2558,6 +2609,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2616,6 +2668,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2681,6 +2734,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         }
@@ -2816,6 +2870,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2843,6 +2898,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -2909,6 +2965,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: Some(PivotLayout {
                 data_fields: vec![vec!["Sum of Score".into(), "Score".into()]],
                 row_fields: vec!["Category".into()],
@@ -2964,6 +3021,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         };
@@ -3039,6 +3097,7 @@ pub(crate) mod tests {
             sort: None,
             top: None,
             subtotals: Vec::new(),
+            collapsed: Vec::new(),
             excel_items: None,
             lookup: None,
         }

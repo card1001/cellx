@@ -156,7 +156,8 @@ pub struct SavedTransformRun {
 /// Version 2 added model pivots and measure cards. Version 3 prevents older
 /// readers from silently discarding dashboard filters when saving a project.
 /// Version 4 does the same for what came after 0.1.1: timelines, 값 표시 형식,
-/// calculated fields and subtotals of pivots, pivot charts, solver models and watches.
+/// calculated fields and subtotals of pivots, pivot charts, solver models and watches, and
+/// objects with 개체 인쇄 off.
 pub const FORMAT_VERSION: u32 = 4;
 
 /// Write the oldest format that preserves every feature in the workbook.
@@ -165,8 +166,8 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
     let new_in_pivots = wb
         .pivots()
         .iter()
-        .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    if !wb.saved_lists().is_empty() || wb.has_timelines() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() {
+        .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || !p.collapsed.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
+    if !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() {
         return 4;
     }
     if wb.dashboards.iter().any(|d| !d.filters.is_empty()) {

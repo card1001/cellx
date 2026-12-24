@@ -150,6 +150,21 @@ fn a_collapsed_group_is_a_point() {
     let line = |offset: i32, items: &[&str]| PivotLine { offset, items: items.iter().map(|i| ("f".to_string(), i.to_string())).collect(), data: None };
     let lines = [line(1, &["a"]), line(2, &["b"]), line(3, &["b", "x"]), line(4, &["b", "y"]), line(5, &["b"]), line(6, &[])];
     assert_eq!(leaves(&lines).iter().map(|l| l.offset).collect::<Vec<_>>(), [1, 3, 4]);
+    let mut wb = book();
+    for top in [false, true] {
+        let id = wb.pivots().first().map_or(0, |p| p.id);
+        let def = PivotDef { id, subtotals: vec![PivotSubtotal { field: "지역".into(), top }], ..pivot(&["지역", "상품"], None) };
+        let p = wb.save_pivot(def, false).unwrap();
+        let c = wb.add_pivot_chart(p.id, ChartKind::Column).unwrap();
+        wb.set_pivot_collapsed(p.id, crate::pivot_drill::PivotCollapseChange::Item { field: "지역".into(), item: "부산".into(), collapsed: true }).unwrap();
+        let shown = (vec!["대구 - A".to_string(), "부산".into(), "서울 - A".into(), "서울 - B".into()], vec!["합계 : 금액: 7 115 10 60".to_string()]);
+        assert_eq!(drawn(&wb, c.id), shown);
+        let xml = chart_part(&wb);
+        check_schema(&xml).unwrap();
+        let back = reopened(&wb);
+        assert_eq!(drawn(&back, back.charts(0)[0].id), shown);
+        wb.delete_chart(c.id).unwrap();
+    }
 }
 
 #[test]

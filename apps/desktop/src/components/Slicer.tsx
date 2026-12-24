@@ -1,8 +1,8 @@
 // 슬라이서: a panel of buttons that filters a table by one column.
 // Click shows one value, Ctrl+click adds or removes values, ✕ clears the filter.
 import { tr } from "../i18n";
-import { useEffect, useRef, useState } from "react";
-import { api, type PivotDef, type Slicer, type SlicerView } from "../api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, type PivotDef, type Slicer, type SlicerView, type TimeLevel } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
 import { normalizeAnchor } from "./Chart";
 import { Modal } from "./Dialogs";
@@ -100,46 +100,143 @@ export function SlicerLayer(props: {
               props.onContextMenu(s, e.clientX, e.clientY);
             }}
           >
-            <div className={`slicer-head ${s.timeline?.header === false ? "bare" : ""}`} onMouseDown={(e) => begin(s, "move", e)}>
-              <span>{s.timeline?.header === false ? "" : s.caption}</span>
-              <button
-                className="slicer-clear"
-                title={tr("필터 지우기 (Alt+C)")}
-                disabled={!v.filtered}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => (s.timeline ? props.onPeriod(s.id, null) : props.onPick(s.id, null))}
-              >
-                ⊘
-              </button>
-            </div>
-            {s.timeline && v.timeline ? (
-              <TimelineBody
-                options={s.timeline}
-                view={v.timeline}
-                zoom={z}
-                width={w}
-                onPeriod={(p) => {
-                  props.onSelect(s.id);
-                  props.onPeriod(s.id, p);
-                }}
-                onLevel={(level) => props.onChange({ ...s, timeline: { ...s.timeline!, level } })}
-              />
-            ) : <div className="slicer-items" style={{ gridTemplateColumns: `repeat(${s.columns}, 1fr)` }}>
-              {v.items.map((i) => (
-                <button
-                  key={i.text}
-                  className={`slicer-item ${i.selected ? "on" : ""} ${i.available ? "" : "empty"}`}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => pick(i.text, e)}
-                >
-                  {i.text || tr("(비어 있음)")}
-                </button>
-              ))}
-            </div>}
+            <SlicerFace
+              view={{ ...v, slicer: s }}
+              zoom={z}
+              width={w}
+              onHeadDown={(e) => begin(s, "move", e)}
+              onClear={() => (s.timeline ? props.onPeriod(s.id, null) : props.onPick(s.id, null))}
+              onPick={pick}
+              onPeriod={(p) => {
+                props.onSelect(s.id);
+                props.onPeriod(s.id, p);
+              }}
+              onLevel={(level) => props.onChange({ ...s, timeline: { ...s.timeline!, level } })}
+            />
             {sel && <span className="slicer-resize" onMouseDown={(e) => begin(s, "resize", e)} />}
           </div>
         );
       })}
+    </>
+  );
+}
+
+/** How far each slicer's buttons are scrolled, in rows: screen zoom and paper share it. */
+const scrolled = new Map<string, number>();
+const scrollKey = (s: Slicer) => `${s.sheet}:${s.id}:${s.name}`;
+
+/** The first row of buttons that prints: one scrolled more than a little past is left out. */
+export function firstShownRow(rows: number): number {
+  return Math.max(0, Math.ceil(rows - 0.1));
+}
+
+/** How many periods each timeline is scrolled along, per time level. */
+const timelines = new Map<string, number>();
+const timelineKey = (s: Slicer) => `${scrollKey(s)}:${s.timeline?.level}`;
+
+/** Where the timeline was last scrolled to; undefined if it has not been on screen. */
+export function timelineScroll(s: Slicer): number | undefined {
+  return timelines.get(timelineKey(s));
+}
+
+export function slicerFirstRow(s: Slicer): number {
+  return firstShownRow(scrolled.get(scrollKey(s)) ?? 0);
+}
+
+/** Height of one row of buttons with its gap; 0 when they are all in one row. */
+function rowPitch(el: HTMLElement, columns: number): number {
+  const next = el.children[columns] as HTMLElement | undefined;
+  return next ? next.offsetTop - (el.children[0] as HTMLElement).offsetTop : 0;
+}
+
+/** The buttons on screen, which keep their scroll position while off view. */
+function SlicerItems(props: { slicer: Slicer; zoom: number; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { slicer, zoom } = props;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = (scrolled.get(scrollKey(slicer)) ?? 0) * rowPitch(el, slicer.columns);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoom, slicer.columns]);
+  return (
+    <div
+      ref={ref}
+      className="slicer-items"
+      style={{ gridTemplateColumns: `repeat(${slicer.columns}, 1fr)` }}
+      onScroll={(e) => {
+        const pitch = rowPitch(e.currentTarget, slicer.columns);
+        scrolled.set(scrollKey(slicer), pitch ? e.currentTarget.scrollTop / pitch : 0);
+      }}
+    >
+      {props.children}
+    </div>
+  );
+}
+
+/**
+ * What is inside a slicer's or timeline's frame, on screen and on paper.
+ * Without the handlers it is the printed face, from `firstRow` of its buttons.
+ */
+export function SlicerFace(props: {
+  view: SlicerView;
+  zoom: number;
+  width: number;
+  firstRow?: number;
+  /** For print: the timeline's scroll position in periods. */
+  timelineAt?: number;
+  onHeadDown?(e: React.MouseEvent): void;
+  onClear?(): void;
+  onPick?(text: string, e: React.MouseEvent): void;
+  onPeriod?(period: [string, string] | null): void;
+  onLevel?(level: TimeLevel): void;
+}) {
+  const v = props.view;
+  const s = v.slicer;
+  const bare = s.timeline?.header === false;
+  const screen = !!props.onPick;
+  const items = (screen ? v.items : v.items.slice((props.firstRow ?? 0) * s.columns)).map((i) => (
+    <button
+      key={i.text}
+      type="button"
+      aria-pressed={i.selected}
+      className={`slicer-item ${i.selected ? "on" : ""} ${i.available ? "" : "empty"}`}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => props.onPick?.(i.text, e)}
+    >
+      {i.text || tr("(비어 있음)")}
+    </button>
+  ));
+  return (
+    <>
+      <div className={`slicer-head ${bare ? "bare" : ""}`} onMouseDown={props.onHeadDown}>
+        <span>{bare ? "" : s.caption}</span>
+        <button
+          type="button"
+          className="slicer-clear"
+          title={tr("필터 지우기 (Alt+C)")}
+          disabled={!v.filtered}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={props.onClear}
+        >
+          ⊘
+        </button>
+      </div>
+      {s.timeline && v.timeline ? (
+        <TimelineBody
+          options={screen ? s.timeline : { ...s.timeline, scrollbar: false }}
+          view={v.timeline}
+          zoom={props.zoom}
+          width={props.width}
+          still={screen ? undefined : { at: props.timelineAt }}
+          onScrolled={(at) => timelines.set(timelineKey(s), at)}
+          onPeriod={(p) => props.onPeriod?.(p)}
+          onLevel={(level) => props.onLevel?.(level)}
+        />
+      ) : screen ? (
+        <SlicerItems slicer={s} zoom={props.zoom}>{items}</SlicerItems>
+      ) : (
+        <div className="slicer-items" style={{ gridTemplateColumns: `repeat(${s.columns}, 1fr)` }}>{items}</div>
+      )}
     </>
   );
 }
