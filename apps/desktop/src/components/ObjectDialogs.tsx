@@ -11,6 +11,7 @@ import { SUBTOTALS, type SubtotalAt, hasGroups, setSubtotal, subtotalAt } from "
 import { CF_STYLES, type CfStyle, describeRule, HIGHLIGHT, type HighlightKind } from "../cf";
 import { CHART_KINDS, STACKABLE_KINDS, TRENDLINE_KINDS } from "./Chart";
 import { ChartKindFields } from "./ChartKinds";
+import { kindsFor, PivotChartSource } from "./PivotChart";
 import { Modal } from "./Dialogs";
 import { PivotCalcFields } from "./PivotCalcFields";
 
@@ -565,7 +566,7 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
         <label>
           {tr("차트 종류")}
           <select value={c.kind} onChange={(e) => setC({ ...c, kind: e.target.value as ChartKind, series_kinds: [], secondary_axis_series: [] })}>
-            {CHART_KINDS.map((k) => (
+            {kindsFor(CHART_KINDS, props.chart).map((k) => (
               <option key={k.kind} value={k.kind}>{tr(k.label)}</option>
             ))}
           </select>
@@ -585,17 +586,23 @@ export function ChartDialog(props: { chart: Chart; onDone(c: Chart | null): void
           {tr("차트 제목 (비우면 자동)")}
           <input value={c.title} onChange={(e) => setC({ ...c, title: e.target.value })} />
         </label>
-        <label>
-          {tr("데이터 범위")}
-          <input value={c.range} onChange={(e) => setC({ ...c, range: e.target.value })} />
-        </label>
+        {c.pivot != null ? <PivotChartSource range={c.range} /> : (
+          <label>
+            {tr("데이터 범위")}
+            <input value={c.range} onChange={(e) => setC({ ...c, range: e.target.value })} />
+          </label>
+        )}
         <div className="cf-row">
-          <label className="check">
-            <input type="radio" checked={!c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: false, totals: [] })} /> {tr("열 방향 계열")}
-          </label>
-          <label className="check">
-            <input type="radio" checked={c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: true, totals: [] })} /> {tr("행 방향 계열")}
-          </label>
+          {c.pivot == null && (
+            <>
+              <label className="check">
+                <input type="radio" checked={!c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: false, totals: [] })} /> {tr("열 방향 계열")}
+              </label>
+              <label className="check">
+                <input type="radio" checked={c.series_in_rows} onChange={() => setC({ ...c, series_in_rows: true, totals: [] })} /> {tr("행 방향 계열")}
+              </label>
+            </>
+          )}
           <label className="check">
             <input type="checkbox" checked={c.legend} onChange={(e) => setC({ ...c, legend: e.target.checked })} /> {tr("범례")}
           </label>

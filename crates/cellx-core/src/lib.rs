@@ -48,6 +48,7 @@ pub mod checkbox;
 pub mod pictures;
 pub mod pivot_drill;
 pub mod pivot_subtotals;
+pub mod pivotchart;
 mod print_objects;
 pub mod pivotxml;
 pub mod powerquery;

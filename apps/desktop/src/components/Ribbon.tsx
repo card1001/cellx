@@ -75,6 +75,7 @@ export interface RibbonActions {
   clearCf(scope: "selection" | "sheet"): void;
   manageCf(): void;
   insertChart(kind: ChartKind): void;
+  insertPivotChart(): void;
   insertPicture(): void;
   insertCheckbox(): void;
   insertShape(kind: import("../api").ShapeKind): void;
@@ -767,6 +768,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   {tr(k.label)}
                 </Btn>
               ))}
+              <Btn big title={tr("피벗 차트: 선택한 셀의 피벗 테이블로 차트를 만듭니다")} onClick={a.insertPivotChart}>
+                <span className="ic">⊞</span>{tr("피벗 차트")}
+              </Btn>
             </Group>
             <Group label={tr("스파크라인")}>
               {SPARK_KINDS.map((k) => (

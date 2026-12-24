@@ -54,6 +54,7 @@ import { CF_STYLES, COLOR_SCALES, colorScaleRule, DATA_BARS, dataBarRule, highli
 import { QuickAnalysis, type QuickFormat, type QuickTab } from "./components/QuickAnalysis";
 import { loadQuickButton, planTotals, sampleRange, saveQuickButton, shapeOf, type TotalDir, type TotalFn } from "./quickAnalysis";
 import { CHART_KINDS, ChartLayer } from "./components/Chart";
+import { kindsFor } from "./components/PivotChart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
@@ -1850,11 +1851,27 @@ export default function App() {
   const insertChart = async (kind: ChartKind) => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return say("차트는 일반 시트의 범위로 만듭니다", true);
-    const rg = await dataRange();
-    if (rg.r0 === rg.r1 && rg.c0 === rg.c1 && !(await currentInput())) return say("차트로 만들 데이터 범위를 선택하세요", true);
+    // In a pivot table the chart shows the pivot, not the region around the cell.
+    const at = range();
+    const pivot = await api.pivotAt(t.index, at.r0, at.c0).catch(() => null);
+    const rg = pivot ? at : await dataRange();
+    if (!pivot && rg.r0 === rg.r1 && rg.c0 === rg.c1 && !(await currentInput())) return say("차트로 만들 데이터 범위를 선택하세요", true);
     const c = await run("차트 삽입", () => api.addChart(t.index, kind, rg));
     if (c) {
       setSelectedChart(c.id);
+      await afterChange();
+    }
+  };
+
+  /** 삽입 → 피벗 차트: a column chart of the pivot table at the selected cell. */
+  const insertPivotChart = async () => {
+    const t = tabRef.current;
+    const { r, c } = selectionRef.current.focus;
+    const pivot = t.kind === "sheet" ? await api.pivotAt(t.index, r, c).catch(() => null) : null;
+    if (t.kind !== "sheet" || !pivot) return say("피벗 차트를 만들 피벗 테이블 안의 셀을 선택하세요", true);
+    const chart = await run("차트 삽입", () => api.addChart(t.index, "Column", { r0: r, c0: c, r1: r, c1: c }));
+    if (chart) {
+      setSelectedChart(chart.id);
       await afterChange();
     }
   };
@@ -2502,6 +2519,7 @@ export default function App() {
             ...groupItems,
             { label: "새로 고침", onClick: () => actions.refreshAll() },
             { label: "피벗 테이블 필드...", onClick: () => setDialog({ kind: "pivot", def: pivot }) },
+            { label: "피벗 차트", onClick: () => void insertPivotChart() },
             {
               label: "피벗 테이블 삭제",
               onClick: async () => {
@@ -2711,6 +2729,7 @@ export default function App() {
     },
     manageCf: () => tabRef.current.kind === "sheet" && setDialog({ kind: "cfManager" }),
     insertChart: (k) => void insertChart(k),
+    insertPivotChart: () => void insertPivotChart(),
     insertPicture: () => void insertPicture(),
     insertCheckbox: () => void insertCheckboxes(),
     insertShape: (k) => void insertShape(k),
@@ -3497,7 +3516,7 @@ export default function App() {
                           items: [
                             { label: "차트 편집...", onClick: () => setDialog({ kind: "chart", chart: c }) },
                             { separator: true },
-                            ...CHART_KINDS.map((k) => ({ label: k.label, checked: c.kind === k.kind, onClick: () => void updateChart({ ...c, kind: k.kind }) })),
+                            ...kindsFor(CHART_KINDS, c).map((k) => ({ label: k.label, checked: c.kind === k.kind, onClick: () => void updateChart({ ...c, kind: k.kind }) })),
                             { separator: true },
                             { label: "범례", checked: c.legend, onClick: () => void updateChart({ ...c, legend: !c.legend }) },
                             { label: "데이터 레이블", checked: !!c.data_labels, onClick: () => void updateChart({ ...c, data_labels: !c.data_labels }) },

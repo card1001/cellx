@@ -293,6 +293,8 @@ export function searchCommands(commands: Command[], query: string, recent: strin
         rank(a.command.id) - rank(b.command.id) ||
         // "pivot"은 함수 PIVOTBY보다 피벗 테이블 명령이 먼저.
         Number(isFunction(a.command)) - Number(isFunction(b.command)) ||
+        // 피벗 차트는 피벗 테이블이 있어야 만들 수 있으므로 피벗 테이블 다음.
+        Number(a.command.names.includes("피벗 차트")) - Number(b.command.names.includes("피벗 차트")) ||
         a.command.name.length - b.command.name.length ||
         a.order - b.order,
     )
