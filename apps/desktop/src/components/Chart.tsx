@@ -687,12 +687,15 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
 
 /** The part of a chart under the pointer, or a few pixels beside it: lines are thin. */
 function partAt(e: React.MouseEvent<HTMLElement>): FormatPart | null {
+  let behind: FormatPart | null = null;
   for (const [dx, dy] of [[0, 0], [0, -3], [0, 3], [-3, 0], [3, 0], [0, -6], [0, 6], [-6, 0], [6, 0]]) {
     const at = document.elementsFromPoint(e.clientX + dx, e.clientY + dy).find((el) => e.currentTarget.contains(el) && el.closest("[data-part]"));
     const part = parsePart(at?.closest("[data-part]")?.getAttribute("data-part"));
-    if (part) return part;
+    // What lies behind counts only when nothing else is near.
+    if (part && part.type !== "chart" && part.type !== "plot") return part;
+    behind ??= part;
   }
-  return null;
+  return behind;
 }
 
 /** Charts of one sheet, placed over the cells. */

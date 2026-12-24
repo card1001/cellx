@@ -73,4 +73,35 @@ describe("chart formatting on the screen", () => {
     const html = draw({}, {}, { hidden_series: [0], hidden_points: [1] });
     expect(bars(html).map((b) => b.slice(4))).toEqual([[1, 0], [1, 2]]);
   });
+
+  it("says in labels what is chosen, where it is chosen", () => {
+    const labels = (html: string) => [...html.matchAll(/<text class="chart-label" x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)</g)].map((m) => [Number(m[1]), Number(m[2]), m[3]] as const);
+    const of = (l: object) => ({ series: [{ labels: { value: true, ...l } }, null] });
+    expect(labels(draw(of({ series: true, category: true, format: "0.0" }))).map((l) => l[2])).toEqual(["A, a, 10.0", "A, b, 100.0", "A, c, 1000.0"]);
+    const y = (place: string) => labels(draw(of({ position: place })))[2][1];
+    expect(y("outEnd")).toBeLessThan(y("inEnd"));
+    expect(y("inEnd")).toBeLessThan(y("ctr"));
+    expect(y("ctr")).toBeLessThan(y("inBase"));
+    // Shares of a pie, alone and with a number format.
+    const pie = (l: object) => labels(draw(of(l), { kind: "Pie" }, { series: [{ name: "A", values: [1, 1, 2] }] })).map((x) => x[2]);
+    expect(pie({ value: false, percent: true })).toEqual(["25%", "25%", "50%"]);
+    expect(pie({ value: false, percent: true, format: "0.0%" })).toEqual(["25.0%", "25.0%", "50.0%"]);
+    // Labels of one series alone stay with it; turned on for all, the others have the value.
+    expect(labels(draw(of({}), { dataLabels: true }))).toHaveLength(6);
+  });
+
+  it("draws fonts and areas", () => {
+    const html = draw(
+      { title: { size: 28, color: "#AA0000", bold: true }, legend: { size: 18 }, value_axis: { text: { color: "#00AA00" }, title: { bold: true } }, chart_area: { fill: "#FFEEDD", line: "#0000AA", line_width: 2 }, plot_area: { fill: "#EEEEEE" } },
+      { legend: true, valueAxisTitle: "금액" },
+      { title: "제목" },
+    );
+    expect(html).toMatch(/font-size="28" fill="#AA0000"[^>]*font-weight="bold"[^>]*>제목/);
+    expect(html).toMatch(/font-size="22"[^>]*>A</);
+    expect(html).toMatch(/fill="#00AA00"[^>]*>0</);
+    expect(html).toMatch(/font-weight="bold"[^>]*>금액/);
+    expect(html).toContain('width="400" height="300" fill="#FFEEDD"');
+    expect(html).toMatch(/class="chart-chart-area" x="1" y="1" width="398" height="298" fill="none" stroke="#0000AA"/);
+    expect(html).toMatch(/class="chart-plot-area"[^>]*fill="#EEEEEE"/);
+  });
 });

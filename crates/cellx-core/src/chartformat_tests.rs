@@ -280,7 +280,16 @@ fn settings_go_together() {
         f.value_axis = AxisFormat { min: to(0.0), max: to(100.0), step: to(25.0), format: text("0.0"), major_grid: grid("accent1+60", "dash"), minor_grid: grid("#E0E0E0", "solid"), ..Default::default() };
         f.category_axis = AxisFormat { reversed: Some(true), major_grid: grid("#BFBFBF", "sysDot"), ..Default::default() };
         f.legend_position = Some("r".into());
-        wb.update_chart(Chart { format: Some(f), title: format!("{:?}", c.kind), ..c }).unwrap();
+        let font = |size: f64, color: &str, bold| TextFormat { size: to(size), color: text(color), bold: Some(bold) };
+        f.title = font(18.0, "accent2-25", true);
+        f.legend = font(8.0, "tx2", false);
+        f.value_axis.text = font(8.0, "#C00000", true);
+        f.category_axis.text = font(10.0, "accent6-50", false);
+        f.value_axis.title = font(11.0, "accent1", true);
+        f.labels = LabelFormat { category: Some(true), percent: Some(true), position: text(if c.kind == ChartKind::Pie { "outEnd" } else { "inEnd" }), format: text("0.0"), text: font(7.0, "#7030A0", true), ..Default::default() };
+        f.chart_area = AreaFormat { fill: text("#FFFBF0"), line: text("accent4"), width: to(1.5), ..Default::default() };
+        f.plot_area = AreaFormat { fill: text("#F0F6FF"), line: text("#7F7F7F"), ..Default::default() };
+        wb.update_chart(Chart { format: Some(f), title: format!("{:?}", c.kind), data_labels: true, value_axis_title: "금액".into(), ..c }).unwrap();
     }
     keep_file(&wb, "together");
     let back = reopened(&wb);

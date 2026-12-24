@@ -756,10 +756,12 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .cfmt-row { display: flex; align-items: center; gap: 8px; }
 .cfmt-row > span:first-child { flex: 0 0 104px; }
 .cfmt-row > input, .cfmt-row > select { flex: 1; min-width: 0; }
-.cfmt-line { display: flex; gap: 6px; margin-top: 4px; }
-.cfmt-line input { width: 64px; }
+.cfmt-line { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.cfmt-line input[type="number"] { width: 64px; }
 .cfmt-line select { flex: 1; min-width: 0; }
 .cfmt-color { position: relative; }
+.cfmt-body legend { padding: 0 4px; color: var(--muted); }
+.cfmt-body fieldset .check + .check { margin-left: 8px; }
 .cfmt-swatch { width: 44px; height: 22px; border: 1px solid var(--border); padding: 0; }
 .cfmt-palette { position: absolute; left: 0; top: 24px; z-index: 5; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 0 6px 18px rgba(0,0,0,.2); }
 .cfmt-custom { display: flex; gap: 4px; margin-bottom: 2px; }
