@@ -7,6 +7,7 @@ import type { OverlayGeometry } from "../grid/Grid";
 import { boxNodes, bubbleNodes } from "./BubbleBox";
 import { errorBarNode, errorEnds } from "./ErrorBars";
 import { axisFormat, fixedScale, seriesPaint, visibleLook } from "../chartLook";
+import { axisLevels, levelNodes } from "./PivotChart";
 import { radarNodes, WATERFALL_COLORS, waterfallColor } from "./ChartKinds";
 
 export const CHART_KINDS: { kind: ChartKind; label: string; icon: string }[] = [
@@ -75,6 +76,7 @@ export function visibleChartData(data: ChartData, seriesKinds?: (ChartKind | nul
         return series < 0 ? [] : [{ ...b, series, plus: b.plus.filter(keepPoint), minus: b.minus.filter(keepPoint) }];
       }),
       look: visibleLook(data.look, kept, hiddenPoints),
+      pivot: data.pivot && { ...data.pivot, levels: data.pivot.levels.map((l) => l.filter(keepPoint)) },
       hidden_series: [],
       hidden_points: [],
     },
@@ -260,7 +262,10 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const valTitle = props.valueAxisTitle ?? "";
     const [bottomTitle, leftTitle] = horizontal ? [valTitle, catTitle] : [catTitle, valTitle];
     const leftTitleW = leftTitle ? fs * 1.6 : 0;
-    const bottomTitleH = bottomTitle ? fs * 1.6 : 0;
+    // The row fields of a pivot chart, one line each below the axis.
+    const levels = horizontal ? null : axisLevels(data);
+    const levelsH = levels ? (levels.length - 1) * fs * 1.5 : 0;
+    const bottomTitleH = (bottomTitle ? fs * 1.6 : 0) + levelsH;
     const labelW = Math.max(...[sc.min, sc.max].map((v) => axisText(v).length)) * fs * 0.62 + 10 * z;
     const rightLabelW = secondaryScale ? Math.max(...[secondaryScale.min, secondaryScale.max].map((v) => axisText(v, true).length)) * fs * 0.62 + 10 * z : 0;
     const catLabelW = horizontal ? Math.min(W * 0.3, Math.max(20, ...data.categories.map((c) => c.length * fs * 0.75)) + 8 * z) : 0;
@@ -270,7 +275,7 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
     const plot = { x: left, y: titleH, w: Math.max(10, W - left - rightLabelW - rightPad), h: Math.max(10, H - titleH - legendH - bottomTitleH - 24 * z) };
     if (bottomTitle) {
       out.push(
-        <text key="bt" x={plot.x + plot.w / 2} y={plot.y + plot.h + 20 * z + fs * 1.1} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
+        <text key="bt" x={plot.x + plot.w / 2} y={plot.y + plot.h + 20 * z + fs * 1.1 + levelsH} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={FONT}>
           {bottomTitle}
         </text>,
       );
@@ -325,7 +330,8 @@ export function ChartSvg(props: ChartSettings & { data: ChartData; width: number
       // Bin labels are longer than the usual ones.
       const wide = kind === "Histogram" ? Math.max(2.6, data.categories.reduce((a, c) => Math.max(a, c.length), 0) * 0.55 + 0.6) : 2.6;
       const every = Math.max(1, Math.ceil((n * fs * wide) / (horizontal ? plot.h * 2.2 : plot.w)));
-      data.categories.forEach((c, i) => {
+      if (levels) out.push(...levelNodes({ levels, x: plot.x, y: plot.y + plot.h, band, every, lineHeight: fs * 1.5, fontSize: fs, font: FONT, zoom: z }));
+      else data.categories.forEach((c, i) => {
         if (i % every) return;
         out.push(
           horizontal ? (

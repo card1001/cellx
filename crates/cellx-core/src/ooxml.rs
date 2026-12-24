@@ -61,6 +61,8 @@ pub struct ChartXml {
     /// What a histogram or waterfall is made from; `data` is then what it draws.
     pub source: Option<ChartSource>,
     pub legend: bool,
+    /// The pivot table of a pivot chart, `Sheet1!피벗 테이블1`, when the file has it.
+    pub pivot_source: Option<String>,
     pub data: ChartData,
     /// Name of the sheet the data comes from (for references).
     pub data_sheet: String,
@@ -1815,7 +1817,7 @@ pub(crate) fn chart_xml(ch: &ChartXml) -> String {
                 ChartKind::Bubble => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"><a:alpha val="75000"/></a:srgbClr></a:solidFill></c:spPr>"#),
                 _ => format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#),
             };
-            let vals_f = esc(&abs_range(sheet, s.values_ref));
+            let vals_f = esc(&crate::pivotchart::formula(d, sheet, s.values_ref));
             let (cat, val) = if *kind == ChartKind::Bubble {
                 let x = match (&d.categories_ref, &d.x_values) {
                     (Some(r), Some(xs)) => format!(r#"<c:xVal><c:numRef><c:f>{}</c:f>{}</c:numRef></c:xVal>"#, esc(&abs_range(sheet, *r)), num_cache(xs)),
@@ -1835,10 +1837,10 @@ pub(crate) fn chart_xml(ch: &ChartXml) -> String {
                 (x, format!(r#"<c:yVal><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:yVal>"#, num_cache(&s.values)))
             } else {
                 let cat = match &d.categories_ref {
-                    Some(r) => format!(
+                    Some(r) => crate::pivotchart::category_xml(d, sheet).unwrap_or_else(|| format!(
                         r#"<c:cat><c:strRef><c:f>{}</c:f>{}</c:strRef></c:cat>"#,
-                        esc(&abs_range(sheet, *r)), str_cache(&d.categories)
-                    ),
+                        esc(&crate::pivotchart::formula(d, sheet, *r)), str_cache(&d.categories)
+                    )),
                     None => String::new(),
                 };
                 (cat, format!(r#"<c:val><c:numRef><c:f>{vals_f}</c:f>{}</c:numRef></c:val>"#, num_cache(&s.values)))
@@ -1949,8 +1951,10 @@ pub(crate) fn chart_xml(ch: &ChartXml) -> String {
     } else { String::new() };
     let ext = ch.source.as_ref().map(ChartSource::ext_xml).unwrap_or_default();
     let plot_vis_only = if ch.show_hidden { 0 } else { 1 };
+    // The book's name is not known here; EPPlus leaves it out the same way.
+    let pivot = ch.pivot_source.as_ref().map(|name| format!(r#"<c:pivotSource><c:name>[]{}</c:name><c:fmtId val="0"/></c:pivotSource>"#, esc(name))).unwrap_or_default();
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="{plot_vis_only}"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr>{ext}</c:chartSpace>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/>{pivot}<c:chart>{title}<c:plotArea><c:layout/>{plots}{axes_xml}</c:plotArea>{legend}<c:plotVisOnly val="{plot_vis_only}"/><c:dispBlanksAs val="gap"/></c:chart><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/></a:defRPr></a:pPr><a:endParaRPr lang="ko-KR"/></a:p></c:txPr>{ext}</c:chartSpace>"#
     )
 }
 
