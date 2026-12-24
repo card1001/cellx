@@ -2,6 +2,8 @@
 // series and points, bounds and number formats of the axes.
 import type { ChartData, ChartKind, ChartLook, SeriesLook } from "./api";
 
+export { fixedScale } from "./chartScale";
+
 /** Office theme accent colors, Excel's default series colors. */
 export const SERIES_COLORS = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#264478", "#9E480E"];
 
@@ -11,20 +13,22 @@ export interface Paint {
   outline?: string;
   /** Of the outline, or of the series line; in pixels. */
   width?: number;
+  /** Of that line, as the file format names it. */
+  dash?: string;
 }
 
 const LINES: ChartKind[] = ["Line", "Radar"];
 
 function paintOf(look: SeriesLook | null | undefined, kind: ChartKind, automatic: string): Paint {
   if (!look) return { color: automatic };
-  if (LINES.includes(kind)) return { color: look.line ?? automatic, width: look.line_width };
+  if (LINES.includes(kind)) return { color: look.line ?? automatic, width: look.line_width, dash: look.dash };
   if (kind === "Scatter") {
     // Only the points of a scatter chart are drawn: a file with lines alone still shows them.
     const seen = [look.marker, look.line].find((c) => c && c !== "none");
     return { color: seen ?? automatic };
   }
   const outline = look.line && look.line !== "none" ? look.line : undefined;
-  return { color: look.fill ?? automatic, outline, width: outline ? look.line_width : undefined };
+  return { color: look.fill ?? automatic, outline, width: outline ? look.line_width : undefined, dash: outline ? look.dash : undefined };
 }
 
 /** The colors of a series, or of one of its points. Pies color every point. */
@@ -37,7 +41,19 @@ export function seriesPaint(data: ChartData, series: number, kind: ChartKind, po
   const own = point === undefined ? undefined : look?.points?.[point];
   if (!own) return whole;
   const p = paintOf(own, kind, whole.color);
-  return { color: p.color, outline: p.outline ?? whole.outline, width: p.width ?? whole.width };
+  return { color: p.color, outline: p.outline ?? whole.outline, width: p.width ?? whole.width, dash: p.dash ?? whole.dash };
+}
+
+/** The marker of a point; null without one. Scatter charts always have markers. */
+export function seriesMarker(data: ChartData, series: number, kind: ChartKind, point: number): { symbol: string; size: number; color: string } | null {
+  const look = data.look?.series[series];
+  const own = look?.points?.[point];
+  const scatter = kind === "Scatter";
+  const symbol = own?.symbol ?? (own?.marker === "none" ? undefined : look?.symbol);
+  if (!symbol && !scatter) return null;
+  const fill = [own?.marker, look?.marker].find((c) => c && c !== "none");
+  const color = scatter ? seriesPaint(data, series, kind, point).color : (fill ?? seriesPaint(data, series, kind, point).color);
+  return { symbol: symbol ?? "circle", size: own?.size ?? look?.size ?? 5, color };
 }
 
 /** The look of the series and points left after hiding some. */
@@ -53,21 +69,6 @@ export function visibleLook(look: ChartLook | null | undefined, series: number[]
       return { ...s, points: Object.fromEntries(kept.map(([p, v]) => [shift(Number(p)), v])) };
     }),
   };
-}
-
-/** An automatic scale with the fixed bounds and step of the file. */
-export function fixedScale(
-  auto: { min: number; max: number; step: number },
-  fixed: { min?: number; max?: number; step?: number } | undefined,
-  stepFor: (span: number) => number,
-): { min: number; max: number; step: number } {
-  const min = fixed?.min ?? auto.min;
-  const max = fixed?.max ?? auto.max;
-  if (!fixed || !(max > min)) return auto;
-  const own = fixed.min !== undefined || fixed.max !== undefined ? stepFor(max - min) : auto.step;
-  // A step far too small for the bounds would draw thousands of lines.
-  const step = fixed.step && (max - min) / fixed.step <= 100 ? fixed.step : own;
-  return { min, max, step };
 }
 
 /** Formats axis numbers with a simple number format; null: one CellX does not

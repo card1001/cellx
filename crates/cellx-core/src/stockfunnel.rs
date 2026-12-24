@@ -90,6 +90,7 @@ pub(crate) fn source_of(ch: &ChartXml) -> ChartSource {
         totals: Vec::new(),
         waterfall_colors: Default::default(),
         quartile_inclusive: false,
+        format: ch.format.clone(),
     }
 }
 
