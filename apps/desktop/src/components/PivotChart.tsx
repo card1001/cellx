@@ -1,5 +1,6 @@
 // 피벗 차트: the chart kinds a pivot table can feed, and the category axis with
 // a level for each row field.
+import type { TextStyle } from "./ChartText";
 import type { ChartData, ChartKind } from "../api";
 import { tr } from "../i18n";
 
@@ -31,20 +32,21 @@ export function axisLevels(data: ChartData): string[][] | null {
 
 /** Labels of the innermost level next to the axis, and below them the outer
  *  fields' groups, each under its own points. */
-export function levelNodes(p: { levels: string[][]; x: number; y: number; band: number; every: number; lineHeight: number; fontSize: number; font: string; zoom: number }): React.ReactNode[] {
-  const { levels, band, fontSize: fs, zoom: z } = p;
+export function levelNodes(p: { levels: string[][]; x: number; y: number; band: number; every: number; lineHeight: number; text: TextStyle; zoom: number }): React.ReactNode[] {
+  const { levels, band, zoom: z } = p;
+  const fs = p.text.fontSize;
   const out: React.ReactNode[] = [];
   const text = (key: string, x: number, y: number, s: string) => (
-    <text key={key} x={x} y={y} textAnchor="middle" fontSize={fs} fill="#595959" fontFamily={p.font}>
+    <text key={key} x={x} y={y} textAnchor="middle" {...p.text}>
       {s}
     </text>
   );
   const inner = levels.length - 1;
   levels[inner].forEach((s, i) => {
-    if (i % p.every === 0) out.push(text(`c${i}`, p.x + band * (i + 0.5), p.y + 14 * z, s));
+    if (i % p.every === 0) out.push(text(`c${i}`, p.x + band * (i + 0.5), p.y + (3 * z + fs), s));
   });
   for (let k = inner - 1; k >= 0; k -= 1) {
-    const top = p.y + 14 * z + (inner - k - 1) * p.lineHeight + 4 * z;
+    const top = p.y + (3 * z + fs) + (inner - k - 1) * p.lineHeight + 4 * z;
     let free = -Infinity;
     levelGroups(levels, k).forEach((g, j) => {
       const [x0, x1] = [p.x + band * g.from, p.x + band * (g.to + 1)];

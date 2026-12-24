@@ -1,6 +1,7 @@
 // Markers of line, scatter and radar charts, and the legend in its place.
 import type { Paint } from "../chartLook";
 import { dashArray } from "../chartScale";
+import type { TextStyle } from "./ChartText";
 
 /** A marker of `size` points around a point. A size of 5 is drawn as large as
  *  CellX's own circles in scatter charts. */
@@ -73,21 +74,22 @@ export interface LegendItem {
 /** The room a legend takes from the chart, by side. */
 export function legendRoom(place: string, items: LegendItem[], area: { w: number }, fs: number, zoom: number): { top: number; right: number; bottom: number; left: number } {
   const none = { top: 0, right: 0, bottom: 0, left: 0 };
-  if (place === "b") return { ...none, bottom: 22 * zoom };
-  if (place === "t") return { ...none, top: 22 * zoom };
+  if (place === "b") return { ...none, bottom: 11 * zoom + fs };
+  if (place === "t") return { ...none, top: 11 * zoom + fs };
   const longest = items.reduce((a, it) => Math.max(a, it.name.length), 0);
   const w = Math.min(area.w * 0.4, 9 * zoom + 4 * zoom + longest * fs * 0.75 + 16 * zoom);
   return place === "l" ? { ...none, left: w } : { ...none, right: w };
 }
 
 /** `box`: what is left of the chart under the title, the legend's room included. */
-export function legendNodes(p: { place: string; items: LegendItem[]; box: { x: number; y: number; w: number; h: number }; width: number; height: number; fontSize: number; zoom: number; font: string }): React.ReactNode[] {
-  const { items, zoom: z, fontSize: fs, box } = p;
+export function legendNodes(p: { place: string; items: LegendItem[]; box: { x: number; y: number; w: number; h: number }; width: number; height: number; text: TextStyle; zoom: number }): React.ReactNode[] {
+  const { items, zoom: z, box, text } = p;
+  const fs = text.fontSize;
   const sw = 9 * z;
   const item = (it: LegendItem, i: number, x: number, y: number) => (
     <g key={`lg${i}`} data-part="legend">
       <rect x={x} y={y - sw / 2} width={sw} height={sw} fill={it.color} stroke={it.border} />
-      <text x={x + sw + 4 * z} y={y + fs * 0.35} fontSize={fs} fill="#595959" fontFamily={p.font}>
+      <text x={x + sw + 4 * z} y={y + fs * 0.35} {...text}>
         {it.name}
       </text>
     </g>
@@ -96,7 +98,7 @@ export function legendNodes(p: { place: string; items: LegendItem[]; box: { x: n
     const widths = items.map((it) => sw + 4 * z + it.name.length * fs * 0.75 + 12 * z);
     const total = widths.reduce((a, b) => a + b, 0);
     let x = Math.max(4 * z, (p.width - total) / 2);
-    const y = p.place === "b" ? p.height - (22 * z) / 2 - 2 * z : box.y + (22 * z) / 2 - 2 * z;
+    const y = p.place === "b" ? p.height - (11 * z + fs) / 2 - 2 * z : box.y + (11 * z + fs) / 2 - 2 * z;
     return items.map((it, i) => {
       const node = item(it, i, x, y);
       x += widths[i];

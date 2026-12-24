@@ -5,6 +5,7 @@ import type { Chart, ChartData, WaterfallColors } from "../api";
 import { tr } from "../i18n";
 import { niceScale } from "./Chart";
 import { noteText } from "./Chart3";
+import { textStyle, type LabelSpot } from "./ChartText";
 import { axisFormat, seriesMarker, seriesPaint } from "../chartLook";
 import { along, axisScale, dashArray, gridLine, MAJOR_GRID, MINOR_GRID, minorTicksOf, ticksOf } from "../chartScale";
 import { lineNodes, markerNode } from "./ChartMarks";
@@ -23,10 +24,13 @@ export function radarNodes(p: {
   fontSize: number;
   font: string;
   fmt(v: number): string;
-  label(key: string, x: number, y: number, v: number): void;
+  label(key: string, x: number, y: number, v: number, fill?: string, anchor?: "start" | "middle" | "end", spot?: LabelSpot): void;
+  plotNode(box: { x: number; y: number; w: number; h: number }): React.ReactNode;
   part(series: number, point?: number): string;
 }): React.ReactNode[] {
-  const { data, box, zoom: z, fontSize: fs, font } = p;
+  const { data, box, zoom: z } = p;
+  // Room for the names of the categories.
+  const fs = textStyle(data.look?.x_axis.text, z).fontSize;
   const n = data.categories.length;
   if (!n) return [];
   const values = data.series.flatMap((s) => s.values).filter((v): v is number => v !== null);
@@ -46,7 +50,8 @@ export function radarNodes(p: {
   };
   // Fixed bounds can leave out part of the data; it stays inside the rings.
   const dist = (v: number) => (look?.min === undefined && look?.max === undefined ? along(scale, v) : Math.min(1, Math.max(0, along(scale, v)))) * r;
-  const out: React.ReactNode[] = [];
+  const [valueText, catText] = [textStyle(look?.text, z), textStyle(data.look?.x_axis.text, z)];
+  const out: React.ReactNode[] = [p.plotNode({ x: cx - r, y: cy - r, w: 2 * r, h: 2 * r })];
   // Rings and spokes; with very many categories they would only be a smudge.
   const every = Math.max(1, Math.ceil((n * fs * 1.4) / (2 * Math.PI * r)));
   const spokes = data.categories.map((_, i) => i).filter((i) => i % every === 0);
@@ -61,7 +66,7 @@ export function radarNodes(p: {
     const [tx, ty] = at(i, r + fs);
     const anchor = Math.abs(tx - cx) < fs * 0.3 ? "middle" : tx > cx ? "start" : "end";
     out.push(
-      <text key={`c${i}`} x={tx} y={ty + fs * 0.35} textAnchor={anchor} fontSize={fs} fill="#595959" fontFamily={font}>
+      <text key={`c${i}`} x={tx} y={ty + fs * 0.35} textAnchor={anchor} {...catText} data-part="axis:category">
         {data.categories[i]}
       </text>,
     );
@@ -73,7 +78,7 @@ export function radarNodes(p: {
     points.forEach((q, i) => {
       if (!q) return;
       d += `${points[i - 1] ? "L" : "M"}${q[0]},${q[1]}`;
-      p.label(`dl${si}-${i}`, q[0], q[1] - 5 * z, s.values[i]!);
+      p.label(`dl${si}-${i}`, q[0], q[1] - 5 * z, s.values[i]!, undefined, "middle", { series: si, point: i });
     });
     // The last point joins the first unless a blank lies between them.
     const joined = n > 1 && s.values[0] != null && s.values[n - 1] != null;
@@ -93,7 +98,7 @@ export function radarNodes(p: {
   });
   if (!look?.hidden) ticks.forEach((t, k) =>
     out.push(
-      <text key={`t${k}`} x={cx - 4 * z} y={cy - dist(t) + fs * 0.35} textAnchor="end" fontSize={fs} fill="#595959" fontFamily={font} data-part="axis:value">
+      <text key={`t${k}`} x={cx - 4 * z} y={cy - dist(t) + fs * 0.35} textAnchor="end" {...valueText} data-part="axis:value">
         {fmt(t)}
       </text>,
     ),

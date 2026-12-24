@@ -419,6 +419,8 @@ export interface SeriesLook {
   symbol?: string;
   /** Of the markers, in points. */
   size?: number;
+  /** Its data labels, when the file or 차트 서식 says how. */
+  labels?: LabelLook;
   /** Points with a formatting of their own, by index. */
   points?: Record<number, SeriesLook>;
 }
@@ -436,6 +438,36 @@ export interface AxisLook {
   /** Gridlines unlike those drawn without any formatting. */
   major_grid?: GridLook;
   minor_grid?: GridLook;
+  text?: TextLook;
+  /** Of the axis title. */
+  title?: TextLook;
+}
+
+export interface TextLook {
+  /** In points. */
+  size?: number;
+  color?: string;
+  bold?: boolean;
+}
+
+export interface LabelLook {
+  value: boolean;
+  category?: boolean;
+  series?: boolean;
+  percent?: boolean;
+  /** Of the file format: `ctr`, `inEnd`, `outEnd`, `t`... */
+  position?: string;
+  format?: string;
+  separator?: string;
+  text?: TextLook;
+}
+
+export interface AreaLook {
+  fill?: string;
+  line?: string;
+  /** In pixels. */
+  line_width?: number;
+  dash?: string;
 }
 
 export interface GridLook {
@@ -457,6 +489,12 @@ export interface ChartLook {
   overlap?: number;
   /** `t`, `l`, `r` or `tr`; the bottom when absent. */
   legend_position?: string;
+  legend?: TextLook;
+  title?: TextLook;
+  /** Of kinds whose labels are not kept by series. */
+  labels?: LabelLook;
+  chart_area?: AreaLook;
+  plot_area?: AreaLook;
 }
 
 /** A setting of 차트 서식: a value, or "Auto" to undo the file's own. */
@@ -493,16 +531,50 @@ export interface AxisFormat {
   hidden?: boolean;
   major_grid?: GridFormat;
   minor_grid?: GridFormat;
+  text?: TextFormat;
+  title?: TextFormat;
+}
+
+export interface TextFormat {
+  /** In points. */
+  size?: FormatSet<number>;
+  color?: FormatSet<string>;
+  bold?: boolean;
+}
+
+export interface LabelFormat {
+  value?: boolean;
+  category?: boolean;
+  series?: boolean;
+  percent?: boolean;
+  position?: FormatSet<string>;
+  format?: FormatSet<string>;
+  text?: TextFormat;
+}
+
+export interface AreaFormat {
+  fill?: FormatSet<string>;
+  line?: FormatSet<string>;
+  /** In points. */
+  width?: FormatSet<number>;
+  dash?: FormatSet<string>;
 }
 
 /** What the user set in 차트 서식; what is absent stays as the file has it. */
 export interface ChartFormat {
+  /** 서식 다시 설정: the formatting of the file is left out. */
+  reset?: boolean;
   series?: Record<number, SeriesFormat>;
   gap_width?: FormatSet<number>;
   overlap?: FormatSet<number>;
   category_axis?: AxisFormat;
   value_axis?: AxisFormat;
   legend_position?: string;
+  legend?: TextFormat;
+  title?: TextFormat;
+  labels?: LabelFormat;
+  chart_area?: AreaFormat;
+  plot_area?: AreaFormat;
 }
 
 export interface BoxStats {
