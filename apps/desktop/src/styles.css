@@ -356,6 +356,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-nav { justify-content: center; }
 .print-page { position: relative; overflow: hidden; background: #fff; }
 .print-chart { position: absolute; }
+.print-objects { position: absolute; overflow: hidden; }
 .print-hf { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 0 4px; font: 11px "맑은 고딕", sans-serif; color: #333; white-space: pre-wrap; }
 .print-hf span:nth-child(2) { text-align: center; }
 .print-hf span:nth-child(3) { text-align: right; }

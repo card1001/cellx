@@ -61,7 +61,7 @@ import { DocumentInspector } from "./components/DocumentInspector";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
-import { SlicerInsertDialog, slicerFirstRow, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
+import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
@@ -106,6 +106,7 @@ import {
 import { FIND_PAGE } from "./components/FindAll";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
+import { extendToObjects } from "./components/printObjects";
 import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from "./components/Comments";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
@@ -1579,17 +1580,9 @@ export default function App() {
     const area = pageSetupState?.print_area ?? null;
     let rg = selectionOnly ? range() : area ?? { r0: 1, c0: 1, r1: Math.max(1, src.lastRow), c1: Math.max(1, src.lastCol) };
     if (!selectionOnly && !area) {
-      // Charts and pictures outside the cells widen the printed area, as in Excel.
-      for (const c of [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)]) {
-        if (c.anchor.no_print) continue;
-        let w = c.anchor.dx + c.anchor.width;
-        let col = c.anchor.col;
-        while (w > 0 && col < 16384) w -= src.cols.size(col++);
-        let h = c.anchor.dy + c.anchor.height;
-        let row = c.anchor.row;
-        while (h > 0 && row < 1048576) h -= src.rows.size(row++);
-        rg = { ...rg, r1: Math.max(rg.r1, row - 1), c1: Math.max(rg.c1, col - 1) };
-      }
+      // Objects outside the cells widen the printed area, as in Excel.
+      const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
+      rg = extendToObjects(rg, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r));
     }
     const r1 = Math.min(rg.r1, rg.r0 + 20000);
     const [vp, layout, chartData] = await Promise.all([
@@ -1613,7 +1606,7 @@ export default function App() {
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
       pictures: pics.filter((x): x is NonNullable<typeof x> => !!x),
       shapes: selectionOnly ? [] : shapes,
-      slicers: selectionOnly ? [] : slicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer) })),
+      slicers: selectionOnly ? [] : slicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
       sparklines,
     };
   };
