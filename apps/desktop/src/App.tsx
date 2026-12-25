@@ -61,6 +61,7 @@ import { ChartFormatPanel } from "./components/ChartFormatPanel";
 import type { FormatPart } from "./chartFormat";
 import { kindsFor } from "./components/PivotChart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
+import { cellCount, copyPng, loadRange, MAX_PICTURE_CELLS, parseLink, PictureFace, shoot, useLinkedPictures, type Shot } from "./linkedPicture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
 import { DocumentInspector } from "./components/DocumentInspector";
@@ -73,6 +74,8 @@ import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
+import { ErrorCheckDialog, ErrorLayer, ErrorOptionsDialog, errorMenu, type ErrorActions } from "./components/ErrorChecking";
+import { loadErrorPrefs, saveErrorPrefs, type ErrorPrefs } from "./errorCheck";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
@@ -243,6 +246,7 @@ export default function App() {
   protectionRef.current = protection;
   const linkClick = useRef<{ r: number; c: number; t: number } | null>(null);
   const [findMsg, setFindMsg] = useState<string | null>(null);
+  const [errorPrefs, setErrorPrefs] = useState<ErrorPrefs>(loadErrorPrefs);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [copyMark, setCopyMark] = useState<{ tab: string; range: Range | Range[]; cut: boolean } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
@@ -730,6 +734,21 @@ export default function App() {
     void loadDetail();
     void refreshInfo();
   };
+
+  const errorActions = (sheet: number): ErrorActions => ({
+    fix: async (range, rule, century) => {
+      if ((await run("오류 수정", () => api.fixErrors(sheet, range, rule, century))) !== undefined) await afterChange();
+    },
+    ignore: async (range, rule) => {
+      if ((await run("오류 무시", () => api.ignoreErrors(sheet, range, [rule]))) !== undefined) await afterChange();
+    },
+    evaluate: (row, col) => setDialog({ kind: "evaluate", sheet, row, col }),
+    edit: () => {
+      const input = detailRef.current?.input ?? "";
+      startEdit(input, "edit", "cell", input);
+    },
+    options: () => setDialog({ kind: "errorOptions" }),
+  });
 
   const switchTab = (t: Tab, keepSession = false) => {
     if (!keepSession && sessionRef.current) void commit("none");
@@ -1738,7 +1757,15 @@ export default function App() {
     // 인쇄 제목 outside the range prints too.
     const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
     const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
-    const pics = selectionOnly ? [] : await Promise.all(onPictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
+    const pics = selectionOnly ? [] : await Promise.all(onPictures.map(async (p) => {
+      if (p.link) {
+        const sheets = infoRef.current?.sheets ?? [];
+        const to = parseLink(p.link, sheets);
+        const data = to ? await loadRange(to.sheet, to.range, sheets, src.font, [p.id]).catch(() => null) : ("broken" as const);
+        if (data) return { picture: p, url: "", face: <PictureFace data={data} width={p.anchor.width} height={p.anchor.height} /> };
+      }
+      return pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null);
+    }));
     const job: PrintJob = {
       title: sheetName(t.index),
       file: infoRef.current?.path?.split(/[\\/]/).pop() ?? "통합 문서1",
@@ -1969,6 +1996,55 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------- pictures
+  const linkedFaces = useLinkedPictures(pictures, info?.sheets ?? [], sourceRef.current?.font, chartVersion);
+  /** The last range copied as a picture: pasted back, it keeps its size at 100%. */
+  const lastShot = useRef<Shot | null>(null);
+
+  /** 그림으로 복사 (the selection), and 그림으로 붙여넣기 or 연결된 그림 (the copied range). */
+  const pictureOfRange = async (kind: "copy" | "paste" | "link") => {
+    const t = tabRef.current;
+    if (t.kind !== "sheet") return say("그림은 일반 시트에 넣습니다", true);
+    let from = t.index;
+    let rg = range();
+    if (kind === "copy") {
+      if (refuseMulti()) return;
+    } else {
+      const m = /^s:(\d+)$/.exec(copyMark?.tab ?? "");
+      const copied = copyMark && !copyMark.cut ? [copyMark.range].flat() : [];
+      if (copied.length !== 1 || !m) return say("먼저 셀 범위 하나를 복사하세요", true);
+      from = +m[1];
+      rg = copied[0];
+    }
+    if (cellCount(rg) > MAX_PICTURE_CELLS) return say("그림으로 보일 수 있는 범위는 5000칸까지입니다", true);
+    const font = sourceRef.current?.font;
+    const sheets = infoRef.current?.sheets ?? [];
+    if (!font) return;
+    const at = selectionRef.current.focus;
+    const added = await run("그림 삽입", async () => {
+      const shot = await shoot(await loadRange(from, rg, sheets, font));
+      if (kind === "copy") {
+        await copyPng(shot.png);
+        lastShot.current = shot;
+        setCopyMark(null);
+        return null;
+      }
+      return api.addRangePicture(t.index, at.r, at.c, shot.png, shot.width, shot.height, kind === "link" ? [from, rg] : null);
+    });
+    if (added) {
+      setSelectedChart(null);
+      setSelectedShape(null);
+      setSelectedSlicer(null);
+      setSelectedPicture(added.id);
+      await afterChange();
+    } else if (kind === "copy") say("선택한 범위를 그림으로 복사했습니다");
+  };
+
+  const openPictureSource = async (p: Picture) => {
+    if (!p.link) return;
+    setSelectedPicture(null);
+    if (!(await goTo(p.link))) say("연결된 그림의 원본이 삭제되었습니다", true);
+  };
+
   const deletePicture = async (id: number) => {
     await api.deletePicture(id).catch(fail);
     setSelectedPicture(null);
@@ -2008,7 +2084,14 @@ export default function App() {
       r.readAsDataURL(file);
     });
     const f = selectionRef.current.focus;
-    const p = await run("그림 붙여넣기", () => api.addPictureData(t.index, f.r, f.c, data));
+    // A range copied as a picture is drawn at twice its size: keep it at 100%.
+    const shot = lastShot.current;
+    const image = new Image();
+    image.src = data;
+    await image.decode?.().catch(() => {});
+    const own = shot && Math.abs(image.naturalWidth - shot.width * 2) <= 1 && Math.abs(image.naturalHeight - shot.height * 2) <= 1;
+    const p = await run("그림 붙여넣기", () =>
+      own ? api.addRangePicture(t.index, f.r, f.c, data, shot.width, shot.height, null) : api.addPictureData(t.index, f.r, f.c, data));
     if (p) {
       setSelectedChart(null);
       setSelectedPicture(p.id);
@@ -2018,6 +2101,8 @@ export default function App() {
 
   /** 원래 크기로: the image's own size, at most the size it was inserted at. */
   const resetPictureSize = async (p: Picture) => {
+    const face = linkedFaces.get(p.id);
+    if (face && typeof face !== "string") return updatePicture({ ...p, anchor: { ...p.anchor, width: Math.round(face.w), height: Math.round(face.h) } });
     const url = await pictureUrl(p.id);
     const img = new Image();
     img.src = url;
@@ -2742,6 +2827,9 @@ export default function App() {
         ...clip,
         { label: "선택하여 붙여넣기...", shortcut: "Ctrl+Alt+V", disabled: !copyMark, onClick: () => actions.pasteSpecial() },
         { label: "연결하여 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pasteAs("Link") },
+        { label: "그림으로 복사", onClick: () => actions.pictureOfRange("copy") },
+        { label: "그림으로 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("paste") },
+        { label: "연결된 그림", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("link") },
         { separator: true },
         ...pivotItems,
         { label: "행 삽입", onClick: insertRows },
@@ -2936,6 +3024,7 @@ export default function App() {
       await afterChange();
     },
     zoom: (z) => setZoom(z),
+    pictureOfRange: (kind) => void pictureOfRange(kind),
     pasteAs: (kind) =>
       void pasteSpecialNow({
         what: kind === "Transpose" ? "All" : kind,
@@ -3119,6 +3208,10 @@ export default function App() {
       const d = await api.cellDetail(t.index, f.r, f.c).catch(() => null);
       if (!d?.input.startsWith("=")) return say("수식이 있는 셀을 선택하세요", true);
       setDialog({ kind: "evaluate", sheet: t.index, row: f.r, col: f.c });
+    },
+    errorCheck: () => {
+      const t = tabRef.current;
+      if (t.kind === "sheet") setDialog({ kind: "errorCheck", sheet: t.index });
     },
     formulaGraph: () => setDialog({ kind: "formulaGraph" }),
     nameManager: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: false }),
@@ -3680,6 +3773,16 @@ export default function App() {
                       }
                     />
                     {source instanceof SheetSource && <TraceLayer arrows={arrows} sheet={source.sheet} geo={geo} />}
+                    {source instanceof SheetSource && (
+                      <ErrorLayer
+                        sheet={source.sheet}
+                        version={source.version}
+                        geo={geo}
+                        prefs={errorPrefs}
+                        focus={selection.focus}
+                        onMenu={(x, y, error) => setMenu({ x, y, items: errorMenu(error, range(), errorActions(source.sheet)) })}
+                      />
+                    )}
                     <ShapeLayer
                       shapes={shapes}
                       geo={geo}
@@ -3724,11 +3827,17 @@ export default function App() {
                         focusGrid();
                       }}
                       onChange={(p) => void updatePicture(p)}
+                      face={(p) => {
+                        const data = linkedFaces.get(p.id);
+                        return data ? <PictureFace data={data} width="100%" height="100%" /> : null;
+                      }}
+                      onOpen={(p) => void openPictureSource(p)}
                       onContextMenu={(p, x, y) =>
                         setMenu({
                           x,
                           y,
                           items: [
+                            ...(p.link ? [{ label: "원본으로 이동", disabled: p.link === "#REF!", onClick: () => void openPictureSource(p) }] : []),
                             { label: "원래 크기로", onClick: () => void resetPictureSize(p) },
                             {
                               label: "가로세로 비율 맞추기",
@@ -4732,6 +4841,35 @@ export default function App() {
           sheetName={sheetName}
           row={dialog.row}
           col={dialog.col}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "errorCheck" && (
+        <ErrorCheckDialog
+          sheet={dialog.sheet}
+          rules={errorPrefs.rules}
+          actions={errorActions(dialog.sheet)}
+          onSelect={(r, c) => moveTo({ r, c })}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "errorOptions" && (
+        <ErrorOptionsDialog
+          prefs={errorPrefs}
+          onChange={(p) => {
+            saveErrorPrefs(p);
+            setErrorPrefs(p);
+          }}
+          onReset={async () => {
+            const t = tabRef.current;
+            if (t.kind === "sheet" && (await run("무시한 오류 다시 설정", () => api.resetIgnoredErrors(t.index))) !== undefined) await afterChange();
+          }}
           onClose={() => {
             setDialog(null);
             focusGrid();

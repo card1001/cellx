@@ -10,6 +10,7 @@
 //! watches.json    조사식 창: the watched cells
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
+//! picture_links.json  linked pictures whose cells were deleted
 //! solver.json     해 찾기 models, one per sheet
 //! lists.json      사용자 지정 목록 the sorts and pivot tables use
 //! model.json      the data model: relationships between data sheets, measures
@@ -168,7 +169,7 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || !p.collapsed.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    if wb.has_title_columns() || !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() || wb.has_page_views() {
+    if wb.has_title_columns() || !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() || wb.has_page_views() || !wb.ignored_errors().is_empty() || !wb.linked_pictures().is_empty() {
         return 4;
     }
     if crate::cell_format::needs_new_format(&wb.model().workbook.styles) || !wb.model().workbook.rich_strings.is_empty() {
@@ -378,6 +379,12 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("quality.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.all_quality_rules()).map_err(json_err)?)?;
 
+        let broken = wb.broken_picture_links();
+        if !broken.is_empty() {
+            zip_err(zip.start_file("picture_links.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&broken).map_err(json_err)?)?;
+        }
+
         zip_err(zip.start_file("solver.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(wb.solver_models()).map_err(json_err)?)?;
 
@@ -537,6 +544,10 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
     }
     if let Ok(bytes) = read_entry(&mut zip, "quality.json") {
         wb.set_all_quality_rules(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
+    if let Ok(bytes) = read_entry(&mut zip, "picture_links.json") {
+        let links: Vec<crate::linked_picture::BrokenPictureLink> = serde_json::from_slice(&bytes).map_err(json_err)?;
+        wb.restore_broken_picture_links(&links);
     }
     // Projects before 해 찾기 have no solver.json.
     if let Ok(bytes) = read_entry(&mut zip, "solver.json") {

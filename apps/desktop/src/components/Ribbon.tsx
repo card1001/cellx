@@ -67,6 +67,7 @@ export interface RibbonActions {
   zoom(z: number): void;
   zoomToSelection(): void;
   pasteAs(kind: "Values" | "Formulas" | "Formats" | "Transpose" | "Link"): void;
+  pictureOfRange(kind: "copy" | "paste" | "link"): void;
   pasteSpecial(): void;
   /** 서식 복사: `lock` keeps the brush on until Esc (double click). */
   formatPainter(lock: boolean): void;
@@ -127,6 +128,7 @@ export interface RibbonActions {
   removeArrows(): void;
   toggleShowFormulas(): void;
   evaluateFormula(): void;
+  errorCheck(): void;
   watchWindow(): void;
   formulaGraph(): void;
   defineName(): void;
@@ -396,6 +398,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                     { label: tr("서식"), onClick: () => a.pasteAs("Formats") },
                     { label: tr("행/열 바꿈"), onClick: () => a.pasteAs("Transpose") },
                     { label: tr("연결하여 붙여넣기"), onClick: () => a.pasteAs("Link") },
+                    { label: tr("그림으로 붙여넣기"), onClick: () => a.pictureOfRange("paste") },
+                    { label: tr("연결된 그림"), onClick: () => a.pictureOfRange("link") },
+                    { label: tr("그림으로 복사"), onClick: () => a.pictureOfRange("copy") },
                     { separator: true },
                     { label: tr("선택하여 붙여넣기..."), shortcut: "Ctrl+Alt+V", onClick: a.pasteSpecial },
                   ]}
@@ -1026,6 +1031,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </div>
               <Btn big title={tr("수식을 단계별로 계산합니다")} onClick={a.evaluateFormula}>
                 <span className="ic">ⓕ</span>{tr("수식 계산")}
+              </Btn>
+              <Btn big title={tr("시트의 수식 오류를 하나씩 검토합니다")} onClick={a.errorCheck}>
+                <span className="ic">⚠</span>{tr("오류 검사")}
               </Btn>
               <Btn big title={tr("고른 셀의 값과 수식을 시트를 옮겨도 계속 보여 줍니다")} onClick={a.watchWindow}>
                 <span className="ic">👁</span>{tr("조사식 창")}

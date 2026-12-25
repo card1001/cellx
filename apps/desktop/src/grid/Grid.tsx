@@ -97,13 +97,15 @@ export interface OverlayGeometry {
   zoom: number;
   width: number;
   height: number;
+  /** The cells on screen: the scrolled area and the frozen rows and columns. */
+  panes?: { r0: number; c0: number; r1: number; c1: number }[];
 }
 
 const BRUSH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M5 1v18M1 10h8" stroke="#000" stroke-width="1.5" fill="none"/><path d="M14 4h6v6h-2v4h-2v-4h-2z" fill="#e8b04b" stroke="#000"/></svg>',
 )}") 5 10, copy`;
 
-const ICON_GLYPHS: Record<string, string> = {
+export const ICON_GLYPHS: Record<string, string> = {
   ArrowUp: "⬆",
   ArrowRight: "➡",
   ArrowDown: "⬇",
@@ -1420,6 +1422,12 @@ export function Grid(props: Props) {
             zoom: z,
             width: size.w - rowHeaderW,
             height: size.h - HEADER_H,
+            panes: [
+              { r0: firstRow, c0: firstCol, r1: lastRow, c1: lastCol },
+              ...(fr ? [{ r0: 1, c0: firstCol, r1: fr, c1: lastCol }] : []),
+              ...(fc ? [{ r0: firstRow, c0: 1, r1: lastRow, c1: fc }] : []),
+              ...(fr && fc ? [{ r0: 1, c0: 1, r1: fr, c1: fc }] : []),
+            ],
           })}
         </div>
       )}

@@ -181,6 +181,11 @@ impl Workbook {
                 c.range = c.range.replacen(old_prefix, new_prefix, 1);
             }
         }
+        for p in &mut self.pictures {
+            if let Some(link) = p.link.as_mut().filter(|l| l.starts_with(old_prefix)) {
+                *link = link.replacen(old_prefix, new_prefix, 1);
+            }
+        }
         for g in &mut self.sparklines {
             for s in &mut g.items {
                 if s.range.starts_with(old_prefix) {
@@ -199,6 +204,7 @@ impl Workbook {
 
     pub(crate) fn objects_after_sheet_delete(&mut self, sheet: u32) {
         self.watches_after_sheet_delete(sheet);
+        self.ignored_errors_after_sheet_delete(sheet);
         self.threads.retain(|t| t.sheet != sheet);
         for t in &mut self.threads {
             if t.sheet > sheet {
@@ -286,6 +292,11 @@ impl Workbook {
                 .to_string()
         };
         for p in &mut self.pictures {
+            if let Some(link) = p.link.as_mut().filter(|l| l.as_str() != crate::linked_picture::BROKEN_LINK) {
+                // Links name their sheet, so any sheet works as "own".
+                let moved = shift_range(link, p.sheet);
+                *link = if moved.contains("#REF!") { crate::linked_picture::BROKEN_LINK.into() } else { moved };
+            }
             if p.sheet == sheet {
                 let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);
@@ -294,6 +305,7 @@ impl Workbook {
         self.shift_sparklines(sheet, axis, at, count);
         self.shift_solver_models(sheet, axis, at, count);
         self.shift_watches(sheet, axis, at, count);
+        self.shift_ignored_errors(sheet, axis, at, count);
         let mv = |v: i32| shift_index(v, at, count);
         let row_axis = axis == Axis::Row;
         self.data_tables.retain_mut(|t| {
@@ -747,6 +759,7 @@ impl Workbook {
         let names = self.sheet_names();
         let mut parts: Vec<SheetParts> = (0..names.len()).map(|_| SheetParts::default()).collect();
         for (i, p) in parts.iter_mut().enumerate() {
+            p.ignored_errors = self.ignored_errors_xml(i as u32);
             if let Ok(memos) = self.memos(i as u32) {
                 p.memos = memos
                     .into_iter()
@@ -887,6 +900,7 @@ impl Workbook {
         self.link_pivot_charts(&pivot_names);
         self.import_slicers(xlsx, &pivot_names);
         self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
+        self.import_ignored_errors(&ooxml::sheet_xmls(xlsx, "ignoredError"));
         // CellX writes these names itself on save.
         self.model_mut()
             .workbook
