@@ -83,7 +83,7 @@ pub struct StylePreview {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
-    pub size: i32,
+    pub size: f64,
     pub border_top: Option<String>,
     pub border_bottom: Option<String>,
     pub border_left: Option<String>,
@@ -136,10 +136,11 @@ impl Workbook {
         if let Some(normal) = self.model().workbook.styles.fonts.first() {
             style.font.name = normal.name.clone();
             style.font.family = normal.family;
+            style.font.charset = normal.charset;
             if builtin != 15 {
                 style.font.scheme = normal.scheme.clone();
             }
-            if style.font.sz == 11 {
+            if style.font.sz == 11.0 {
                 style.font.sz = normal.sz;
             }
             if style.font.color == Color::None {

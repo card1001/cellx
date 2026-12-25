@@ -45,7 +45,7 @@ pub const LOCALE: &str = "en";
 pub const LANGUAGE: &str = "en";
 pub const TIMEZONE: &str = "Asia/Seoul";
 pub const DEFAULT_FONT: &str = "맑은 고딕";
-pub const DEFAULT_FONT_SIZE: i32 = 11;
+pub const DEFAULT_FONT_SIZE: f64 = 11.0;
 
 /// Passes of "evaluate → refresh bridge calls" before giving up on convergence.
 const MAX_BRIDGE_PASSES: usize = 8;
@@ -154,6 +154,8 @@ pub struct CellStyle {
     /// Conditional formatting icon (or rating).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<IconView>,
+    #[serde(flatten)]
+    pub more: crate::cell_format::StyleExtras,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -248,6 +250,8 @@ pub struct CurrentStyle {
     pub wrap: bool,
     pub num_fmt: String,
     pub merged: bool,
+    #[serde(flatten)]
+    pub more: crate::cell_format::StyleExtras,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -622,6 +626,17 @@ impl Workbook {
         if self.data_path.as_deref() == Some(path) {
             return Ok(());
         }
+        self.persist_with(path, DataStore::open)
+    }
+
+    /// The same, to a new working folder that goes with the workbook.
+    pub(crate) fn persist_data_to_work_dir(&mut self) -> Result<()> {
+        let dir = crate::tempdir::WorkDir::new()?;
+        let path = dir.path().join("data.duckdb");
+        self.persist_with(&path, |p| DataStore::open_in_work_dir(p, dir))
+    }
+
+    fn persist_with(&mut self, path: &Path, open: impl FnOnce(&Path) -> Result<DataStore>) -> Result<()> {
         drop(DataStore::open(path)?);
         let p = path.to_string_lossy().replace('\'', "''");
         let mut sql = format!("ATTACH '{p}' AS _dest;");
@@ -631,7 +646,7 @@ impl Workbook {
         }
         sql.push_str("DETACH _dest;");
         self.data.execute_internal(&sql)?;
-        self.data = DataStore::open(path)?;
+        self.data = open(path)?;
         self.data_path = Some(path.to_path_buf());
         self.cache.clear();
         Ok(())
@@ -988,12 +1003,13 @@ impl Workbook {
                 underline: s.font.u,
                 strike: s.font.strike,
                 font: s.font.name.clone(),
-                size: s.font.sz as f64,
-                align: format!("{:?}", a.horizontal).to_ascii_lowercase(),
-                valign: format!("{:?}", a.vertical).to_ascii_lowercase(),
+                size: s.font.sz,
+                align: a.horizontal.to_string(),
+                valign: a.vertical.to_string(),
                 wrap: a.wrap_text,
                 num_fmt: s.num_fmt.clone(),
                 merged,
+                more: crate::cell_format::StyleExtras::of(&s, |c| self.hex(c)),
             },
         })
     }
@@ -1040,6 +1056,7 @@ impl Workbook {
         };
         if record {
             self.um.set_user_input(sheet, row, col, &text)?;
+            self.fit_after_input(sheet, row, col)?;
         } else {
             self.model_mut().set_user_input(sheet, row, col, text)?;
         }
@@ -1407,6 +1424,9 @@ impl Workbook {
         self.guard(sheet, range, Guard::FormatCells)?;
         let start = self.begin();
         self.um.update_range_style(&range.area(sheet), path, value)?;
+        if path == "alignment.text_rotation" {
+            self.fit_after_rotation(sheet, range)?;
+        }
         self.commit(start)
     }
 
@@ -1423,6 +1443,11 @@ impl Workbook {
             serde_json::from_value(spec).map_err(|e| CellxError::Calc(format!("테두리 지정이 잘못되었습니다: {e}")))?;
         let start = self.begin();
         self.um.set_area_with_border(&range.area(sheet), &border)?;
+        // 테두리 없음 takes the diagonals away too.
+        if kind == "None" && self.model().workbook.styles.borders.iter().any(|b| b.diagonal_up || b.diagonal_down) {
+            self.um.update_range_style(&range.area(sheet), "border.diagonal_up", "")?;
+            self.um.update_range_style(&range.area(sheet), "border.diagonal_down", "")?;
+        }
         self.commit(start)
     }
 
@@ -1804,57 +1829,51 @@ impl Workbook {
         })
     }
 
-    fn cell_style(&self, sheet: u32, row: i32, col: i32, default_font: &(String, i32)) -> Option<CellStyle> {
+    /// A color of the workbook as `#RRGGBB`.
+    pub(crate) fn hex(&self, c: &Color) -> Option<String> {
+        if *c == Color::None {
+            return None;
+        }
+        let rgb = self.um.resolve_color(c);
+        let rgb = rgb.trim_start_matches('#');
+        let rgb = if rgb.len() == 8 { &rgb[2..] } else { rgb };
+        (!rgb.is_empty()).then(|| format!("#{rgb}"))
+    }
+
+    fn cell_style(&self, sheet: u32, row: i32, col: i32, default_font: &(String, f64)) -> Option<CellStyle> {
         let ext = self.um.get_extended_cell_style(sheet, row, col).ok()?;
         let s = &ext.style;
-        let color = |c: &Color| -> Option<String> {
-            match c {
-                Color::None => None,
-                other => {
-                    let rgb = self.um.resolve_color(other);
-                    let rgb = rgb.trim_start_matches('#');
-                    let rgb = if rgb.len() == 8 { &rgb[2..] } else { rgb };
-                    (!rgb.is_empty()).then(|| format!("#{rgb}"))
-                }
-            }
-        };
+        let color = |c: &Color| self.hex(c);
         let border = |b: &Option<BorderItem>| -> Option<BorderView> {
             b.as_ref().map(|i| BorderView {
-                style: format!("{}", i.style),
+                style: crate::cell_format::border_name(&i.style),
                 color: color(&i.color).unwrap_or_else(|| "#000000".into()),
             })
         };
+        let more = crate::cell_format::StyleExtras::of(s, color);
         let mut cs = CellStyle {
             bold: s.font.b,
             italic: s.font.i,
             underline: s.font.u,
             strike: s.font.strike,
             color: color(&s.font.color).filter(|c| !c.eq_ignore_ascii_case("#000000")),
-            fill: color(&s.fill.color),
+            fill: more.base_fill().or_else(|| color(&s.fill.color)),
             border_top: border(&s.border.top),
             border_right: border(&s.border.right),
             border_bottom: border(&s.border.bottom),
             border_left: border(&s.border.left),
+            more,
             ..Default::default()
         };
         if style_key(&s.font.name) != style_key(&default_font.0) {
             cs.font = Some(s.font.name.clone());
         }
         if s.font.sz != default_font.1 {
-            cs.size = Some(s.font.sz as f64);
+            cs.size = Some(s.font.sz);
         }
         if let Some(a) = &s.alignment {
-            cs.align = match a.horizontal {
-                HorizontalAlignment::Left => Some("left".into()),
-                HorizontalAlignment::Right => Some("right".into()),
-                HorizontalAlignment::Center | HorizontalAlignment::CenterContinuous => Some("center".into()),
-                _ => None,
-            };
-            cs.valign = match a.vertical {
-                VerticalAlignment::Top => Some("top".into()),
-                VerticalAlignment::Center => Some("center".into()),
-                _ => None,
-            };
+            cs.align = (a.horizontal != HorizontalAlignment::General).then(|| a.horizontal.to_string());
+            cs.valign = (a.vertical != VerticalAlignment::Bottom).then(|| a.vertical.to_string());
             cs.wrap = a.wrap_text;
         }
         if let Some(bar) = &ext.data_bar {
@@ -1888,7 +1907,7 @@ impl Workbook {
         (cs != CellStyle::default()).then_some(cs)
     }
 
-    fn default_font(&self) -> (String, i32) {
+    fn default_font(&self) -> (String, f64) {
         self.model()
             .workbook
             .styles
@@ -2308,6 +2327,10 @@ pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'s
         ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
             .map_err(|e| CellxError::Xlsx(e.to_string()))
             .and_then(|workbook| Ok(Model::from_workbook(workbook, LANGUAGE)?))
+            .map(|mut model| {
+                crate::cell_format::fit_rotated_rows(&mut model);
+                model
+            })
     }));
     loaded.unwrap_or_else(|panic| {
         let detail = panic

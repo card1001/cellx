@@ -400,14 +400,8 @@ fn run_project(project: &Path, options: &RunOptions, record: &mut RunRecord, sta
     }
     let (mut wb, mut assets) =
         project::open_project_assets(project).map_err(|e| stop(exit::INVALID, format!("프로젝트를 열 수 없습니다: {e}")))?;
-    let work_dir = wb.data_path().and_then(Path::parent).map(Path::to_path_buf);
-    let result = run_opened(&mut wb, &mut assets, project, options, record, stamp, read_only);
-    drop(wb);
-    // The folder the data file was unpacked into; only ever one under the temp folder.
-    if let Some(dir) = work_dir.filter(|d| d.starts_with(std::env::temp_dir().join("cellx"))) {
-        let _ = fs::remove_dir_all(dir);
-    }
-    result
+    // The folder the data file was unpacked into goes with the workbook.
+    run_opened(&mut wb, &mut assets, project, options, record, stamp, read_only)
 }
 
 fn select_report<'a>(reports: &'a [ReportSpec], wanted: Option<&str>) -> Result<&'a ReportSpec, Stop> {

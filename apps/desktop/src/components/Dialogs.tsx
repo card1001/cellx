@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import type { CurrentStyle } from "../api";
 import { FORMAT_CHOICES } from "../formats";
 import { ColorPicker } from "./ColorPicker";
+import { AlignmentTab, BorderTab, type ExtraFormat, FillTab, FontExtras } from "./FormatExtras";
 
 export function Modal(props: { title: string; children: ReactNode; onClose(): void; wide?: boolean }) {
   return (
@@ -59,21 +60,16 @@ export function PromptDialog(props: { title: string; label: string; value: strin
   );
 }
 
-export interface FormatResult {
+export interface FormatResult extends ExtraFormat {
   locked?: boolean;
   numFmt?: string;
-  align?: string;
-  valign?: string;
   wrap?: boolean;
   font?: string;
   size?: number;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean;
   strike?: boolean;
   color?: string | null;
-  fill?: string | null;
-  border?: string;
 }
 
 export const FONTS = [
@@ -135,33 +131,7 @@ export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean
           </div>
         )}
         {tab === "맞춤" && (
-          <div className="fmt-form">
-            <label>
-              {tr("가로")}
-              <select value={cur("align", s.align) as string} onChange={(e) => setR({ ...r, align: e.target.value })}>
-                <option value="general">{tr("일반")}</option>
-                <option value="left">{tr("왼쪽")}</option>
-                <option value="center">{tr("가운데")}</option>
-                <option value="right">{tr("오른쪽")}</option>
-              </select>
-            </label>
-            <label>
-              {tr("세로")}
-              <select value={cur("valign", s.valign) as string} onChange={(e) => setR({ ...r, valign: e.target.value })}>
-                <option value="top">{tr("위쪽")}</option>
-                <option value="center">{tr("가운데")}</option>
-                <option value="bottom">{tr("아래쪽")}</option>
-              </select>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={cur("wrap", s.wrap) as boolean}
-                onChange={(e) => setR({ ...r, wrap: e.target.checked })}
-              />
-              {tr("자동 줄 바꿈")}
-            </label>
-          </div>
+          <AlignmentTab style={s} value={r} onChange={(c) => setR({ ...r, ...c })} />
         )}
         {tab === "글꼴" && (
           <div className="fmt-form">
@@ -185,7 +155,6 @@ export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean
               [
                 ["bold", "굵게", s.bold],
                 ["italic", "기울임꼴", s.italic],
-                ["underline", "밑줄", s.underline],
                 ["strike", "취소선", s.strike],
               ] as const
             ).map(([k, label, v]) => (
@@ -194,29 +163,14 @@ export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean
                 {label}
               </label>
             ))}
+            <FontExtras style={s} value={r} onChange={(c) => setR({ ...r, ...c })} />
             <div>
               {tr("글꼴 색")}
               <ColorPicker noneLabel={tr("자동")} onPick={(c) => setR({ ...r, color: c })} />
             </div>
           </div>
         )}
-        {tab === "테두리" && (
-          <div className="fmt-form">
-            {(
-              [
-                ["None", "없음"],
-                ["Outer", "윤곽선"],
-                ["All", "모든 테두리"],
-                ["Inner", "안쪽"],
-              ] as const
-            ).map(([k, label]) => (
-              <label className="check" key={k}>
-                <input type="radio" name="border" checked={r.border === k} onChange={() => setR({ ...r, border: k })} />
-                {label}
-              </label>
-            ))}
-          </div>
-        )}
+        {tab === "테두리" && <BorderTab style={s} value={r} onChange={(c) => setR({ ...r, ...c })} />}
         {tab === "보호" && (
           <div className="fmt-form">
             <label className="check">
@@ -225,11 +179,7 @@ export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean
             <div className="muted">{tr("셀 잠금은 시트를 보호해야 적용됩니다(검토 탭 → 시트 보호).")}</div>
           </div>
         )}
-        {tab === "채우기" && (
-          <div className="fmt-form">
-            <ColorPicker noneLabel={tr("채우기 없음")} onPick={(c) => setR({ ...r, fill: c })} />
-          </div>
-        )}
+        {tab === "채우기" && <FillTab style={s} value={r} onChange={(c) => setR({ ...r, ...c })} />}
         <div className="actions">
           <button className="primary" onClick={() => props.onDone(r)}>
             {tr("확인")}

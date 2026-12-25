@@ -114,6 +114,9 @@ pub(crate) enum Diff {
         row: i32,
         new_value: f64,
         old_value: f64,
+        /// CellX: whether the height was, and is now, set by hand.
+        old_custom: bool,
+        new_custom: bool,
     },
     SetRowHidden {
         sheet: u32,

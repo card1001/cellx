@@ -11,6 +11,7 @@
 
 pub mod bridge;
 pub mod calcfield;
+pub mod cell_format;
 pub mod cell_styles;
 pub mod color_filter;
 pub mod criteria;
@@ -80,6 +81,7 @@ pub mod sparklines;
 pub mod threads;
 pub mod transform;
 pub mod value;
+pub mod tempdir;
 pub mod watch;
 pub mod whatif;
 pub mod workbook;
