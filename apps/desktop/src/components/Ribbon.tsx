@@ -811,12 +811,19 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
             </Group>
             <Group label={tr("차트")}>
-              {CHART_KINDS.map((k) => (
+              {CHART_KINDS.filter((k) => !k.kind.startsWith("Stock")).map((k) => (
                 <Btn big key={k.kind} title={`${tr(k.label)} ${tr("차트 삽입")}`} onClick={() => a.insertChart(k.kind)}>
                   <span className="ic">{k.icon}</span>
                   {tr(k.label)}
                 </Btn>
               ))}
+              {/* Their names are too long for buttons, so they share one, as in Excel. */}
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">┼┼</span>{tr("주식형")}</span>}
+                title={tr("주식형")}
+                className="big-dd"
+                items={CHART_KINDS.filter((k) => k.kind.startsWith("Stock")).map((k) => ({ label: tr(k.label), icon: k.icon, onClick: () => a.insertChart(k.kind) }))}
+              />
               <Btn big title={tr("피벗 차트: 선택한 셀의 피벗 테이블로 차트를 만듭니다")} onClick={a.insertPivotChart}>
                 <span className="ic">⊞</span>{tr("피벗 차트")}
               </Btn>
