@@ -325,6 +325,7 @@ pub(crate) struct Side {
     protections: Vec<SheetProtection>,
     unlocked: Vec<(u32, CellRange)>,
     ignored_errors: Vec<crate::error_check::IgnoredError>,
+    kept: Arc<crate::keep::Kept>,
     page_setups: Vec<PageSetup>,
     tables: Vec<(String, ironcalc_base::types::Table)>,
 }
@@ -474,6 +475,8 @@ pub struct Workbook {
     pub(crate) unlocked: Vec<(u32, CellRange)>,
     /// 오류 무시 (xlsx `ignoredErrors`).
     pub(crate) ignored_errors: Vec<crate::error_check::IgnoredError>,
+    /// What the opened file said that CellX has no place for, put back on save.
+    pub(crate) kept: Arc<crate::keep::Kept>,
     /// 페이지 나누기 미리 보기 of each sheet, by sheet id.
     pub(crate) page_views: std::collections::BTreeMap<u32, crate::page_view::SheetPageView>,
     pub(crate) page_setups: Vec<PageSetup>,
@@ -522,7 +525,6 @@ impl Workbook {
     pub fn from_xlsx_package(bytes: &[u8], name: &str) -> Result<Self> {
         // A Strict Open XML file is read as the transitional file it maps to.
         let bytes = crate::strict::to_transitional(bytes);
-        let bytes = crate::sheet_kinds::only_worksheets(&bytes);
         let (model, sheets) = model_and_sheets(&bytes, name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
         wb.import_extras_with(&bytes, &sheets);
@@ -565,6 +567,7 @@ impl Workbook {
             solver_models: Vec::new(),
             watches: Vec::new(),
             ignored_errors: Vec::new(),
+            kept: Default::default(),
             book_protection: None,
             password: None,
             hidden_names: Vec::new(),
@@ -698,6 +701,7 @@ impl Workbook {
             protections: self.protections.clone(),
             unlocked: self.unlocked.clone(),
             ignored_errors: self.ignored_errors.clone(),
+            kept: self.kept.clone(),
             page_setups: self.page_setups.clone(),
             tables: {
                 let mut t: Vec<(String, ironcalc_base::types::Table)> =
@@ -725,6 +729,7 @@ impl Workbook {
         self.solver_models = side.solver_models.clone();
         self.watches = side.watches.clone();
         self.ignored_errors = side.ignored_errors.clone();
+        self.kept = side.kept.clone();
         self.book_protection = side.book_protection.clone();
         self.custom_views = side.custom_views.clone();
         self.pivots = side.pivots.clone();
@@ -960,6 +965,7 @@ impl Workbook {
                 }
             }
             self.rename_in_objects(&format!("{quoted_old}!"), &format!("{quoted_new}!"));
+            Arc::make_mut(&mut self.kept).rename_sheet(&old, name);
             for t in self.model_mut().workbook.tables.values_mut() {
                 if t.sheet_name == old {
                     t.sheet_name = name.to_string();
@@ -991,6 +997,7 @@ impl Workbook {
         }
         self.break_picture_links(&gone);
         self.objects_after_sheet_delete(sheet);
+        Arc::make_mut(&mut self.kept).delete_sheet(sheet, &gone);
         self.outline_after_sheet_delete(sheet);
         if let Some(id) = self.sheet_id(sheet) {
             self.page_views.remove(&id);
@@ -2259,8 +2266,18 @@ impl Workbook {
 
     /// The workbook as xlsx bytes, with memos and charts.
     pub fn xlsx_bytes(&self) -> Result<Vec<u8>> {
+        let sheets = &self.model().workbook.worksheets;
+        let visible: Vec<bool> = sheets.iter().map(|w| w.state == ironcalc_base::types::SheetState::Visible).collect();
+        let active = self.kept.active_sheet(&visible);
+        let parts = self.sheet_parts();
+        // A sheet that gets nothing more gets its kept pieces before it is
+        // compressed; the others when the rest is added.
+        let finish_sheet = |i: usize, xml: String| match self.kept.sheet(i as u32) {
+            Some(kept) if parts.get(i).is_some_and(|p| p.is_empty()) => kept.patch(xml, self.kept.selected(i as u32, active)),
+            _ => xml,
+        };
         let mut xlsx = std::io::Cursor::new(Vec::new());
-        ironcalc::export::save_xlsx_to_writer(self.model(), &mut xlsx).map_err(|e| CellxError::Xlsx(e.to_string()))?;
+        ironcalc::export::save_xlsx_to_writer_with(self.model(), &mut xlsx, Some(active), &finish_sheet).map_err(|e| CellxError::Xlsx(e.to_string()))?;
         let book = crate::ooxml::BookParts {
             protection: self.book_protection_xml(),
             views: self.custom_workbook_views_xml(),
@@ -2271,8 +2288,15 @@ impl Workbook {
             persons: self.person_part(),
             color_dxfs: self.color_dxfs(),
             hidden_names: self.hidden_name_parts(),
+            kept: self.kept.clone(),
+            active,
         };
-        crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
+        let bytes = crate::ooxml::add_extras_with(xlsx.get_ref(), &parts, &self.sheet_names(), &book)?;
+        if *self.kept == crate::keep::Kept::default() {
+            return Ok(bytes);
+        }
+        let saved = crate::keep::Saved { theme: &self.model().workbook.theme, visible, used_dxfs: crate::cell_format::dxfs_of_rules(&self.model().workbook) };
+        self.kept.finish(bytes, &saved)
     }
 
     /// Saves as xlsx like [`Workbook::save_xlsx`] (only `sheets`, when given)
@@ -2354,7 +2378,7 @@ pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'s
         return Err(CellxError::PasswordRequired);
     }
     let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
+        ironcalc::import::load_from_xlsx_bytes(&crate::sheet_kinds::only_worksheets(bytes), name, LOCALE, TIMEZONE)
             .map_err(|e| CellxError::Xlsx(e.to_string()))
             .and_then(|workbook| Ok(Model::from_workbook(workbook, LANGUAGE)?))
             .map(|mut model| {

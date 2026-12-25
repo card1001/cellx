@@ -6,14 +6,14 @@
 
 use crate::ooxml::esc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Node {
     /// Text, a comment, CDATA or a processing instruction, as written.
     Raw(String),
     El(El),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct El {
     /// With its prefix, as written.
     pub name: String,

@@ -84,14 +84,27 @@ pub fn save_to_xlsx(model: &Model, file_name: &str) -> Result<(), XlsxError> {
 }
 
 pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<W, XlsxError> {
+    save_xlsx_to_writer_with(model, writer, None, &|_, xml| xml)
+}
+
+/// CellX: like [`save_xlsx_to_writer`], opening on the sheet `active`, with each
+/// worksheet part (by its place) changed by `finish_sheet` before it is compressed.
+pub fn save_xlsx_to_writer_with<W: Write + Seek>(
+    model: &Model,
+    writer: W,
+    active: Option<u32>,
+    finish_sheet: &dyn Fn(usize, String) -> String,
+) -> Result<W, XlsxError> {
     let workbook = &model.workbook;
     // IronCalc does not keep track of the selected sheet: the active tab is
     // the first visible sheet.
-    let selected_sheet = workbook
-        .worksheets
-        .iter()
-        .position(|ws| ws.state == SheetState::Visible)
-        .unwrap_or(0) as u32;
+    let selected_sheet = active.unwrap_or_else(|| {
+        workbook
+            .worksheets
+            .iter()
+            .position(|ws| ws.state == SheetState::Visible)
+            .unwrap_or(0) as u32
+    });
     let mut zip = zip::ZipWriter::new(writer);
 
     let options = zip::write::SimpleFileOptions::default();
@@ -166,16 +179,14 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
         let max_row = dimension.max_row;
         let sheet_dimension_str = &format!("{column_min_str}{min_row}:{column_max_str}{max_row}");
         let is_sheet_selected = selected_sheet as usize == sheet_index;
-        zip.write_all(
-            worksheets::get_worksheet_xml(
-                worksheet,
-                &model.parsed_formulas[sheet_index],
-                sheet_dimension_str,
-                is_sheet_selected,
-                &used,
-            )
-            .as_bytes(),
-        )?;
+        let xml = worksheets::get_worksheet_xml(
+            worksheet,
+            &model.parsed_formulas[sheet_index],
+            sheet_dimension_str,
+            is_sheet_selected,
+            &used,
+        );
+        zip.write_all(finish_sheet(sheet_index, xml).as_bytes())?;
     }
 
     let writer = zip.finish()?;

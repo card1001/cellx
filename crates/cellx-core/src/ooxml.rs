@@ -176,7 +176,7 @@ pub struct TableXml {
 }
 
 impl SheetParts {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.memos.is_empty()
             && self.threads.is_none()
             && self.charts.is_empty()
@@ -767,6 +767,10 @@ pub(crate) fn abs_range(sheet: &str, (a, b): ((i32, i32), (i32, i32))) -> String
 /// What the workbook part gets besides its sheets.
 #[derive(Default)]
 pub struct BookParts {
+    /// What the opened file said that CellX has no place for.
+    pub(crate) kept: std::sync::Arc<crate::keep::Kept>,
+    /// The sheet the file opens on.
+    pub active: u32,
     /// The formats the colour filters of the sheets and views name.
     pub color_dxfs: crate::color_filter::ColorDxfs,
     /// `<workbookProtection>`.
@@ -1341,6 +1345,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             } else {
                 new_sheet.insert_str(end, &format!("<extLst>{ext}</extLst>"));
             }
+        }
+        if let Some(kept) = book.kept.sheet(i as u32) {
+            new_sheet = kept.patch(new_sheet, book.kept.selected(i as u32, book.active));
         }
         put(&mut map, &mut order, sheet_path, new_sheet.into_bytes());
 
@@ -2159,7 +2166,7 @@ fn related_parts<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &s
 }
 
 /// `[Content_Types].xml`: part name (with its `/`) or extension → content type.
-fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
+pub(crate) fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
     let Some(xml) = read_part(zip, "[Content_Types].xml") else { return HashMap::new() };
     let Ok(doc) = roxmltree::Document::parse(&xml) else { return HashMap::new() };
     doc.descendants()
@@ -2781,6 +2788,8 @@ pub(crate) struct SheetXml {
     pub with_tables: Option<String>,
     outline_rows: Vec<(i32, u8)>,
     unlocked_cells: Vec<(i32, i32)>,
+    /// Row attributes CellX does not know.
+    pub row_flags: crate::keep::Flags,
 }
 
 /// Reads every worksheet once. The XML of a large sheet takes longer to
@@ -2788,7 +2797,7 @@ pub(crate) struct SheetXml {
 /// share this.
 pub(crate) fn read_sheets(xlsx: &[u8]) -> Vec<SheetXml> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
-    let parts = sheet_part_names(&mut zip);
+    let parts = worksheet_part_names(&mut zip);
     // Styles whose protection is locked="0".
     let unlocked_xf: std::collections::HashSet<usize> = read_part(&mut zip, "xl/styles.xml")
         .and_then(|x| {
@@ -2811,9 +2820,10 @@ pub(crate) fn read_sheets(xlsx: &[u8]) -> Vec<SheetXml> {
         let Some(xml) = read_part(&mut zip, part) else { continue };
         let (rest, data) = split_sheet_data(&xml);
         let (outline_rows, unlocked_cells) = scan_sheet_data(data, &unlocked_xf);
+        let row_flags = crate::keep::row_flags(data);
         let has_tables = data.contains("t=\"dataTable\"");
         let rest = rest.into_owned();
-        out.push(SheetXml { sheet, rest, with_tables: has_tables.then_some(xml), outline_rows, unlocked_cells });
+        out.push(SheetXml { sheet, rest, with_tables: has_tables.then_some(xml), outline_rows, unlocked_cells, row_flags });
     }
     out
 }

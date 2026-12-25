@@ -102,6 +102,7 @@ impl Workbook {
         for x in &mut self.page_setups {
             x.sheet = map(x.sheet);
         }
+        Arc::make_mut(&mut self.kept).remap_sheets(map);
     }
 
     /// Copies what CellX keeps for sheet `from` to sheet `to` (a fresh copy of it).
@@ -111,6 +112,7 @@ impl Workbook {
         let copied: Vec<_> = self.bridges.iter().filter(|((s, _, _), _)| *s == from).map(|((_, r, c), b)| ((to, *r, *c), b.clone())).collect();
         self.bridges.extend(copied);
         self.copy_sheet_comments(from, to);
+        Arc::make_mut(&mut self.kept).copy_sheet(from, to);
         let charts: Vec<_> = self.charts.iter().filter(|c| c.sheet == from).cloned().collect();
         let names = self.sheet_names();
         for mut c in charts {

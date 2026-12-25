@@ -403,6 +403,9 @@ impl Workbook {
         if !meta.created.is_empty() {
             properties.add("created", "", &meta.created, true);
         }
+        for (name, value) in self.kept.properties() {
+            properties.add("other", "", format!("{name}: {value}"), true);
+        }
         out.push(properties);
 
         let mut hidden = Category::new("hidden_sheets");
@@ -603,6 +606,7 @@ impl Workbook {
                 let meta = &mut self.um_model_mut().workbook.metadata;
                 let old = (std::mem::take(&mut meta.creator), std::mem::take(&mut meta.created));
                 let start = self.begin();
+                std::sync::Arc::make_mut(&mut self.kept).forget_properties();
                 self.commit_with_stash(start, Stash { properties: Some(old), external_links: None }).map(|_| ())
             }
             "hidden_sheets" => self.remove_hidden_sheets(),
