@@ -1570,7 +1570,7 @@ pub async fn scan_errors(state: State<'_, AppState>, sheet: u32, from_row: i32, 
 
 #[tauri::command]
 pub async fn fix_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rule: ErrorRule, century: u8) -> CmdResult<()> {
-    edit(&state, |wb| wb.fix_errors(sheet, range, rule, century))
+    edit(&state, |wb| wb.fix_errors(sheet, range, rule, century).map(|_| ()))
 }
 
 #[tauri::command]
