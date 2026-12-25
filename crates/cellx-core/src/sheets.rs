@@ -106,6 +106,8 @@ impl Workbook {
 
     /// Copies what CellX keeps for sheet `from` to sheet `to` (a fresh copy of it).
     fn copy_sheet_state(&mut self, from: u32, to: u32) {
+        let view = self.page_view(from);
+        self.set_page_view(to, view);
         let copied: Vec<_> = self.bridges.iter().filter(|((s, _, _), _)| *s == from).map(|((_, r, c), b)| ((to, *r, *c), b.clone())).collect();
         self.bridges.extend(copied);
         self.copy_sheet_comments(from, to);

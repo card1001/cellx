@@ -473,6 +473,8 @@ pub struct Workbook {
     pub(crate) unlocked: Vec<(u32, CellRange)>,
     /// 오류 무시 (xlsx `ignoredErrors`).
     pub(crate) ignored_errors: Vec<crate::error_check::IgnoredError>,
+    /// 페이지 나누기 미리 보기 of each sheet, by sheet id.
+    pub(crate) page_views: std::collections::BTreeMap<u32, crate::page_view::SheetPageView>,
     pub(crate) page_setups: Vec<PageSetup>,
     pub(crate) next_object_id: u32,
     pub last_recalc: RecalcStats,
@@ -583,6 +585,7 @@ impl Workbook {
             protections: Vec::new(),
             unlocked: Vec::new(),
             page_setups: Vec::new(),
+            page_views: Default::default(),
             next_object_id: 1,
             last_recalc: RecalcStats::default(),
             untracked: true,
@@ -984,6 +987,9 @@ impl Workbook {
         }
         self.objects_after_sheet_delete(sheet);
         self.outline_after_sheet_delete(sheet);
+        if let Some(id) = self.sheet_id(sheet) {
+            self.page_views.remove(&id);
+        }
         self.sheet_options_after_delete(sheet);
         self.commit(start)?;
         Ok(())

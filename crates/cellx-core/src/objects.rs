@@ -776,6 +776,7 @@ impl Workbook {
             p.protection = self.protections.iter().find(|x| x.sheet == sheet).cloned();
             p.unlocked = self.unlocked.iter().filter(|(s, _)| *s == sheet).map(|(_, r)| *r).collect();
             p.page = self.page_setups.iter().find(|x| x.sheet == sheet).cloned();
+            p.view = Some(self.page_view(sheet)).filter(|v| *v != Default::default());
             p.tab_color = self
                 .model()
                 .workbook
@@ -914,6 +915,9 @@ impl Workbook {
             self.unlocked.extend(o.unlocked.into_iter().map(|r| (sheet, r)));
             if let Some(p) = o.page {
                 self.page_setups.push(p);
+            }
+            if let Some(v) = o.view {
+                self.set_page_view(sheet, v);
             }
         }
         // IronCalc reads table parts without their style, filter and totals settings.
