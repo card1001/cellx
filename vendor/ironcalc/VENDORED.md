@@ -18,6 +18,7 @@ crates.io `ironcalc` 0.9.1의 라이브러리 부분만 가져왔습니다(실�
 
 6. 서식 있는 텍스트: 공유 문자열과 인라인 문자열의 `<r>`을 읽고(`import/shared_strings.rs`, `import/sheet_data.rs`) `<r><rPr>`로 저장(`export/shared_strings.rs`, `export/font_xml.rs`). 인라인 문자열은 공유 문자열로 저장됩니다. 후리가나(`<rPh>`)의 글자를 셀 값에 붙여 읽던 것과, 앞뒤 빈칸이 있는 텍스트를 `xml:space="preserve"` 없이 저장하던 것도 고침. 아직 버리는 것: 후리가나 자체(`rPh`·`phoneticPr`), 파일이 indexedColors를 바꾼 경우 글자 색의 indexed 번호(기본 색표로 읽음).
 
+7. xlsx 저장 속도(`export/mod.rs`): 압축 수준을 6에서 5로 낮춤.
 
 7. 메모 읽기(`import/worksheets.rs`): 절대 경로로 적은 메모 파트(`/xl/comments/comment1.xml`, openpyxl의 표기)를 찾지 못해 파일 전체가 열리지 않던 것, 빈 `<t/>`에서 멈추던 것, 만든 이를 버리던 것을 고침. 메모 파트가 없으면 메모만 빠지고 파일은 열립니다.
 8. 저장(`export/mod.rs`의 `save_xlsx_to_writer_with`): 활성 시트를 정하고, 압축하기 전에 시트 XML을 고칠 수 있는 자리를 추가. 틀 고정 읽기에 `frozenSplit` 포함.

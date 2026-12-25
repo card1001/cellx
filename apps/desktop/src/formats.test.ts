@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decreaseDecimals, formatLabel, increaseDecimals } from "./formats";
+import { decreaseDecimals, formatChoices, formatLabel, increaseDecimals } from "./formats";
 
 describe("decimal buttons", () => {
   it("adds and removes decimal places", () => {
@@ -21,4 +21,12 @@ describe("decimal buttons", () => {
     expect(formatLabel("yyyy-mm-dd")).toBe("간단한 날짜");
     expect(formatLabel("0.000")).toBe("사용자 지정");
   });
+});
+
+it("offers the long date of the screen's language, whose sample is what its code shows", () => {
+  const long = (locale: Parameters<typeof formatChoices>[0]) => formatChoices(locale).find((f) => f.label === "자세한 날짜")!;
+  expect(long("ko-KR").sample).toBe("2026년 11월 21일");
+  expect(long("en-US")).toMatchObject({ code: "mmmm d, yyyy", sample: "November 21, 2026" });
+  expect(long("ja-JP").sample).toBe("2026年11月21日");
+  for (const locale of ["ko-KR", "en-US", "ja-JP", "zh-CN", "zh-TW"] as const) expect(formatLabel(long(locale).code)).toBe("자세한 날짜");
 });

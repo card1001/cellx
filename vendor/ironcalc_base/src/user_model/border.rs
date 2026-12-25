@@ -106,8 +106,8 @@ impl<'a> UserModel<'a> {
             sheet,
             row,
             column,
-            old_value: Box::new(old_value),
-            new_value: Box::new(new_value),
+            old_value: std::sync::Arc::new(old_value),
+            new_value: std::sync::Arc::new(new_value),
         });
         Ok(())
     }
@@ -395,8 +395,8 @@ impl<'a> UserModel<'a> {
                         sheet,
                         row,
                         column,
-                        old_value: Box::new(Some(old_value)),
-                        new_value: Box::new(style),
+                        old_value: std::sync::Arc::new(Some(old_value)),
+                        new_value: std::sync::Arc::new(style),
                     });
                 }
             }
@@ -427,8 +427,8 @@ impl<'a> UserModel<'a> {
                         sheet,
                         row,
                         column,
-                        old_value: Box::new(Some(old_value)),
-                        new_value: Box::new(style),
+                        old_value: std::sync::Arc::new(Some(old_value)),
+                        new_value: std::sync::Arc::new(style),
                     });
                 }
             }
@@ -458,8 +458,8 @@ impl<'a> UserModel<'a> {
                         sheet,
                         row,
                         column,
-                        old_value: Box::new(Some(old_value)),
-                        new_value: Box::new(style),
+                        old_value: std::sync::Arc::new(Some(old_value)),
+                        new_value: std::sync::Arc::new(style),
                     });
                 }
             }
@@ -489,8 +489,8 @@ impl<'a> UserModel<'a> {
                         sheet,
                         row,
                         column,
-                        old_value: Box::new(Some(old_value)),
-                        new_value: Box::new(style),
+                        old_value: std::sync::Arc::new(Some(old_value)),
+                        new_value: std::sync::Arc::new(style),
                     });
                 }
             }

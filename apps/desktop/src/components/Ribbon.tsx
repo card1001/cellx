@@ -8,7 +8,7 @@ import { TABLE_STYLES, TableStyleSwatch } from "./DataDialogs";
 import { COLOR_SCALES, DATA_BARS, HIGHLIGHT, type HighlightKind, ICON_SETS } from "../cf";
 import { CHART_KINDS } from "./Chart";
 import { bigLabel } from "./ribbonLabel";
-import { FORMAT_CHOICES, formatLabel } from "../formats";
+import { formatChoices, formatLabel } from "../formats";
 import { ColorPicker } from "./ColorPicker";
 import { CellStyleMenu, type CellStyleActions } from "./CellStyles";
 import { CommandSearch } from "./CommandSearch";
@@ -574,13 +574,13 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   className="num-fmt"
                   value={formatLabel(s?.num_fmt ?? "general")}
                   onChange={(e) => {
-                    const f = FORMAT_CHOICES.find((x) => x.label === e.target.value);
+                    const f = formatChoices().find((x) => x.label === e.target.value);
                     if (f) a.style("num_fmt", f.code);
                     else a.formatCells();
                   }}
                   title={tr("표시 형식")}
                 >
-                  {FORMAT_CHOICES.map((f) => (
+                  {formatChoices().map((f) => (
                     <option key={f.code} value={f.label}>{tr(f.label)}</option>
                   ))}
                   <option value="사용자 지정">{tr("사용자 지정")}</option>

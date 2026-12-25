@@ -158,8 +158,8 @@ impl UserModel<'_> {
                         sheet,
                         row,
                         column,
-                        old_value: Box::new(old_style),
-                        new_value: Box::new(new_style),
+                        old_value: std::sync::Arc::new(old_style),
+                        new_value: std::sync::Arc::new(new_style),
                     });
                 }
             }
