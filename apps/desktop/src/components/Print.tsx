@@ -9,6 +9,7 @@ import { fontCss } from "../grid/Grid";
 import { specialFillCss } from "../grid/cellFill";
 import { needsLayout } from "../grid/cellText";
 import { hasCellDrawing, PrintCellDrawing } from "./PrintCell";
+import { fittedText, rowOverflow, SpillText } from "./printSpill";
 import type { Merge } from "../grid/sources";
 import { Modal } from "./Dialogs";
 import { axis, band, PageObjects } from "./printObjects";
@@ -322,6 +323,8 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const rowsToDraw = [...(titleR ? lines(titleR[0], titleR[1], job.rowHeight) : []), ...lines(ra, rb, job.rowHeight)];
   const colsToDraw = [...(titleC ? lines(titleC[0], titleC[1], job.colWidth) : []), ...lines(ca, cb, job.colWidth)];
   const { covered, spans } = pageMerges(job.merges, rowsToDraw, colsToDraw);
+  // Text runs over neighbours within the title columns and within the page's own.
+  const segments = [...(titleC ? [{ a: titleC[0], b: titleC[1], cols: lines(titleC[0], titleC[1], job.colWidth) }] : []), { a: ca, b: cb, cols: lines(ca, cb, job.colWidth) }];
   const headW = setup.headings ? 40 : 0;
   const headH = setup.headings ? 20 : 0;
   const width = colsToDraw.reduce((a, c) => a + job.colWidth(c), headW);
@@ -379,6 +382,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
           )}
           <tbody>
             {rowsToDraw.map((r) => {
+              const overflow = rowOverflow(job, r, segments);
               return (
                 <tr key={r} style={{ height: job.rowHeight(r) }}>
                   {setup.headings && <th><CellText style={{ valign: "center" }}>{String(r)}</CellText></th>}
@@ -392,12 +396,20 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     const w = m ? cellSpan(m.cols, colsToDraw, job.colWidth, c) : job.colWidth(c);
                     const h = m ? cellSpan(m.rows, rowsToDraw, job.rowHeight, r) : job.rowHeight(r);
                     const span = m ? undefined : centerSpan(job, r, c, colsToDraw);
+                    const over = overflow.anchors.get(c);
+                    const spilled = overflow.sources.has(c);
+                    const shownText = cell && !m ? fittedText(job, cell, w) : (cell?.text ?? "");
+                    const css = cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines, [w, h]);
+                    // Gridlines stay out of a text that runs over them, as on screen.
+                    if (setup.gridlines && overflow.noLeft.has(c) && !st?.border_left) css.borderLeft = "1px solid transparent";
+                    if (setup.gridlines && overflow.noRight.has(c) && !st?.border_right) css.borderRight = "1px solid transparent";
                     return (
-                      <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={{ ...cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines, [w, h]), ...(span && span > w ? { overflow: "visible" } : {}) }}>
+                      <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={{ ...css, ...(over || (span && span > w) ? { overflow: "visible" } : {}) }}>
                         {(cell?.runs || hasCellDrawing(st)) && (
-                          <PrintCellDrawing style={st ?? {}} runs={cell?.runs} text={own && cell?.checkbox === undefined ? (cell?.text ?? "") : ""} numeric={cell?.numeric} error={cell?.error} merged={!!m} base={job.font} w={w} h={h} span={span} />
+                          <PrintCellDrawing style={st ?? {}} runs={cell?.runs} text={own && !spilled && cell?.checkbox === undefined ? (cell?.text ?? "") : ""} general={m ? undefined : cell?.general} numeric={cell?.numeric} error={cell?.error} merged={!!m} base={job.font} w={w} h={h} span={span} />
                         )}
-                        <CellText style={st}>{!own || ((cell?.runs || needsLayout(st)) && cell?.checkbox === undefined) ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}</CellText>
+                        <CellText style={st}>{!own || spilled || ((cell?.runs || needsLayout(st)) && cell?.checkbox === undefined) ? "" : cell?.checkbox === undefined ? shownText : cell.checkbox ? "☑" : "☐"}</CellText>
+                        {over?.map((s) => <SpillText key={s.c} job={job} spill={s} />)}
                       </td>
                     );
                   })}
