@@ -114,7 +114,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
 import { formatTitleCols, formatTitleRows, parseTitleCols, parseTitleRows, printRange, titleStrips } from "./components/printTitles";
 import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from "./components/Comments";
-import { readHtmlTable } from "./htmlTable";
+import { readHtmlTable, textWithoutFormulas } from "./htmlTable";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
@@ -1090,7 +1090,8 @@ export default function App() {
     // A table from a web page or Excel keeps its formats; CellX's own copy keeps its formulas.
     const table = !internal && html ? readHtmlTable(html, getActiveLocale()) : null;
     const st = await run("붙여넣는 중", () =>
-      table ? api.pasteTable(t.index, at.r0, at.c0, table) : api.paste(t.index, at.r0, at.c0, text, internal));
+      table ? api.pasteTable(t.index, at.r0, at.c0, table)
+        : api.paste(t.index, at.r0, at.c0, !internal && html ? textWithoutFormulas(text) : text, internal));
     if (st) {
       if (copyMark?.cut) setCopyMark(null);
       await afterChange(st);

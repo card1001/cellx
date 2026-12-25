@@ -307,6 +307,15 @@ function hasTextOutside(el: El, table: El): boolean {
 }
 
 /**
+ * Plain text that came with HTML but is not pasted as a table: every field that
+ * would be entered as a formula gets the apostrophe that keeps it text.
+ */
+export function textWithoutFormulas(text: string): string {
+  // `=…`, and `+…` or `-…` that is not simply a number.
+  return text.replace(/(^|[\t\n])(?==[^\t\r\n]|[+-](?![\d.,]*%?(?:[\t\r\n]|$)))/g, "$1'");
+}
+
+/**
  * The table of an HTML clipboard, or null when the clipboard is something else
  * (text around the table, a layout table, too large): the plain text is pasted then.
  */
