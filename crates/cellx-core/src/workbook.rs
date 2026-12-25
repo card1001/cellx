@@ -2010,8 +2010,8 @@ impl Workbook {
                     Scalar::Number(n)
                         if self
                             .model()
-                            .get_style_for_cell(sheet, row, col)
-                            .is_ok_and(|s| s.num_fmt.is_empty() || s.num_fmt.eq_ignore_ascii_case("general")) =>
+                            .num_fmt_of_cell(sheet, row, col)
+                            .is_ok_and(|f| f.is_empty() || f.eq_ignore_ascii_case("general")) =>
                     {
                         Some(n)
                     }

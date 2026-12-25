@@ -100,6 +100,10 @@ fn vertical(value: &str) -> Result<VerticalAlignment, String> {
     }
 }
 
+/// CellX: what became of each style of a range, by its index and whether it
+/// was the cell's own: the new index, the old style and the new one.
+type Restyled = HashMap<(i32, bool), (i32, std::sync::Arc<Option<Style>>, std::sync::Arc<Style>)>;
+
 /// CellX: the largest indent the file format allows.
 const MAX_INDENT: i32 = 250;
 
@@ -761,12 +765,11 @@ impl<'a> UserModel<'a> {
 
         self.evaluate_if_not_paused();
 
-        let style = self.model.get_style_for_cell(sheet, row, column)?;
+        let font_size = self.model.font_of_cell(sheet, row, column)?.sz;
 
         let line_count = value.split('\n').count() as f64;
         let row_height = self.model.get_row_height(sheet, row)?;
         // This is in sync with the front-end auto fit row
-        let font_size = style.font.sz;
         let line_height = font_size * 1.5;
         let cell_height = (line_count - 1.0) * line_height + 8.0 + font_size;
         if cell_height > row_height {
@@ -802,7 +805,8 @@ impl<'a> UserModel<'a> {
         diff_list: &mut Vec<Diff>,
     ) -> Result<(), String> {
         let old_link = self.model.get_cell_link(sheet, row, column)?;
-        let old_style = self.model.get_cell_style_or_none(sheet, row, column)?;
+        // CellX: copied only if it is needed; styles keep their indexes.
+        let old_style = self.model.workbook.worksheet(sheet)?.cell(row, column).map(|c| c.get_style());
         self.model.set_user_input(sheet, row, column, value)?;
         let new_link = self.model.get_cell_link(sheet, row, column)?;
         if new_link == old_link {
@@ -811,12 +815,13 @@ impl<'a> UserModel<'a> {
         if old_link.is_none() {
             // a newly auto-created link also applies the link style to the cell
             let new_style = self.model.get_style_for_cell(sheet, row, column)?;
+            let old_style = old_style.map(|i| self.model.workbook.styles.get_style(i)).transpose()?;
             diff_list.push(Diff::SetCellStyle {
                 sheet,
                 row,
                 column,
-                old_value: Box::new(old_style),
-                new_value: Box::new(new_style),
+                old_value: std::sync::Arc::new(old_style),
+                new_value: std::sync::Arc::new(new_style),
             });
         }
         diff_list.push(Diff::SetCellLink {
@@ -1961,8 +1966,8 @@ impl<'a> UserModel<'a> {
                     sheet,
                     row,
                     column,
-                    old_value: Box::new(old_value),
-                    new_value: Box::new(style.clone()),
+                    old_value: std::sync::Arc::new(old_value),
+                    new_value: std::sync::Arc::new(style.clone()),
                 });
             }
         }
@@ -1983,8 +1988,26 @@ impl<'a> UserModel<'a> {
         row: i32,
         column: i32,
         change: &mut impl FnMut(&mut Model<'a>, &Style) -> Result<Style, String>,
+        known: &mut Restyled,
         diff_list: &mut Vec<Diff>,
     ) -> Result<(), String> {
+        // CellX: a range has far fewer styles than cells.
+        let own = self.model.workbook.worksheet(sheet)?.cell(row, column).is_some();
+        let old_index = self.model.get_cell_style_index(sheet, row, column)?;
+        if let Some((index, old_value, new_value)) = known.get(&(old_index, own)) {
+            self.model
+                .workbook
+                .worksheet_mut(sheet)?
+                .set_cell_style(row, column, *index)?;
+            diff_list.push(Diff::SetCellStyle {
+                sheet,
+                row,
+                column,
+                old_value: old_value.clone(),
+                new_value: new_value.clone(),
+            });
+            return Ok(());
+        }
         // This is the value in the cell itself
         let old_value = self.model.get_cell_style_or_none(sheet, row, column)?;
 
@@ -1993,13 +2016,10 @@ impl<'a> UserModel<'a> {
         let old_style = self.model.get_style_for_cell(sheet, row, column)?;
         let new_style = change(&mut self.model, &old_style)?;
         self.model.set_cell_style(sheet, row, column, &new_style)?;
-        diff_list.push(Diff::SetCellStyle {
-            sheet,
-            row,
-            column,
-            old_value: Box::new(old_value),
-            new_value: Box::new(new_style),
-        });
+        let index = self.model.get_cell_style_index(sheet, row, column)?;
+        let (old_value, new_value) = (std::sync::Arc::new(old_value), std::sync::Arc::new(new_style));
+        known.insert((old_index, own), (index, old_value.clone(), new_value.clone()));
+        diff_list.push(Diff::SetCellStyle { sheet, row, column, old_value, new_value });
         Ok(())
     }
 
@@ -2016,13 +2036,14 @@ impl<'a> UserModel<'a> {
     }
 
     /// CellX: rewrites the style of every cell, row and column of the range
-    /// with `change`, as one undo step.
+    /// with `change`, as one undo step. `change` is asked once for each style.
     pub fn restyle_range(
         &mut self,
         range: &Area,
         mut change: impl FnMut(&mut Model<'a>, &Style) -> Result<Style, String>,
     ) -> Result<(), String> {
         let sheet = range.sheet;
+        let mut known = Restyled::new();
         let mut diff_list = Vec::new();
         if range.row == 1 && range.height == LAST_ROW {
             // Full columns
@@ -2049,7 +2070,7 @@ impl<'a> UserModel<'a> {
                 // We need to update the styles in all cells that have a row style
                 for row_s in styled_rows.iter() {
                     let row = row_s.r;
-                    self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
+                    self.restyle_cell(sheet, row, column, &mut change, &mut known, &mut diff_list)?;
                 }
 
                 // Update style in all cells that have different styles
@@ -2063,7 +2084,7 @@ impl<'a> UserModel<'a> {
                         .is_some()
                     {
                         // If the cell has non empty content it will always have some style
-                        self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
+                        self.restyle_cell(sheet, row, column, &mut change, &mut known, &mut diff_list)?;
                     }
                 }
             }
@@ -2079,13 +2100,13 @@ impl<'a> UserModel<'a> {
                     .sheet_data
                     .columns_in_row(row);
                 for column in columns {
-                    self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
+                    self.restyle_cell(sheet, row, column, &mut change, &mut known, &mut diff_list)?;
                 }
 
                 // We need to go through all the cells that have a column style and merge the styles
                 for col in styled_columns.iter() {
                     for column in col.min..col.max + 1 {
-                        self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
+                        self.restyle_cell(sheet, row, column, &mut change, &mut known, &mut diff_list)?;
                     }
                 }
 
@@ -2107,7 +2128,7 @@ impl<'a> UserModel<'a> {
         } else {
             for row in range.row..range.row + range.height {
                 for column in range.column..range.column + range.width {
-                    self.restyle_cell(sheet, row, column, &mut change, &mut diff_list)?;
+                    self.restyle_cell(sheet, row, column, &mut change, &mut known, &mut diff_list)?;
                 }
             }
         }
@@ -2128,37 +2149,25 @@ impl<'a> UserModel<'a> {
 
         // We need to check if the adjacent cells have a "heavier" border
         let border_top = if row > 1 {
-            self.model
-                .get_style_for_cell(sheet, row - 1, column)?
-                .border
-                .bottom
+            self.model.border_of_cell(sheet, row - 1, column)?.bottom.clone()
         } else {
             None
         };
 
         let border_right = if column < LAST_COLUMN {
-            self.model
-                .get_style_for_cell(sheet, row, column + 1)?
-                .border
-                .left
+            self.model.border_of_cell(sheet, row, column + 1)?.left.clone()
         } else {
             None
         };
 
         let border_bottom = if row < LAST_ROW {
-            self.model
-                .get_style_for_cell(sheet, row + 1, column)?
-                .border
-                .top
+            self.model.border_of_cell(sheet, row + 1, column)?.top.clone()
         } else {
             None
         };
 
         let border_left = if column > 1 {
-            self.model
-                .get_style_for_cell(sheet, row, column - 1)?
-                .border
-                .right
+            self.model.border_of_cell(sheet, row, column - 1)?.right.clone()
         } else {
             None
         };
@@ -2195,37 +2204,25 @@ impl<'a> UserModel<'a> {
         let mut extended = self.model.get_extended_style_for_cell(sheet, row, column)?;
 
         let border_top = if row > 1 {
-            self.model
-                .get_style_for_cell(sheet, row - 1, column)?
-                .border
-                .bottom
+            self.model.border_of_cell(sheet, row - 1, column)?.bottom.clone()
         } else {
             None
         };
 
         let border_right = if column < LAST_COLUMN {
-            self.model
-                .get_style_for_cell(sheet, row, column + 1)?
-                .border
-                .left
+            self.model.border_of_cell(sheet, row, column + 1)?.left.clone()
         } else {
             None
         };
 
         let border_bottom = if row < LAST_ROW {
-            self.model
-                .get_style_for_cell(sheet, row + 1, column)?
-                .border
-                .top
+            self.model.border_of_cell(sheet, row + 1, column)?.top.clone()
         } else {
             None
         };
 
         let border_left = if column > 1 {
-            self.model
-                .get_style_for_cell(sheet, row, column - 1)?
-                .border
-                .right
+            self.model.border_of_cell(sheet, row, column - 1)?.right.clone()
         } else {
             None
         };
