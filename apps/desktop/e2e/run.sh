@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the end-to-end tests against a debug build of the app.
 #   apps/desktop/e2e/run.sh [names of *.e2e.mjs files, without the ending]
-# Build first: (cd apps/desktop && pnpm tauri build --debug --no-bundle). See docs/building.md.
+# How to build the app first: docs/building.md.
 set -euo pipefail
 cd "$(dirname "$0")"
 files=()

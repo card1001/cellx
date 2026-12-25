@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { audit as auditPage } from "./audit.mjs";
 
+// The Windows parts have not worked in CI yet: msedgedriver does not reach the web view of the installed app.
 const WINDOWS = process.platform === "win32";
 const ROOT = resolve(import.meta.dirname, "../../..");
 const BINARY = process.env.CELLX_E2E_APP ?? join(ROOT, "target/debug", WINDOWS ? "cellx-desktop.exe" : "cellx-desktop");

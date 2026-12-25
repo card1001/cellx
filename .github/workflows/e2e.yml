@@ -8,24 +8,17 @@ on:
   push:
     branches: [main, 'test/**']
     paths: ['apps/desktop/**', 'crates/**', 'vendor/**', 'Cargo.lock', '.github/workflows/e2e.yml']
-  # Windows는 CI가 main에서 만든 설치 파일을 그대로 설치해 봅니다.
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
-  group: e2e-${{ github.event_name }}-${{ github.ref }}
+  group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
     name: E2E (Linux)
-    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -70,57 +63,6 @@ jobs:
         if: always()
         with:
           name: e2e-linux
-          path: target/e2e
-          if-no-files-found: warn
-          retention-days: 14
-
-  windows:
-    name: E2E (Windows, main 설치 파일)
-    if: >-
-      github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - name: main CI의 설치 파일 받기
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.event.workflow_run.id }}
-        run: |
-          run="${RUN:-$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')}"
-          gh run view "$run" -R "$GITHUB_REPOSITORY" --json headSha,createdAt
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n cellx-windows-latest -D setup
-      - name: 설치
-        shell: pwsh
-        run: |
-          $setup = Get-ChildItem setup -Recurse -Filter *-setup.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/S' -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\CellX" -Filter *.exe | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1
-          "CELLX_E2E_APP=$($app.FullName)" | Tee-Object -Append $env:GITHUB_ENV
-          "CELLX_E2E_NATIVE_DRIVER=$env:EDGEWEBDRIVER\msedgedriver.exe" | Tee-Object -Append $env:GITHUB_ENV
-      - name: tauri-driver 캐시
-        id: driver
-        uses: actions/cache@v6
-        with:
-          path: ~/.cargo/bin/tauri-driver.exe
-          key: tauri-driver-2.2.0-${{ runner.os }}
-      - if: steps.driver.outputs.cache-hit != 'true'
-        run: cargo install tauri-driver --version 2.2.0 --locked --target-dir "$RUNNER_TEMP/tauri-driver"
-      - name: 시나리오
-        # 시험 중입니다. 안정될 때까지 실패는 로그와 산출물로만 봅니다.
-        continue-on-error: true
-        run: bash apps/desktop/e2e/run.sh basics cells objects files
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: e2e-windows
           path: target/e2e
           if-no-files-found: warn
           retention-days: 14
