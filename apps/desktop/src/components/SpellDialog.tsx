@@ -206,10 +206,10 @@ export function SpellDialog(props: {
         )}
         {error && <div role="alert">{error}</div>}
         {info && dictionaryNotes(info).map((n) => <div key={n} className="muted">{n}</div>)}
-        <label className="rcheck">
+        <label className="check">
           <input type="checkbox" checked={options.skip_uppercase} onChange={() => toggle("skip_uppercase")} /> {tr("대문자로만 된 단어 무시")}
         </label>
-        <label className="rcheck">
+        <label className="check">
           <input type="checkbox" checked={options.skip_with_digits} onChange={() => toggle("skip_with_digits")} /> {tr("숫자가 들어 있는 단어 무시")}
         </label>
         <div className="cf-row" style={{ flexWrap: "wrap", gap: 6 }}>

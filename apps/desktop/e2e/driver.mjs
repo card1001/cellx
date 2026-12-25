@@ -235,7 +235,8 @@ export class App {
               all.find((e) => names(e).some((n) => n.replace(/^[^\p{L}\p{N}]+/u, "").replace(/[^\p{L}\p{N}.)…]+$/u, "") === txt)) ??
               all.find((e) => names(e).some((n) => n.includes(txt)));
         if (!hit) return null;
-        hit.scrollIntoView({ block: "nearest", inline: "nearest" });
+        // Only what will be pressed: a mere look must not move the page (printed pages clip their charts).
+        if (!any) hit.scrollIntoView({ block: "nearest", inline: "nearest" });
         const r = hit.getBoundingClientRect();
         const x = r.x + r.width / 2;
         const y = r.y + r.height / 2;
