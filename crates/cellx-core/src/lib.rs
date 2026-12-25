@@ -12,6 +12,7 @@
 pub mod bridge;
 pub mod calcfield;
 pub mod cell_format;
+pub mod cell_move;
 pub mod cell_styles;
 pub mod color_filter;
 pub mod criteria;
@@ -23,6 +24,7 @@ pub mod compare;
 pub mod compare_export;
 pub mod crypt;
 pub mod custom_lists;
+pub mod entry_assist;
 pub mod error;
 pub mod error_check;
 pub mod errorbars;

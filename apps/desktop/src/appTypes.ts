@@ -29,6 +29,8 @@ export interface Session {
   group?: number[];
   /** The fonts of the text's parts when the edit began; what stays keeps them. */
   runs?: import("./api").TextRun[];
+  /** The column text suggested for what is typed. */
+  complete?: import("./autocomplete").Completion;
 }
 
 /** 서식 복사: the source picked from a sheet; `locked` keeps the brush on. */

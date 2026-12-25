@@ -87,10 +87,11 @@ mod tests {
         assert_eq!(crate::project::format_version_for(&wb), 4);
 
         let bytes = wb.xlsx_bytes().unwrap();
-        let sheet = crate::ooxml::sheet_xmls(&bytes, "pageBreakPreview");
+        let sheets = crate::ooxml::read_sheets(&bytes);
+        let sheet: Vec<_> = crate::ooxml::sheet_xmls(&sheets, "pageBreakPreview").collect();
         assert_eq!(sheet.len(), 2);
         assert!(sheet[0].1.contains(r#"view="pageBreakPreview" zoomScale="60" zoomScaleNormal="100" zoomScaleSheetLayoutView="60""#), "{}", sheet[0].1);
-        let options = crate::ooxml::read_sheet_options(&bytes);
+        let options = crate::ooxml::read_sheet_options(&bytes, &sheets);
         let read: Vec<_> = options.iter().map(|o| o.view).collect();
         assert_eq!(read, [None, Some(view), Some(view)]);
     }

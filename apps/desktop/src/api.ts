@@ -917,6 +917,10 @@ export interface OutlineView {
 
 export type SubtotalFn = "Sum" | "Count" | "Average" | "Max" | "Min";
 
+/** Which way cells move when others are inserted or deleted. */
+export type ShiftHow = "horizontal" | "vertical" | "rows" | "columns";
+export type TableEdit = "insert_before" | "insert_after" | "delete";
+
 export interface TableView {
   name: string;
   sheet: number;
@@ -1709,6 +1713,9 @@ const commands = {
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
+  columnEntries: (sheet: number, row: number, col: number) => invoke<string[]>("column_entries", { sheet, row, col }),
+  autocorrectCell: (sheet: number, row: number, col: number, before: string, options: import("./autocorrect").AutoCorrectOptions) =>
+    invoke<RecalcStats | null>("autocorrect_cell", { sheet, row, col, before, options }),
   setRichText: (sheet: number, row: number, col: number, runs: TextRun[]) => invoke<RecalcStats>("set_rich_text", { sheet, row, col, runs }),
   calculatedColumnOffer: (sheet: number, row: number, col: number) =>
     invoke<Range | null>("calculated_column_offer", { sheet, row, col }),
@@ -1733,6 +1740,13 @@ const commands = {
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>
     invoke<RecalcStats>("edit_lines", { sheet, rows, ranges, change }),
+  /** 셀 삽입·삭제: the other cells of the rows or columns move. */
+  moveCells: (sheet: number, ranges: Range[], insert: boolean, how: ShiftHow) => invoke<RecalcStats>("move_cells", { sheet, ranges, insert, how }),
+  /** 복사한 셀 삽입, 잘라낸 셀 삽입 at a cell. */
+  insertCopied: (sheet: number, row: number, col: number, right: boolean) => invoke<RecalcStats>("insert_copied", { sheet, row, col, right }),
+  /** Rows (or columns) of the table around `range`. */
+  editTableLines: (sheet: number, range: Range, rows: boolean, change: TableEdit) =>
+    invoke<RecalcStats>("edit_table_lines", { sheet, range, rows, change }),
   goToSpecial: (sheet: number, ranges: Range[], row: number, col: number, kind: GoToKind) =>
     invoke<GoToResult>("go_to_special", { sheet, ranges, row, col, kind }),
   copyRanges: (sheet: number, ranges: Range[], cut: boolean) => invoke<string>("copy_ranges", { sheet, ranges, cut }),
