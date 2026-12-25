@@ -2,7 +2,7 @@
 import { tr } from "../i18n";
 import { useState, type ReactNode } from "react";
 import type { CurrentStyle } from "../api";
-import { FORMAT_CHOICES } from "../formats";
+import { formatChoices } from "../formats";
 import { ColorPicker } from "./ColorPicker";
 import { AlignmentTab, BorderTab, type ExtraFormat, FillTab, FontExtras } from "./FormatExtras";
 
@@ -117,7 +117,7 @@ export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean
         {tab === "표시 형식" && (
           <div className="fmt-grid">
             <div className="list">
-              {FORMAT_CHOICES.map((f) => (
+              {formatChoices().map((f) => (
                 <button key={f.code} className={numFmt === f.code ? "on" : ""} onClick={() => setR({ ...r, numFmt: f.code })}>
                   {tr(f.label)}
                   <span className="muted">{f.sample}</span>
