@@ -5,7 +5,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { audit as auditPage } from "./audit.mjs";
 
 const WINDOWS = process.platform === "win32";
@@ -379,7 +379,7 @@ export class App {
 
   /** The app's own processes: those that run the tested program. */
   running() {
-    if (WINDOWS) return execFileSync("tasklist", ["/FI", "IMAGENAME eq cellx-desktop.exe", "/NH"], { encoding: "utf8" }).includes("cellx-desktop");
+    if (WINDOWS) return execFileSync("tasklist", ["/FI", `IMAGENAME eq ${basename(BINARY)}`, "/NH"], { encoding: "utf8" }).toLowerCase().includes(basename(BINARY).toLowerCase());
     return readdirSync("/proc").some((pid) => {
       if (!/^\d+$/.test(pid)) return false;
       try {
@@ -393,7 +393,7 @@ export class App {
   /** The window's close button, as the window manager presses it. */
   closeWindow() {
     if (WINDOWS)
-      execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process cellx-desktop | ForEach-Object { $_.CloseMainWindow() }"]);
+      execFileSync("powershell", ["-NoProfile", "-Command", `Get-Process -Name "${basename(BINARY, ".exe")}" | ForEach-Object { $_.CloseMainWindow() }`]);
     else execFileSync("wmctrl", ["-c", "CellX"]);
   }
 

@@ -1,6 +1,6 @@
 // 피벗 테이블, 슬라이서, 시간 표시 막대, 차트, 인쇄 미리 보기.
 import { test } from "node:test";
-import { assert, sleep, withApp } from "./driver.mjs";
+import { assert, withApp } from "./driver.mjs";
 
 const SALES = [
   ["Region", "Item", "Date", "Amount"],
@@ -99,12 +99,11 @@ test("슬라이서와 시간 표시 막대가 피벗을 거른다", () =>
     await app.see(".timeline-tile");
     await app.shot("timeline");
     await app.see(".timeline-tile", "4월");
-    await sleep(300);
-    const tile = await app.until("4월 칸", () => app.find(".timeline-tile", "4월"));
-    // 리눅스 WebKit은 가로 스크롤 막대를 칸 아래쪽에 겹쳐 그린다. 칸 위쪽을 누른다.
-    await app.clickAt(tile.x, tile.top + 5);
+    // 리눅스 WebKit의 가로 스크롤 막대가 칸 위에 겹쳐 마우스를 받으므로 자판으로 고른다.
+    await app.js(() => [...document.querySelectorAll(".timeline-tile")].find((e) => e.innerText === "4월").focus());
+    await app.key("Enter");
     await app.until("4월만", async () => (await texts(app, 1)).some((r) => r.includes("40")) && !(await texts(app, 1)).some((r) => r.includes("120"))).catch(async (e) => {
-      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), tile, await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
+      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
     });
     await app.shot("april");
   }));

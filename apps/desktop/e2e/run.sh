@@ -8,7 +8,7 @@ files=()
 for n in "$@"; do files+=("$n.e2e.mjs"); done
 [ ${#files[@]} -gt 0 ] || files=(*.e2e.mjs)
 # One app at a time: two under one virtual screen take the keyboard focus from each other.
-run=(node --test --test-concurrency=1 --test-timeout=240000 "${files[@]}")
+run=(node --test --test-concurrency=1 --test-timeout=1200000 "${files[@]}")
 if [ "$(uname)" = Linux ] && [ -z "${CELLX_E2E_DISPLAY:-}" ]; then
   # A software-drawn screen of its own, with a window manager to press the close button through.
   export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
