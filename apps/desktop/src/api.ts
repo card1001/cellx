@@ -1667,6 +1667,9 @@ export const api = {
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
+  columnEntries: (sheet: number, row: number, col: number) => invoke<string[]>("column_entries", { sheet, row, col }),
+  autocorrectCell: (sheet: number, row: number, col: number, before: string, options: import("./autocorrect").AutoCorrectOptions) =>
+    invoke<RecalcStats | null>("autocorrect_cell", { sheet, row, col, before, options }),
   setRichText: (sheet: number, row: number, col: number, runs: TextRun[]) => invoke<RecalcStats>("set_rich_text", { sheet, row, col, runs }),
   calculatedColumnOffer: (sheet: number, row: number, col: number) =>
     invoke<Range | null>("calculated_column_offer", { sheet, row, col }),

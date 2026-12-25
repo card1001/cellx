@@ -18,6 +18,7 @@ mod data_jobs;
 mod solver_commands;
 mod inspect_commands;
 mod spell_commands;
+mod entry_commands;
 mod watch_commands;
 
 use std::sync::{Arc, Mutex};
@@ -116,6 +117,8 @@ fn main() {
             commands::autosum_formula,
             commands::find,
             commands::find_all,
+            entry_commands::column_entries,
+            entry_commands::autocorrect_cell,
             spell_commands::spell_start,
             spell_commands::spell_next,
             spell_commands::spell_act,

@@ -13,6 +13,7 @@ use crate::error::{CellxError, Result};
 use crate::extras::parse_range;
 use crate::objects::range_a1;
 use crate::refs;
+use crate::rich_text::{splice_text, TextEdit};
 use crate::value::Scalar;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
 
@@ -1321,8 +1322,9 @@ impl Workbook {
             let cells: Vec<(i32, i32)> = self.model().workbook.worksheet(s)?.sheet_data.cells().map(|(r, c, _)| (r, c)).collect();
             for (r, c) in cells {
                 let input = self.input(s, r, c)?;
-                if let Some(out) = replace_text(&input, find, replace, match_case, whole_cell) {
-                    self.write_input(s, r, c, &out, true)?;
+                let edits = find_edits(&input, find, replace, match_case, whole_cell);
+                if !edits.is_empty() {
+                    self.write_replaced(s, r, c, &input, &edits, false)?;
                     count += 1;
                 }
             }
@@ -1343,13 +1345,33 @@ impl Workbook {
         whole_cell: bool,
     ) -> Result<bool> {
         let input = self.input(sheet, row, col)?;
-        match replace_text(&input, find, replace, match_case, whole_cell) {
-            Some(out) => {
-                self.set_input(sheet, row, col, &out)?;
-                Ok(true)
-            }
-            None => Ok(false),
+        let edits = find_edits(&input, find, replace, match_case, whole_cell);
+        if edits.is_empty() {
+            return Ok(false);
         }
+        self.as_one_step(|wb| wb.write_replaced(sheet, row, col, &input, &edits, true))?;
+        Ok(true)
+    }
+
+    /// Writes a cell's input after `edits`. The letters not replaced keep their
+    /// fonts, and what replaces others takes the font of the first of them.
+    /// `entry`: written as an entry typed in the cell (tables grow with it).
+    fn write_replaced(&mut self, sheet: u32, row: i32, col: i32, input: &str, edits: &[TextEdit], entry: bool) -> Result<()> {
+        let runs = self.runs_before(sheet, row, col);
+        let out = splice_text(input, edits);
+        if entry {
+            self.set_input(sheet, row, col, &out)?;
+        } else {
+            self.write_input(sheet, row, col, &out, true)?;
+        }
+        let Some(runs) = runs else { return Ok(()) };
+        // An apostrophe in front of the text is not part of it.
+        let quote = input.len().saturating_sub(runs.iter().map(|r| r.text.len()).sum());
+        if edits.iter().all(|(range, _)| range.start >= quote) {
+            let edits: Vec<TextEdit> = edits.iter().map(|(r, to)| (r.start - quote..r.end - quote, to.clone())).collect();
+            self.splice_cell_runs(sheet, row, col, &runs, &edits)?;
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------ defined names
@@ -1478,37 +1500,38 @@ impl Workbook {
     }
 }
 
-fn replace_text(input: &str, find: &str, replace: &str, match_case: bool, whole: bool) -> Option<String> {
+/// What 바꾸기 changes in a cell's input.
+fn find_edits(input: &str, find: &str, replace: &str, match_case: bool, whole: bool) -> Vec<TextEdit> {
+    let all = |at: std::ops::Range<usize>| (at, replace.to_string());
+    if find.is_empty() {
+        return Vec::new();
+    }
     if whole {
         let same = if match_case { input == find } else { input.to_lowercase() == find.to_lowercase() };
-        return same.then(|| replace.to_string());
+        return if same { vec![all(0..input.len())] } else { Vec::new() };
     }
     if match_case {
-        return input.contains(find).then(|| input.replace(find, replace));
+        return input.match_indices(find).map(|(i, m)| all(i..i + m.len())).collect();
     }
-    let lower = input.to_lowercase();
-    let needle = find.to_lowercase();
-    if !lower.contains(&needle) {
-        return None;
-    }
-    let mut out = String::new();
+    // Lower case letter by letter, remembering where each came from.
+    let lower: Vec<(usize, usize, char)> =
+        input.char_indices().flat_map(|(i, c)| c.to_lowercase().map(move |l| (i, i + c.len_utf8(), l))).collect();
+    let needle: Vec<char> = find.chars().flat_map(char::to_lowercase).collect();
+    let mut out: Vec<TextEdit> = Vec::new();
     let mut i = 0;
-    let chars: Vec<char> = input.chars().collect();
-    let lchars: Vec<char> = lower.chars().collect();
-    let n: Vec<char> = needle.chars().collect();
-    if chars.len() != lchars.len() {
-        return Some(lower.replace(&needle, replace));
-    }
-    while i < chars.len() {
-        if lchars[i..].starts_with(&n) {
-            out.push_str(replace);
-            i += n.len();
+    while i + needle.len() <= lower.len() {
+        let end = i + needle.len();
+        let found = lower[i..end].iter().map(|l| l.2).eq(needle.iter().copied())
+            && (i == 0 || lower[i - 1].0 != lower[i].0)
+            && lower.get(end).is_none_or(|next| next.0 != lower[end - 1].0);
+        if found {
+            out.push(all(lower[i].0..lower[end - 1].1));
+            i = end;
         } else {
-            out.push(chars[i]);
             i += 1;
         }
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]

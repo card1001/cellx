@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use super::{words, Script, SpellOptions, Speller, Token};
 use crate::error::{CellxError, Result};
+use crate::rich_text::{splice_text, TextEdit};
 use crate::value::Scalar;
 use crate::sheetopts::Guard;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
@@ -206,9 +207,9 @@ impl SpellSession {
             self.offset = 0;
             return Ok(RecalcStats::default());
         }
-        let new = format!("{}{to}{}", &text[..at.start], &text[at.start + at.word.len()..]);
+        let edits = [(at.start..at.start + at.word.len(), to.to_string())];
         let start = wb.begin();
-        if let Err(e) = write_text(wb, self.sheet, at.row, at.col, &new) {
+        if let Err(e) = rewrite_text(wb, self.sheet, at.row, at.col, &text, &edits) {
             wb.roll_back(start);
             return Err(e);
         }
@@ -239,11 +240,8 @@ impl SpellSession {
                 self.protected.insert((row, col));
                 continue;
             }
-            let mut new = text.clone();
-            for i in found.into_iter().rev() {
-                new.replace_range(i..i + at.word.len(), to);
-            }
-            if let Err(e) = write_text(wb, self.sheet, row, col, &new) {
+            let edits: Vec<TextEdit> = found.into_iter().map(|i| (i..i + at.word.len(), to.to_string())).collect();
+            if let Err(e) = rewrite_text(wb, self.sheet, row, col, &text, &edits) {
                 wb.roll_back(start);
                 return Err(e);
             }
@@ -256,6 +254,16 @@ impl SpellSession {
             self.cache.insert((t.script, t.word.to_string()), Some(true));
         }
         Ok((changed, wb.commit(start)?))
+    }
+}
+
+/// Changes parts of a cell's text; the other letters keep their fonts.
+pub(crate) fn rewrite_text(wb: &mut Workbook, sheet: u32, row: i32, col: i32, text: &str, edits: &[TextEdit]) -> Result<()> {
+    let runs = wb.runs_before(sheet, row, col);
+    write_text(wb, sheet, row, col, &splice_text(text, edits))?;
+    match runs {
+        Some(runs) => wb.splice_cell_runs(sheet, row, col, &runs, edits),
+        None => Ok(()),
     }
 }
 
