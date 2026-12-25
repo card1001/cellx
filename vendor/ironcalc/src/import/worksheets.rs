@@ -410,24 +410,46 @@ fn load_comments<R: Read + std::io::Seek>(
     path: &str,
 ) -> Result<Vec<Comment>, XlsxError> {
     let mut comments = Vec::new();
-    let file = archive.by_name(path)?;
+    // CellX: a relationship to a part that is not there loses its comments,
+    // not the workbook.
+    let Ok(file) = archive.by_name(path) else {
+        return Ok(comments);
+    };
     let doc = XmlNode::parse(BufReader::new(file))?;
     let ws = &doc;
+    let authors: Vec<&str> = ws
+        .children()
+        .filter(|n| n.has_tag_name("authors"))
+        .flat_map(|n| n.children().filter(|a| a.has_tag_name("author")))
+        .map(|a| a.text().unwrap_or(""))
+        .collect();
     let comment_list = ws
         .children()
         .filter(|n| n.has_tag_name("commentList"))
         .collect::<Vec<&XmlNode>>();
     if comment_list.len() == 1 {
         for comment in comment_list[0].children() {
+            // CellX: the `<t>` of the text and of its runs, not of the phonetic
+            // guide (`<rPh>`); an empty one has no text.
             let text = comment
-                .descendants()
-                .filter(|n| n.has_tag_name("t"))
-                .map(|n| n.text().unwrap().to_string())
+                .children()
+                .filter(|n| n.has_tag_name("text"))
+                .flat_map(|n| n.children())
+                .flat_map(|n| match n.tag_name() {
+                    "t" => vec![n],
+                    "r" => n.children().filter(|t| t.has_tag_name("t")).collect(),
+                    _ => Vec::new(),
+                })
+                .map(|n| decode_xlsx_escapes(n.text().unwrap_or("")))
                 .collect::<Vec<String>>()
                 .join("");
             let cell_ref = get_attribute(comment, "ref")?.to_string();
-            // TODO: Read author_name from the list of authors
-            let author_name = "".to_string();
+            let author_name = comment
+                .attribute("authorId")
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| authors.get(i))
+                .map(|a| a.to_string())
+                .unwrap_or_default();
             comments.push(Comment {
                 text,
                 author_name,
@@ -838,6 +860,26 @@ pub(super) fn get_cell_from_excel(
     }
 }
 
+/// CellX: the part a worksheet relationship points to; `root` is the folder
+/// above `worksheets`. `../comments1.xml`, `/xl/comments1.xml` and a part next
+/// to the sheet are all written by some program.
+fn resolve_target(root: &str, target: &str) -> String {
+    if let Some(absolute) = target.strip_prefix('/') {
+        return absolute.to_string();
+    }
+    let mut path: Vec<&str> = root.split('/').chain(["worksheets"]).filter(|s| !s.is_empty()).collect();
+    for segment in target.split('/') {
+        match segment {
+            ".." => {
+                path.pop();
+            }
+            "." | "" => {}
+            s => path.push(s),
+        }
+    }
+    path.join("/")
+}
+
 fn load_sheet_rels<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     path: &str,
@@ -866,24 +908,15 @@ fn load_sheet_rels<R: Read + std::io::Seek>(
     for rel in rels {
         let t = get_attribute(rel, "Type")?.to_string();
         if t.ends_with("comments") {
-            let mut target = get_attribute(rel, "Target")?.to_string();
-            // Target="../comments1.xlsx"
-            target.replace_range(..2, v[0]);
+            // CellX: openpyxl writes Target="/xl/comments/comment1.xml".
+            let target = resolve_target(v[0], get_attribute(rel, "Target")?);
             comments = load_comments(archive, &target)?;
         } else if t.ends_with("hyperlink") {
             let id = get_attribute(rel, "Id")?.to_string();
             let target = get_attribute(rel, "Target")?.to_string();
             hyperlinks.insert(id, target);
         } else if t.ends_with("table") {
-            let mut target = get_attribute(rel, "Target")?.to_string();
-
-            let path = if let Some(p) = target.strip_prefix('/') {
-                p.to_string()
-            } else {
-                // Target="../table1.xlsx"
-                target.replace_range(..2, v[0]);
-                target
-            };
+            let path = resolve_target(v[0], get_attribute(rel, "Target")?);
 
             let table = load_table(archive, &path, sheet_name)?;
             tables.insert(table.name.clone(), table);

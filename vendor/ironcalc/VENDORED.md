@@ -20,5 +20,7 @@ crates.io `ironcalc` 0.9.1의 라이브러리 부분만 가져왔습니다(실�
 
 7. xlsx 저장 속도(`export/mod.rs`): 압축 수준을 6에서 5로 낮춤.
 
+7. 메모 읽기(`import/worksheets.rs`): 절대 경로로 적은 메모 파트(`/xl/comments/comment1.xml`, openpyxl의 표기)를 찾지 못해 파일 전체가 열리지 않던 것, 빈 `<t/>`에서 멈추던 것, 만든 이를 버리던 것을 고침. 메모 파트가 없으면 메모만 빠지고 파일은 열립니다.
+
 ## 테스트
 `cargo test -p ironcalc --lib`(CI의 'IronCalc(내장 사본) 테스트' 작업에서도 실행). 통합 테스트(`xlsx/tests/*.rs`)는 build.rs가 만드는 생성 테스트가 필요해 가져오지 않았고, 그 xlsx 파일들은 CI 호환성 측정이 엽니다.

@@ -741,6 +741,10 @@ pub fn esc(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        // A line break or tab in an attribute is read back as a space otherwise.
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;")
 }
 
 pub(crate) fn sheet_ref(sheet: &str) -> String {
@@ -1284,7 +1288,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         }
         let page_tags = p.page.as_ref().map(page_xml).unwrap_or_default();
         let tags = format!(
-            "{page_tags}{tags}{}",
+            // After pageSetup and the breaks, before the drawing and table parts.
+            "{page_tags}{}{tags}{}",
+            p.ignored_errors,
             if table_tags.is_empty() { String::new() } else { format!(r#"<tableParts count="{}">{table_tags}</tableParts>"#, p.tables.len()) }
         );
         // autoFilter comes right after sheetData (and its protection), dataValidations before hyperlinks.
@@ -1296,7 +1302,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                     // After sheetProtection/protectedRanges when present.
                     let rest = &sheet_xml[i..];
                     let mut j = i;
-                    for tag in ["</protectedRanges>"] {
+                    for tag in ["</protectedRanges>", "</scenarios>"] {
                         if let Some(k) = rest.find(tag) {
                             j = i + k + tag.len();
                         }
@@ -1320,17 +1326,6 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                 .or_else(|| sheet_xml.rfind("</worksheet>"))
                 .unwrap_or(sheet_xml.len());
             sheet_xml.insert_str(at, &xml);
-        }
-        if !p.ignored_errors.is_empty() {
-            // After pageSetup and the breaks, before the drawing and table parts.
-            let at = ["<smartTags", "<drawing", "<legacyDrawing", "<picture", "<oleObjects", "<controls", "<tableParts"]
-                .iter()
-                .filter_map(|t| sheet_xml.find(t))
-                .min()
-                .or_else(|| top_ext_start(&sheet_xml))
-                .or_else(|| sheet_xml.rfind("</worksheet>"))
-                .unwrap_or(sheet_xml.len());
-            sheet_xml.insert_str(at, &p.ignored_errors);
         }
         // drawing and legacyDrawing come before extLst in a worksheet.
         let at = top_ext_start(&sheet_xml)
@@ -3117,7 +3112,7 @@ pub(crate) fn read_sheet_rules(sheets: &[SheetXml]) -> Vec<(usize, Option<AutoFi
         let root = doc.root_element();
         let filter = root.children().find(|n| n.has_tag_name("autoFilter")).and_then(|af| parse_auto_filter(af, si as u32));
         let mut validations = Vec::new();
-        for dv in root.descendants().filter(|n| n.has_tag_name("dataValidation")) {
+        for dv in root.descendants().filter(|n| n.is_element() && n.tag_name().name() == "dataValidation") {
             let attr = |k: &str| dv.attribute(k).unwrap_or("").to_string();
             let flag = |k: &str, default: bool| dv.attribute(k).map(|v| v == "1" || v == "true").unwrap_or(default);
             let kind = match dv.attribute("type").unwrap_or("none") {
@@ -3140,15 +3135,23 @@ pub(crate) fn read_sheet_rules(sheets: &[SheetXml]) -> Vec<(usize, Option<AutoFi
                 "lessThanOrEqual" => ValidationOp::LessThanOrEqual,
                 _ => ValidationOp::Between,
             };
-            let formula = |tag: &str| {
-                dv.descendants()
-                    .find(|n| n.has_tag_name(tag))
-                    .map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>())
-                    .unwrap_or_default()
+            // One in the worksheet's extLst (a list on another sheet, from Excel
+            // 2010 on) has its formula in `<xm:f>` and its cells in `<xm:sqref>`.
+            let text = |n: roxmltree::Node| {
+                let n = n.children().find(|c| c.tag_name().name() == "f").unwrap_or(n);
+                n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>()
             };
+            let formula = |tag: &str| dv.children().find(|n| n.tag_name().name() == tag).map(text).unwrap_or_default();
+            let range = match dv.children().find(|n| n.tag_name().name() == "sqref") {
+                Some(n) => text(n).trim().to_string(),
+                None => attr("sqref"),
+            };
+            if range.trim().is_empty() {
+                continue;
+            }
             validations.push(Validation {
                 sheet: si as u32,
-                range: attr("sqref"),
+                range,
                 kind,
                 op,
                 formula1: formula("formula1"),

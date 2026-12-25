@@ -663,11 +663,12 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .rgroup .row.tight { gap: 0; }
 .rgroup .row.tight > .rb { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .rgroup .row.tight .dropdown .rb.dd { min-width: 16px; padding: 0 2px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
-/* Big button labels break between words (Korean included), not inside one. */
-.rb.big, .big-dd .rb.dd { overflow-wrap: normal; word-break: keep-all; }
-/* Compact enough for the busiest tabs (홈, 삽입) to fit a 1440px window. */
+/* A big button is as wide as the longer line of its name (ribbonLabel.tsx breaks it), and tall
+   enough for an icon, two lines and the arrow. */
+.big-label { white-space: nowrap; }
 .rgroup { padding: 0 6px; }
-.rb.big, .big-dd .rb.dd { min-width: 48px; max-width: 68px; padding: 4px 4px; }
+.rb.big, .big-dd .rb.dd { min-width: 48px; max-width: none; padding: 4px 4px 0; }
+.rb.big .ic, .dd-big .ic { height: 26px; line-height: 26px; }
 .font-name { width: 112px; }
 .num-fmt { width: 116px; }
 
