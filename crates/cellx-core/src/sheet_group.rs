@@ -11,7 +11,8 @@ use serde_json::Value;
 use crate::error::{CellxError, Result};
 use crate::fill_series::SeriesOptions;
 use crate::multi_range::{ClearWhat, FormatChange, LineEdit};
-use crate::objects::PasteSpecial;
+use crate::objects::{PasteSpecial, PasteWhat};
+use crate::paste::PasteTable;
 use crate::refs::Axis;
 use crate::sheetopts::PageSetup;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
@@ -53,6 +54,8 @@ pub enum GroupEdit {
     ToggleCheckboxes { ranges: Vec<CellRange> },
     Paste { row: i32, col: i32, text: String, internal: bool },
     PasteSpecial { row: i32, col: i32, options: PasteSpecial },
+    /// A table from another program's HTML clipboard.
+    PasteTable { row: i32, col: i32, table: PasteTable },
     /// The source stays on `source_sheet`; every grouped sheet is painted.
     PaintFormat { source_sheet: u32, source: CellRange, target: CellRange },
     AutoFill { source: CellRange, target: CellRange },
@@ -123,6 +126,9 @@ impl Workbook {
                     return Err(CellxError::Calc(CUT.into()));
                 }
             }
+            GroupEdit::PasteSpecial { options, .. } if matches!(options.what, PasteWhat::Comments | PasteWhat::Validation) => {
+                return Err(CellxError::Calc("시트 그룹에는 메모와 데이터 유효성을 붙여넣을 수 없습니다. 시트 그룹을 해제하세요.".into()));
+            }
             GroupEdit::PasteSpecial { .. } if cut => return Err(CellxError::Calc(CUT.into())),
             _ => {}
         }
@@ -160,6 +166,7 @@ impl Workbook {
             E::ToggleCheckboxes { ranges } => drop(self.toggle_checkboxes(sheet, ranges)?),
             E::Paste { row, col, text, internal } => drop(self.paste_with(sheet, *row, *col, text, *internal)?),
             E::PasteSpecial { row, col, options } => drop(self.paste_special(sheet, *row, *col, *options)?),
+            E::PasteTable { row, col, table } => drop(self.paste_table(sheet, *row, *col, table)?),
             E::PaintFormat { source_sheet, source, target } => {
                 let (painted, _) = self.paint_format(*source_sheet, *source, sheet, *target)?;
                 if active {
@@ -468,6 +475,7 @@ mod tests {
             r#""op":"row_height","r0":1,"r1":2,"px":20.5"#,
             r#""op":"hidden","rows":true,"from":1,"to":2,"hidden":true"#,
             r#""op":"page_break","kind":"insert","row":2,"col":1"#,
+            r#""op":"paste_table","row":1,"col":1,"table":{"rows":1,"cols":1,"cells":[{"r":0,"c":0,"text":"x"}],"merges":[]}"#,
         ]
         .map(String::from)
         .to_vec();

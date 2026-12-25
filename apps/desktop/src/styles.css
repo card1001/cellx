@@ -838,3 +838,9 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 
 /* 피벗 접기·펼치기 */
 .pivot-toggle { position: absolute; padding: 0; line-height: 1; display: flex; align-items: center; justify-content: center; border: 1px solid #7f7f7f; border-radius: 2px; background: #fff; color: #333; cursor: pointer; pointer-events: auto; }
+
+/* 최근 파일 */
+.recent-files { list-style: none; margin: 0 0 8px; padding: 0; max-height: 50vh; overflow: auto; }
+.recent-files li { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+.recent-files .recent-open { flex: 1; min-width: 0; text-align: left; display: flex; flex-direction: column; }
+.recent-files small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; opacity: 0.7; }
