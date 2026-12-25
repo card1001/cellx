@@ -17,6 +17,8 @@ mod sql;
 pub use sql::{check_read_query, ReadQueryError};
 
 use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 /// How the connection is encrypted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +77,44 @@ impl From<ReadQueryError> for ConnectError {
 }
 
 pub type Result<T> = std::result::Result<T, ConnectError>;
+
+/// Where a query's CSV goes.
+pub enum Output<'a> {
+    /// A file, removed if anything fails.
+    File(&'a Path),
+    /// The caller's writer (an encrypted file, say).
+    Writer(&'a mut (dyn Write + Send)),
+}
+
+impl<'a> From<&'a Path> for Output<'a> {
+    fn from(path: &'a Path) -> Self {
+        Output::File(path)
+    }
+}
+
+impl<'a> From<&'a PathBuf> for Output<'a> {
+    fn from(path: &'a PathBuf) -> Self {
+        Output::File(path)
+    }
+}
+
+impl Output<'_> {
+    fn open(&mut self) -> Result<Box<dyn Write + Send + '_>> {
+        match self {
+            Output::File(path) => {
+                let file = std::fs::File::create(path).map_err(|e| err(format!("임시 파일을 만들 수 없습니다: {e}")))?;
+                Ok(Box::new(std::io::BufWriter::with_capacity(1 << 20, file)))
+            }
+            Output::Writer(writer) => Ok(Box::new(&mut **writer)),
+        }
+    }
+
+    fn discard(self) {
+        if let Output::File(path) = self {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 
 fn err(message: impl Into<String>) -> ConnectError {
     ConnectError(message.into(), ErrorKind::Other)

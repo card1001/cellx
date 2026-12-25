@@ -118,13 +118,13 @@ pub fn compare(old: &Path, new: &Path, opts: &CompareOptions, out: &CompareOutpu
     if let Some(path) = out.report {
         let label = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let (mut wb, stats) = report_workbook(&report, &label(old), &label(new))?;
-        wb.keep_password_of(password.as_ref());
+        wb.keep_password_of(password.as_ref())?;
         wb.save_xlsx(path)?;
         println!("차이 보고서 저장: {} (목록 시트 {}개, 차이 {}줄)", path.display(), stats.list_sheets, stats.rows);
     }
     if let Some(path) = out.marked {
         drop(a);
-        b.keep_password_of(password.as_ref());
+        b.keep_password_of(password.as_ref())?;
         let stats = b.mark_differences(&report, true)?;
         b.save_xlsx(path)?;
         println!(

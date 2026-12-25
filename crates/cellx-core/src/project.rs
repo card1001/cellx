@@ -18,14 +18,20 @@
 //! transform_runs.json  cleaning run history
 //! reports.json    automatic report definitions
 //! data.duckdb     the data sheets
+//! data.key        with a password: the key `data.duckdb` is encrypted under
 //! ```
+//!
+//! With a password the ZIP is inside an encrypted compound file (`crypt.rs`),
+//! and `data.duckdb` is the encrypted working file as it is: opening and
+//! saving never write the data itself to disk.
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 use zip::write::SimpleFileOptions;
 
 use crate::data::DataStore;
@@ -36,6 +42,9 @@ use crate::report::ReportSpec;
 use crate::tempdir::WorkDir;
 use crate::workbook::{BridgeCell, Workbook};
 use crate::transform::TransformPipeline;
+
+/// The entry that holds the key of an encrypted `data.duckdb`.
+const DATA_KEY: &str = "data.key";
 
 /// A named, project-persisted transformation recipe.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -168,6 +177,10 @@ pub fn format_version_for(wb: &Workbook) -> u32 {
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || !p.collapsed.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
+    // Read as a protected project without data sheets, which it would then be saved as.
+    if wb.password().is_some() && wb.data_path().is_some() {
+        return 4;
+    }
     if wb.has_title_columns() || !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() {
         return 4;
     }
@@ -283,62 +296,39 @@ fn unchanged_database(path: &Path, data: &Path) -> Result<Option<zip::ZipArchive
     Ok(Some(old))
 }
 
-/// Where a project's zip is written: the file, or memory when it is encrypted.
-enum ProjectOut {
-    File(File),
-    Memory(Cursor<Vec<u8>>),
-}
-
-impl Write for ProjectOut {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Self::File(f) => f.write(buf),
-            Self::Memory(m) => m.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::File(f) => f.flush(),
-            Self::Memory(m) => m.flush(),
-        }
-    }
-}
-
-impl Seek for ProjectOut {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        match self {
-            Self::File(f) => f.seek(pos),
-            Self::Memory(m) => m.seek(pos),
-        }
-    }
-}
-
 pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAssets) -> Result<()> {
-    let ProjectAssets { pipelines, connectors, transform_runs, reports, power_query } = assets;
-    // A protected project is built in memory and has no data file: nothing
-    // of it reaches the disk unencrypted.
-    let protected = wb.password().is_some();
-    if protected && !wb.data().table_names()?.is_empty() {
-        return Err(crate::crypt::data_sheets_refused());
-    }
-    if !protected && wb.data_path().is_none() {
+    let password = wb.password().cloned();
+    // A protected project without data sheets has no data file.
+    let has_data = password.is_none() || !wb.data().table_names()?.is_empty();
+    if has_data && wb.data_path().is_none() {
         wb.persist_data_to_work_dir()?;
     }
     wb.recalc()?;
-    let data_path = if protected {
-        None
-    } else {
+    let data_path = if has_data {
         wb.data().checkpoint()?;
         let path = wb.data_path().map(Path::to_path_buf);
         Some(path.ok_or_else(|| CellxError::Project("데이터 파일 위치가 없습니다".into()))?)
+    } else {
+        None
     };
-
+    if let Some(password) = password {
+        // The data file is encrypted already and the package again, so
+        // nothing of it reaches the disk as it is.
+        return crate::crypt::write_sealed_file(path, &password, false, |out| write_project(wb, path, assets, data_path.as_deref(), out));
+    }
     let tmp = path.with_extension("cellx-tmp");
+    write_project(wb, path, assets, data_path.as_deref(), File::create(&tmp)?)?.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Writes the project's zip to `out`. `path` is the file it will replace.
+fn write_project<W: Write + Seek>(wb: &mut Workbook, path: &Path, assets: &ProjectAssets, data_path: Option<&Path>, out: W) -> Result<W> {
+    let ProjectAssets { pipelines, connectors, transform_runs, reports, power_query } = assets;
+    let protected = wb.password().is_some();
+    let mut zip = zip::ZipWriter::new(out);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     {
-        let out = if protected { ProjectOut::Memory(Cursor::new(Vec::new())) } else { ProjectOut::File(File::create(&tmp)?) };
-        let mut zip = zip::ZipWriter::new(out);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
         let manifest = Manifest {
             format: "cellx".into(),
@@ -421,8 +411,17 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("bridges.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&bridges).map_err(json_err)?)?;
 
-        if let Some(data_path) = &data_path {
-            if let Ok(Some(mut old)) = unchanged_database(path, data_path) {
+        if let Some(data_path) = data_path {
+            if protected {
+                // The working file as it is, encrypted, and its key.
+                let key = wb.data_store().file_key().cloned();
+                let key = key.ok_or_else(|| CellxError::Encryption("데이터 파일이 암호화되어 있지 않습니다".into()))?;
+                zip_err(zip.start_file(DATA_KEY, opts))?;
+                zip.write_all(key.as_str().as_bytes())?;
+                // Encrypted data does not compress.
+                zip_err(zip.start_file("data.duckdb", opts.compression_method(zip::CompressionMethod::Stored).large_file(true)))?;
+                std::io::copy(&mut File::open(data_path)?, &mut zip)?;
+            } else if let Ok(Some(mut old)) = unchanged_database(path, data_path) {
                 zip_err(zip.raw_copy_file(zip_err(old.by_name("data.duckdb"))?))?;
             } else {
                 zip_err(zip.start_file("data.duckdb", opts.large_file(true)))?;
@@ -430,18 +429,8 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
                 std::io::copy(&mut f, &mut zip)?;
             }
         }
-        match zip_err(zip.finish())? {
-            ProjectOut::File(file) => file.sync_all()?,
-            ProjectOut::Memory(bytes) => {
-                let sealed = wb.sealed(bytes.into_inner())?;
-                let mut file = File::create(&tmp)?;
-                file.write_all(&sealed)?;
-                file.sync_all()?;
-            }
-        }
     }
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    zip_err(zip.finish())
 }
 
 pub fn open_project(path: &Path) -> Result<Workbook> {
@@ -477,12 +466,15 @@ pub fn open_project_with_password(path: &Path, password: Option<&str>) -> Result
     if !crate::crypt::file_is_compound(path) {
         return read_project(zip_err(zip::ZipArchive::new(File::open(path)?))?, name, false);
     }
-    let plain = crate::crypt::decrypt(&std::fs::read(path)?, password)?
+    let package = crate::crypt::open_package(path, password)?
         .ok_or_else(|| CellxError::Project("프로젝트 파일이 아닙니다".into()))?;
-    let zip = zip_err(zip::ZipArchive::new(Cursor::new(plain.as_slice())))?;
+    let zip = zip_err(zip::ZipArchive::new(package))?;
     // The reader's own messages could quote the decrypted files.
-    let (mut wb, assets) = read_project(zip, name, true)
-        .map_err(|_| CellxError::Project("복호화한 내용을 프로젝트로 읽지 못했습니다".into()))?;
+    let (mut wb, assets) = read_project(zip, name, true).map_err(|e| match e {
+        CellxError::Io(e) => CellxError::Io(e),
+        _ => CellxError::Project("복호화한 내용을 프로젝트로 읽지 못했습니다".into()),
+    })?;
+    // Its data store is a protected one already.
     wb.password = password.map(crate::crypt::Password::new);
     Ok((wb, assets))
 }
@@ -501,8 +493,20 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
     let model = crate::workbook::model_from_xlsx_bytes(&xlsx, &name)?;
 
     let (store, data_path) = if protected {
-        // No data sheets, so nothing to unpack to disk.
-        (DataStore::open_in_memory()?, None)
+        let has = |zip: &zip::ZipArchive<R>, wanted: &str| zip.file_names().any(|name| name.is_ok_and(|n| n == wanted));
+        if !has(&zip, "data.duckdb") {
+            (DataStore::open_in_memory_protected()?, None)
+        } else if !has(&zip, DATA_KEY) {
+            // Encrypted by something else: unpacking it would put the data on disk.
+            return Err(CellxError::Project("데이터 파일의 키가 없습니다".into()));
+        } else {
+            let key = crate::duck_secure::FileKey::parse(&Zeroizing::new(read_entry(&mut zip, DATA_KEY)?))?;
+            let dir = WorkDir::new()?;
+            let data_path = dir.path().join("data.duckdb");
+            // Still encrypted under its own key.
+            extract_entry(&mut zip, "data.duckdb", &data_path)?;
+            (DataStore::open_encrypted(&data_path, dir, key)?, Some(data_path))
+        }
     } else {
         let dir = WorkDir::new()?;
         let data_path = dir.path().join("data.duckdb");
