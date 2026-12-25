@@ -1,7 +1,7 @@
 // Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { withSheetGroup } from "./sheetGroup";
-import { tr } from "./i18n";
+import { getActiveLocale, hasOwnTranslation, tr } from "./i18n";
 
 export type Scalar =
   | { t: "Empty" }
@@ -2075,8 +2075,26 @@ export function scalarText(s: Scalar): string {
   }
 }
 
+/**
+ * The core names the kind of an error in the screen's language, but the details after it are
+ * Korean: each part between colons is translated when a translation is known. `{n}` in a
+ * translation's key stands for a number.
+ */
+function translateDetail(text: string): string {
+  if (getActiveLocale() === "ko-KR" || !/[가-힣]/.test(text)) return text;
+  const part = (s: string) => {
+    if (hasOwnTranslation(getActiveLocale(), s)) return tr(s);
+    const numbers = s.match(/\d+(?:\.\d+)?/g) ?? [];
+    const key = s.replace(/\d+(?:\.\d+)?/g, "{n}");
+    if (!hasOwnTranslation(getActiveLocale(), key)) return s;
+    let i = 0;
+    return tr(key).replace(/\{n\}/g, () => numbers[i++]);
+  };
+  return text.split(": ").map(part).join(": ");
+}
+
 export function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
+  if (typeof e === "string") return translateDetail(e);
   if (e instanceof Error) return e.message;
   return JSON.stringify(e);
 }

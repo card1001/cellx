@@ -1,4 +1,5 @@
 // Number formats as offered by Korean Excel's Home tab and Format Cells dialog.
+import { getActiveLocale, type Locale } from "./i18n";
 
 export interface FormatChoice {
   label: string;
@@ -20,9 +21,23 @@ export const FORMAT_CHOICES: FormatChoice[] = [
   { label: "텍스트", code: "@", sample: "1234.5" },
 ];
 
+/** The long date as each language writes it. */
+const LONG_DATES: Record<Locale, { code: string; sample: string }> = {
+  "ko-KR": { code: 'yyyy"년" m"월" d"일"', sample: "2026년 11월 21일" },
+  "en-US": { code: "mmmm d, yyyy", sample: "November 21, 2026" },
+  "ja-JP": { code: 'yyyy"年"m"月"d"日"', sample: "2026年11月21日" },
+  "zh-CN": { code: 'yyyy"年"m"月"d"日"', sample: "2026年11月21日" },
+  "zh-TW": { code: 'yyyy"年"m"月"d"日"', sample: "2026年11月21日" },
+};
+
+/** The offered formats in the screen's language. */
+export const formatChoices = (locale: Locale = getActiveLocale()): FormatChoice[] =>
+  FORMAT_CHOICES.map((f) => (f.label === "자세한 날짜" ? { ...f, ...LONG_DATES[locale] } : f));
+
 export function formatLabel(code: string): string {
   const c = code.trim();
   if (!c || c.toLowerCase() === "general") return "일반";
+  if (Object.values(LONG_DATES).some((d) => d.code === c)) return "자세한 날짜";
   return FORMAT_CHOICES.find((f) => f.code === c)?.label ?? "사용자 지정";
 }
 
