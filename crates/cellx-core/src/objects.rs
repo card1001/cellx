@@ -831,7 +831,8 @@ impl Workbook {
 
     /// The same with the worksheets of `xlsx` already read.
     pub(crate) fn import_extras_with(&mut self, xlsx: &[u8], sheets: &[ooxml::SheetXml]) {
-        let kept = crate::keep::read(xlsx, sheets, &self.model().workbook.theme);
+        let (kept, lost) = crate::keep::read(xlsx, sheets, &self.model().workbook.theme);
+        self.lost = lost;
         self.kept = std::sync::Arc::new(kept);
         // The rest reads the worksheets only.
         let xlsx = &crate::sheet_kinds::only_worksheets(xlsx);

@@ -6,8 +6,8 @@
 //! models. An xlsx holds only what Excel has a place for. Every finding says
 //! whether an xlsx would carry it; a `.cellx` carries all of them.
 //!
-//! Company, custom document properties and title are not listed: CellX reads
-//! none of them, so neither format it saves has them.
+//! Title, company and custom document properties are kept as the opened file
+//! has them (`keep`), and listed and removed with the author.
 //!
 //! What counts as "far from the data": cells cut off from the block of rows or
 //! columns that holds the most cells by a gap of more than [`ROW_GAP`] empty

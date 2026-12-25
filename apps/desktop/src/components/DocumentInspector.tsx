@@ -27,6 +27,7 @@ const KINDS: Record<string, string> = {
   person: "댓글 작성자",
   author: "만든 이",
   created: "만든 날짜",
+  other: "제목·회사 등",
   hidden: "숨김",
   very_hidden: "완전 숨김",
   rows: "행",

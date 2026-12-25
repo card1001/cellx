@@ -101,3 +101,5 @@ pub use value::Scalar;
 pub use workbook::Workbook;
 #[cfg(test)]
 mod inspect_tests;
+#[cfg(test)]
+mod keep_tests;

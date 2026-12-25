@@ -100,6 +100,35 @@ pub struct SheetProtection {
     /// Excel's legacy 16-bit password hash, hex (xlsx `password`).
     pub password_hash: Option<String>,
     pub options: ProtectOptions,
+    /// What the file's `<sheetProtection>` says beside these, as written there:
+    /// a newer password hash, whether locked cells can be selected and so on.
+    #[serde(default)]
+    pub other: Vec<(String, String)>,
+}
+
+impl SheetProtection {
+    fn other(&self, name: &str) -> Option<&str> {
+        self.other.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    pub(crate) fn has_password(&self) -> bool {
+        self.password_hash.is_some() || self.other("hashValue").is_some()
+    }
+
+    fn check(&self, password: Option<&str>) -> bool {
+        let given = password.unwrap_or("");
+        if let Some(hash) = self.other("hashValue") {
+            use base64::Engine;
+            let salt = base64::engine::general_purpose::STANDARD.decode(self.other("saltValue").unwrap_or_default());
+            let spin = self.other("spinCount").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let known = self.other("algorithmName").is_some_and(|a| a.eq_ignore_ascii_case("SHA-512"));
+            return known && salt.is_ok_and(|s| crate::book::agile_hash(given, &s, spin) == hash);
+        }
+        match &self.password_hash {
+            Some(h) => u32::from_str_radix(&excel_password_hash(given), 16).ok() == u32::from_str_radix(h, 16).ok(),
+            None => true,
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -173,6 +202,10 @@ pub struct PageSetup {
     /// 인쇄 영역: only this part of the sheet is printed.
     #[serde(default)]
     pub print_area: Option<CellRange>,
+    /// The other areas of a file whose print area has several. CellX prints the
+    /// first one; they are kept while it stays as it is.
+    #[serde(default)]
+    pub more_print_areas: Vec<CellRange>,
     /// 머리글 and 바닥글: left, center and right parts, with Excel's codes
     /// (&P page, &N pages, &D date, &T time, &F file, &A sheet, && an ampersand).
     #[serde(default)]
@@ -250,6 +283,7 @@ impl PageSetup {
             col_breaks: Vec::new(),
             page_numbers: false,
             print_area: None,
+            more_print_areas: Vec::new(),
             header: Default::default(),
             footer: Default::default(),
             margins: None,
@@ -777,7 +811,7 @@ impl Workbook {
         let p = self.protections.iter().find(|p| p.sheet == sheet);
         ProtectionView {
             protected: p.is_some(),
-            has_password: p.is_some_and(|p| p.password_hash.is_some()),
+            has_password: p.is_some_and(|p| p.has_password()),
             options: p.map(|p| p.options.clone()).unwrap_or_default(),
             unlocked: self.unlocked.iter().filter(|(s, _)| *s == sheet).map(|(_, r)| *r).collect(),
         }
@@ -790,6 +824,7 @@ impl Workbook {
             sheet,
             password_hash: password.filter(|p| !p.is_empty()).map(excel_password_hash),
             options,
+            other: Vec::new(),
         });
         self.commit(start)?;
         Ok(())
@@ -797,12 +832,8 @@ impl Workbook {
 
     pub fn unprotect_sheet(&mut self, sheet: u32, password: Option<&str>) -> Result<()> {
         if let Some(p) = self.protections.iter().find(|p| p.sheet == sheet) {
-            if let Some(h) = &p.password_hash {
-                let given = password.map(excel_password_hash);
-                let same = |a: &str, b: &str| u32::from_str_radix(a, 16).ok() == u32::from_str_radix(b, 16).ok();
-                if given.as_deref().map(|g| same(g, h)) != Some(true) {
-                    return Err(CellxError::Calc("암호가 올바르지 않습니다.".into()));
-                }
+            if !p.check(password) {
+                return Err(CellxError::Calc("암호가 올바르지 않습니다.".into()));
             }
         }
         let start = self.begin();
@@ -882,6 +913,7 @@ impl Workbook {
             .collect();
         for p in self.page_setups.iter_mut().filter(|p| p.sheet == sheet) {
             p.print_area = p.print_area.and_then(|a| a.shifted(shift));
+            p.more_print_areas = p.more_print_areas.iter().filter_map(|a| a.shifted(shift)).collect();
             if shift.whole() {
                 let (breaks, titles) = if shift.columns { (&mut p.col_breaks, &mut p.title_cols) } else { (&mut p.row_breaks, &mut p.title_rows) };
                 *breaks = breaks.iter().filter_map(|b| shift.index(*b)).collect();
@@ -920,8 +952,12 @@ impl Workbook {
     pub fn set_page_setup(&mut self, setup: PageSetup) -> Result<()> {
         let start = self.begin();
         let sheet = setup.sheet;
-        self.page_setups.retain(|p| p.sheet != sheet);
         let mut s = setup;
+        if self.page_setups.iter().find(|p| p.sheet == sheet).and_then(|p| p.print_area) != s.print_area {
+            // One area was chosen in place of all of them.
+            s.more_print_areas.clear();
+        }
+        self.page_setups.retain(|p| p.sheet != sheet);
         s.row_breaks.sort_unstable();
         s.row_breaks.dedup();
         s.col_breaks.sort_unstable();

@@ -1555,6 +1555,8 @@ export interface BookInfo {
   needs_project: boolean;
   /** What XLSX would not keep (`Data`, `Dashboard`, …); see `projectFeatureLabel`. */
   project_only: string[];
+  /** What the opened file has that saving it will lose; see `lostLabel`. */
+  lost?: string[];
   sheets: string[];
   tables: TableInfo[];
   path: string | null;

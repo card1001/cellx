@@ -11,6 +11,7 @@
 pub use ironcalc_base::types::Iteration;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use ironcalc_base::expressions::types::Area;
@@ -477,6 +478,8 @@ pub struct Workbook {
     pub(crate) ignored_errors: Vec<crate::error_check::IgnoredError>,
     /// What the opened file said that CellX has no place for, put back on save.
     pub(crate) kept: Arc<crate::keep::Kept>,
+    /// What the opened file has that saving it will lose, by name.
+    pub(crate) lost: Vec<&'static str>,
     /// 페이지 나누기 미리 보기 of each sheet, by sheet id.
     pub(crate) page_views: std::collections::BTreeMap<u32, crate::page_view::SheetPageView>,
     pub(crate) page_setups: Vec<PageSetup>,
@@ -568,6 +571,7 @@ impl Workbook {
             watches: Vec::new(),
             ignored_errors: Vec::new(),
             kept: Default::default(),
+            lost: Vec::new(),
             book_protection: None,
             password: None,
             hidden_names: Vec::new(),
@@ -2262,6 +2266,17 @@ impl Workbook {
         std::fs::write(&tmp, bytes)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
+    }
+
+    /// What the opened file has that neither an xlsx nor a project CellX saves
+    /// holds: `macros`, `controls`, `shapes` and so on (see `keep`).
+    pub fn lost_on_save(&self) -> &[&'static str] {
+        &self.lost
+    }
+
+    /// The workbook was saved: what the file had beyond CellX is gone now.
+    pub fn saved_without_the_rest(&mut self) {
+        self.lost.clear();
     }
 
     /// The workbook as xlsx bytes, with memos and charts.

@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errorText, isTauri, type BookInfo, type RecoveredFile } from "../api";
 import type { Tab } from "../appTypes";
 import type { SaveChoice } from "../components/FileDialogs";
+import type { LostChoice } from "../components/LostOnSaveDialog";
 import { DataSource, type SheetSource } from "../grid/sources";
 import { getActiveLocale, tr } from "../i18n";
 import type { useAppCommands } from "./useAppCommands";
@@ -24,6 +25,9 @@ import { refreshPictureSnapshots } from "../linkedPicture";
 export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, opened, run, runDataJob, say, fail }: FileOptions) {
   const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
   const [xlsxPrompt, setXlsxPrompt] = useState<{ tables: string[]; features: string[]; resolve(c: boolean | null): void } | null>(null);
+  const [lostPrompt, setLostPrompt] = useState<{ lost: string[]; overwrites: boolean; resolve(c: LostChoice): void } | null>(null);
+  /** Files whose losses the user has accepted: asked once per file. */
+  const lossesAccepted = useRef(new Set<string>());
   const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
   const [passwordPrompt, setPasswordPrompt] =
     useState<{ name: string; wrong: boolean; resolve(password: string | null): void } | null>(null);
@@ -256,6 +260,20 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
   };
 
   const saveTo = async (current: BookInfo, path: string): Promise<boolean> => {
+    const source = current.path ?? "";
+    if (current.lost?.length && !lossesAccepted.current.has(source)) {
+      const overwrites = path === source;
+      const choice = await new Promise<LostChoice>((resolve) => setLostPrompt({ lost: current.lost ?? [], overwrites, resolve }));
+      setLostPrompt(null);
+      if (choice === "cancel") return false;
+      lossesAccepted.current.add(source);
+      if (choice === "saveAs") {
+        const saved = await askAndSave(current);
+        // Backing out of the file dialog is not an answer to the question.
+        if (!saved) lossesAccepted.current.delete(source);
+        return saved;
+      }
+    }
     const exportOnly = needsProject(current) && /\.xlsx$/i.test(path);
     let withData = false;
     if (exportOnly) {
@@ -293,5 +311,5 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
     return target ? saveTo(current, target) : askAndSave(current);
   });
 
-  return { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt };
+  return { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, lostPrompt, passwordPrompt };
 }

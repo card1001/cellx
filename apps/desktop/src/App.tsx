@@ -77,6 +77,7 @@ import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArr
 import { ErrorCheckDialog, ErrorLayer, ErrorOptionsDialog, errorMenu, type ErrorActions } from "./components/ErrorChecking";
 import { loadErrorPrefs, saveErrorPrefs, type ErrorPrefs } from "./errorCheck";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
+import { LostOnSaveDialog } from "./components/LostOnSaveDialog";
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
 import { ColorPicker } from "./components/ColorPicker";
@@ -1479,7 +1480,7 @@ export default function App() {
     if (info?.path) noteRecent(info.path);
   }, [info?.path, noteRecent]);
 
-  const { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt } =
+  const { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, lostPrompt, passwordPrompt } =
     useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, opened: noteRecent, run, runDataJob, say, fail });
 
   const importData = () => importDataFiles({
@@ -5138,6 +5139,7 @@ export default function App() {
       )}
       {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} sheets={printGroup ?? undefined} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
+      {lostPrompt && <LostOnSaveDialog lost={lostPrompt.lost} overwrites={lostPrompt.overwrites} onChoose={lostPrompt.resolve} />}
       {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} features={xlsxPrompt.features} onChoose={xlsxPrompt.resolve} />}
       {cellMoves.dialog}
       {fillAcrossOpen && (

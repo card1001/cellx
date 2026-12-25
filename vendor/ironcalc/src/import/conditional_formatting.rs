@@ -20,7 +20,7 @@ fn parse_cfvo(node: &XmlNode) -> Result<Cfvo, XlsxError> {
     match node.attribute("type").unwrap_or("num") {
         "min" => Ok(Cfvo::Min),
         "max" => Ok(Cfvo::Max),
-        "num" => Ok(Cfvo::Number(val.parse::<f64>().unwrap_or(0.0))),
+        "num" => Ok(number_or_formula(val)),
         "percent" => Ok(Cfvo::Percent(val.parse::<f64>().unwrap_or(0.0))),
         "percentile" => Ok(Cfvo::Percentile(val.parse::<f64>().unwrap_or(0.0))),
         "formula" => Ok(Cfvo::Formula(val.to_string())),
@@ -28,6 +28,15 @@ fn parse_cfvo(node: &XmlNode) -> Result<Cfvo, XlsxError> {
         "autoMin" => Ok(Cfvo::Min),
         "autoMax" => Ok(Cfvo::Max),
         other => Err(XlsxError::Xml(format!("Unknown cfvo type: {other}"))),
+    }
+}
+
+/// CellX: Excel also writes a cell reference as a "number"; it was read as 0.
+fn number_or_formula(val: &str) -> Cfvo {
+    match val.trim().parse::<f64>() {
+        Ok(n) => Cfvo::Number(n),
+        Err(_) if val.trim().is_empty() => Cfvo::Number(0.0),
+        Err(_) => Cfvo::Formula(val.to_string()),
     }
 }
 
@@ -47,7 +56,7 @@ fn parse_cfvo_x14(node: &XmlNode) -> Option<Cfvo> {
     match cfvo_type {
         "min" => Some(Cfvo::Min),
         "max" => Some(Cfvo::Max),
-        "num" => Some(Cfvo::Number(val.parse::<f64>().unwrap_or(0.0))),
+        "num" => Some(number_or_formula(val)),
         "percent" => Some(Cfvo::Percent(val.parse::<f64>().unwrap_or(0.0))),
         "percentile" => Some(Cfvo::Percentile(val.parse::<f64>().unwrap_or(0.0))),
         "formula" => Some(Cfvo::Formula(val.to_string())),
@@ -120,7 +129,7 @@ fn parse_x14_data_bars(ws: &XmlNode, theme: &Theme) -> HashMap<String, DataBarEx
 /// Returns the (Icon, color) pair for an Excel (iconSet, iconId) reference.
 /// iconId is 0-based from the lowest bucket to the highest.
 /// Unrecognized sets (e.g. 5Signal) fall back to Circle.
-fn icon_from_excel_id(icon_set: &str, icon_id: u32) -> (Icon, Color) {
+pub(crate) fn icon_from_excel_id(icon_set: &str, icon_id: u32) -> (Icon, Color) {
     let s = |c: &'static str| Color::Rgb(c.to_string());
     // Standard sets are already in icon_set_icons, indexed from lowest to highest.
     if let Some(icons) = icon_set_icons(icon_set) {
@@ -251,8 +260,9 @@ fn parse_x14_icon_set_rule(rule: &XmlNode) -> Option<CfRule> {
     let is_node = rule.children().find(|n| n.has_tag_name("iconSet"))?;
 
     let icon_set_attr = is_node.attribute("iconSet").unwrap_or("3TrafficLights1");
-    let is_custom = is_node.attribute("custom") == Some("1");
-    let show_value = is_node.attribute("showValue") != Some("0");
+    let is_custom = is_on(is_node.attribute("custom"));
+    let show_value = !matches!(is_node.attribute("showValue"), Some("0" | "false"));
+    let reverse = is_on(is_node.attribute("reverse"));
 
     // cfvo values live in <xm:f> children.
     // is_strict=true → >= (gte="1", default); is_strict=false → > (gte="0")
@@ -311,9 +321,13 @@ fn parse_x14_icon_set_rule(rule: &XmlNode) -> Option<CfRule> {
             color,
             thresholds: cfvo_with_strict,
             show_value,
+            reverse,
         })
     } else {
-        let icon_colors = icon_set_icons(icon_set_attr)?;
+        let mut icon_colors = icon_set_icons(icon_set_attr)?;
+        if reverse {
+            icon_colors.reverse();
+        }
         let thresholds: Vec<IconThreshold> = icon_colors
             .into_iter()
             .zip(cfvo_with_strict)
@@ -405,6 +419,11 @@ fn parse_period_type(s: &str) -> Option<PeriodType> {
         "nextYear" => Some(PeriodType::NextYear),
         _ => None,
     }
+}
+
+/// CellX: a boolean attribute that is on.
+fn is_on(value: Option<&str>) -> bool {
+    matches!(value, Some("1" | "true"))
 }
 
 fn rating_count(icon_set_attr: &str) -> Option<u32> {
@@ -512,15 +531,24 @@ pub(super) fn load_conditional_formatting(
                     }
                 }
                 "aboveAverage" => {
-                    if cf_rule.attribute("aboveAverage") == Some("0") {
+                    let std_dev = cf_rule
+                        .attribute("stdDev")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    let equal = is_on(cf_rule.attribute("equalAverage"));
+                    if matches!(cf_rule.attribute("aboveAverage"), Some("0" | "false")) {
                         CfRule::BelowAverage {
                             dxf_id,
                             stop_if_true,
+                            std_dev,
+                            equal,
                         }
                     } else {
                         CfRule::AboveAverage {
                             dxf_id,
                             stop_if_true,
+                            std_dev,
+                            equal,
                         }
                     }
                 }
@@ -615,7 +643,9 @@ pub(super) fn load_conditional_formatting(
                     let is_node = is_nodes[0];
                     // Missing iconSet attribute defaults to 3TrafficLights1 per OOXML spec.
                     let icon_set_attr = is_node.attribute("iconSet").unwrap_or("3TrafficLights1");
-                    let show_value = is_node.attribute("showValue") != Some("0");
+                    let show_value = !matches!(is_node.attribute("showValue"), Some("0" | "false"));
+                    // CellX: the icons in the opposite order.
+                    let reverse = is_on(is_node.attribute("reverse"));
 
                     // Collect cfvo nodes.
                     // is_strict=true → >= (gte="1", default); is_strict=false → > (gte="0")
@@ -640,12 +670,16 @@ pub(super) fn load_conditional_formatting(
                             color,
                             thresholds,
                             show_value,
+                            reverse,
                         }
                     } else {
-                        let icon_colors = match icon_set_icons(icon_set_attr) {
+                        let mut icon_colors = match icon_set_icons(icon_set_attr) {
                             Some(v) => v,
                             None => continue,
                         };
+                        if reverse {
+                            icon_colors.reverse();
+                        }
                         let thresholds = icon_colors
                             .into_iter()
                             .zip(cfvo_vec.into_iter().zip(is_strict_vec))

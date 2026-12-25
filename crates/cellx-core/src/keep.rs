@@ -140,6 +140,8 @@ pub(crate) struct KeptSheet {
     whole: Vec<El>,
     /// Elements CellX writes, for their other attributes.
     attrs: Vec<El>,
+    /// `<protectedRange>` elements: their names and passwords.
+    ranges: Vec<El>,
     sheet_pr: Option<El>,
     view: Option<El>,
     format: Option<El>,
@@ -216,12 +218,14 @@ pub(crate) struct Reader<R: Read + Seek> {
     zip: zip::ZipArchive<R>,
     types: HashMap<String, String>,
     parts: BTreeMap<String, Part>,
+    lost: BTreeSet<&'static str>,
 }
 
-/// Reads what is kept of an opened file. `sheets` are its worksheets, already read.
-pub(crate) fn read(xlsx: &[u8], sheets: &[crate::ooxml::SheetXml], theme: &ironcalc_base::types::Theme) -> Kept {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Kept::default() };
-    let names = crate::ooxml::worksheet_part_names(&mut zip);
+/// Reads what is kept of an opened file, and names what saving will lose.
+/// `sheets` are its worksheets, already read.
+pub(crate) fn read(xlsx: &[u8], sheets: &[crate::ooxml::SheetXml], theme: &ironcalc_base::types::Theme) -> (Kept, Vec<&'static str>) {
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Default::default() };
+    let names = crate::ooxml::sheet_part_names(&mut zip);
     let mut reader = Reader::new(zip);
     let kept = sheets
         .iter()
@@ -324,7 +328,7 @@ fn other_attrs(e: &El, known: &[&str]) -> Vec<(String, String)> {
 impl<R: Read + Seek> Reader<R> {
     pub(crate) fn new(mut zip: zip::ZipArchive<R>) -> Self {
         let types = crate::ooxml::content_types(&mut zip);
-        Reader { zip, types, parts: BTreeMap::new() }
+        Reader { zip, types, parts: BTreeMap::new(), lost: BTreeSet::new() }
     }
 
     fn rels(&mut self, part: &str) -> Vec<Rel> {
@@ -399,6 +403,8 @@ impl<R: Read + Seek> Reader<R> {
                     bare.kids.clear();
                 }
                 out.attrs.push(scope.take(&bare, &mut rels, &all));
+            } else if name == "protectedRanges" {
+                out.ranges = e.els().map(|r| scope.take(r, &mut rels, &all)).collect();
             } else if name == "sheetPr" {
                 out.sheet_pr = Some(scope.take(e, &mut rels, &all));
             } else if name == "sheetFormatPr" {
@@ -429,6 +435,7 @@ impl<R: Read + Seek> Reader<R> {
             }
         }
         out.rows = rows;
+        self.note_losses(&all, rest);
         let extra: Vec<Rel> = all.iter().filter(|r| !r.is(SHEET_RELS_WRITTEN) && !rels.contains(r)).cloned().collect();
         rels.extend(extra);
         for id in self.missing(&rels) {
@@ -442,8 +449,36 @@ impl<R: Read + Seek> Reader<R> {
         out
     }
 
+    /// Names what a worksheet has that CellX neither writes nor keeps.
+    fn note_losses(&mut self, rels: &[Rel], rest: &str) {
+        if rels.iter().any(|r| r.is(&["ctrlProp", "control"])) {
+            self.lost.insert("controls");
+        }
+        // Older controls are only in the drawing that also holds the notes.
+        for r in rels.iter().filter(|r| r.is(&["vmlDrawing"])) {
+            let Target::Part(p) = &r.target else { continue };
+            let xml = crate::ooxml::read_part(&mut self.zip, p).unwrap_or_default();
+            if xml.split("ObjectType=\"").skip(1).any(|t| !t.starts_with("Note\"") && !t.starts_with("Pict\"")) {
+                self.lost.insert("controls");
+            }
+        }
+        if rels.iter().any(|r| r.is(&["oleObject", "package"])) {
+            self.lost.insert("ole");
+        }
+        if ["<top10 ", "<dynamicFilter ", "<iconFilter "].iter().any(|t| rest.contains(t)) {
+            self.lost.insert("filters");
+        }
+        for r in rels.iter().filter(|r| r.is(&["drawing"])) {
+            let Target::Part(p) = &r.target else { continue };
+            let Some(xml) = crate::ooxml::read_part(&mut self.zip, p) else { continue };
+            if let Ok(doc) = roxmltree::Document::parse(&xml) {
+                self.lost.extend(doc.root_element().children().filter(|n| n.is_element()).filter_map(lost_object));
+            }
+        }
+    }
+
     /// Everything but the worksheets. `xlsx` lists all kinds of sheets.
-    pub(crate) fn finish(mut self, sheets: Vec<KeptSheet>, theme: &ironcalc_base::types::Theme) -> Kept {
+    pub(crate) fn finish(mut self, sheets: Vec<KeptSheet>, theme: &ironcalc_base::types::Theme) -> (Kept, Vec<&'static str>) {
         let mut out = Kept { sheets, ..Default::default() };
         let text = |zip: &mut zip::ZipArchive<R>, name: &str| crate::ooxml::read_part(zip, name);
         let all = self.rels(WORKBOOK);
@@ -471,12 +506,15 @@ impl<R: Read + Seek> Reader<R> {
             *slot = text(&mut self.zip, name).as_deref().and_then(parsed).map(Arc::new);
         }
         let macros = all.iter().any(|r| r.is(&["vbaProject"]));
+        if package.iter().any(|r| r.is(&["origin"])) {
+            self.lost.insert("signature");
+        }
         // Buttons a workbook adds to the ribbon run its macros.
         package.retain(|r| !r.is(PACKAGE_RELS_DROPPED) && !(macros && r.is(&["extensibility"])));
         self.follow(&mut package);
         out.package_rels = package;
         out.parts = Arc::new(self.parts);
-        out
+        (out, self.lost.into_iter().collect())
     }
 
     fn package_rels(&mut self) -> Vec<Rel> {
@@ -558,6 +596,23 @@ impl<R: Read + Seek> Reader<R> {
                 _ => {}
             }
         }
+        for (kinds, name) in [
+            (&["vbaProject", "xlMacrosheet", "xlIntlMacrosheet", "dialogsheet"][..], "macros"),
+            (&["powerPivotData"], "data_model"),
+            (&["timelineCache"], "timelines"),
+            (&["revisionHeaders"], "change_log"),
+        ] {
+            if all.iter().any(|r| r.is(kinds)) {
+                self.lost.insert(name);
+            }
+        }
+        // Rich values are also how Excel stores its newer errors, which CellX reads.
+        let structures = all.iter().find(|r| r.is(&["rdRichValueStructure"])).map(|r| r.target.clone());
+        if let Some(Target::Part(p)) = structures {
+            if crate::ooxml::read_part(&mut self.zip, &p).is_some_and(|t| ["_localImage", "_webimage", "_linkedentity"].iter().any(|k| t.contains(k))) {
+                self.lost.insert("cell_data");
+            }
+        }
         for id in self.missing(&rels) {
             book.whole.retain(|e| !points_at(e, &id));
             book.ext.retain(|e| !points_at(e, &id));
@@ -583,6 +638,33 @@ impl<R: Read + Seek> Reader<R> {
         }
         book.rels = rels;
         out.book = Arc::new(book);
+    }
+}
+
+/// What is lost of one object of a drawing, if anything.
+fn lost_object(anchor: roxmltree::Node) -> Option<&'static str> {
+    let object = anchor.children().find(|n| n.is_element() && !matches!(n.tag_name().name(), "from" | "to" | "pos" | "ext" | "clientData"))?;
+    let has = |name: &str| object.descendants().any(|n| n.tag_name().name() == name);
+    let full = |name: &str| object.descendants().any(|n| n.tag_name().name() == name && (n.children().any(|c| c.is_element()) || n.attributes().any(|a| a.value() != "0")));
+    let turned = object.descendants().any(|n| n.has_tag_name("xfrm") && n.attribute("rot").is_some_and(|r| r != "0"));
+    let details = full("srcRect") || full("effectLst") || has("hlinkClick") || turned;
+    if anchor.has_tag_name("absoluteAnchor") {
+        return Some("shapes");
+    }
+    match object.tag_name().name() {
+        "pic" if !has("blip") => Some("shapes"),
+        "pic" => details.then_some("object_details"),
+        "sp" | "cxnSp" if crate::shapes::read_sp(object).is_none() => Some("shapes"),
+        "sp" | "cxnSp" => {
+            let linked = object.attribute("textlink").is_some_and(|t| !t.is_empty());
+            (details || linked || has("gradFill") || has("pattFill") || has("blipFill") || has("prstDash")).then_some("object_details")
+        }
+        "graphicFrame" => (!has("chart") && !has("slicer")).then_some("shapes"),
+        "AlternateContent" if has("timeslicer") => Some("timelines"),
+        "AlternateContent" if object.descendants().any(|n| n.tag_name().name() == "chart") => Some("charts"),
+        // A form control's stand-in, named by its relationship, or a slicer.
+        "AlternateContent" if has("slicer") || object.descendants().any(|n| n.attribute("spid").is_some()) => None,
+        _ => Some("shapes"),
     }
 }
 
@@ -737,6 +819,7 @@ impl Kept {
             };
             let formula = |text: &str| moved(text, &own);
             follow_all(&mut s.whole, &cells, &formula);
+            follow_all(&mut s.ranges, &cells, &formula);
             follow_all(&mut s.ext, &cells, &formula);
             if here && shift.whole() {
                 let flags = if shift.columns { &mut s.cols } else { &mut s.rows };
@@ -956,6 +1039,7 @@ impl KeptSheet {
                 root.insert(e.clone(), WORKSHEET);
             }
         }
+        self.patch_ranges(&mut root);
         add_extensions(&mut root, &self.ext, WORKSHEET);
         if !self.cols.is_empty() {
             if let Some(cols) = root.child_mut("cols") {
@@ -994,6 +1078,31 @@ impl KeptSheet {
         // The panes and the selected cells, unless other rows are frozen now.
         if frozen(view) == frozen(old) {
             view.kids = old.kids.clone();
+        }
+    }
+
+    /// Editable ranges get back their names and passwords while CellX still
+    /// has all their cells unlocked. A range it added keeps the name it gave.
+    fn patch_ranges(&self, root: &mut El) {
+        // One cell is `B2` in one program and `B2:B2` in another.
+        let list = |e: &El| {
+            let cells = e.attr("sqref").unwrap_or_default();
+            cells.split_whitespace().map(|c| if c.contains(':') { c.to_string() } else { format!("{c}:{c}") }).collect::<Vec<_>>()
+        };
+        let protected = root.child("sheetProtection").is_some();
+        let mut kept: Vec<&El> = self.ranges.iter().collect();
+        if protected {
+            let now: Vec<String> = root.child("protectedRanges").map(|r| r.els().flat_map(list).collect()).unwrap_or_default();
+            kept.retain(|r| list(r).iter().all(|cells| now.contains(cells)));
+        }
+        if kept.is_empty() {
+            return;
+        }
+        let ranges = child_of(root, "protectedRanges", WORKSHEET);
+        let named: Vec<String> = kept.iter().flat_map(|r| list(r)).collect();
+        ranges.retain_els(|r| !list(r).iter().all(|cells| named.contains(cells)));
+        for (i, r) in kept.into_iter().enumerate() {
+            ranges.kids.insert(i, Node::El(r.clone()));
         }
     }
 
