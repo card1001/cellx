@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::refs::{column_name, offset_refs, ref_spans, Axis, LAST_COL, LAST_ROW};
+use ironcalc_base::CellShift;
+
+use crate::refs::{column_name, offset_refs, ref_spans, LAST_COL, LAST_ROW};
 use crate::sheetopts::Guard;
 use crate::value::Scalar;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
@@ -519,28 +521,19 @@ impl Workbook {
     }
 
     /// Rows or columns inserted or deleted: ignored cells stay ignored.
-    pub(crate) fn shift_ignored_errors(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        self.ignored_errors.retain_mut(|i| {
+    /// The marks go with their cells; a shift of a part of a range takes it apart.
+    pub(crate) fn shift_ignored_errors(&mut self, sheet: u32, shift: &CellShift) {
+        let entries = std::mem::take(&mut self.ignored_errors);
+        for i in entries {
             if i.sheet != sheet {
-                return true;
+                self.ignored_errors.push(i);
+                continue;
             }
-            let r = &mut i.range;
-            let (first, last, max) = match axis {
-                Axis::Row => (&mut r.r0, &mut r.r1, LAST_ROW),
-                _ => (&mut r.c0, &mut r.c1, LAST_COL),
-            };
-            // A whole column (or row) stays one.
-            if *first == 1 && *last == max {
-                return true;
+            let r = i.range;
+            for (r0, c0, r1, c1) in shift.carry((r.r0, r.c0, r.r1, r.c1)) {
+                self.ignored_errors.push(IgnoredError { range: CellRange { r0, c0, r1, c1 }, ..i.clone() });
             }
-            let moved = |v: i32, deleted: i32| match v {
-                v if v < at => v,
-                v if count < 0 && v < at - count => deleted,
-                v => (v + count).min(max),
-            };
-            (*first, *last) = (moved(*first, at), moved(*last, at - 1));
-            *first <= *last
-        });
+        }
     }
 
     pub(crate) fn ignored_errors_after_sheet_delete(&mut self, sheet: u32) {
