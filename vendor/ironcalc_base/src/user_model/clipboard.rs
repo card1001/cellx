@@ -354,9 +354,9 @@ impl<'a> UserModel<'a> {
                 changes.push((
                     target_row,
                     target_column,
-                    old_value.clone(),
-                    old_style.clone(),
-                    Some(new_value.clone()),
+                    old_value,
+                    old_style,
+                    Some(new_value),
                     value.style.clone(),
                     value.rich,
                 ));

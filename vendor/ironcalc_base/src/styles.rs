@@ -224,14 +224,32 @@ impl Styles {
                     .then_some(index as i32)
             });
         }
-        // CellX: each font, fill and border is compared once, not once for every
-        // format that uses it, and none is copied.
-        let fonts: Vec<bool> = self.fonts.iter().map(|f| *f == style.font).collect();
-        let fills: Vec<bool> = self.fills.iter().map(|f| *f == style.fill).collect();
-        let borders: Vec<bool> = self.borders.iter().map(|b| *b == style.border).collect();
         if style.named != 0 {
             return None;
         }
+        // CellX: nothing is copied to compare it, and with many formats each
+        // font, fill and border is compared once, not for every format using it.
+        if self.cell_xfs.len() <= 64 {
+            return self.find_plain_xf(
+                style,
+                |i| self.fonts[i] == style.font,
+                |i| self.fills[i] == style.fill,
+                |i| self.borders[i] == style.border,
+            );
+        }
+        let fonts: Vec<bool> = self.fonts.iter().map(|f| *f == style.font).collect();
+        let fills: Vec<bool> = self.fills.iter().map(|f| *f == style.fill).collect();
+        let borders: Vec<bool> = self.borders.iter().map(|b| *b == style.border).collect();
+        self.find_plain_xf(style, |i| fonts[i], |i| fills[i], |i| borders[i])
+    }
+
+    fn find_plain_xf(
+        &self,
+        style: &Style,
+        font: impl Fn(usize) -> bool,
+        fill: impl Fn(usize) -> bool,
+        border: impl Fn(usize) -> bool,
+    ) -> Option<i32> {
         for (index, cell_xf) in self.cell_xfs.iter().enumerate() {
             // Only anonymous formats qualify: an xf parented to a named style
             // (xf_id != 0) changes when the style is updated, so visually equal
@@ -239,9 +257,9 @@ impl Styles {
             if cell_xf.xf_id != 0 {
                 continue;
             }
-            if fonts[cell_xf.font_id as usize]
-                && fills[cell_xf.fill_id as usize]
-                && borders[cell_xf.border_id as usize]
+            if font(cell_xf.font_id as usize)
+                && fill(cell_xf.fill_id as usize)
+                && border(cell_xf.border_id as usize)
                 && cell_xf.quote_prefix == style.quote_prefix
                 && cell_xf.checkbox == style.checkbox
                 && cell_xf.protection == style.protection
