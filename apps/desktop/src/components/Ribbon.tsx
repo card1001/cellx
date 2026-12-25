@@ -611,26 +611,26 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                 items={[
                   { label: tr("셀 강조 규칙"), disabled: true },
                   ...(["GreaterThan", "LessThan", "Between", "Equal", "TextContains", "Duplicate"] as HighlightKind[]).map((k) => ({
-                    label: `   ${HIGHLIGHT[k].title}...`,
+                    label: `   ${tr(HIGHLIGHT[k].title)}...`,
                     onClick: () => a.highlight(k),
                   })),
                   { separator: true },
                   { label: tr("상위/하위 규칙"), disabled: true },
                   ...(["Top10", "Bottom10", "AboveAverage", "BelowAverage"] as HighlightKind[]).map((k) => ({
-                    label: `   ${HIGHLIGHT[k].title}...`,
+                    label: `   ${tr(HIGHLIGHT[k].title)}...`,
                     onClick: () => a.highlight(k),
                   })),
                   { separator: true },
                   { label: tr("데이터 막대"), disabled: true },
                   ...DATA_BARS.map((d) => ({
-                    label: `   ${d.label}`,
+                    label: `   ${tr(d.label)}`,
                     icon: <span className="swatch" style={{ background: d.color }} />,
                     onClick: () => a.dataBar(d.color, d.gradient),
                   })),
                   { separator: true },
                   { label: tr("색조"), disabled: true },
                   ...COLOR_SCALES.map((c) => ({
-                    label: `   ${c.label}`,
+                    label: `   ${tr(c.label)}`,
                     icon: <span className="swatch" style={{ background: `linear-gradient(90deg, ${[...c.colors].reverse().join(",")})` }} />,
                     onClick: () => a.colorScale(c.colors),
                   })),
@@ -857,7 +857,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               {SPARK_KINDS.map((k) => (
                 <Btn big key={k.kind} title={`${tr(k.label)} ${tr("스파크라인 삽입")}`} onClick={() => a.insertSparklines(k.kind)}>
                   <span className="ic">{k.icon}</span>
-                  {k.label}
+                  {tr(k.label)}
                 </Btn>
               ))}
             </Group>
@@ -1003,7 +1003,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   <button
                     key={t.name}
                     className={props.table?.style === t.name ? "on" : ""}
-                    title={t.label}
+                    title={tr(t.label)}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => a.formatAsTable(t.name)}
                   >

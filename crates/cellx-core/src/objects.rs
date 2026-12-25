@@ -15,7 +15,7 @@ use crate::extras::{
     ChartData, ChartKind, DateGroup, PivotDef, PivotFilter, PivotSource, PivotValue, ShowAs,
 };
 use crate::ooxml::{self, ChartXml, Marker, MemoXml, SheetParts, EMU_PER_PX};
-use crate::refs::{self, column_name, Axis};
+use crate::refs::{self, column_name};
 use ironcalc_base::CellShift;
 use crate::value::Scalar;
 use crate::workbook::{quote_sheet, CellRange, RecalcStats, Workbook};

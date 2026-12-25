@@ -4281,7 +4281,7 @@ export default function App() {
       </footer>
 
       <footer className="statusbar">
-        <span className="mode">{mode}</span>
+        <span className="mode">{tr(mode)}</span>
         {grouped && (
           <span className="sheet-group" role="status">
             <b>{tr("[그룹]")}</b> {tr("선택한 시트")} {group.indices.length} · {tr("편집이 모든 선택한 시트에 적용됩니다")}

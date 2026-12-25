@@ -376,18 +376,6 @@ pub fn render_header_footer(part: &str, page: usize, pages: usize, file: &str, s
     out
 }
 
-fn shift_index(v: i32, at: i32, count: i32) -> Option<i32> {
-    if count > 0 {
-        Some(if v >= at { v + count } else { v })
-    } else if v >= at && v < at - count {
-        None
-    } else if v >= at - count {
-        Some(v + count)
-    } else {
-        Some(v)
-    }
-}
-
 impl Workbook {
     // ------------------------------------------------------------ tables
 
