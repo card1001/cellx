@@ -861,6 +861,23 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .rich-tools .btn.on { background: var(--accent-soft, #dcdcf7); }
 .rich-preview { min-height: 48px; padding: 8px; border: 1px solid var(--border); background: #fff; color: #000; white-space: pre-wrap; overflow: auto; max-height: 200px; }
 
+/* 함수 인수 도움말·창 */
+.fn-tip { position: fixed; z-index: 120; max-width: min(640px, 90vw); padding: 2px 8px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 2px 8px rgba(0,0,0,.2); font-size: 12px; line-height: 1.6; white-space: normal; }
+.fn-tip .on { font-weight: 700; }
+.fn-tip .link { cursor: pointer; }
+.fn-tip .link:hover { text-decoration: underline; }
+.fn-args { position: fixed; right: 24px; top: 120px; z-index: 110; width: 460px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 12px; }
+.fn-args-body { padding: 8px 12px; overflow: auto; }
+.fn-args-body p { margin: 4px 0; }
+.fn-args-fields label { display: grid; grid-template-columns: 120px 1fr 130px; gap: 6px; align-items: center; margin: 3px 0; }
+.fn-args-fields label.required > span { font-weight: 700; }
+.fn-args-fields span, .fn-args-fields output { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-args-help { min-height: 2.8em; color: inherit; opacity: .85; }
+.fn-args .actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.fn-insert { width: 420px; max-width: 80vw; }
+.fn-list { height: 200px; overflow: auto; margin: 4px 0; padding: 0; list-style: none; border: 1px solid var(--border); }
+.fn-list li { padding: 1px 6px; cursor: pointer; }
+.fn-list li[aria-selected="true"] { background: var(--accent); color: #fff; }
 .error-layer { position: absolute; left: 0; top: 0; pointer-events: none; }
 .error-button { position: absolute; pointer-events: auto; width: 20px; height: 20px; padding: 0; border-radius: 3px; border: 1px solid #b8860b; background: #fff4ce; color: #7a5200; font-weight: 700; cursor: pointer; }
 .error-dialog { width: 520px; }

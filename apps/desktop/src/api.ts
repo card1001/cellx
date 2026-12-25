@@ -11,6 +11,9 @@ export type Scalar =
   | { t: "Error"; v: string };
 
 /** Why Excel would refuse a typed formula (see `Workbook::formula_problem`). */
+/** 함수 인수 창의 미리 보기 결과. */
+export type FormulaPreview = { kind: "value"; text: string; error: boolean } | { kind: "invalid" } | { kind: "skipped" };
+
 export type FormulaProblem = { kind: "syntax" } | { kind: "too_many"; function: string } | { kind: "too_few"; function: string };
 
 export interface BorderView {
@@ -1828,6 +1831,8 @@ const commands = {
   validationAt: (sheet: number, row: number, col: number) => invoke<Validation | null>("validation_at", { sheet, row, col }),
   /** One rule over all the ranges; null takes the rules there away. */
   setValidation: (sheet: number, ranges: Range[], rule: Validation | null) => invoke<RecalcStats>("set_validation_of", { sheet, ranges, rule }),
+  previewFormula: (sheet: number, row: number, col: number, expression: string) =>
+    invoke<FormulaPreview>("preview_formula", { sheet, row, col, expression }),
   formulaProblem: (sheet: number, row: number, col: number, input: string) =>
     invoke<FormulaProblem | null>("formula_problem", { sheet, row, col, input }),
   validateInput: (sheet: number, row: number, col: number, input: string) =>

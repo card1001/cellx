@@ -1,0 +1,318 @@
+SUM|Adds all the arguments
+SUMIF|Adds the cells that meet a condition
+SUMIFS|Adds values that meet all of several conditions
+SUMPRODUCT|Multiplies matching items of arrays and adds the products
+SUBTOTAL|Returns a subtotal using the chosen method (sum, average and so on)
+AGGREGATE|Aggregates values, optionally skipping errors or hidden rows
+AVERAGE|Returns the arithmetic mean of the arguments
+AVERAGEA|Averages values, counting text and logical values too
+AVERAGEIF|Averages the cells that meet a condition
+AVERAGEIFS|Averages values that meet all of several conditions
+COUNT|Counts the items that are numbers
+COUNTA|Counts the items that are not empty
+COUNTBLANK|Counts empty cells
+COUNTIF|Counts the cells that meet a condition
+COUNTIFS|Counts entries that meet all of several conditions
+MAX|Returns the largest value
+MIN|Returns the smallest value
+MAXIFS|Returns the largest value among those that meet the conditions
+MINIFS|Returns the smallest value among those that meet the conditions
+MEDIAN|Returns the median
+MODE|Returns the most frequent value
+MODE.SNGL|Returns the single most frequent value
+LARGE|Returns the k-th largest value
+SMALL|Returns the k-th smallest value
+RANK|Returns the rank of a number in a list
+RANK.EQ|Returns a rank; equal values share it
+RANK.AVG|Returns a rank; equal values get the average rank
+PERCENTILE|Returns the k-th percentile
+PERCENTILE.INC|Returns a percentile, with 0 and 1 included
+QUARTILE|Returns a quartile
+STDEV|Estimates the standard deviation from a sample
+STDEV.S|Estimates the standard deviation from a sample
+STDEV.P|Returns the standard deviation of a population
+VAR|Estimates the variance from a sample
+VAR.S|Estimates the variance from a sample
+VAR.P|Returns the variance of a population
+CORREL|Returns the correlation coefficient of two data sets
+FORECAST|Predicts a value from a linear trend
+FORECAST.LINEAR|Predicts a value from a linear trend
+FORECAST.ETS|Predicts a value with exponential smoothing that follows seasons
+TREND|Returns values along a linear trend
+SLOPE|Returns the slope of the regression line
+INTERCEPT|Returns where the regression line crosses the y axis
+FREQUENCY|Counts how many values fall into each bin
+IF|Returns one value when a condition is true and another when it is not
+IFS|Returns the value of the first condition that is true
+IFERROR|Returns a substitute when the value is an error
+IFNA|Returns a substitute when the value is #N/A
+AND|TRUE when every condition is true
+OR|TRUE when any condition is true
+NOT|Reverses a logical value
+XOR|TRUE when an odd number of conditions are true
+SWITCH|Returns the result matching the value of an expression
+TRUE|Returns TRUE
+FALSE|Returns FALSE
+LET|Names values so the formula can reuse them
+LAMBDA|Creates a function with its own parameters
+MAP|Applies a LAMBDA to every value and returns an array
+REDUCE|Accumulates values into one result with a LAMBDA
+BYROW|Applies a LAMBDA to each row
+BYCOL|Applies a LAMBDA to each column
+XLOOKUP|Finds a value and returns the item at the same position
+VLOOKUP|Searches the first column of a table and returns a value from that row
+HLOOKUP|Searches the first row of a table and returns a value from that column
+LOOKUP|Looks up a value in sorted data and returns its counterpart
+INDEX|Returns the item at a given row and column of a range
+MATCH|Returns the position of a value in a range
+XMATCH|Returns the position of a value, with search options
+OFFSET|Returns a reference shifted from a starting point
+INDIRECT|Turns an address written as text into a reference
+ADDRESS|Builds a cell address as text from row and column numbers
+CHOOSE|Picks the value with a given number
+ROW|Returns the row number of a reference
+ROWS|Counts the rows of a reference or array
+COLUMN|Returns the column number of a reference
+COLUMNS|Counts the columns of a reference or array
+TRANSPOSE|Swaps rows and columns
+FILTER|Keeps only the rows or columns that meet a condition
+SORT|Returns a sorted copy of a range
+SORTBY|Sorts by the values of other ranges
+UNIQUE|Returns values without duplicates
+TAKE|Takes rows or columns from the start or end of an array
+DROP|Removes rows or columns from the start or end of an array
+VSTACK|Stacks arrays on top of each other
+HSTACK|Puts arrays side by side
+CHOOSECOLS|Picks chosen columns of an array
+CHOOSEROWS|Picks chosen rows of an array
+GROUPBY|Builds a summary table grouped by rows
+PIVOTBY|Builds a summary table grouped by rows and columns
+GETPIVOTDATA|Reads a value from a pivot table
+HYPERLINK|Creates a clickable link
+DQUERY|Runs SQL on data sheets and spills the result
+ROUND|Rounds to a number of digits
+ROUNDUP|Rounds away from zero
+ROUNDDOWN|Rounds toward zero
+INT|Rounds down to the nearest integer
+TRUNC|Cuts off the decimal part
+MROUND|Rounds to the nearest multiple
+CEILING|Rounds up to a multiple
+FLOOR|Rounds down to a multiple
+ABS|Returns the absolute value
+MOD|Returns the remainder of a division
+QUOTIENT|Returns the integer part of a division
+POWER|Raises a number to a power
+SQRT|Returns the square root
+EXP|Returns e raised to a power
+LN|Returns the natural logarithm
+LOG|Returns the logarithm to a given base
+PI|Returns pi
+PRODUCT|Multiplies all the arguments
+RAND|Returns a random number from 0 up to 1
+RANDBETWEEN|Returns a random integer between two numbers
+RANDARRAY|Returns an array of random numbers
+SEQUENCE|Returns an array of numbers in sequence
+CONCAT|Joins text, ranges included
+CONCATENATE|Joins text items
+TEXTJOIN|Joins text with a delimiter
+TEXTSPLIT|Splits text at delimiters
+TEXTBEFORE|Returns the text before a delimiter
+TEXTAFTER|Returns the text after a delimiter
+LEFT|Returns characters from the start of text
+RIGHT|Returns characters from the end of text
+MID|Returns characters from the middle of text
+LEN|Counts the characters
+FIND|Finds text within text; case matters
+SEARCH|Finds text within text; ignores case, allows wildcards
+SUBSTITUTE|Replaces given text with other text
+REPLACE|Replaces characters at a position
+TRIM|Removes extra spaces
+CLEAN|Removes non-printing characters
+UPPER|Converts to upper case
+LOWER|Converts to lower case
+PROPER|Capitalizes each word
+TEXT|Formats a value as text with a number format
+VALUE|Converts text to a number
+NUMBERVALUE|Converts text to a number with chosen separators
+EXACT|Checks whether two texts are identical
+REPT|Repeats text
+CHAR|Returns the character for a code
+CODE|Returns the code of the first character
+FIXED|Formats a number as text with fixed decimals
+REGEXTEST|Checks whether text matches a pattern
+REGEXEXTRACT|Extracts the parts that match a pattern
+REGEXREPLACE|Replaces the parts that match a pattern
+TODAY|Returns today's date
+NOW|Returns the current date and time
+DATE|Builds a date from year, month and day
+TIME|Builds a time from hour, minute and second
+YEAR|Returns the year of a date
+MONTH|Returns the month of a date
+DAY|Returns the day of the month
+HOUR|Returns the hour
+MINUTE|Returns the minute
+SECOND|Returns the second
+WEEKDAY|Returns the day of the week as a number
+WEEKNUM|Returns the week number in the year
+EDATE|Returns the date a number of months away
+EOMONTH|Returns the last day of a month some months away
+DATEDIF|Returns the difference between dates in years, months or days
+DAYS|Returns the number of days between two dates
+NETWORKDAYS|Counts working days between two dates
+WORKDAY|Returns the date a number of working days away
+YEARFRAC|Returns the span between dates as a fraction of years
+DATEVALUE|Converts a date written as text to a serial number
+ISBLANK|Checks for an empty cell
+ISNUMBER|Checks for a number
+ISTEXT|Checks for text
+ISERROR|Checks for any error value
+ISNA|Checks for #N/A
+ISFORMULA|Checks whether a cell holds a formula
+NA|Returns the #N/A error
+CELL|Returns information about a cell
+PMT|Returns the periodic payment of a loan or saving at a fixed rate
+IPMT|Returns the interest part of a payment
+PPMT|Returns the principal part of a payment
+PV|Returns the present value
+FV|Returns the future value
+NPV|Returns the net present value at a discount rate
+XNPV|Returns net present value for dated cash flows
+IRR|Returns the internal rate of return
+XIRR|Returns the internal rate of return for dated cash flows
+RATE|Returns the interest rate per period
+NPER|Returns the number of payment periods
+EFFECT|Returns the effective annual rate
+SLN|Returns straight-line depreciation
+DB|Returns fixed declining-balance depreciation
+@number|A number, or a cell or range with numbers
+@value|A value or cell reference
+@text|Text, or a cell with text
+@array|A range or array
+@range|The cells to test
+@criteria|The condition that selects cells, such as ">10"
+@criteria_range|The range checked by the condition
+@sum_range|The cells to add; range when omitted
+@SUMIFS.sum_range|The cells to add
+@average_range|The cells to average
+@max_range|The cells to take the maximum from
+@min_range|The cells to take the minimum from
+@k|Which position to return
+@logical|A condition that is TRUE or FALSE
+@logical_test|The condition to test
+@value_if_true|The value when the condition is true
+@value_if_false|The value when the condition is false
+@value_if_error|The value to use for an error
+@value_if_na|The value to use for #N/A
+@expression|The expression to compare
+@result|The value returned on a match
+@lookup_value|The value to find
+@lookup_array|Where to search
+@lookup_vector|A single row or column to search
+@result_vector|A single row or column of results
+@return_array|Where the results come from
+@if_not_found|The value when nothing is found
+@match_mode|How to match: 0 exact, -1 next smaller, 1 next larger, 2 wildcard
+@TEXTBEFORE.match_mode|Case: 0 sensitive, 1 ignore
+@TEXTAFTER.match_mode|Case: 0 sensitive, 1 ignore
+@TEXTSPLIT.match_mode|Case: 0 sensitive, 1 ignore
+@search_mode|Direction: 1 first to last, -1 last to first, 2 or -2 binary
+@table_array|The table to search
+@col_index_num|The column number of the result
+@row_index_num|The row number of the result
+@range_lookup|TRUE approximate (sorted data), FALSE exact
+@match_type|1 largest not above, 0 exact, -1 smallest not below
+@row_num|Row number
+@column_num|Column number
+@col_num|A column number to take
+@area_num|Which of several areas
+@reference|A cell or range reference
+@ref|A reference
+@ref_text|Text that holds an address
+@a1|TRUE for A1 style, FALSE for R1C1
+@rows|Number of rows; negative counts the other way
+@cols|Columns to move
+@columns|Number of columns
+@height|Rows of the result
+@width|Columns of the result
+@include|TRUE/FALSE array telling what to keep
+@if_empty|The value when nothing remains
+@sort_index|The row or column number to sort by
+@sort_order|1 ascending, -1 descending
+@by_col|TRUE to work by columns
+@by_array|The range to sort by
+@exactly_once|TRUE keeps only values that occur once
+@delimiter|The delimiter
+@col_delimiter|The delimiter between columns
+@row_delimiter|The delimiter between rows
+@ignore_empty|TRUE skips empty values
+@instance_num|Which occurrence
+@pad_with|The value for missing places
+@format_text|A number format such as "#,##0"
+@find_text|The text to find
+@within_text|The text to search in
+@start_num|Starting position
+@num_chars|Number of characters
+@old_text|The text to replace
+@new_text|The new text
+@pattern|A regular expression
+@replacement|The replacement
+@number_times|How many times
+@decimals|Decimal places
+@num_digits|Digits to keep; negative rounds left of the point
+@significance|The multiple to round to
+@multiple|The multiple
+@divisor|The divisor
+@numerator|The dividend
+@denominator|The divisor
+@power|The exponent
+@base|The base of the logarithm
+@function_num|Method number, such as 9 for sum
+@options|Number that says what to skip
+@rate|Interest or discount rate per period
+@nper|Total number of payments
+@per|The period of interest
+@pmt|Payment per period
+@pv|Present value or principal
+@fv|Future value or balance
+@type|When paid: 0 end, 1 start of period
+@values|Cash flows
+@dates|Dates of the cash flows
+@guess|A first guess
+@cost|Initial cost
+@salvage|Salvage value
+@life|Useful life in periods
+@period|The period to depreciate
+@date|A date
+@start_date|Start date
+@end_date|End date
+@serial_number|A date or time value
+@year|Year
+@month|Month
+@day|Day
+@hour|Hour
+@minute|Minute
+@second|Second
+@months|Months; negative goes back
+@days|Working days; negative goes back
+@holidays|Holidays to leave out
+@unit|Unit: "Y", "M", "D" and so on
+@return_type|Numbering scheme
+@known_ys|Known y values
+@known_xs|Known x values
+@x|The value to evaluate at
+@lambda|The LAMBDA to apply
+@initial_value|Starting value
+@name|A name for a value
+@name_value|The value of the name
+@calculation|The formula that uses the names
+@row_fields|Columns to group into rows
+@col_fields|Columns to group into columns
+@function|The aggregating function
+@sql|The SELECT statement to run
+@link_location|Where the link goes
+@friendly_name|Text shown in the cell
+@index_num|Number of the value to pick
+@data_field|Name of the value field
+@pivot_table|A cell in the pivot table
+@bottom|Smallest integer
+@top|Largest integer
