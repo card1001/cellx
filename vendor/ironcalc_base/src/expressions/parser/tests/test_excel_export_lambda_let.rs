@@ -85,3 +85,30 @@ fn shadowed_variables_are_prefixed_in_both_scopes() {
         "_xlfn.LAMBDA(_xlpm.x,_xlfn.LET(_xlpm.x,_xlpm.x+1,_xlpm.x*2))"
     );
 }
+
+/// CellX: which functions a file spells with `_xlfn.`. Excel shows `#NAME?` for a
+/// newer function without it, and for an older one with it.
+#[test]
+fn functions_are_spelled_as_excel_reads_them() {
+    let mut p = parser();
+    for (typed, file) in [
+        ("CEILING(1,2)", "CEILING(1,2)"),
+        ("ISO.CEILING(1,2)", "ISO.CEILING(1,2)"),
+        ("GAMMALN(3)", "GAMMALN(3)"),
+        ("CEILING.MATH(1)", "_xlfn.CEILING.MATH(1)"),
+        ("DAYS(2,1)", "_xlfn.DAYS(2,1)"),
+        ("FORECAST(1,A1:A2,B1:B2)", "FORECAST(1,A1:A2,B1:B2)"),
+        ("FORECAST.LINEAR(1,A1:A2,B1:B2)", "_xlfn.FORECAST.LINEAR(1,A1:A2,B1:B2)"),
+        ("GAMMA.DIST(1,2,3,TRUE)", "_xlfn.GAMMA.DIST(1,2,3,TRUE)"),
+        ("GAUSS(1)", "_xlfn.GAUSS(1)"),
+        ("IMSECH(1)", "_xlfn.IMSECH(1)"),
+        ("WEBSERVICE(A1)", "_xlfn.WEBSERVICE(A1)"),
+        ("_xlfn.SOMETHING.NEW(A1)", "_xlfn.SOMETHING.NEW(A1)"),
+    ] {
+        let once = to_excel_string(&p.parse(typed, &cell()), &cell());
+        assert_eq!(once, file);
+        // Read back from the file, as the import does it.
+        let internal = to_english_string(&p.parse(&once, &cell()), &cell());
+        assert_eq!(to_excel_string(&p.parse(&internal, &cell()), &cell()), file);
+    }
+}

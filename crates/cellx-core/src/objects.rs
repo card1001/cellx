@@ -668,9 +668,9 @@ impl Workbook {
     pub(crate) fn to_marker(&self, sheet: u32, a: &Anchor) -> (Marker, Marker) {
         let from = Marker {
             col: a.col - 1,
-            col_off: (a.dx * EMU_PER_PX) as i64,
+            col_off: (a.dx * EMU_PER_PX).round() as i64,
             row: a.row - 1,
-            row_off: (a.dy * EMU_PER_PX) as i64,
+            row_off: (a.dy * EMU_PER_PX).round() as i64,
         };
         let mut rest = a.dx + a.width;
         let mut c = a.col;
@@ -686,9 +686,9 @@ impl Workbook {
         }
         let to = Marker {
             col: c - 1,
-            col_off: (rest * EMU_PER_PX) as i64,
+            col_off: (rest * EMU_PER_PX).round() as i64,
             row: r - 1,
-            row_off: (rest_y * EMU_PER_PX) as i64,
+            row_off: (rest_y * EMU_PER_PX).round() as i64,
         };
         (from, to)
     }
@@ -906,7 +906,7 @@ impl Workbook {
                 self.filters.retain(|x| x.sheet != f.sheet);
                 self.filters.push(f);
             }
-            self.validations.extend(validations.into_iter().filter(|v| v.kind != crate::datatools::ValidationKind::Any));
+            self.validations.extend(validations.into_iter().filter(|v| v.has_effect()));
         }
         self.resolve_color_filters(xlsx);
     }
@@ -1649,28 +1649,20 @@ impl Workbook {
         if let Some(n) = number {
             cols.push(format!("{} INTEGER", quote_ident(n)));
         }
-        let mut sql = format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", "));
-        for (at, chunk) in rows.chunks(500).enumerate() {
-            let values: Vec<String> = chunk
-                .iter()
-                .zip(&sheet_rows[at * 500..])
-                .map(|(row, sheet_row)| {
-                    let vals: Vec<String> = row
-                        .iter()
-                        .zip(&numeric)
-                        .map(|(v, num)| match v {
-                            Scalar::Empty => "NULL".into(),
-                            Scalar::Number(n) if *num => format!("{n}"),
-                            other => format!("'{}'", key_text(other).replace('\'', "''")),
-                        })
-                        .chain(number.map(|_| sheet_row.to_string()))
-                        .collect();
-                    format!("({})", vals.join(", "))
+        self.data().execute_internal(&format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", ")))?;
+        use duckdb::types::Value;
+        let values = rows.iter().zip(&sheet_rows).map(|(row, sheet_row)| {
+            row.iter()
+                .zip(&numeric)
+                .map(|(v, num)| match v {
+                    Scalar::Empty => Value::Null,
+                    Scalar::Number(n) if *num => Value::Double(*n),
+                    other => Value::Text(key_text(other)),
                 })
-                .collect();
-            sql.push_str(&format!("INSERT INTO {t} VALUES {};", values.join(", ")));
-        }
-        self.data().execute_internal(&sql)
+                .chain(number.map(|_| Value::Int(*sheet_row)))
+                .collect()
+        });
+        self.data().append_rows(PIVOT_TABLE, values)
     }
 
     /// The rows a pivot reads: the source with its filters applied and its

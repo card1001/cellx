@@ -189,7 +189,7 @@ impl<'a> UserModel<'a> {
                     sheet,
                     row,
                     column,
-                    old_value: Box::new(old_value),
+                    old_value: std::sync::Arc::new(old_value),
                     name: name.to_string(),
                 });
             }

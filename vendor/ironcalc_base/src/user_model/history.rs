@@ -1,5 +1,6 @@
 use crate::types::{CellStyleXfs, CellStyles, CellXfs};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bitcode::{Decode, Encode};
 
@@ -95,8 +96,9 @@ pub(crate) enum Diff {
         sheet: u32,
         row: i32,
         column: i32,
-        old_value: Box<Option<Style>>,
-        new_value: Box<Style>,
+        // CellX: cells that had the same style share one copy of it.
+        old_value: Arc<Option<Style>>,
+        new_value: Arc<Style>,
     },
     // Unlike `SetCellStyle`, applying a named style is recorded by name so that
     // redo re-links the cell to the style instead of copying its formatting.
@@ -104,7 +106,7 @@ pub(crate) enum Diff {
         sheet: u32,
         row: i32,
         column: i32,
-        old_value: Box<Option<Style>>,
+        old_value: Arc<Option<Style>>,
         name: String,
     },
     // Column and Row diffs
