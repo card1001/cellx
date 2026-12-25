@@ -10,7 +10,9 @@ use crate::error::{CellxError, Result};
 use crate::extras::Anchor;
 use crate::pictures::{image_info, Blob, Picture};
 use crate::sheetopts::Guard;
-use crate::workbook::{column_name, quote_sheet, CellRange, Workbook};
+use crate::extras::parse_range;
+use crate::refs::column_name;
+use crate::workbook::{quote_sheet, CellRange, Workbook};
 
 /// The link of a picture whose cells were deleted.
 pub const BROKEN_LINK: &str = "#REF!";
@@ -169,7 +171,7 @@ impl Workbook {
     /// not follow (a name, another workbook).
     pub(crate) fn link_from_camera(&self, sheet: u32, cell_range: &str) -> Option<String> {
         let text = cell_range.trim().trim_start_matches('=');
-        let (on, r0, c0, r1, c1) = crate::refs::parse_range(text)?;
+        let (on, r0, c0, r1, c1) = parse_range(text)?;
         let names = self.sheet_names();
         let name = match on {
             Some(n) => names.iter().find(|x| x.eq_ignore_ascii_case(&n))?,
