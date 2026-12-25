@@ -523,7 +523,12 @@ impl Model<'_> {
             let (Some(original), Some(current)) = (at(&root, &path), at(&tree, &path).cloned()) else { continue };
             let is_root = path.is_empty();
             let result = if is_root {
-                self.compute_formula_node(original, cell)
+                // A blocked spill and a circular reference are the cell's to
+                // report; the formula alone does not come to them.
+                match self.evaluate_cell(cell) {
+                    stored @ CalcResult::Error { error: Error::SPILL | Error::CIRC, .. } => stored,
+                    _ => self.compute_formula_node(original, cell),
+                }
             } else {
                 self.value_in(original, &scope, cell)
             };
