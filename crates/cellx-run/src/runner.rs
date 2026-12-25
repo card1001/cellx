@@ -546,14 +546,7 @@ fn sheet_index(wb: &Workbook, name: &str) -> Option<u32> {
 fn write_output(wb: &mut Workbook, output: &ReportOutput, temp: &Path) -> cellx_core::Result<()> {
     match output {
         ReportOutput::Workbook { sheets, data_sheets: true, .. } => wb.save_xlsx_with_data_sheets(temp, sheets.as_deref()),
-        ReportOutput::Workbook { sheets, .. } => {
-            let bytes = match sheets {
-                Some(names) => wb.xlsx_bytes_of_sheets(names)?,
-                None => wb.xlsx_bytes()?,
-            };
-            fs::write(temp, bytes)?;
-            Ok(())
-        }
+        ReportOutput::Workbook { sheets, .. } => wb.write_xlsx_of_sheets(temp, sheets.as_deref()),
         ReportOutput::DataSheet { table, encoding, .. } => wb.data().export_view(table, temp, encoding.as_deref(), None, &[]),
         ReportOutput::SheetCsv { sheet, encoding, .. } => {
             let index = sheet_index(wb, sheet).ok_or_else(|| cellx_core::CellxError::Project(format!("시트가 없습니다: {sheet}")))?;

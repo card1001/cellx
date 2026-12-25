@@ -8,13 +8,11 @@
 //! type guessing — so a column of codes such as `00123` stays text, and a
 //! date column stays a date.
 
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Data sheets are not imported from an encrypted workbook: its rows would be
-/// written to temporary files unencrypted.
+/// Data sheets are not imported from an encrypted workbook: that takes its
+/// password, and the rows would go to a workbook that may have none.
 fn refuse_encrypted(path: &Path) -> Result<()> {
     if crate::crypt::file_is_compound(path) && std::fs::read(path).is_ok_and(|b| crate::crypt::is_encrypted(&b)) {
         return Err(CellxError::Encryption("암호로 보호된 파일은 데이터 시트로 가져올 수 없습니다. 파일 → 열기로 여세요".into()));
@@ -27,6 +25,7 @@ use calamine::{open_workbook_auto, Data, Range, Reader, SheetType};
 use super::{is_valid_table_name, DataStore, TableInfo};
 use crate::error::{CellxError, Result};
 use crate::job::JobPhase;
+use crate::sealed::TempText;
 
 /// File extensions read as spreadsheets rather than as CSV.
 pub const SPREADSHEET_EXTENSIONS: &[&str] = &["xlsx", "xlsm", "xlsb", "xls", "ods"];
@@ -362,28 +361,25 @@ impl DataStore {
     }
 
     fn import_range_inner(&mut self, range: &Range<Data>, table: &str, header: bool) -> Result<TableInfo> {
-        static ID: AtomicU64 = AtomicU64::new(1);
-        let id = ID.fetch_add(1, Ordering::Relaxed);
-        let temp = std::env::temp_dir().join(format!("cellx-sheet-{}-{id}.csv", std::process::id()));
-        let result = (|| -> Result<TableInfo> {
-            let columns = self.write_range_csv(range, header, &temp)?;
-            let spec = columns
-                .iter()
-                .map(|(name, kind)| format!("'{}': '{}'", name.replace('\'', "''"), kind.sql()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let reader = format!(
-                "read_csv(?, header = false, auto_detect = false, delim = ',', quote = '\"', escape = '\"', \
-                 allow_quoted_nulls = false, columns = {{{spec}}})"
-            );
-            self.import_with_reader(&temp, table, reader)
-        })();
-        let _ = fs::remove_file(&temp);
-        result
+        let mut columns = Vec::new();
+        let temp = TempText::write::<CellxError>("csv", |out| {
+            columns = self.write_range_csv(range, header, out)?;
+            Ok(())
+        })?;
+        let spec = columns
+            .iter()
+            .map(|(name, kind)| format!("'{}': '{}'", name.replace('\'', "''"), kind.sql()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let reader = format!(
+            "read_csv(?, header = false, auto_detect = false, delim = ',', quote = '\"', escape = '\"', \
+             allow_quoted_nulls = false, columns = {{{spec}}})"
+        );
+        self.import_with_reader(&temp, table, reader)
     }
 
-    /// Writes the cells to `temp` and returns each column's name and type.
-    fn write_range_csv(&self, range: &Range<Data>, header: bool, temp: &Path) -> Result<Vec<(String, Kind)>> {
+    /// Writes the cells to `out` and returns each column's name and type.
+    fn write_range_csv(&self, range: &Range<Data>, header: bool, out: &mut dyn Write) -> Result<Vec<(String, Kind)>> {
         let (height, width) = range.get_size();
         if height == 0 || width == 0 || (header && height == 1 && width == 0) {
             return Err(CellxError::Xlsx("시트가 비어 있습니다".into()));
@@ -406,7 +402,6 @@ impl DataStore {
             }
         }
 
-        let mut out = BufWriter::with_capacity(1 << 20, File::create(temp)?);
         let mut line = String::new();
         for (i, row) in rows.enumerate() {
             line.clear();
@@ -541,7 +536,7 @@ mod tests {
             schema.iter().map(|c| (c.name.as_str(), c.sql_type.as_str())).collect::<Vec<_>>(),
             types
         );
-        let _ = fs::remove_file(path);
+        let _ = std::fs::remove_file(path);
     }
 
     /// `CELLX_XLSX=/path/big.xlsx cargo test -p cellx-core --release --lib -- --ignored --nocapture measure_xlsx`

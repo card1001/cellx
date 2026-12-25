@@ -505,7 +505,7 @@ impl Workbook {
                 // The reader's own message could quote the decrypted file.
                 let mut wb = Self::from_xlsx_package(&package, &name)
                     .map_err(|_| CellxError::Xlsx("복호화한 내용을 통합 문서로 읽지 못했습니다".into()))?;
-                wb.password = password.map(crate::crypt::Password::new);
+                wb.set_password(password.map(crate::crypt::Password::new))?;
                 Ok(wb)
             }
             None => Self::from_xlsx_package(&bytes, &name),
@@ -634,27 +634,41 @@ impl Workbook {
         if self.data_path.as_deref() == Some(path) {
             return Ok(());
         }
-        self.persist_with(path, DataStore::open)
+        self.persist_with(path, None)
     }
 
     /// The same, to a new working folder that goes with the workbook.
     pub(crate) fn persist_data_to_work_dir(&mut self) -> Result<()> {
         let dir = crate::tempdir::WorkDir::new()?;
         let path = dir.path().join("data.duckdb");
-        self.persist_with(&path, |p| DataStore::open_in_work_dir(p, dir))
+        self.persist_with(&path, Some(dir))
     }
 
-    fn persist_with(&mut self, path: &Path, open: impl FnOnce(&Path) -> Result<DataStore>) -> Result<()> {
-        drop(DataStore::open(path)?);
-        let p = path.to_string_lossy().replace('\'', "''");
-        let mut sql = format!("ATTACH '{p}' AS _dest;");
-        for t in self.data.table_names()? {
-            let q = crate::data::quote_ident(&t);
-            sql.push_str(&format!("CREATE OR REPLACE TABLE _dest.{q} AS SELECT * FROM {q};"));
+    /// Moves the data sheets to a plain working file, or for a protected
+    /// workbook to one under a new key; to memory again when there are none.
+    pub(crate) fn rehouse_data(&mut self) -> Result<()> {
+        if !self.data.table_names()?.is_empty() {
+            return self.persist_data_to_work_dir();
         }
-        sql.push_str("DETACH _dest;");
-        self.data.execute_internal(&sql)?;
-        self.data = open(path)?;
+        self.data = if self.password.is_some() { DataStore::open_in_memory_protected()? } else { DataStore::open_in_memory()? };
+        self.data_path = None;
+        self.cache.clear();
+        Ok(())
+    }
+
+    fn persist_with(&mut self, path: &Path, dir: Option<crate::tempdir::WorkDir>) -> Result<()> {
+        let key = match (&self.password, &dir) {
+            (Some(_), Some(_)) => Some(crate::duck_secure::FileKey::random()?),
+            // A place the caller chose would hold the data as it is.
+            (Some(_), None) => return Err(CellxError::Encryption("암호로 보호한 통합 문서의 데이터는 따로 저장할 수 없습니다".into())),
+            (None, _) => None,
+        };
+        self.data.copy_tables_to(path, key.as_ref())?;
+        self.data = match (key, dir) {
+            (Some(key), Some(dir)) => DataStore::open_encrypted(path, dir, key)?,
+            (_, Some(dir)) => DataStore::open_in_work_dir(path, dir)?,
+            (_, None) => DataStore::open(path)?,
+        };
         self.data_path = Some(path.to_path_buf());
         self.cache.clear();
         Ok(())
@@ -2265,6 +2279,16 @@ impl Workbook {
         crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
     }
 
+    /// Writes the workbook (only `sheets`, when given) as an xlsx file,
+    /// encrypted when it has a password.
+    pub fn write_xlsx_of_sheets(&self, path: &Path, sheets: Option<&[String]>) -> Result<()> {
+        let book = match sheets {
+            Some(names) => self.xlsx_bytes_of_sheets(names)?,
+            None => self.xlsx_bytes()?,
+        };
+        Ok(std::fs::write(path, self.sealed(book)?)?)
+    }
+
     /// Saves as xlsx like [`Workbook::save_xlsx`] (only `sheets`, when given)
     /// with every data sheet added as tabs after the sheets: all its rows,
     /// as values, split at 1,048,575 rows (`이름 (2)`, …). Formulas that use
@@ -2276,9 +2300,10 @@ impl Workbook {
             None => self.xlsx_bytes()?,
         };
         let tables = self.data.table_names()?;
-        // The rows are streamed to a file as they are: not for a protected book.
-        if self.password.is_some() && !tables.is_empty() {
-            return Err(crate::crypt::data_sheets_refused());
+        if let (Some(password), false) = (self.password.clone(), tables.is_empty()) {
+            return crate::crypt::write_sealed_file(path, &password, true, |out| {
+                self.data.write_sealed_xlsx_with_data_sheets(&book, &tables, out)
+            });
         }
         let tmp = path.with_extension("cellx-tmp.xlsx");
         let written = if tables.is_empty() {

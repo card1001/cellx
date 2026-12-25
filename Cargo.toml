@@ -12,6 +12,8 @@ repository = "https://github.com/card1001/cellx"
 ironcalc = "0.9.1"
 ironcalc_base = "0.9.1"
 duckdb = { version = "1.20001.0", features = ["bundled", "json", "parquet"] }
+# The same crate `duckdb` uses, for crates/cellx-core/native; no features of its own.
+libduckdb-sys = { version = "1.20001.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

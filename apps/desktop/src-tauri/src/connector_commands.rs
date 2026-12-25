@@ -221,7 +221,7 @@ pub async fn cancel_connector_fetch(id: String) -> CmdResult<bool> {
 /// Fetches a remote connector's data into a temporary CSV for import, with
 /// the app's credentials (the OS store only). A database fetch can be
 /// cancelled from the dialog while it runs.
-pub(crate) async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+pub(crate) async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<cellx_core::sealed::TempText> {
     let cancel = cellx_connect::Cancel::new();
     let database = refresh::is_database(&connector.source_type);
     if database {

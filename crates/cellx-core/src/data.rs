@@ -17,6 +17,8 @@ use crate::error::{CellxError, Result};
 use crate::value::{from_duckdb, Scalar};
 use crate::job::{JobMonitor, JobPhase};
 use crate::sql_guard;
+use crate::duck_secure::{self, Database, FileKey};
+use crate::sealed::TempText;
 use crate::tempdir::WorkDir;
 use crate::transform::{TransformPipeline, TransformPlan, TransformStep, TransformValue};
 
@@ -272,6 +274,10 @@ pub struct DataStore {
     page_count: Option<CachedCount>,
     /// Which database this store is connected to; shared by its `share`s.
     db_id: u64,
+    /// Closed with the last connection (fields drop in order).
+    _database: Arc<Database>,
+    /// The key of the attached working file of a protected workbook.
+    key: Option<FileKey>,
     /// Dropped after the connection (fields drop in order), so DuckDB has
     /// closed its temp files before the folder goes.
     _spill: Arc<WorkDir>,
@@ -298,7 +304,7 @@ pub fn is_valid_table_name(name: &str) -> bool {
 impl DataStore {
     /// Opens (or creates) a project database file.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::configure_new(Connection::open(path)?)
+        Self::configure_new(Some(path), None)
     }
 
     /// Opens a working copy; its folder goes when the last connection closes.
@@ -308,11 +314,31 @@ impl DataStore {
         Ok(store)
     }
 
-    pub fn open_in_memory() -> Result<Self> {
-        Self::configure_new(Connection::open_in_memory()?)
+    /// The same for the encrypted working copy of a protected workbook.
+    pub(crate) fn open_encrypted(path: &Path, dir: WorkDir, key: FileKey) -> Result<Self> {
+        let mut store = Self::configure_new(None, Some(Some((path, key))))?;
+        store._work = Some(Arc::new(dir));
+        Ok(store)
     }
 
-    fn configure_new(conn: Connection) -> Result<Self> {
+    pub fn open_in_memory() -> Result<Self> {
+        Self::configure_new(None, None)
+    }
+
+    /// In memory, for a protected workbook without data sheets.
+    pub(crate) fn open_in_memory_protected() -> Result<Self> {
+        Self::configure_new(None, Some(None))
+    }
+
+    /// The key of the encrypted working file, if that is what is open.
+    pub(crate) fn file_key(&self) -> Option<&FileKey> {
+        self.key.as_ref()
+    }
+
+    /// Opens `path` or memory. `protected`: what is spilled to disk is
+    /// encrypted, and so is the working file given with its key.
+    fn configure_new(path: Option<&Path>, protected: Option<Option<(&Path, FileKey)>>) -> Result<Self> {
+        let (conn, database) = duck_secure::open(path)?;
         let db_id = NEXT_DB_ID.fetch_add(1, Ordering::Relaxed);
         // Where DuckDB writes what does not fit in memory (a big sort, join or
         // aggregate). For an in-memory database it would use `./.tmp`, which an
@@ -330,7 +356,16 @@ impl DataStore {
                 conn.execute_batch(&format!("SET memory_limit = '{limit}';"))?;
             }
         }
-        Self::configure(conn, db_id, spill)
+        let mut key = None;
+        if let Some(file) = protected {
+            // Before anything can be spilled. DuckDB does not turn it on by itself.
+            conn.execute_batch("SET temp_file_encryption = true;")?;
+            if let Some((path, file_key)) = file {
+                duck_secure::attach_working_file(&conn, path, &file_key)?;
+                key = Some(file_key);
+            }
+        }
+        Self::configure(conn, database, key, db_id, spill)
     }
 
     /// Another connection to the same database, for a long job that must not
@@ -338,7 +373,11 @@ impl DataStore {
     /// to this store. Its caches are its own; after it writes a table, call
     /// `mark_changed` on this store.
     pub fn share(&self) -> Result<Self> {
-        let mut store = Self::configure(self.conn.try_clone()?, self.db_id, self._spill.clone())?;
+        let conn = self.conn.try_clone()?;
+        if self.key.is_some() {
+            duck_secure::use_working_file(&conn)?;
+        }
+        let mut store = Self::configure(conn, self._database.clone(), self.key.clone(), self.db_id, self._spill.clone())?;
         store._work = self._work.clone();
         Ok(store)
     }
@@ -354,7 +393,7 @@ impl DataStore {
         self.touch(table);
     }
 
-    fn configure(conn: Connection, db_id: u64, spill: Arc<WorkDir>) -> Result<Self> {
+    fn configure(conn: Connection, database: Arc<Database>, key: Option<FileKey>, db_id: u64, spill: Arc<WorkDir>) -> Result<Self> {
         // No silent downloads: CellX must work offline and never fetch code.
         conn.execute_batch(
             "SET autoinstall_known_extensions = false;
@@ -371,6 +410,8 @@ impl DataStore {
             view_misses: 0,
             page_count: None,
             db_id,
+            _database: database,
+            key,
             _spill: spill,
             _work: None,
             conn,
@@ -527,7 +568,7 @@ impl DataStore {
         }
 
         let mut head = Vec::with_capacity(64 * 1024);
-        File::open(path)?.take(64 * 1024).read_to_end(&mut head)?;
+        crate::sealed::open(path)?.take(64 * 1024).read_to_end(&mut head)?;
         match detect_encoding(&head, locale)? {
             TextEncoding::Utf16 => self.import_with_reader(path, table, csv_reader("utf-16")),
             TextEncoding::Legacy(enc) => self.import_transcoded(path, table, enc, csv_reader("utf-8")),
@@ -747,33 +788,26 @@ impl DataStore {
             )
         };
         let mut head = Vec::with_capacity(64 * 1024);
-        File::open(path)?.take(64 * 1024).read_to_end(&mut head)?;
+        crate::sealed::open(path)?.take(64 * 1024).read_to_end(&mut head)?;
         match detect_encoding(&head, locale)? {
             TextEncoding::Utf16 => describe(path, csv_reader("utf-16")),
             TextEncoding::Legacy(enc) => {
-                static INSPECT_ID: AtomicU64 = AtomicU64::new(1);
-                let id = INSPECT_ID.fetch_add(1, Ordering::Relaxed);
-                let temp = std::env::temp_dir().join(format!("cellx-inspect-{}-{id}.{ext}", std::process::id()));
-                let result = (|| -> Result<Vec<ColumnInfo>> {
-                    let mut sample = Vec::with_capacity(8 << 20);
-                    File::open(path)?.take(8 << 20).read_to_end(&mut sample)?;
-                    // Whole lines only.
-                    if let Some(end) = sample.iter().rposition(|&b| b == b'\n') {
-                        sample.truncate(end + 1);
-                    }
-                    let (text, _) = enc.decode_without_bom_handling(&sample);
-                    fs::write(&temp, text.as_bytes())?;
-                    describe(&temp, csv_reader("utf-8"))
-                })();
-                let _ = fs::remove_file(&temp);
-                result
+                let mut sample = Vec::with_capacity(8 << 20);
+                crate::sealed::open(path)?.take(8 << 20).read_to_end(&mut sample)?;
+                // Whole lines only.
+                if let Some(end) = sample.iter().rposition(|&b| b == b'\n') {
+                    sample.truncate(end + 1);
+                }
+                let (text, _) = enc.decode_without_bom_handling(&sample);
+                let temp = TempText::write::<CellxError>(&ext, |out| Ok(out.write_all(text.as_bytes())?))?;
+                describe(&temp, csv_reader("utf-8"))
             }
             _ => describe(path, csv_reader("utf-8")),
         }
     }
 
-    /// Converts a CSV from a legacy encoding to a temporary UTF-8 file, a
-    /// megabyte at a time, and imports that. Bytes that are not valid in the
+    /// Converts a CSV from a legacy encoding to a temporary UTF-8 file
+    /// (encrypted on disk), a megabyte at a time, and imports that. Bytes that are not valid in the
     /// encoding make it an encoding error rather than silent replacement.
     fn import_transcoded(
         &mut self,
@@ -782,16 +816,9 @@ impl DataStore {
         encoding: &'static encoding_rs::Encoding,
         reader: String,
     ) -> Result<TableInfo> {
-        static TRANSCODE_ID: AtomicU64 = AtomicU64::new(1);
-        let id = TRANSCODE_ID.fetch_add(1, Ordering::Relaxed);
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("csv");
-        let temp = std::env::temp_dir().join(format!("cellx-import-{}-{id}.{ext}", std::process::id()));
-        let result = (|| -> Result<TableInfo> {
-            transcode_to_utf8(path, &temp, encoding, &self.monitor)?;
-            self.import_with_reader(&temp, table, reader)
-        })();
-        let _ = fs::remove_file(&temp);
-        result
+        let temp = TempText::write(ext, |out| transcode_to_utf8(path, out, encoding, &self.monitor))?;
+        self.import_with_reader(&temp, table, reader)
     }
 
     /// Creates a table from rows already in memory (used by tests and pasted data).
@@ -2121,6 +2148,22 @@ pub fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
         Ok(stmt.column_names())
     }
 
+    /// Copies every data sheet to the database file at `path`, encrypted when
+    /// there is a `key`.
+    pub(crate) fn copy_tables_to(&self, path: &Path, key: Option<&FileKey>) -> Result<()> {
+        duck_secure::attach(&self.conn, path, "_dest", key)?;
+        let copied = self.table_names().and_then(|tables| {
+            for t in tables {
+                let q = quote_ident(&t);
+                self.execute_internal(&format!("CREATE OR REPLACE TABLE _dest.{q} AS SELECT * FROM {q};"))?;
+            }
+            Ok(())
+        });
+        // Detached also after an error, so that it can be tried again.
+        let detached = self.execute_internal("DETACH _dest;");
+        copied.and(detached)
+    }
+
     /// Runs SQL written by CellX itself (never user input).
     pub(crate) fn execute_internal(&self, sql: &str) -> Result<()> {
         self.conn.execute_batch(sql)?;
@@ -2443,7 +2486,7 @@ fn is_utf8_prefix(bytes: &[u8]) -> bool {
 
 fn transcode_to_utf8(
     from: &Path,
-    to: &Path,
+    output: &mut dyn Write,
     encoding: &'static encoding_rs::Encoding,
     monitor: &JobMonitor,
 ) -> Result<()> {
@@ -2451,8 +2494,7 @@ fn transcode_to_utf8(
     let mut done = 0_u64;
     monitor.set_bytes(0, total);
     monitor.set_phase(JobPhase::Converting);
-    let mut input = std::io::BufReader::with_capacity(1 << 20, File::open(from)?);
-    let mut output = std::io::BufWriter::with_capacity(1 << 20, File::create(to)?);
+    let mut input = crate::sealed::open(from)?;
     let mut decoder = encoding.new_decoder_without_bom_handling();
     let mut inbuf = vec![0_u8; 1 << 20];
     let mut outbuf = String::with_capacity(3 << 20);

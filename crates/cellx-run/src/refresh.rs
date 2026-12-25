@@ -8,13 +8,17 @@
 //! [`apply_remote`] (or [`apply_incremental`]). A run that owns its workbook
 //! calls [`refresh_connector`], which does both.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
+#[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cellx_core::data::{CombineSource, TableInfo};
 use cellx_core::folder::FolderFile;
 use cellx_core::project::SavedConnector;
+use cellx_core::sealed::{TempSink, TempText};
 use cellx_core::Workbook;
 use sha2::{Digest, Sha256};
 
@@ -22,7 +26,8 @@ pub use crate::rest::{may_carry_token, url_origin};
 use crate::{failed, Credentials, RefreshError, Result};
 
 /// Numbers temporary files, so two fetches never share one.
-pub(crate) static TEMP_ID: AtomicU64 = AtomicU64::new(1);
+#[cfg(test)]
+static TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The connection kinds that run SQL on a database server.
 pub fn is_database(source_type: &str) -> bool {
@@ -162,8 +167,8 @@ pub fn refresh_file(wb: &mut Workbook, connector: &mut SavedConnector, fingerpri
 }
 
 /// Fetches a remote connection's data (REST API or database query) into a
-/// temporary CSV for import. `cancel` stops a database query.
-pub async fn fetch_remote_to_temp(connector: &SavedConnector, credentials: &Credentials, cancel: &cellx_connect::Cancel) -> Result<PathBuf> {
+/// temporary CSV for import, encrypted on disk. `cancel` stops a database query.
+pub async fn fetch_remote_to_temp(connector: &SavedConnector, credentials: &Credentials, cancel: &cellx_connect::Cancel) -> Result<TempText> {
     match connector.source_type.as_str() {
         "rest_api" => crate::rest::fetch_api_to_temp(connector, credentials).await,
         "postgres" | "mysql" | "sqlserver" => fetch_db(connector, credentials, cancel).await,
@@ -248,7 +253,7 @@ pub fn apply_incremental(wb: &mut Workbook, connector: &SavedConnector, temp: &P
 
 fn append_from(wb: &mut Workbook, connector: &SavedConnector, temp: &Path) -> Result<TableInfo> {
     // Only a header: nothing new.
-    let rows = std::fs::read_to_string(temp).map(|text| text.lines().skip(1).any(|l| !l.is_empty())).unwrap_or(true);
+    let rows = cellx_core::sealed::open(temp).map(|file| BufReader::new(file).lines().skip(1).any(|l| l.map_or(true, |l| !l.is_empty()))).unwrap_or(true);
     if !rows {
         return Ok(wb.data().table_info(&connector.table_name)?);
     }
@@ -303,25 +308,25 @@ pub fn db_source(connector: &SavedConnector) -> Result<(cellx_connect::SqlSource
     Ok((source, origin))
 }
 
-async fn fetch_db(connector: &SavedConnector, credentials: &Credentials, cancel: &cellx_connect::Cancel) -> Result<PathBuf> {
+async fn fetch_db(connector: &SavedConnector, credentials: &Credentials, cancel: &cellx_connect::Cancel) -> Result<TempText> {
     let (source, origin) = db_source(connector)?;
     let password = credentials.secret_for(connector.credential_ref.as_deref(), &origin)?;
     let query = connector.query.as_deref().unwrap_or("");
-    let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("cellx-db-{}-{id}.csv", std::process::id()));
+    let mut sink = TempSink::new("csv")?;
+    let out = cellx_connect::Output::Writer(&mut sink);
     let limits = cellx_connect::Limits::default();
     match connector.source_type.as_str() {
-        "mysql" => cellx_connect::mysql::query_to_csv(&source, password.as_deref(), query, &path, limits, cancel).await,
-        "sqlserver" => cellx_connect::sqlserver::query_to_csv(&source, password.as_deref(), query, &path, limits, cancel).await,
-        _ => cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, &path, limits, cancel).await,
+        "mysql" => cellx_connect::mysql::query_to_csv(&source, password.as_deref(), query, out, limits, cancel).await,
+        "sqlserver" => cellx_connect::sqlserver::query_to_csv(&source, password.as_deref(), query, out, limits, cancel).await,
+        _ => cellx_connect::postgres::query_to_csv(&source, password.as_deref(), query, out, limits, cancel).await,
     }?;
-    Ok(path)
+    Ok(sink.finish()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
 
     fn temp_path(name: &str) -> PathBuf {
         let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);

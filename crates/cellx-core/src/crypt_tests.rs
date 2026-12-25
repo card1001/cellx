@@ -11,6 +11,24 @@ fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/encrypted").join(name)
 }
 
+/// A compound file with these two streams as they are.
+fn container_of(info: &[u8], package: &[u8]) -> Vec<u8> {
+    let mut file = cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new())).unwrap();
+    file.create_stream("/EncryptedPackage").unwrap().write_all(package).unwrap();
+    write_streams(&mut file, info).unwrap();
+    file.into_inner().into_inner()
+}
+
+/// The same bytes opened as a file, a block at a time.
+fn stream(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>> {
+    let dir = crate::tempdir::WorkDir::new().unwrap();
+    let path = dir.path().join("package");
+    std::fs::write(&path, bytes).unwrap();
+    let mut out = Vec::new();
+    open_package(&path, password)?.expect("encrypted").read_to_end(&mut out).unwrap();
+    Ok(out)
+}
+
 fn dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cellx-crypt-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -50,11 +68,11 @@ fn an_altered_package_fails_the_integrity_check() {
     let mut package = container.package.clone();
     let at = package.len() - 40;
     package[at] ^= 1;
-    let altered = write_container(&container.info, &package).unwrap();
+    let altered = container_of(&container.info, &package);
     let e = decrypt(&altered, Some("비밀번호123!")).unwrap_err();
     assert!(e.to_string().contains("무결성"), "{e}");
     // Cut short: an error, not a partial file.
-    let short = write_container(&container.info, &container.package[..100]).unwrap();
+    let short = container_of(&container.info, &container.package[..100]);
     assert!(decrypt(&short, Some("비밀번호123!")).is_err());
 }
 
@@ -65,7 +83,7 @@ fn a_hostile_spin_count_is_refused_at_once() {
     let text = String::from_utf8_lossy(&container.info[8..]).replace("spinCount=\"1000\"", "spinCount=\"4294967295\"");
     let mut info = container.info[..8].to_vec();
     info.extend_from_slice(text.as_bytes());
-    let hostile = write_container(&info, &container.package).unwrap();
+    let hostile = container_of(&info, &container.package);
     let start = std::time::Instant::now();
     let e = decrypt(&hostile, Some("암호 pass")).unwrap_err();
     assert!(e.to_string().contains("반복"), "{e}");
@@ -78,7 +96,7 @@ fn damaged_containers_are_errors() {
     bytes.resize(2000, 0xff);
     assert!(decrypt(&bytes, Some("x")).is_err());
     assert!(decrypt(b"PK\x03\x04", Some("x")).unwrap().is_none());
-    let empty = write_container(&[4, 0, 4, 0], &[]).unwrap();
+    let empty = container_of(&[4, 0, 4, 0], &[]);
     assert!(decrypt(&empty, Some("x")).is_err());
 }
 
@@ -137,14 +155,48 @@ fn projects_are_encrypted_without_a_data_file() {
     assert!(is_encrypted(&std::fs::read(&path).unwrap()));
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
-    // Data sheets and a password exclude each other.
-    let csv = dir.join("d.csv");
-    std::fs::write(&csv, "a\n1\n").unwrap();
-    back.import_data(&csv, "표").unwrap();
-    assert!(project::save_project(&mut back, &path).is_err());
-    assert!(back.save_xlsx_with_data_sheets(&dir.join("d.xlsx"), None).is_err());
-    assert!(!dir.join("d.xlsx").exists());
-    back.set_password(None).unwrap();
-    assert!(back.set_password(Some(Password::new("암호"))).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every kind of file reads the same whole and a block at a time, and a
+/// package written a block at a time reads whole.
+#[test]
+fn packages_stream() {
+    for name in ["libreoffice.xlsx", "agile-aes128-sha1.xlsx", "agile-msoffcrypto.xlsx"] {
+        let bytes = std::fs::read(fixture(name)).unwrap();
+        let password = "암호 pass";
+        let (Ok(Some(whole)), Ok(streamed)) = (decrypt(&bytes, Some(password)), stream(&bytes, Some(password))) else {
+            // Its password is another one: then both say so.
+            assert!(matches!(decrypt(&bytes, Some(password)), Err(CellxError::PasswordWrong)), "{name}");
+            assert!(matches!(stream(&bytes, Some(password)), Err(CellxError::PasswordWrong)), "{name}");
+            continue;
+        };
+        assert!(*whole == streamed, "{name}");
+        assert!(matches!(stream(&bytes, None), Err(CellxError::PasswordRequired)));
+    }
+
+    let dir = dir("stream");
+    let path = dir.join("p");
+    for (size, excel) in [(0usize, true), (15, false), (16, true), (300_001, false), (3_000_000, true)] {
+        let plain: Vec<u8> = (0..size).map(|i| (i * 7 % 251) as u8).collect();
+        let password = Password::new("암호");
+        write_sealed_file(&path, &password, excel, |mut out| Ok(out.write_all(&plain).map(|_| out)?)).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(*decrypt(&bytes, Some("암호")).unwrap().unwrap() == plain, "{size}");
+        assert!(stream(&bytes, Some("암호")).unwrap() == plain, "{size}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        if size > 100_000 {
+            let mut altered = bytes.clone();
+            let middle = altered.len() / 2;
+            altered[middle] ^= 1;
+            let e = stream(&altered, Some("암호")).unwrap_err();
+            assert!(e.to_string().contains("무결성"), "{e}");
+        }
+    }
+    // A failure leaves the file that was there.
+    let before = std::fs::read(&path).unwrap();
+    assert!(write_sealed_file(&path, &Password::new("a"), false, |_| Err(damaged())).is_err());
+    assert!(std::fs::read(&path).unwrap() == before);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }

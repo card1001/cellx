@@ -245,7 +245,7 @@ async fn fetch_database(
     draft: &DatabaseDraft,
     login: &PqDbLogin,
     locale: &str,
-) -> CmdResult<(SavedConnector, PathBuf)> {
+) -> CmdResult<(SavedConnector, cellx_core::sealed::TempText)> {
     let connector = db_connector(query, draft, login, locale)?;
     if !login.password.is_empty() {
         let (_, origin) = refresh::db_source(&connector).map_err(|e| e.to_string())?;
@@ -290,9 +290,6 @@ pub async fn apply_power_queries(
     }
     let mut book = lock(&state)?;
     if book.mashup.as_ref() != Some(&mashup) {
-        for (_, (_, temp)) in fetched {
-            let _ = std::fs::remove_file(temp);
-        }
         return Err("가져오는 동안 다른 통합 문서가 열렸습니다".into());
     }
     let mut connected = false;
