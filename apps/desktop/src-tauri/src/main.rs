@@ -19,6 +19,7 @@ mod solver_commands;
 mod inspect_commands;
 mod spell_commands;
 mod watch_commands;
+mod group_commands;
 
 use std::sync::{Arc, Mutex};
 
@@ -265,6 +266,8 @@ fn main() {
             commands::scenario_summary,
             inspect_commands::inspect_document,
             inspect_commands::remove_inspected,
+            group_commands::group_edit,
+            group_commands::group_tabs,
             watch_commands::watches,
             watch_commands::add_watches,
             watch_commands::delete_watches,
