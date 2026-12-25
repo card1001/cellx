@@ -159,6 +159,8 @@ pub struct SheetParts {
     pub protection: Option<SheetProtection>,
     pub unlocked: Vec<CellRange>,
     pub page: Option<PageSetup>,
+    /// 페이지 나누기 미리 보기.
+    pub view: Option<crate::page_view::SheetPageView>,
     /// The sheet tab's color, as IronCalc keeps it.
     pub tab_color: Option<ironcalc_base::types::Color>,
 }
@@ -190,6 +192,7 @@ impl SheetParts {
             && self.protection.is_none()
             && self.unlocked.is_empty()
             && self.page.is_none()
+            && self.view.is_none()
             && self.tab_color.is_none()
     }
 }
@@ -1207,6 +1210,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             sheet_xml.insert_str(at, &p.views);
         }
         sheet_xml = patch_cols(&sheet_xml, &p.cols, &p.outline_cols);
+        if let (Some(view), Some(at)) = (p.view, sheet_xml.find("<sheetView ")) {
+            sheet_xml.insert_str(at + "<sheetView".len(), &crate::page_view::view_attributes(view));
+        }
         if !p.outline_rows.is_empty() || !p.outline_cols.is_empty() {
             let lr = p.outline_rows.iter().map(|x| x.1).max().unwrap_or(0);
             let lc = p.outline_cols.iter().map(|x| x.1).max().unwrap_or(0);
@@ -2646,6 +2652,7 @@ pub struct SheetOptionsXml {
     pub protection: Option<SheetProtection>,
     pub unlocked: Vec<CellRange>,
     pub page: Option<PageSetup>,
+    pub view: Option<crate::page_view::SheetPageView>,
 }
 
 /// A worksheet's XML without its cell data (`<sheetData>…</sheetData>`), and
@@ -2779,7 +2786,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
         let (rest, data) = split_sheet_data(&xml);
         let Ok(doc) = roxmltree::Document::parse(&rest) else { continue };
         let root = doc.root_element();
-        let mut o = SheetOptionsXml { sheet: si, outline_rows: vec![], outline_cols: vec![], protection: None, unlocked: vec![], page: None };
+        let mut o = SheetOptionsXml { sheet: si, outline_rows: vec![], outline_cols: vec![], protection: None, unlocked: vec![], page: None, view: None };
         let (outline_rows, mut unlocked_cells) = scan_sheet_data(data, &unlocked_xf);
         o.outline_rows = outline_rows;
         if let Some(cols) = root.children().find(|n| n.has_tag_name("cols")) {
@@ -2844,6 +2851,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
             .descendants()
             .find(|n| n.has_tag_name("pageSetUpPr"))
             .is_some_and(|n| matches!(n.attribute("fitToPage"), Some("1") | Some("true")));
+        o.view = crate::page_view::parse_view(root);
         let mut page = parse_page(root, si as u32, fit_to_page);
         (page.title_rows, page.title_cols) = titles.get(&si).copied().unwrap_or_default();
         page.print_area = areas.get(&si).copied();

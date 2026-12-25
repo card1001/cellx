@@ -2334,6 +2334,11 @@ Object.assign(english, {"들어가기": "Step In", "나가기": "Step Out", "[�
 Object.assign(japanese, {"들어가기": "ステップ イン", "나가기": "ステップ アウト", "[나가기]를 클릭하면 이전 수식으로 돌아갑니다.": "[ステップ アウト] をクリックすると前の数式に戻ります。"});
 Object.assign(simplifiedChinese, {"들어가기": "步入", "나가기": "步出", "[나가기]를 클릭하면 이전 수식으로 돌아갑니다.": "单击“步出”返回上一个公式。"});
 Object.assign(traditionalChinese, {"들어가기": "逐步執行", "나가기": "跳出", "[나가기]를 클릭하면 이전 수식으로 돌아갑니다.": "按一下「跳出」返回上一個公式。"});
+// 페이지 나누기 미리 보기.
+Object.assign(english, { "페이지 나누기 미리 보기":"Page Break Preview","기본":"Normal","%d페이지":"Page %d" });
+Object.assign(japanese, { "페이지 나누기 미리 보기":"改ページ プレビュー","기본":"標準","%d페이지":"%dページ" });
+Object.assign(simplifiedChinese, { "페이지 나누기 미리 보기":"分页预览","기본":"普通","%d페이지":"第%d页" });
+Object.assign(traditionalChinese, { "페이지 나누기 미리 보기":"分頁預覽","기본":"標準模式","%d페이지":"第%d頁" });
 // Importing Excel and OpenDocument worksheets.
 Object.assign(english, { "로컬 파일 연결 추가":"Add local file connection","연결":"Connect","정렬·필터 적용 중":"Applying sort and filter…","행 순서 정하는 중":"Ordering rows","시트 읽는 중":"Reading worksheet","첫 행을 열 이름으로 사용":"Use the first row as column names","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"Each column gets the type its values have (number, date, text); mixed columns become text.","Excel·OpenDocument 통합 문서":"Excel/OpenDocument workbooks","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"Opens a CSV, TSV, Parquet or Excel file as a data sheet" });
 Object.assign(japanese, { "로컬 파일 연결 추가":"ローカル ファイル接続を追加","연결":"接続","정렬·필터 적용 중":"並べ替えとフィルターを適用中…","행 순서 정하는 중":"行の順序を決定中","시트 읽는 중":"シートを読み込み中","첫 행을 열 이름으로 사용":"先頭行を列名として使う","열마다 값에 맞는 형식(숫자·날짜·텍스트)으로 가져옵니다. 섞여 있으면 텍스트가 됩니다.":"列ごとに値に合った型 (数値・日付・テキスト) で読み込みます。混在する列はテキストになります。","Excel·OpenDocument 통합 문서":"Excel/OpenDocument ブック","CSV, TSV, Parquet, Excel 파일을 데이터 시트로 엽니다":"CSV・TSV・Parquet・Excel ファイルをデータ シートとして開きます" });
