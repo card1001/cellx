@@ -533,6 +533,45 @@ impl Workbook {
         }
     }
 
+    /// 선택하여 붙여넣기 → 메모·댓글: the comments and notes of `src` are copied to
+    /// the block at `(row, col)`; target cells whose source has none keep theirs.
+    pub(crate) fn comments_copy(&mut self, from: u32, src: CellRange, sheet: u32, at: (i32, i32), transpose: bool) {
+        let target_of = |r: i32, c: i32| {
+            let (dr, dc) = (r - src.r0, c - src.c0);
+            if transpose {
+                (at.0 + dc, at.1 + dr)
+            } else {
+                (at.0 + dr, at.1 + dc)
+            }
+        };
+        let mut threads: Vec<Thread> = self.threads.iter().filter(|t| t.sheet == from && src.contains(t.row, t.col)).cloned().collect();
+        for t in &mut threads {
+            (t.row, t.col) = target_of(t.row, t.col);
+            t.sheet = sheet;
+            for e in &mut t.entries {
+                e.id = new_guid();
+            }
+        }
+        let mut notes = Vec::new();
+        if let Some(ws) = self.model().workbook.worksheets.get(from as usize) {
+            for c in &ws.comments {
+                if let Some((r, col)) = parse_ref(&c.cell_ref).filter(|&(r, c)| src.contains(r, c)) {
+                    let (r, col) = target_of(r, col);
+                    notes.push(((r, col), ironcalc_base::types::Comment { cell_ref: cell_name(r, col), ..c.clone() }));
+                }
+            }
+        }
+        // A cell holds a note or a thread, never both.
+        let taken: std::collections::BTreeSet<(i32, i32)> =
+            threads.iter().map(|t| (t.row, t.col)).chain(notes.iter().map(|(at, _)| *at)).collect();
+        self.threads.retain(|t| t.sheet != sheet || !taken.contains(&(t.row, t.col)));
+        self.threads.extend(threads);
+        if let Some(ws) = self.um.get_model_mut().workbook.worksheets.get_mut(sheet as usize) {
+            ws.comments.retain(|c| !parse_ref(&c.cell_ref).is_some_and(|at| taken.contains(&at)));
+            ws.comments.extend(notes.into_iter().map(|(_, c)| c));
+        }
+    }
+
     /// The copy of a sheet gets comments of its own (ids are unique in a workbook).
     pub(crate) fn copy_sheet_comments(&mut self, from: u32, to: u32) {
         let mut copies: Vec<Thread> = self.threads.iter().filter(|t| t.sheet == from).cloned().collect();
