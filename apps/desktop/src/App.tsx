@@ -112,6 +112,7 @@ import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
 import { formatTitleCols, formatTitleRows, parseTitleCols, parseTitleRows, printRange, titleStrips } from "./components/printTitles";
 import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from "./components/Comments";
+import { readHtmlTable } from "./htmlTable";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
@@ -1075,7 +1076,7 @@ export default function App() {
     } else if (!e) navigator.clipboard?.writeText(text).catch(() => {});
   };
 
-  const doPaste = async (text: string) => {
+  const doPaste = async (text: string, html = "") => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return say("데이터 시트에는 붙여넣을 수 없습니다", true);
     if (refuseMulti()) return;
@@ -1084,7 +1085,10 @@ export default function App() {
       copyMark !== null &&
       (norm(text) === norm(lastCopy.current.partial) || (lastCopy.current.full !== null && norm(text) === norm(lastCopy.current.full)));
     const at = range();
-    const st = await run("붙여넣는 중", () => api.paste(t.index, at.r0, at.c0, text, internal));
+    // A table from a web page or Excel keeps its formats; CellX's own copy keeps its formulas.
+    const table = !internal && html ? readHtmlTable(html, getActiveLocale()) : null;
+    const st = await run("붙여넣는 중", () =>
+      table ? api.pasteTable(t.index, at.r0, at.c0, table) : api.paste(t.index, at.r0, at.c0, text, internal));
     if (st) {
       if (copyMark?.cut) setCopyMark(null);
       await afterChange(st);
@@ -2538,6 +2542,7 @@ export default function App() {
       items = [
         ...clip,
         { label: "선택하여 붙여넣기...", shortcut: "Ctrl+Alt+V", disabled: !copyMark, onClick: () => actions.pasteSpecial() },
+        { label: "연결하여 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pasteAs("Link") },
         { separator: true },
         ...pivotItems,
         { label: "행 삽입", onClick: insertRows },
@@ -2623,13 +2628,22 @@ export default function App() {
     copy: () => doCopy(false),
     paste: async () => {
       let text: string | null = null;
+      let html = "";
       try {
-        text = (await navigator.clipboard?.readText()) ?? null;
+        for (const item of (await navigator.clipboard?.read?.()) ?? []) {
+          if (item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
+          if (item.types.includes("text/plain")) text = await (await item.getType("text/plain")).text();
+        }
+      } catch {
+        html = "";
+      }
+      try {
+        text ||= (await navigator.clipboard?.readText()) ?? null;
       } catch {
         text = null;
       }
       if (!text && copyMark) text = lastCopy.current.full ?? lastCopy.current.partial;
-      if (text) await doPaste(text);
+      if (text) await doPaste(text, html);
       else say("클립보드에 붙여넣을 내용이 없습니다. Ctrl+V를 사용해 보세요.", true);
       focusGrid();
     },
@@ -3302,7 +3316,7 @@ export default function App() {
                       // An image alone on the clipboard (a screenshot) becomes a picture, as in Excel.
                       const image = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
                       if (image && !text) void pastePicture(image);
-                      else void doPaste(text);
+                      else void doPaste(text, e.clipboardData.getData("text/html"));
                     }}
                   />
                   {session?.origin === "cell" && editingHere && acList}

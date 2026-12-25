@@ -25,6 +25,11 @@ export function PasteSpecialDialog(props: { onDone(opts: PasteSpecial | null): v
     ["Values", "값"],
     ["Formats", "서식"],
     ["ColumnWidths", "열 너비"],
+    ["AllExceptBorders", "테두리만 제외"],
+    ["FormulasAndNumberFormats", "수식 및 숫자 서식"],
+    ["ValuesAndNumberFormats", "값 및 숫자 서식"],
+    ["Comments", "메모 및 댓글"],
+    ["Validation", "유효성 검사"],
   ];
   const ops: [PasteSpecial["op"], string][] = [
     ["None", "없음"],
@@ -48,7 +53,7 @@ export function PasteSpecialDialog(props: { onDone(opts: PasteSpecial | null): v
           <legend>{tr("연산")}</legend>
           {ops.map(([v, l]) => (
             <label key={v} className="check">
-              <input type="radio" checked={o.op === v} disabled={o.what === "Formats" || o.what === "ColumnWidths"} onChange={() => setO({ ...o, op: v })} /> {tr(l)}
+              <input type="radio" checked={o.op === v} disabled={["Formats", "ColumnWidths", "Comments", "Validation"].includes(o.what)} onChange={() => setO({ ...o, op: v })} /> {tr(l)}
             </label>
           ))}
         </fieldset>
@@ -65,6 +70,10 @@ export function PasteSpecialDialog(props: { onDone(opts: PasteSpecial | null): v
             {tr("확인")}
           </button>
           <button onClick={() => props.onDone(null)}>{tr("취소")}</button>
+          {/* As in Excel, a link can be pasted only with no other choice made. */}
+          <button disabled={o.what !== "All" || o.op !== "None" || o.skip_blanks || o.transpose} onClick={() => props.onDone({ ...o, what: "Link" })}>
+            {tr("연결하여 붙여넣기")}
+          </button>
         </div>
       </div>
     </Modal>
