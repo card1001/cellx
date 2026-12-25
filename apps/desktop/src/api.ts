@@ -176,6 +176,24 @@ export interface TraceArea {
   col2: number;
 }
 
+/** A rule of 오류 검사, named as in xlsx `ignoredError`. */
+export type ErrorRule =
+  | "evalError"
+  | "calculatedColumn"
+  | "formula"
+  | "formulaRange"
+  | "numberStoredAsText"
+  | "twoDigitTextYear"
+  | "unlockedFormula"
+  | "emptyCellReference";
+
+export interface CellError {
+  row: number;
+  col: number;
+  rule: ErrorRule;
+  fix: string | null;
+}
+
 /** One step of 수식 계산: `text` marks the next part with \u0002 … \u0003. */
 export interface EvalStep {
   text: string;
@@ -1667,6 +1685,13 @@ const commands = {
   addCustomView: (name: string, active: number, zoom: number) => invoke<unknown>("add_custom_view", { name, active, zoom }),
   deleteCustomView: (name: string) => invoke<void>("delete_custom_view", { name }),
   showCustomView: (name: string) => invoke<number>("show_custom_view", { name }),
+  checkErrors: (sheet: number, range: Range, rules: ErrorRule[]) => invoke<CellError[]>("check_errors", { sheet, range, rules }),
+  scanErrors: (sheet: number, fromRow: number, rules: ErrorRule[]) =>
+    invoke<{ errors: CellError[]; next_row: number | null }>("scan_errors", { sheet, fromRow, rules }),
+  fixErrors: (sheet: number, range: Range, rule: ErrorRule, century: number) =>
+    invoke<void>("fix_errors", { sheet, range, rule, century }),
+  ignoreErrors: (sheet: number, range: Range, rules: ErrorRule[]) => invoke<void>("ignore_errors", { sheet, range, rules }),
+  resetIgnoredErrors: (sheet: number) => invoke<void>("reset_ignored_errors", { sheet }),
   formulaSteps: (sheet: number, row: number, col: number) => invoke<EvalStep[]>("formula_steps", { sheet, row, col }),
   formulaDependencyGraph: () => invoke<FormulaDependencyGraph>("formula_dependency_graph"),
   cellDetail: (sheet: number, row: number, col: number) => invoke<CellDetail>("cell_detail", { sheet, row, col }),

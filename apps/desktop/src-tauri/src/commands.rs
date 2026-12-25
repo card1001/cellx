@@ -118,27 +118,29 @@ use crate::data_jobs::{self, DataJobState};
 /// read that follows it never swap places.
 pub struct AppState(pub Arc<BookLock>);
 
-pub struct BookLock(parking_lot::FairMutex<Book>);
+pub struct BookLock(parking_lot::FairMutex<Option<Book>>);
 
-/// Never produced: the fair lock is not poisoned by a panic.
+/// The book was closed: the app is ending. (The fair lock is not poisoned by a panic.)
 #[derive(Debug)]
 pub struct LockError;
 
 impl BookLock {
     pub fn new(book: Book) -> Self {
-        Self(parking_lot::FairMutex::new(book))
+        Self(parking_lot::FairMutex::new(Some(book)))
     }
 
-    pub fn lock(&self) -> Result<parking_lot::FairMutexGuard<'_, Book>, LockError> {
-        Ok(self.0.lock())
+    pub fn lock(&self) -> Result<parking_lot::MappedFairMutexGuard<'_, Book>, LockError> {
+        parking_lot::FairMutexGuard::try_map(self.0.lock(), Option::as_mut).map_err(|_| LockError)
     }
 
     /// Closes the open book as the app ends, so that its working data does not
     /// stay on the disk. A long job still using it is not waited for: the next
     /// start removes what it leaves.
     pub fn close(&self) {
-        if let (Some(mut book), Ok(empty)) = (self.0.try_lock(), Book::new()) {
-            *book = empty;
+        // Not replaced by an empty book: that has a folder of its own, which
+        // nothing would remove as the process ends.
+        if let Some(mut book) = self.0.try_lock() {
+            *book = None;
         }
     }
 }
@@ -187,7 +189,7 @@ pub async fn set_locale(locale: String) -> CmdResult<()> {
     Ok(())
 }
 
-pub(crate) fn lock<'a>(state: &'a State<'_, AppState>) -> CmdResult<parking_lot::FairMutexGuard<'a, Book>> {
+pub(crate) fn lock<'a>(state: &'a State<'_, AppState>) -> CmdResult<parking_lot::MappedFairMutexGuard<'a, Book>> {
     state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다. 앱을 다시 시작하세요".to_string())
 }
 
@@ -1578,6 +1580,34 @@ pub async fn formula_steps(state: State<'_, AppState>, sheet: u32, row: i32, col
     read(&state, |wb| wb.formula_steps(sheet, row, col))
 }
 
+use cellx_core::error_check::{CellError, ErrorRule, ErrorScan};
+
+#[tauri::command]
+pub async fn check_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rules: Vec<ErrorRule>) -> CmdResult<Vec<CellError>> {
+    read(&state, |wb| wb.check_errors(sheet, range, &rules))
+}
+
+/// One slice of 오류 검사; the window asks for the next one, or stops.
+#[tauri::command]
+pub async fn scan_errors(state: State<'_, AppState>, sheet: u32, from_row: i32, rules: Vec<ErrorRule>) -> CmdResult<ErrorScan> {
+    read(&state, |wb| wb.scan_errors(sheet, from_row, 20_000, &rules))
+}
+
+#[tauri::command]
+pub async fn fix_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rule: ErrorRule, century: u8) -> CmdResult<()> {
+    edit(&state, |wb| wb.fix_errors(sheet, range, rule, century).map(|_| ()))
+}
+
+#[tauri::command]
+pub async fn ignore_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rules: Vec<ErrorRule>) -> CmdResult<()> {
+    edit(&state, |wb| wb.ignore_errors(sheet, range, &rules))
+}
+
+#[tauri::command]
+pub async fn reset_ignored_errors(state: State<'_, AppState>, sheet: u32) -> CmdResult<()> {
+    edit(&state, |wb| wb.reset_ignored_errors(sheet))
+}
+
 use cellx_core::shapes::{Shape, ShapeKind};
 
 #[tauri::command]
@@ -1774,6 +1804,16 @@ pub async fn show_custom_view(state: State<'_, AppState>, name: String) -> CmdRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_the_book_leaves_no_working_folder() {
+        let lock = BookLock::new(Book::new().unwrap());
+        let dir = lock.lock().unwrap().wb.data_store().spill_dir().to_path_buf();
+        assert!(dir.exists());
+        lock.close();
+        assert!(!dir.exists(), "{}", dir.display());
+        assert!(lock.lock().is_err(), "a closed book is not used again");
+    }
 
     #[test]
     fn export_dialog_lists_what_xlsx_would_drop_and_matches_the_save_guard() {

@@ -343,6 +343,11 @@ impl DataStore {
         Ok(store)
     }
 
+    /// Where DuckDB writes what does not fit in memory.
+    pub fn spill_dir(&self) -> &Path {
+        self._spill.path()
+    }
+
     /// Identifies the database: a store and its `share`s have the same id.
     pub fn database_id(&self) -> u64 {
         self.db_id

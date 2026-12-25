@@ -137,6 +137,8 @@ pub struct SheetParts {
     pub pictures: Vec<PictureXml>,
     pub shapes: Vec<ShapeXml>,
     pub slicers: Vec<SlicerXml>,
+    /// `<ignoredErrors>` of the sheet.
+    pub ignored_errors: String,
     /// `<scenarios>` of the sheet.
     pub scenarios: String,
     /// (first result cell, `<f t="dataTable" …/>`) of each data table.
@@ -181,6 +183,7 @@ impl SheetParts {
             && self.ext.is_empty()
             && self.slicers.is_empty()
             && self.scenarios.is_empty()
+            && self.ignored_errors.is_empty()
             && self.data_tables.is_empty()
             && self.views.is_empty()
             && self.pivots.is_empty()
@@ -1315,6 +1318,17 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                 .or_else(|| sheet_xml.rfind("</worksheet>"))
                 .unwrap_or(sheet_xml.len());
             sheet_xml.insert_str(at, &xml);
+        }
+        if !p.ignored_errors.is_empty() {
+            // After pageSetup and the breaks, before the drawing and table parts.
+            let at = ["<smartTags", "<drawing", "<legacyDrawing", "<picture", "<oleObjects", "<controls", "<tableParts"]
+                .iter()
+                .filter_map(|t| sheet_xml.find(t))
+                .min()
+                .or_else(|| top_ext_start(&sheet_xml))
+                .or_else(|| sheet_xml.rfind("</worksheet>"))
+                .unwrap_or(sheet_xml.len());
+            sheet_xml.insert_str(at, &p.ignored_errors);
         }
         // drawing and legacyDrawing come before extLst in a worksheet.
         let at = top_ext_start(&sheet_xml)

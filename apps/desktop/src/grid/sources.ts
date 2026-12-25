@@ -241,6 +241,11 @@ export class SheetSource extends Emitter implements GridSource {
     }
   }
 
+  /** Changes whenever the cells are read again (after an edit). */
+  get version() {
+    return this.generation;
+  }
+
   setShowFormulas(on: boolean) {
     if (this.showFormulas === on) return;
     this.showFormulas = on;

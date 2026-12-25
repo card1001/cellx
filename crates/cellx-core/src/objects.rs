@@ -199,6 +199,7 @@ impl Workbook {
 
     pub(crate) fn objects_after_sheet_delete(&mut self, sheet: u32) {
         self.watches_after_sheet_delete(sheet);
+        self.ignored_errors_after_sheet_delete(sheet);
         self.threads.retain(|t| t.sheet != sheet);
         for t in &mut self.threads {
             if t.sheet > sheet {
@@ -294,6 +295,7 @@ impl Workbook {
         self.shift_sparklines(sheet, axis, at, count);
         self.shift_solver_models(sheet, axis, at, count);
         self.shift_watches(sheet, axis, at, count);
+        self.shift_ignored_errors(sheet, axis, at, count);
         let mv = |v: i32| shift_index(v, at, count);
         let row_axis = axis == Axis::Row;
         self.data_tables.retain_mut(|t| {
@@ -747,6 +749,7 @@ impl Workbook {
         let names = self.sheet_names();
         let mut parts: Vec<SheetParts> = (0..names.len()).map(|_| SheetParts::default()).collect();
         for (i, p) in parts.iter_mut().enumerate() {
+            p.ignored_errors = self.ignored_errors_xml(i as u32);
             if let Ok(memos) = self.memos(i as u32) {
                 p.memos = memos
                     .into_iter()
@@ -887,6 +890,7 @@ impl Workbook {
         self.link_pivot_charts(&pivot_names);
         self.import_slicers(xlsx, &pivot_names);
         self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
+        self.import_ignored_errors(&ooxml::sheet_xmls(xlsx, "ignoredError"));
         // CellX writes these names itself on save.
         self.model_mut()
             .workbook
