@@ -41,6 +41,7 @@ export interface RibbonActions {
   mergeCenter(): void;
   incDec(delta: number): void;
   formatCells(): void;
+  formatLetters(): void;
   insertRows(): void;
   insertColumns(): void;
   deleteRows(): void;
@@ -680,6 +681,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   { label: tr("열 숨기기 취소"), onClick: () => a.hide(false, false) },
                   { separator: true },
                   { label: tr("셀 서식..."), shortcut: "Ctrl+1", onClick: a.formatCells },
+                  { label: tr("글자 서식..."), onClick: a.formatLetters },
                 ]}
               />
             </Group>

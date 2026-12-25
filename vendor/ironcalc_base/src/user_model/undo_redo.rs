@@ -19,6 +19,15 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.put_cells(*sheet, cells.iter().map(|(r, c, old, _)| (*r, *c, old.clone())))?;
                 }
+                Diff::SetStringIndex {
+                    sheet,
+                    row,
+                    column,
+                    old_value,
+                    ..
+                } => {
+                    self.model.set_string_index(*sheet, *row, *column, *old_value);
+                }
                 Diff::SetCellValue {
                     sheet,
                     row,
@@ -677,6 +686,15 @@ impl<'a> UserModel<'a> {
                 Diff::SetCells { sheet, cells } => {
                     needs_evaluation = true;
                     self.model.put_cells(*sheet, cells.iter().map(|(r, c, _, new)| (*r, *c, new.clone())))?;
+                }
+                Diff::SetStringIndex {
+                    sheet,
+                    row,
+                    column,
+                    new_value,
+                    ..
+                } => {
+                    self.model.set_string_index(*sheet, *row, *column, *new_value);
                 }
                 Diff::SetCellValue {
                     sheet,

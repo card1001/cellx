@@ -11,12 +11,12 @@ use std::collections::HashMap;
 use std::io::BufRead;
 
 use ironcalc_base::expressions::parser::Parser;
-use ironcalc_base::types::{Cell, Row, SheetData};
+use ironcalc_base::types::{Cell, Row, SheetData, TextRun};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use crate::error::XlsxError;
 
-use super::shared_strings::SharedStringTable;
+use super::shared_strings::{is_rich, read_run, SharedStringTable};
 use super::util::parse_bool_with_default;
 use super::worksheets::{
     find_or_add_formula, from_a1_to_rc_cached, get_cell_from_excel, parse_cell_reference, parse_range,
@@ -55,6 +55,9 @@ enum Tag {
     Value,
     Formula,
     InlineString,
+    /// CellX: an `<r>` with its own font, and an `<rPh>` that is not text.
+    Run,
+    Phonetic,
     Text,
     Other,
 }
@@ -66,6 +69,8 @@ fn tag_of(element: &BytesStart) -> Tag {
         "v" => Tag::Value,
         "f" => Tag::Formula,
         "is" => Tag::InlineString,
+        "r" => Tag::Run,
+        "rPh" => Tag::Phonetic,
         "t" => Tag::Text,
         _ => Tag::Other,
     }
@@ -125,6 +130,8 @@ struct CellXml {
     ///   </is>
     /// </c>
     rich_text: Option<String>,
+    /// CellX: the runs of `<is>`, if it has any.
+    runs: Vec<TextRun>,
     formula: Option<FormulaXml>,
 }
 
@@ -151,6 +158,7 @@ struct SheetDataReader<'a, 'p> {
     stack: Vec<Tag>,
     row: Option<RowXml>,
     cell: Option<CellXml>,
+    run: Option<XmlTreeBuilder>,
 
     /// What the last row and the last cell were read into, kept for the next
     /// ones: a sheet has millions of cells, and with these none of them
@@ -183,32 +191,46 @@ impl SheetDataReader<'_, '_> {
                 let tag = tag_of(element);
                 self.open(tag, element)?;
                 self.stack.push(tag);
+                self.feed_run(event)?;
             }
             Event::Empty(element) => {
                 let tag = tag_of(element);
                 self.open(tag, element)?;
+                self.feed_run(event)?;
                 self.close(tag)?;
             }
             Event::End(_) => {
+                self.feed_run(event)?;
                 if let Some(tag) = self.stack.pop() {
                     self.close(tag)?;
                 }
             }
             Event::Text(text) => {
+                self.feed_run(event)?;
                 let text = text.xml_content(XmlVersion::Implicit1_0);
                 self.text(&text);
             }
             Event::CData(data) => {
+                self.feed_run(event)?;
                 let text = data.xml_content(XmlVersion::Implicit1_0);
                 self.text(&text);
             }
             Event::GeneralRef(reference) => {
+                self.feed_run(event)?;
                 let text = reference_of(reference)?;
                 self.text(&text);
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// CellX: keeps the XML of a run of an inline string while it is open.
+    fn feed_run(&mut self, event: &Event) -> Result<(), XlsxError> {
+        match &mut self.run {
+            Some(tree) => tree.push(event),
+            None => Ok(()),
+        }
     }
 
     fn open(&mut self, tag: Tag, element: &BytesStart) -> Result<(), XlsxError> {
@@ -249,7 +271,10 @@ impl SheetDataReader<'_, '_> {
                     cell.rich_text = Some(String::new());
                 }
             }
-            Tag::Text | Tag::Other => {}
+            Tag::Run if self.stack.contains(&Tag::InlineString) => {
+                self.run = Some(XmlTreeBuilder::new());
+            }
+            Tag::Run | Tag::Phonetic | Tag::Text | Tag::Other => {}
         }
         Ok(())
     }
@@ -258,6 +283,12 @@ impl SheetDataReader<'_, '_> {
         match tag {
             Tag::Row => self.end_row(),
             Tag::Cell => self.end_cell(),
+            Tag::Run => {
+                if let (Some(tree), Some(cell)) = (self.run.take(), self.cell.as_mut()) {
+                    cell.runs.push(read_run(&tree.finish()?)?);
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -277,7 +308,10 @@ impl SheetDataReader<'_, '_> {
                     formula.text.get_or_insert_with(String::new).push_str(text);
                 }
             }
-            Some(Tag::Text) if self.stack.contains(&Tag::InlineString) => {
+            Some(Tag::Text)
+                if self.stack.contains(&Tag::InlineString)
+                    && !self.stack.contains(&Tag::Phonetic) =>
+            {
                 if let Some(rich_text) = cell.rich_text.as_mut() {
                     rich_text.push_str(text);
                 }
@@ -614,6 +648,13 @@ impl SheetDataReader<'_, '_> {
             }
         }
         let anchor_cell = self.array_cell.get(&(r_index, column_index)).cloned();
+        // CellX: an inline string with fonts of its own.
+        if cell_type == "inlineStr" && formula_index == -1 && is_rich(&cell.runs) {
+            let si = self.shared_strings.push_rich(cell.runs);
+            row.cells.push((column_index, Cell::SharedString { si, s: cell.style }));
+            self.reference_buffer = cell.reference;
+            return Ok(());
+        }
         let cell_read = get_cell_from_excel(
             cell.value.as_deref(),
             cell.value_metadata
@@ -666,6 +707,7 @@ pub(super) fn read_sheet_data<R: BufRead>(
         stack: Vec::new(),
         row: None,
         cell: None,
+        run: None,
         row_buffer: Vec::new(),
         reference_buffer: String::new(),
         value_buffer: String::new(),

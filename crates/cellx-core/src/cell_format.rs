@@ -208,7 +208,9 @@ fn auto_row_height(m: &Model, sheet: u32, row: i32) -> Result<f64> {
             continue;
         }
         let width = if a.wrap_text { m.get_column_width(sheet, col)? } else { 0.0 };
-        height = height.max(text_height(&text, style.font.sz, style.font.b, a.text_rotation, a.wrap_text, width));
+        // The largest part of a text with several fonts decides.
+        let size = m.rich_text(sheet, row, col).into_iter().flatten().filter_map(|r| r.font.as_ref()?.sz).fold(style.font.sz, f64::max);
+        height = height.max(text_height(&text, size, style.font.b, a.text_rotation, a.wrap_text, width));
     }
     Ok(height.round().min(MAX_ROW_PX))
 }

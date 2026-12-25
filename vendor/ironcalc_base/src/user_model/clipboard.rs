@@ -37,6 +37,9 @@ pub struct ClipboardCell {
     // payloads without the field deserializable)
     #[serde(default)]
     link: Option<Link>,
+    // CellX: the shared string of a text with fonts of its own
+    #[serde(default)]
+    rich: Option<i32>,
 }
 
 /// Cells copied with [UserModel::copy_to_clipboard], ready to paste.
@@ -52,6 +55,10 @@ impl ClipboardCell {
     /// The cell's input as copied (a formula keeps its original references).
     pub fn text(&self) -> &str {
         &self.text
+    }
+    /// CellX: what [`UserModel::keep_rich_text`] takes to keep its fonts.
+    pub fn rich(&self) -> Option<i32> {
+        self.rich
     }
     /// The cell's style.
     pub fn style(&self) -> &Style {
@@ -193,6 +200,7 @@ impl<'a> UserModel<'a> {
                         is_spill,
                         style,
                         link,
+                        rich: self.model.rich_index(sheet, row, column),
                     },
                 );
                 text_row.push(text);
@@ -304,6 +312,7 @@ impl<'a> UserModel<'a> {
                         old_style,
                         None,
                         value.style.clone(),
+                        None,
                     ));
                     seen_cells.insert((target_row, target_column));
                     continue;
@@ -349,6 +358,7 @@ impl<'a> UserModel<'a> {
                     old_style.clone(),
                     Some(new_value.clone()),
                     value.style.clone(),
+                    value.rich,
                 ));
                 seen_cells.insert((target_row, target_column));
             }
@@ -358,7 +368,7 @@ impl<'a> UserModel<'a> {
         // clear the whole area (this resets array formulas)
         self.model.range_clear_contents(target_area)?;
         // set the new values and styles
-        for (target_row, target_column, old_value, old_style, new_value, style) in changes {
+        for (target_row, target_column, old_value, old_style, new_value, style, rich) in changes {
             if let Some(ref v) = new_value {
                 self.model
                     .set_user_input(sheet, target_row, target_column, v.clone())?;
@@ -369,6 +379,7 @@ impl<'a> UserModel<'a> {
                     new_value: v.clone(),
                     old_value: Box::new(old_value),
                 });
+                self.keep_rich_diff(sheet, target_row, target_column, rich, &mut diff_list);
             }
             self.model
                 .set_cell_style(sheet, target_row, target_column, &style)?;

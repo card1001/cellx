@@ -125,6 +125,7 @@ fn main() {
             spell_commands::spell_license,
             commands::set_cell,
             commands::set_cells,
+            commands::set_rich_text,
             commands::calculated_column_offer,
             commands::overwrite_calculated_column,
             commands::fill_range,

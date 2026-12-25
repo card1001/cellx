@@ -66,6 +66,7 @@ mod functions;
 mod implicit_intersection;
 pub mod links;
 mod merged_cells;
+mod rich_text;
 mod row_insert;
 mod model;
 mod styles;

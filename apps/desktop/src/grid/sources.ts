@@ -10,6 +10,7 @@ import {
   type SheetLayout,
   type Sort,
   type TableInfo,
+  type TextRun,
 } from "../api";
 import { Axis } from "./axis";
 import { colName, MAX_COLS, MAX_ROWS } from "./model";
@@ -24,6 +25,8 @@ export interface CellData {
   style?: CellStyle;
   /** The number, when shown in the General format: fitted to the column width. */
   general?: number;
+  /** The parts of the text that have their own fonts. */
+  runs?: TextRun[];
   /** Drawn as a checkbox instead of the text. */
   checkbox?: boolean;
 }

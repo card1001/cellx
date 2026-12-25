@@ -198,6 +198,9 @@ pub struct CellView {
     /// scientific notation) instead of cutting it to 11 characters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub general: Option<f64>,
+    /// The parts of a text that have their own fonts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Vec<crate::rich_text::RunView>>,
     /// The cell is a checkbox, checked or not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkbox: Option<bool>,
@@ -234,6 +237,11 @@ pub struct CellDetail {
     pub text: String,
     pub bridge_error: Option<String>,
     pub style: CurrentStyle,
+    /// The parts of the text, if they have their own fonts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Vec<crate::rich_text::RunView>>,
+    /// The cell's font as a part's font, to start a new part from.
+    pub run_font: ironcalc_base::types::DxfFont,
 }
 
 /// The style of the active cell, for the ribbon's toggle buttons and boxes.
@@ -988,9 +996,12 @@ impl Workbook {
             .get_merged_cells(sheet)
             .map(|m| m.iter().any(|m| row >= m.row && row < m.row + m.height && col >= m.column && col < m.column + m.width))
             .unwrap_or(false);
+        let text = self.model().get_formatted_cell_value(sheet, row, col)?;
         Ok(CellDetail {
+            runs: self.runs_view(sheet, row, col, &text),
+            run_font: self.base_run_font(sheet, row, col)?,
             input: self.input(sheet, row, col)?,
-            text: self.model().get_formatted_cell_value(sheet, row, col)?,
+            text,
             bridge_error: self.bridges.get(&(sheet, row, col)).and_then(|b| b.error.clone()),
             style: CurrentStyle {
                 bold: s.font.b,
@@ -1124,6 +1135,7 @@ impl Workbook {
         self.guard(sheet, range, Guard::FormatCells)?;
         let start = self.begin();
         self.um.range_clear_formatting(&range.area(sheet))?;
+        self.clear_runs(sheet, range)?;
         self.commit(start)
     }
 
@@ -1419,6 +1431,7 @@ impl Workbook {
         self.guard(sheet, range, Guard::FormatCells)?;
         let start = self.begin();
         self.um.update_range_style(&range.area(sheet), path, value)?;
+        self.restyle_runs(sheet, range, path, value)?;
         if path == "alignment.text_rotation" {
             self.fit_after_rotation(sheet, range)?;
         }
@@ -1999,6 +2012,7 @@ impl Workbook {
                     _ => None,
                 };
                 cells.push(CellView {
+                    runs: self.runs_view(sheet, row, col, &text),
                     checkbox,
                     row,
                     col,

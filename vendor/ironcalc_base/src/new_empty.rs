@@ -658,6 +658,7 @@ impl<'a> Model<'a> {
         // String versions of the locale are added here to simplify the serialize/deserialize logic
         let workbook = Workbook {
             shared_strings: vec![],
+            rich_strings: HashMap::new(),
             defined_names: vec![],
             worksheets: vec![Model::new_empty_worksheet(&sheet_name, 1)],
             styles: Default::default(),

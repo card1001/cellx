@@ -48,6 +48,15 @@ pub(crate) enum Diff {
         sheet: u32,
         cells: Vec<(i32, i32, Option<Cell>, Option<Cell>)>,
     },
+    /// CellX: a text cell points at another shared string of the same text
+    /// (see `rich_text`).
+    SetStringIndex {
+        sheet: u32,
+        row: i32,
+        column: i32,
+        old_value: i32,
+        new_value: i32,
+    },
     SetArrayValue {
         sheet: u32,
         row: i32,
@@ -401,6 +410,7 @@ pub(crate) fn content_changes(lists: &[DiffList], out: &mut Vec<(u32, i32, i32)>
                 // Formatting, sizes, frozen panes, colors, links and conditional
                 // formats do not change what formulas compute.
                 Diff::CellClearFormatting { .. }
+                | Diff::SetStringIndex { .. }
                 | Diff::SetCellStyle { .. }
                 | Diff::ApplyNamedStyle { .. }
                 | Diff::SetColumnWidth { .. }

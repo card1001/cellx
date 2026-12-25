@@ -131,6 +131,9 @@ impl Default for Iteration {
 #[derive(Encode, Decode, Debug, PartialEq, Clone)]
 pub struct Workbook {
     pub shared_strings: Vec<String>,
+    /// CellX: the shared strings whose parts have their own fonts. Such a
+    /// string is never shared with a plain one of the same text.
+    pub rich_strings: std::collections::HashMap<i32, Vec<TextRun>>,
     pub defined_names: Vec<DefinedName>,
     pub worksheets: Vec<Worksheet>,
     pub styles: Styles,
@@ -696,6 +699,16 @@ impl VertAlign {
             _ => return None,
         })
     }
+}
+
+/// CellX: a part of a cell's text with its own font (CT_RElt, §18.4.4).
+/// `None` is the font of the cell; what a font does not say is off or the
+/// cell's.
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Clone, Default)]
+pub struct TextRun {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<DxfFont>,
 }
 
 /// CellX: font flags Excel keeps but does not show (Excel for Mac draws the

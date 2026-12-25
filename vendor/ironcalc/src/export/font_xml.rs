@@ -65,6 +65,40 @@ pub(crate) fn dxf_font_xml(f: &DxfFont) -> String {
     .concat()
 }
 
+/// The `<rPr>` of a rich text run: the font's name is `rFont` there, and its
+/// order (CT_RPrElt) differs.
+pub(crate) fn run_font_xml(f: &DxfFont) -> String {
+    let color = match f.color {
+        Color::None => String::new(),
+        _ => get_color_xml(&f.color, "color"),
+    };
+    let e = &f.effects;
+    let effect = |name: &str, on: bool| flag(name, on.then_some(true));
+    let children = [
+        val("rFont", f.name.as_deref().map(escape_xml)),
+        val("charset", f.charset),
+        val("family", f.family),
+        flag("b", f.b),
+        flag("i", f.i),
+        flag("strike", f.strike),
+        effect("outline", e.outline),
+        effect("shadow", e.shadow),
+        effect("condense", e.condense),
+        effect("extend", e.extend),
+        color,
+        val("sz", f.sz),
+        underline(f.u, f.u_kind),
+        val("vertAlign", f.vert_align.map(VertAlign::as_str)),
+        val("scheme", f.scheme.as_ref()),
+    ]
+    .concat();
+    if children.is_empty() {
+        String::new()
+    } else {
+        format!("<rPr>{children}</rPr>")
+    }
+}
+
 /// A font of the `<fonts>` list: only what is on, and the size and name always.
 pub(crate) fn font_xml(f: &Font) -> String {
     dxf_font_xml(&DxfFont {

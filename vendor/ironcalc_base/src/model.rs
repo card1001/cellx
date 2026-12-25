@@ -2230,7 +2230,10 @@ impl<'a> Model<'a> {
         );
         let mut shared_strings = HashMap::new();
         for (index, s) in workbook.shared_strings.iter().enumerate() {
-            shared_strings.insert(s.to_string(), index);
+            // CellX: a typed text must not take the fonts of a rich one.
+            if !workbook.rich_strings.contains_key(&(index as i32)) {
+                shared_strings.insert(s.to_string(), index);
+            }
         }
 
         let mut model = Model {
@@ -3244,6 +3247,17 @@ impl<'a> Model<'a> {
         let worksheet = self.workbook.worksheet_mut(sheet)?;
         worksheet.set_cell_with_array_formula(row, column, formula_index, style, width, height)?;
         Ok(formula_index)
+    }
+
+    /// CellX: the shared string of a plain text, added if it is new.
+    pub(crate) fn plain_string_index(&mut self, value: &str) -> i32 {
+        if let Some(index) = self.shared_strings.get(value) {
+            return *index as i32;
+        }
+        let index = self.workbook.shared_strings.len();
+        self.workbook.shared_strings.push(value.to_string());
+        self.shared_strings.insert(value.to_string(), index);
+        index as i32
     }
 
     pub(crate) fn set_cell_with_string(

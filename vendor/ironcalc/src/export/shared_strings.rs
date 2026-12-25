@@ -1,6 +1,6 @@
-use ironcalc_base::types::{Cell, Workbook};
+use ironcalc_base::types::{Cell, TextRun, Workbook};
 
-use super::{escape::escape_xml, xml_constants::XML_DECLARATION};
+use super::{escape::escape_xml, font_xml::run_font_xml, xml_constants::XML_DECLARATION};
 
 /// CellX: the new index of each shared string, `None` for those no cell uses.
 /// The model keeps every string it has ever held, so writing them all would put
@@ -27,15 +27,39 @@ pub(crate) fn used_strings(model: &Workbook) -> Vec<Option<usize>> {
         .collect()
 }
 
+/// CellX: a `<t>`. Spaces at its ends are only kept with `xml:space`.
+fn text_xml(text: &str) -> String {
+    let space = if text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace) {
+        " xml:space=\"preserve\""
+    } else {
+        ""
+    };
+    format!("<t{space}>{}</t>", escape_xml(text))
+}
+
+fn run_xml(run: &TextRun) -> String {
+    let properties = run.font.as_ref().map(run_font_xml).unwrap_or_default();
+    format!("<r>{properties}{}</r>", text_xml(&run.text))
+}
+
 pub(crate) fn get_shared_strings_xml(model: &Workbook, used: &[Option<usize>]) -> String {
     let mut shared_strings: Vec<String> = vec![];
-    for (shared_string, _) in model
+    for (index, (shared_string, _)) in model
         .shared_strings
         .iter()
         .zip(used)
-        .filter(|(_, u)| u.is_some())
+        .enumerate()
+        .filter(|(_, (_, u))| u.is_some())
     {
-        shared_strings.push(format!("<si><t>{}</t></si>", escape_xml(shared_string)));
+        // CellX: a string whose parts have their own fonts.
+        let runs = model.rich_strings.get(&(index as i32));
+        shared_strings.push(match runs {
+            Some(runs) => {
+                let runs: String = runs.iter().map(run_xml).collect();
+                format!("<si>{runs}</si>")
+            }
+            None => format!("<si>{}</si>", text_xml(shared_string)),
+        });
     }
     let count = shared_strings.len();
     let unique_count = shared_strings.len();

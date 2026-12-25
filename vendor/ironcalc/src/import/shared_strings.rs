@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 
+use ironcalc_base::types::{DxfFont, TextRun, Theme};
+
+use super::font_props::font_props;
 use super::xml::XmlNode;
 
 use crate::error::XlsxError;
@@ -12,16 +15,45 @@ use crate::error::XlsxError;
 pub(crate) struct SharedStringTable {
     strings: Vec<String>,
     index: HashMap<String, i32>,
+    /// CellX: the strings whose parts have their own fonts.
+    rich: HashMap<i32, Vec<TextRun>>,
 }
 
 impl SharedStringTable {
+    #[cfg(test)]
     pub(crate) fn new(strings: Vec<String>) -> SharedStringTable {
+        SharedStringTable::with_rich(strings, HashMap::new())
+    }
+
+    pub(crate) fn with_rich(
+        strings: Vec<String>,
+        rich: HashMap<i32, Vec<TextRun>>,
+    ) -> SharedStringTable {
         let mut index = HashMap::with_capacity(strings.len());
         for (i, s) in strings.iter().enumerate() {
+            if rich.contains_key(&(i as i32)) {
+                continue;
+            }
             // The first occurrence wins, as a search of the list would find it.
             index.entry(s.clone()).or_insert(i as i32);
         }
-        SharedStringTable { strings, index }
+        SharedStringTable {
+            strings,
+            index,
+            rich,
+        }
+    }
+
+    /// CellX: adds a string with its runs (a rich inline string).
+    pub(crate) fn push_rich(&mut self, runs: Vec<TextRun>) -> i32 {
+        let i = self.strings.len() as i32;
+        self.strings.push(runs.iter().map(|r| r.text.as_str()).collect());
+        self.rich.insert(i, runs);
+        i
+    }
+
+    pub(crate) fn take_rich(&mut self) -> HashMap<i32, Vec<TextRun>> {
+        std::mem::take(&mut self.rich)
     }
 
     /// The position of `s` in the list, appending it if it is not there yet.
@@ -40,36 +72,81 @@ impl SharedStringTable {
     }
 }
 
-/// Reads the list of shared strings in an Excel workbook
-/// Note than in IronCalc we lose _internal_ styling of a string
-/// See Section 18.4
+type Strings = (Vec<String>, HashMap<i32, Vec<TextRun>>);
+
+/// Reads the list of shared strings in an Excel workbook, and the runs of
+/// those whose parts have their own fonts. See Section 18.4
 pub(crate) fn read_shared_strings<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
-) -> Result<Vec<String>, XlsxError> {
+) -> Result<Strings, XlsxError> {
     match archive.by_name("xl/sharedStrings.xml") {
         Ok(file) => read_shared_strings_from_xml(XmlNode::parse(BufReader::new(file))?),
-        Err(_e) => Ok(Vec::new()),
+        Err(_e) => Ok(Strings::default()),
     }
 }
 
 #[cfg(test)]
-fn read_shared_strings_from_string(text: &str) -> Result<Vec<String>, XlsxError> {
+fn read_shared_strings_from_string(text: &str) -> Result<Strings, XlsxError> {
     read_shared_strings_from_xml(XmlNode::parse(text.as_bytes())?)
 }
 
-fn read_shared_strings_from_xml(doc: XmlNode) -> Result<Vec<String>, XlsxError> {
+fn read_shared_strings_from_xml(doc: XmlNode) -> Result<Strings, XlsxError> {
     let mut shared_strings = Vec::new();
-    let nodes: Vec<&XmlNode> = doc.descendants().filter(|n| n.has_tag_name("si")).collect();
-    for node in nodes {
-        let text = node
-            .descendants()
-            .filter(|n| n.has_tag_name("t"))
-            .map(|n| decode_xlsx_escapes(n.text().unwrap_or("")))
-            .collect::<Vec<String>>()
-            .join("");
-        shared_strings.push(text);
+    let mut rich = HashMap::new();
+    for node in doc.descendants().filter(|n| n.has_tag_name("si")) {
+        // CellX: the `<t>` of a phonetic run (`<rPh>`) is not part of the text.
+        let mut runs = Vec::new();
+        for child in node.children() {
+            match child.tag_name() {
+                "t" => runs.push(TextRun {
+                    text: decode_xlsx_escapes(child.text().unwrap_or("")),
+                    font: None,
+                }),
+                "r" => runs.push(read_run(child)?),
+                _ => {}
+            }
+        }
+        if is_rich(&runs) {
+            rich.insert(shared_strings.len() as i32, runs.clone());
+        }
+        shared_strings.push(runs.into_iter().map(|r| r.text).collect());
     }
-    Ok(shared_strings)
+    Ok((shared_strings, rich))
+}
+
+/// CellX: an `<r>` element: its text and its font.
+pub(crate) fn read_run(node: &XmlNode) -> Result<TextRun, XlsxError> {
+    let text = node
+        .children()
+        .filter(|n| n.has_tag_name("t"))
+        .map(|n| decode_xlsx_escapes(n.text().unwrap_or("")))
+        .collect();
+    let font = match node.children().find(|n| n.has_tag_name("rPr")) {
+        None => None,
+        Some(properties) => {
+            let p = font_props(properties, &Theme::default(), None)?;
+            Some(DxfFont {
+                strike: p.strike,
+                u: p.u.map(|u| u.is_some()),
+                u_kind: p.u.flatten().unwrap_or_default(),
+                b: p.b,
+                i: p.i,
+                sz: p.sz,
+                color: p.color,
+                vert_align: p.vert_align,
+                name: p.name,
+                family: p.family,
+                charset: p.charset,
+                scheme: p.scheme,
+                effects: p.effects,
+            })
+        }
+    };
+    Ok(TextRun { text, font })
+}
+
+pub(crate) fn is_rich(runs: &[TextRun]) -> bool {
+    runs.iter().any(|r| r.font.is_some() && !r.text.is_empty())
 }
 
 /// Decodes Excel's `_xXXXX_` escape sequences for characters that are invalid in XML 1.0.
@@ -143,7 +220,12 @@ mod tests {
         </r>
     </si>
 </sst>"#;
-        let shared_strings = read_shared_strings_from_string(xml_string.trim()).unwrap();
+        let (shared_strings, rich) = read_shared_strings_from_string(xml_string.trim()).unwrap();
+        // CellX: the last string has runs, and no other.
+        assert_eq!(rich.len(), 1);
+        assert_eq!(rich[&2][0], TextRun { text: "Hello".into(), font: None });
+        assert_eq!(rich[&2][1].text, " World");
+        assert_eq!(rich[&2][1].font.as_ref().unwrap().b, Some(true));
         assert_eq!(
             shared_strings,
             [
@@ -198,5 +280,29 @@ mod table_tests {
         assert_eq!(table.index_of("c"), 3);
         assert_eq!(table.index_of("c"), 3);
         assert_eq!(table.into_strings(), ["a", "b", "a", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod rich_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn plain_text_is_never_found_in_a_rich_string() {
+        let xml = concat!(
+            "<sst><si><r><rPr><b/></rPr><t>a</t></r></si><si><t>a</t></si>",
+            // Phonetic guides are not text; a run without a font is plain.
+            "<si><t>東京</t><rPh sb=\"0\" eb=\"2\"><t>トウキョウ</t></rPh></si>",
+            "<si><r><t>x</t></r><r><t>y</t></r></si></sst>",
+        );
+        let (strings, rich) = read_shared_strings_from_string(xml).unwrap();
+        assert_eq!(strings, ["a", "a", "東京", "xy"]);
+        assert_eq!(rich.keys().copied().collect::<Vec<i32>>(), [0]);
+        let mut table = SharedStringTable::with_rich(strings, rich);
+        assert_eq!(table.index_of("a"), 1);
+        let runs = table.take_rich().remove(&0).unwrap();
+        assert_eq!(table.push_rich(runs), 4);
+        assert_eq!(table.index_of("a"), 1);
     }
 }

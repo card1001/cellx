@@ -485,6 +485,11 @@ pub async fn set_cell(state: State<'_, AppState>, sheet: u32, row: i32, col: i32
 }
 
 #[tauri::command]
+pub async fn set_rich_text(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, runs: Vec<cellx_core::rich_text::TextRun>) -> CmdResult<RecalcStats> {
+    edit(&state, |wb| wb.set_rich_text(sheet, row, col, runs))
+}
+
+#[tauri::command]
 pub async fn calculated_column_offer(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<Option<CellRange>> {
     read(&state, |wb| Ok(wb.calculated_column_offer(sheet, row, col)))
 }

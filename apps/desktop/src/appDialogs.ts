@@ -13,6 +13,15 @@ import type { ImportChoice } from "./components/DataDialogs";
 export type Dialog =
   | { kind: "prompt"; title: string; label: string; value: string; resolve(v: string | null): void }
   | { kind: "format" }
+  | {
+      kind: "richText";
+      sheet: number;
+      pos: Pos;
+      runs: import("./api").TextRun[];
+      selection: [number, number];
+      /** The entry being typed, to go back to if the dialog is cancelled. */
+      session: import("./appTypes").Session | null;
+    }
   | { kind: "pasteSpecial" }
   | { kind: "recentFiles" }
   | { kind: "highlight"; cf: import("./cf").HighlightKind }
