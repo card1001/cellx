@@ -168,6 +168,11 @@ impl Workbook {
                 c.range = c.range.replacen(old_prefix, new_prefix, 1);
             }
         }
+        for p in &mut self.pictures {
+            if let Some(link) = p.link.as_mut().filter(|l| l.starts_with(old_prefix)) {
+                *link = link.replacen(old_prefix, new_prefix, 1);
+            }
+        }
         for g in &mut self.sparklines {
             for s in &mut g.items {
                 if s.range.starts_with(old_prefix) {
@@ -273,6 +278,13 @@ impl Workbook {
             let own = names.get(own as usize).cloned().unwrap_or_default();
             refs::shift_refs(&format!("={range}"), &own, &target, shift).trim_start_matches('=').to_string()
         };
+        for p in &mut self.pictures {
+            if let Some(link) = p.link.as_mut().filter(|l| l.as_str() != crate::linked_picture::BROKEN_LINK) {
+                // Links name their sheet, so any sheet works as "own".
+                let moved = shift_range(link, p.sheet);
+                *link = if moved.contains("#REF!") { crate::linked_picture::BROKEN_LINK.into() } else { moved };
+            }
+        }
         let move_anchor = |row: &mut i32, col: &mut i32| {
             if shift.whole() {
                 let v = if shift.columns { col } else { row };

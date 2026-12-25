@@ -31,7 +31,7 @@ export interface PrintJob {
   font: [string, number];
   charts: { chart: Chart; data: ChartData }[];
   /** Pictures with their image data. */
-  pictures: { picture: Picture; url: string }[];
+  pictures: { picture: Picture; url: string; /** A linked picture's live contents. */ face?: React.ReactNode }[];
   shapes?: Shape[];
   /** Slicers and timelines; `firstRow`/`timelineAt` are how far they are scrolled. */
   slicers?: (SlicerView & { firstRow?: number; timelineAt?: number })[];

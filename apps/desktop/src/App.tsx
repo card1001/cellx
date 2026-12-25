@@ -61,6 +61,7 @@ import { ChartFormatPanel } from "./components/ChartFormatPanel";
 import type { FormatPart } from "./chartFormat";
 import { kindsFor } from "./components/PivotChart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
+import { cellCount, copyPng, loadRange, MAX_PICTURE_CELLS, parseLink, PictureFace, shoot, useLinkedPictures, type Shot } from "./linkedPicture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
 import { DocumentInspector } from "./components/DocumentInspector";
@@ -1817,7 +1818,15 @@ export default function App() {
     // 인쇄 제목 outside the range prints too.
     const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
     const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
-    const pics = selectionOnly ? [] : await Promise.all(onPictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
+    const pics = selectionOnly ? [] : await Promise.all(onPictures.map(async (p) => {
+      if (p.link) {
+        const sheets = infoRef.current?.sheets ?? [];
+        const to = parseLink(p.link, sheets);
+        const data = to ? await loadRange(to.sheet, to.range, sheets, src.font, [p.id]).catch(() => null) : ("broken" as const);
+        if (data) return { picture: p, url: "", face: <PictureFace data={data} width={p.anchor.width} height={p.anchor.height} /> };
+      }
+      return pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null);
+    }));
     const job: PrintJob = {
       title: sheetName(t.index),
       file: infoRef.current?.path?.split(/[\\/]/).pop() ?? "통합 문서1",
@@ -2048,6 +2057,55 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------- pictures
+  const linkedFaces = useLinkedPictures(pictures, info?.sheets ?? [], sourceRef.current?.font, chartVersion);
+  /** The last range copied as a picture: pasted back, it keeps its size at 100%. */
+  const lastShot = useRef<Shot | null>(null);
+
+  /** 그림으로 복사 (the selection), and 그림으로 붙여넣기 or 연결된 그림 (the copied range). */
+  const pictureOfRange = async (kind: "copy" | "paste" | "link") => {
+    const t = tabRef.current;
+    if (t.kind !== "sheet") return say("그림은 일반 시트에 넣습니다", true);
+    let from = t.index;
+    let rg = range();
+    if (kind === "copy") {
+      if (refuseMulti()) return;
+    } else {
+      const m = /^s:(\d+)$/.exec(copyMark?.tab ?? "");
+      const copied = copyMark && !copyMark.cut ? [copyMark.range].flat() : [];
+      if (copied.length !== 1 || !m) return say("먼저 셀 범위 하나를 복사하세요", true);
+      from = +m[1];
+      rg = copied[0];
+    }
+    if (cellCount(rg) > MAX_PICTURE_CELLS) return say("그림으로 보일 수 있는 범위는 5000칸까지입니다", true);
+    const font = sourceRef.current?.font;
+    const sheets = infoRef.current?.sheets ?? [];
+    if (!font) return;
+    const at = selectionRef.current.focus;
+    const added = await run("그림 삽입", async () => {
+      const shot = await shoot(await loadRange(from, rg, sheets, font));
+      if (kind === "copy") {
+        await copyPng(shot.png);
+        lastShot.current = shot;
+        setCopyMark(null);
+        return null;
+      }
+      return api.addRangePicture(t.index, at.r, at.c, shot.png, shot.width, shot.height, kind === "link" ? [from, rg] : null);
+    });
+    if (added) {
+      setSelectedChart(null);
+      setSelectedShape(null);
+      setSelectedSlicer(null);
+      setSelectedPicture(added.id);
+      await afterChange();
+    } else if (kind === "copy") say("선택한 범위를 그림으로 복사했습니다");
+  };
+
+  const openPictureSource = async (p: Picture) => {
+    if (!p.link) return;
+    setSelectedPicture(null);
+    if (!(await goTo(p.link))) say("연결된 그림의 원본이 삭제되었습니다", true);
+  };
+
   const deletePicture = async (id: number) => {
     await api.deletePicture(id).catch(fail);
     setSelectedPicture(null);
@@ -2087,7 +2145,14 @@ export default function App() {
       r.readAsDataURL(file);
     });
     const f = selectionRef.current.focus;
-    const p = await run("그림 붙여넣기", () => api.addPictureData(t.index, f.r, f.c, data));
+    // A range copied as a picture is drawn at twice its size: keep it at 100%.
+    const shot = lastShot.current;
+    const image = new Image();
+    image.src = data;
+    await image.decode?.().catch(() => {});
+    const own = shot && Math.abs(image.naturalWidth - shot.width * 2) <= 1 && Math.abs(image.naturalHeight - shot.height * 2) <= 1;
+    const p = await run("그림 붙여넣기", () =>
+      own ? api.addRangePicture(t.index, f.r, f.c, data, shot.width, shot.height, null) : api.addPictureData(t.index, f.r, f.c, data));
     if (p) {
       setSelectedChart(null);
       setSelectedPicture(p.id);
@@ -2097,6 +2162,8 @@ export default function App() {
 
   /** 원래 크기로: the image's own size, at most the size it was inserted at. */
   const resetPictureSize = async (p: Picture) => {
+    const face = linkedFaces.get(p.id);
+    if (face && typeof face !== "string") return updatePicture({ ...p, anchor: { ...p.anchor, width: Math.round(face.w), height: Math.round(face.h) } });
     const url = await pictureUrl(p.id);
     const img = new Image();
     img.src = url;
@@ -2856,6 +2923,9 @@ export default function App() {
         ...clip,
         { label: "선택하여 붙여넣기...", shortcut: "Ctrl+Alt+V", disabled: !copyMark, onClick: () => actions.pasteSpecial() },
         { label: "연결하여 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pasteAs("Link") },
+        { label: "그림으로 복사", onClick: () => actions.pictureOfRange("copy") },
+        { label: "그림으로 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("paste") },
+        { label: "연결된 그림", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("link") },
         { separator: true },
         ...pivotItems,
         ...(copyMark ? [{ label: copyMark.cut ? "잘라낸 셀 삽입..." : "복사한 셀 삽입...", onClick: cellMoves.insertCopied }] : []),
@@ -3067,6 +3137,7 @@ export default function App() {
       await afterChange();
     },
     zoom: (z) => setZoom(z),
+    pictureOfRange: (kind) => void pictureOfRange(kind),
     pasteAs: (kind) =>
       void pasteSpecialNow({
         what: kind === "Transpose" ? "All" : kind,
@@ -3876,11 +3947,17 @@ export default function App() {
                         focusGrid();
                       }}
                       onChange={(p) => void updatePicture(p)}
+                      face={(p) => {
+                        const data = linkedFaces.get(p.id);
+                        return data ? <PictureFace data={data} width="100%" height="100%" /> : null;
+                      }}
+                      onOpen={(p) => void openPictureSource(p)}
                       onContextMenu={(p, x, y) =>
                         setMenu({
                           x,
                           y,
                           items: [
+                            ...(p.link ? [{ label: "원본으로 이동", disabled: p.link === "#REF!", onClick: () => void openPictureSource(p) }] : []),
                             { label: "원래 크기로", onClick: () => void resetPictureSize(p) },
                             {
                               label: "가로세로 비율 맞추기",
