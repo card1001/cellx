@@ -94,7 +94,9 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
         .unwrap_or(0) as u32;
     let mut zip = zip::ZipWriter::new(writer);
 
-    let options = zip::write::SimpleFileOptions::default();
+    // CellX: level 4 takes half the time of the default 6 and the file grows by
+    // about 4%. Packing was half of the time a large workbook takes to save.
+    let options = zip::write::SimpleFileOptions::default().compression_level(Some(4));
 
     // root folder
     zip.start_file("[Content_Types].xml", options)?;

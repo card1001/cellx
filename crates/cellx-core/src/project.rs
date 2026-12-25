@@ -349,7 +349,8 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip.write_all(&serde_json::to_vec_pretty(&manifest).map_err(json_err)?)?;
 
         let xlsx = wb.xlsx_bytes()?;
-        zip_err(zip.start_file("workbook.xlsx", opts))?;
+        // Already packed: packing it again took a third of the time for 7% less.
+        zip_err(zip.start_file("workbook.xlsx", opts.compression_method(zip::CompressionMethod::Stored)))?;
         zip.write_all(&xlsx)?;
 
         if let Some(treemaps) = wb.saved_treemaps() {

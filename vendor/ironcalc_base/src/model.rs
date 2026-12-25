@@ -3436,12 +3436,12 @@ impl<'a> Model<'a> {
     ) -> Result<String, String> {
         match self.workbook.worksheet(sheet_index)?.cell(row, column) {
             Some(cell) => {
-                let format = self.get_style_for_cell(sheet_index, row, column)?.num_fmt;
+                let format = self.num_fmt_of_cell(sheet_index, row, column)?;
                 let formatted_value =
                     cell.formatted_value(&self.workbook.shared_strings, self.language, |value| {
                         {
                             crate::formatter::dates::set_date1904(self.workbook.settings.date1904);
-                            format_number(value, &format, self.locale).text
+                            format_number(value, format, self.locale).text
                         }
                     });
                 Ok(formatted_value)

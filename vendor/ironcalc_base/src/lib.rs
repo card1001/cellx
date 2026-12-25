@@ -69,6 +69,7 @@ mod merged_cells;
 mod rich_text;
 mod row_insert;
 mod model;
+mod style_parts;
 mod styles;
 mod tz;
 mod units;

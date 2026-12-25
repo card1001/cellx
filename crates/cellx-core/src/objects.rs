@@ -1695,28 +1695,20 @@ impl Workbook {
         if let Some(n) = number {
             cols.push(format!("{} INTEGER", quote_ident(n)));
         }
-        let mut sql = format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", "));
-        for (at, chunk) in rows.chunks(500).enumerate() {
-            let values: Vec<String> = chunk
-                .iter()
-                .zip(&sheet_rows[at * 500..])
-                .map(|(row, sheet_row)| {
-                    let vals: Vec<String> = row
-                        .iter()
-                        .zip(&numeric)
-                        .map(|(v, num)| match v {
-                            Scalar::Empty => "NULL".into(),
-                            Scalar::Number(n) if *num => format!("{n}"),
-                            other => format!("'{}'", key_text(other).replace('\'', "''")),
-                        })
-                        .chain(number.map(|_| sheet_row.to_string()))
-                        .collect();
-                    format!("({})", vals.join(", "))
+        self.data().execute_internal(&format!("CREATE OR REPLACE TABLE {t} ({});", cols.join(", ")))?;
+        use duckdb::types::Value;
+        let values = rows.iter().zip(&sheet_rows).map(|(row, sheet_row)| {
+            row.iter()
+                .zip(&numeric)
+                .map(|(v, num)| match v {
+                    Scalar::Empty => Value::Null,
+                    Scalar::Number(n) if *num => Value::Double(*n),
+                    other => Value::Text(key_text(other)),
                 })
-                .collect();
-            sql.push_str(&format!("INSERT INTO {t} VALUES {};", values.join(", ")));
-        }
-        self.data().execute_internal(&sql)
+                .chain(number.map(|_| Value::Int(*sheet_row)))
+                .collect()
+        });
+        self.data().append_rows(PIVOT_TABLE, values)
     }
 
     /// The rows a pivot reads: the source with its filters applied and its

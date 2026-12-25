@@ -1624,7 +1624,8 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let mut out = Cursor::new(Vec::new());
     {
         let mut zw = zip::ZipWriter::new(&mut out);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        // The level the engine writes the other parts with.
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(4));
         for name in &order {
             if changed.contains(name) || !loaded.contains(name) && map.contains_key(name) {
                 zerr(zw.start_file(name.as_str(), opts))?;
