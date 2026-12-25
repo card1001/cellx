@@ -41,15 +41,15 @@ export interface CellStyleGallery {
   active: string;
 }
 
-export interface CellStyle {
+export interface CellStyle extends StyleExtras {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
   color?: string;
   fill?: string;
-  align?: "left" | "right" | "center";
-  valign?: "top" | "center";
+  align?: "left" | "right" | "center" | "fill" | "justify" | "centerContinuous" | "distributed";
+  valign?: "top" | "center" | "justify" | "distributed";
   wrap?: boolean;
   font?: string;
   size?: number;
@@ -61,6 +61,24 @@ export interface CellStyle {
   bar?: { value: number; axis: number; color: string; negative: string; gradient: boolean; show_value: boolean };
   /** Conditional formatting icon or rating. */
   icon?: { name: string; color: string; count: number; max: number; show_value: boolean };
+}
+
+/** The parts of a cell's format that few cells have (`cell_format.rs`). */
+export interface StyleExtras {
+  underline_kind?: "double" | "singleAccounting" | "doubleAccounting";
+  vert_align?: "superscript" | "subscript";
+  /** As in the file: 0 to 90 up, 91 to 180 = 90 minus the degrees down, 255 stacked. */
+  rotation?: number;
+  indent?: number;
+  shrink?: boolean;
+  /** 1 = left to right, 2 = right to left. */
+  reading_order?: number;
+  justify_last?: boolean;
+  pattern?: { name: string; color: string; bg?: string };
+  gradient?: { path?: boolean; degree: number; inner?: [number, number, number, number]; stops: [number, string][] };
+  diagonal?: BorderView;
+  diagonal_up?: boolean;
+  diagonal_down?: boolean;
 }
 
 export interface CommentEntry {
@@ -935,7 +953,7 @@ export interface SheetLayout {
   last_col: number;
 }
 
-export interface CurrentStyle {
+export interface CurrentStyle extends StyleExtras {
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -994,7 +1012,7 @@ export interface FormatChange {
 }
 
 /** What happens to the rows or columns of the selection; `size` in pixels. */
-export type LineEdit = "insert" | "delete" | "hide" | "unhide" | { size: number };
+export type LineEdit = "insert" | "delete" | "hide" | "unhide" | "fit" | { size: number };
 
 /** 이동 옵션 (go_to_special.rs). */
 export type GoToKind =

@@ -2,7 +2,8 @@ use std::{collections::HashMap, io::Read};
 
 use ironcalc_base::types::{
     Alignment, Border, BorderItem, BorderStyle, CellStyleXfs, CellStyles, CellXfs, Color, Dxf,
-    DxfFont, Fill, Font, FontScheme, HorizontalAlignment, NumFmt, Styles, Theme, VerticalAlignment,
+    DxfFont, Fill, FillPattern, Font, FontScheme, GradientFill, HorizontalAlignment, NumFmt,
+    Protection, Styles, Theme, VerticalAlignment,
 };
 use std::io::BufReader;
 
@@ -10,6 +11,7 @@ use super::xml::XmlNode;
 
 use crate::error::XlsxError;
 
+use super::font_props::font_props;
 use super::util::{get_attribute, get_bool, get_bool_false, get_color_indexed, get_number};
 
 /// Reads the workbook's `<colors><indexedColors>` palette override (OOXML §18.8.27) from the
@@ -56,20 +58,11 @@ fn get_border(
         .collect::<Vec<&XmlNode>>();
     if border_nodes.len() == 1 {
         let border = border_nodes[0];
+        // CellX: every style of ST_BorderStyle by its real name (they were
+        // looked up in lower case, and five of them and `none` became thin).
         style = match border.attribute("style") {
-            Some("thin") => BorderStyle::Thin,
-            Some("medium") => BorderStyle::Medium,
-            Some("thick") => BorderStyle::Thick,
-            Some("double") => BorderStyle::Double,
-            Some("slantdashdot") => BorderStyle::SlantDashDot,
-            Some("mediumdashed") => BorderStyle::MediumDashed,
-            Some("mediumdashdot") => BorderStyle::MediumDashDot,
-            Some("mediumdashdotdot") => BorderStyle::MediumDashDotDot,
-            // TODO: Should we fail in this case or set the border to None?
-            Some(_) => BorderStyle::Thin,
-            None => {
-                return Ok(None);
-            }
+            None | Some("none") => return Ok(None),
+            Some(name) => BorderStyle::parse(name).unwrap_or(BorderStyle::Thin),
         };
 
         let color_node = border
@@ -85,6 +78,114 @@ fn get_border(
         return Ok(None);
     }
     Ok(Some(BorderItem { style, color }))
+}
+
+/// CellX: a side of a border; Strict files may say start and end for left and
+/// right.
+fn get_side(
+    node: &XmlNode,
+    name: &str,
+    strict_name: &str,
+    theme: &Theme,
+    indexed: Option<&[String]>,
+) -> Result<Option<BorderItem>, XlsxError> {
+    match get_border(node, name, theme, indexed)? {
+        None => get_border(node, strict_name, theme, indexed),
+        side => Ok(side),
+    }
+}
+
+/// CellX: a `<fill>` with its pattern or gradient. `None` when it says nothing.
+/// In a dxf, a pattern fill without a type or with `solid` shows its bgColor.
+fn parse_fill(
+    node: &XmlNode,
+    dxf: bool,
+    theme: &Theme,
+    indexed: Option<&[String]>,
+) -> Result<Option<Fill>, XlsxError> {
+    if let Some(gradient) = node.children().find(|n| n.has_tag_name("gradientFill")) {
+        let num = |key: &str| {
+            gradient
+                .attribute(key)
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+        };
+        let mut stops = Vec::new();
+        for stop in gradient.children().filter(|n| n.has_tag_name("stop")) {
+            let Some(color) = stop.children().find(|n| n.has_tag_name("color")) else {
+                continue;
+            };
+            let at = stop
+                .attribute("position")
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
+            stops.push((at, get_color_indexed(color, theme, indexed)?));
+        }
+        return Ok(Some(Fill {
+            gradient: Some(Box::new(GradientFill {
+                path: gradient.attribute("type") == Some("path"),
+                degree: num("degree"),
+                left: num("left"),
+                right: num("right"),
+                top: num("top"),
+                bottom: num("bottom"),
+                stops,
+            })),
+            ..Default::default()
+        }));
+    }
+    let Some(fill) = node.children().find(|n| n.has_tag_name("patternFill")) else {
+        return Ok(None);
+    };
+    let color_of = |name: &str| match fill.children().find(|n| n.has_tag_name(name)) {
+        // 64 and 65 are the automatic colors.
+        Some(n) if matches!(n.attribute("indexed"), Some("64") | Some("65")) => Ok(Color::None),
+        Some(n) => get_color_indexed(n, theme, indexed),
+        None => Ok(Color::None),
+    };
+    let (fg_color, bg_color) = (color_of("fgColor")?, color_of("bgColor")?);
+    let pattern_type = fill.attribute("patternType");
+    if let Some(pattern) = pattern_type.and_then(FillPattern::parse) {
+        return Ok(Some(Fill {
+            color: fg_color,
+            pattern,
+            bg_color,
+            gradient: None,
+        }));
+    }
+    match pattern_type {
+        Some("none") if dxf => {
+            return Ok(Some(Fill {
+                pattern: FillPattern::None,
+                ..Default::default()
+            }))
+        }
+        // A cell fill without a type has no color, whatever colors it lists.
+        Some("none") | None if !dxf => return Ok(Some(Fill::default())),
+        _ => {}
+    }
+    // Prefer fgColor (solid fill convention); fall back to bgColor
+    Ok(Some(if fg_color.is_some() {
+        Fill {
+            color: fg_color,
+            // Excel's filter by color writes both into its dxf.
+            bg_color: if dxf { bg_color } else { Color::None },
+            ..Default::default()
+        }
+    } else {
+        Fill::solid(bg_color)
+    }))
+}
+
+/// CellX: the `protection` element of an xf or a dxf.
+fn parse_protection(node: &XmlNode) -> Option<Protection> {
+    let p = node.children().find(|n| n.has_tag_name("protection"))?;
+    Some(Protection {
+        locked: get_bool(p, "locked"),
+        hidden: get_bool_false(p, "hidden"),
+    })
 }
 
 fn parse_alignment(alignment_node: &XmlNode) -> Alignment {
@@ -115,10 +216,32 @@ fn parse_alignment(alignment_node: &XmlNode) -> Alignment {
         None => VerticalAlignment::default(),
     };
 
+    // CellX: the rest of CT_CellAlignment. Values outside the schema's range,
+    // which Excel refuses, are left out.
+    let number = |key: &str| {
+        alignment_node
+            .attribute(key)
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(0)
+    };
+    let text_rotation = number("textRotation");
     Alignment {
         horizontal,
         vertical,
         wrap_text,
+        text_rotation: if (0..=180).contains(&text_rotation) || text_rotation == 255 {
+            text_rotation
+        } else {
+            0
+        },
+        indent: number("indent").clamp(0, 250),
+        relative_indent: number("relativeIndent"),
+        shrink_to_fit: get_bool_false(alignment_node, "shrinkToFit"),
+        reading_order: match number("readingOrder") {
+            n @ 1..=2 => n,
+            _ => 0,
+        },
+        justify_last_line: get_bool_false(alignment_node, "justifyLastLine"),
     }
 }
 
@@ -210,83 +333,27 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         .children()
         .find(|n| n.has_tag_name("fonts"));
     for font in font_nodes.iter().flat_map(|n| n.children()) {
-        let mut sz = 11;
-        let mut name = "Inter".to_string();
-        // NOTE: In Excel you can have simple underline or double underline
-        // In IronCalc convert double underline to simple
-        // This in excel is u with a value of "double"
-        let mut u = false;
-        let mut b = false;
-        let mut i = false;
-        let mut strike = false;
         // No <color> child is semantically equivalent to <color auto="1"/> in OOXML —
         // both mean "use the automatic/default color", which we represent as None.
         // Collapsing this to Some("#000000") would make it indistinguishable from an
         // explicit <color rgb="FF000000"/>.
-        let mut color: Color = Color::None;
-        let mut family = 2;
-        let mut scheme = FontScheme::default();
-        for feature in font.children() {
-            match feature.tag_name() {
-                "sz" => {
-                    sz = feature
-                        .attribute("val")
-                        .unwrap_or("11")
-                        .parse::<i32>()
-                        .unwrap_or(11);
-                }
-                "color" => {
-                    color = get_color_indexed(feature, theme, indexed)?;
-                }
-                "u" => {
-                    u = true;
-                }
-                "b" => {
-                    b = true;
-                }
-                "i" => {
-                    i = true;
-                }
-                "strike" => {
-                    strike = true;
-                }
-                // ECMA-376 §18.8.29 (`name`): the `val` attribute is the font's typeface.
-                "name" => {
-                    name = feature.attribute("val").unwrap_or("Inter").to_string();
-                }
-                "family" => {
-                    family = feature
-                        .attribute("val")
-                        .unwrap_or("2")
-                        .parse::<i32>()
-                        .unwrap_or(2);
-                }
-                "scheme" => {
-                    scheme = match feature.attribute("val") {
-                        None => FontScheme::default(),
-                        Some("minor") => FontScheme::Minor,
-                        Some("major") => FontScheme::Major,
-                        Some("none") => FontScheme::None,
-                        // TODO: Should we fail?
-                        Some(_) => FontScheme::default(),
-                    }
-                }
-                "charset" => {}
-                _ => {
-                    println!("Unexpected feature {feature:?}");
-                }
-            }
-        }
+        let p = font_props(font, theme, indexed)?;
         fonts.push(Font {
-            strike,
-            u,
-            b,
-            i,
-            sz,
-            color,
-            name,
-            family,
-            scheme,
+            strike: p.strike.unwrap_or(false),
+            u: matches!(p.u, Some(Some(_))),
+            u_kind: p.u.flatten().unwrap_or_default(),
+            b: p.b.unwrap_or(false),
+            i: p.i.unwrap_or(false),
+            sz: p.sz.unwrap_or(11.0),
+            color: p.color,
+            name: p.name.unwrap_or_else(|| "Inter".to_string()),
+            // CellX: a file that gives no family or scheme keeps none; a
+            // scheme would replace the font by the theme's.
+            family: p.family.unwrap_or(0),
+            scheme: p.scheme.unwrap_or(FontScheme::None),
+            vert_align: p.vert_align.unwrap_or_default(),
+            charset: p.charset,
+            effects: p.effects,
         });
     }
 
@@ -296,42 +363,7 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         .children()
         .find(|n| n.has_tag_name("fills"));
     for fill in fill_nodes.iter().flat_map(|n| n.children()) {
-        let pattern_fill = fill
-            .children()
-            .filter(|n| n.has_tag_name("patternFill"))
-            .collect::<Vec<&XmlNode>>();
-        if pattern_fill.len() != 1 {
-            // safety belt
-            // Some fills do not have a patternFill, but they have gradientFill
-            fills.push(Fill::default());
-            continue;
-        }
-        let pattern_fill = pattern_fill[0];
-
-        let mut fg_color = Color::None;
-        let mut bg_color = Color::None;
-        for feature in pattern_fill.children() {
-            match feature.tag_name() {
-                "fgColor" => {
-                    fg_color = get_color_indexed(feature, theme, indexed)?;
-                }
-                "bgColor" => {
-                    bg_color = get_color_indexed(feature, theme, indexed)?;
-                }
-                _ => {
-                    println!("Unexpected pattern");
-                    dbg!(feature);
-                }
-            }
-        }
-        // Prefer fgColor (solid fill convention); fall back to bgColor
-        fills.push(Fill {
-            color: if fg_color.is_some() {
-                fg_color
-            } else {
-                bg_color
-            },
-        })
+        fills.push(parse_fill(fill, false, theme, indexed)?.unwrap_or_default());
     }
 
     let mut borders = Vec::new();
@@ -340,10 +372,10 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         .children()
         .find(|n| n.has_tag_name("borders"));
     for border in border_nodes.iter().flat_map(|n| n.children()) {
-        let diagonal_up = get_bool_false(border, "diagonal_up");
-        let diagonal_down = get_bool_false(border, "diagonal_down");
-        let left = get_border(border, "left", theme, indexed)?;
-        let right = get_border(border, "right", theme, indexed)?;
+        let diagonal_up = get_bool_false(border, "diagonalUp");
+        let diagonal_down = get_bool_false(border, "diagonalDown");
+        let left = get_side(border, "left", "start", theme, indexed)?;
+        let right = get_side(border, "right", "end", theme, indexed)?;
         let top = get_border(border, "top", theme, indexed)?;
         let bottom = get_border(border, "bottom", theme, indexed)?;
         let diagonal = get_border(border, "diagonal", theme, indexed)?;
@@ -447,9 +479,6 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         let apply_fill = get_bool_false(xfs, "applyFill");
         let quote_prefix = get_bool_false(xfs, "quotePrefix");
 
-        // TODO: Pivot Tables
-        // let pivotButton = get_bool(xfs, "pivotButton");
-
         let alignment_nodes = xfs
             .children()
             .filter(|n| n.has_tag_name("alignment"))
@@ -480,16 +509,20 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
                 .and_then(|n| n.attribute("i"))
                 .and_then(|i| i.parse::<usize>().ok())
                 .is_some_and(|i| checkbox_complements.get(i) == Some(&true)),
+            protection: parse_protection(xfs),
+            pivot_button: get_bool_false(xfs, "pivotButton"),
         });
     }
 
-    // CellX: the alignment of a named style lives on its plain cell xf; add one
+    // CellX: the alignment and protection of a named style live on its plain cell xf; add one
     // for a style that no cell uses yet, so saving does not lose it.
     let style_nodes = cell_style_xfs_nodes.iter().flat_map(|n| n.children());
     for (xf_id, node) in style_nodes.enumerate().skip(1) {
-        let Some(alignment) = node.children().find(|n| n.has_tag_name("alignment")) else {
+        let alignment = node.children().find(|n| n.has_tag_name("alignment"));
+        let protection = parse_protection(node);
+        if alignment.is_none() && protection.is_none() {
             continue;
-        };
+        }
         let has_plain = cell_xfs.iter().any(|x: &CellXfs| {
             x.xf_id == xf_id as i32
                 && !(x.apply_number_format
@@ -509,7 +542,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
             font_id: record.font_id,
             fill_id: record.fill_id,
             border_id: record.border_id,
-            alignment: Some(parse_alignment(alignment)),
+            alignment: alignment.map(parse_alignment),
+            protection,
             ..Default::default()
         });
     }
@@ -585,72 +619,33 @@ pub(super) fn parse_dxf(
     for child in dxf_node.children() {
         match child.tag_name() {
             "font" => {
-                let mut f = DxfFont::default();
-                for feat in child.children() {
-                    match feat.tag_name() {
-                        "color" => {
-                            f.color = get_color_indexed(feat, theme, indexed)?;
-                        }
-                        "b" => {
-                            f.b = Some(true);
-                        }
-                        "i" => {
-                            f.i = Some(true);
-                        }
-                        "u" => {
-                            f.u = Some(true);
-                        }
-                        "strike" => {
-                            f.strike = Some(true);
-                        }
-                        "sz" => {
-                            f.sz = Some(
-                                feat.attribute("val")
-                                    .unwrap_or("11")
-                                    .parse::<i32>()
-                                    .unwrap_or(11),
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-                font = Some(f);
+                let p = font_props(child, theme, indexed)?;
+                font = Some(DxfFont {
+                    strike: p.strike,
+                    u: p.u.map(|u| u.is_some()),
+                    u_kind: p.u.flatten().unwrap_or_default(),
+                    b: p.b,
+                    i: p.i,
+                    sz: p.sz,
+                    color: p.color,
+                    vert_align: p.vert_align,
+                    name: p.name,
+                    family: p.family,
+                    charset: p.charset,
+                    scheme: p.scheme,
+                    effects: p.effects,
+                });
             }
-            "fill" => {
-                let pattern_fill_nodes = child
-                    .children()
-                    .filter(|n| n.has_tag_name("patternFill"))
-                    .collect::<Vec<&XmlNode>>();
-                if pattern_fill_nodes.len() == 1 {
-                    let pf = pattern_fill_nodes[0];
-                    let mut fg_color = Color::None;
-                    let mut bg_color = Color::None;
-                    for feat in pf.children() {
-                        match feat.tag_name() {
-                            "fgColor" => fg_color = get_color_indexed(feat, theme, indexed)?,
-                            "bgColor" => bg_color = get_color_indexed(feat, theme, indexed)?,
-                            _ => {}
-                        }
-                    }
-                    // Prefer fgColor (solid fill convention); fall back to bgColor
-                    fill = Some(Fill {
-                        color: if fg_color.is_some() {
-                            fg_color
-                        } else {
-                            bg_color
-                        },
-                    });
-                }
-            }
+            "fill" => fill = parse_fill(child, true, theme, indexed)?,
             "border" => {
-                let left = get_border(child, "left", theme, indexed)?;
-                let right = get_border(child, "right", theme, indexed)?;
+                let left = get_side(child, "left", "start", theme, indexed)?;
+                let right = get_side(child, "right", "end", theme, indexed)?;
                 let top = get_border(child, "top", theme, indexed)?;
                 let bottom = get_border(child, "bottom", theme, indexed)?;
                 let diagonal = get_border(child, "diagonal", theme, indexed)?;
                 border = Some(Border {
-                    diagonal_up: false,
-                    diagonal_down: false,
+                    diagonal_up: get_bool_false(child, "diagonalUp"),
+                    diagonal_down: get_bool_false(child, "diagonalDown"),
                     left,
                     right,
                     top,
@@ -667,25 +662,7 @@ pub(super) fn parse_dxf(
                 });
             }
             "alignment" => {
-                let wrap_text = matches!(child.attribute("wrapText"), Some("1"));
-                let horizontal = match child.attribute("horizontal") {
-                    Some("center") => HorizontalAlignment::Center,
-                    Some("left") => HorizontalAlignment::Left,
-                    Some("right") => HorizontalAlignment::Right,
-                    Some("justify") => HorizontalAlignment::Justify,
-                    _ => HorizontalAlignment::default(),
-                };
-                let vertical = match child.attribute("vertical") {
-                    Some("bottom") => VerticalAlignment::Bottom,
-                    Some("center") => VerticalAlignment::Center,
-                    Some("top") => VerticalAlignment::Top,
-                    _ => VerticalAlignment::default(),
-                };
-                alignment = Some(Alignment {
-                    horizontal,
-                    vertical,
-                    wrap_text,
-                });
+                alignment = Some(parse_alignment(child));
             }
             _ => {}
         }
@@ -697,6 +674,7 @@ pub(super) fn parse_dxf(
         border,
         num_fmt,
         alignment,
+        protection: parse_protection(dxf_node),
     })
 }
 

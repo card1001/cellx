@@ -1,4 +1,5 @@
 mod conditional_formatting;
+mod font_props;
 mod metadata;
 mod rich_errors;
 pub(crate) mod shared_strings;

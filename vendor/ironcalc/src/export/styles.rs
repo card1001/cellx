@@ -1,8 +1,9 @@
-use ironcalc_base::types::{Color, Styles, Workbook};
+use ironcalc_base::types::{Protection, Styles, Workbook};
 
 use crate::export::{
     dxfs_styles::get_dxfs_xml,
-    styles_util::{get_alignment, get_border_xml, get_fill_xml},
+    font_xml::font_xml,
+    styles_util::{get_alignment, get_border_xml, get_fill_xml, get_protection_xml},
 };
 
 use super::{escape::escape_xml, xml_constants::XML_DECLARATION};
@@ -11,38 +12,7 @@ fn get_fonts_xml(styles: &Styles) -> String {
     let fonts = &styles.fonts;
     let mut fonts_str: Vec<String> = vec![];
     for font in fonts {
-        let size = format!("<sz val=\"{}\"/>", font.sz);
-        let color = match &font.color {
-            Color::Rgb(s) => format!("<color rgb=\"FF{}\"/>", s.trim_start_matches('#')),
-            Color::Theme(idx, tint) => {
-                if *tint == 0.0 {
-                    format!("<color theme=\"{idx}\"/>")
-                } else {
-                    format!("<color theme=\"{idx}\" tint=\"{}\"/>", tint)
-                }
-            }
-            Color::None => "".to_string(),
-        };
-        let name = format!("<name val=\"{}\"/>", escape_xml(&font.name));
-        let bold = if font.b { "<b/>" } else { "" };
-        let italic = if font.i { "<i/>" } else { "" };
-        let underline = if font.u { "<u/>" } else { "" };
-        let strike = if font.strike { "<strike/>" } else { "" };
-        let family = format!("<family val=\"{}\"/>", font.family);
-        let scheme = format!("<scheme val=\"{}\"/>", font.scheme);
-        fonts_str.push(format!(
-            "<font>\
-                {size}\
-                {color}\
-                {name}\
-                {bold}\
-                {italic}\
-                {underline}\
-                {strike}\
-                {family}\
-                {scheme}\
-             </font>"
-        ));
+        fonts_str.push(format!("<font>{}</font>", font_xml(font)));
     }
     let font_count = fonts.len();
     format!(
@@ -158,6 +128,11 @@ fn get_cell_style_xfs_xml(styles: &Styles) -> String {
         } else {
             ""
         };
+        let apply_protection_str = if !cell_style_xf.apply_protection {
+            r#" applyProtection="0""#
+        } else {
+            ""
+        };
         let properties = format!(
             "borderId=\"{border_id}\" \
               fillId=\"{fill_id}\" \
@@ -167,14 +142,22 @@ fn get_cell_style_xfs_xml(styles: &Styles) -> String {
               {apply_font_str}\
               {apply_fill_str}\
               {apply_number_format_str}\
-              {apply_border_str}"
+              {apply_border_str}\
+              {apply_protection_str}"
         );
-        match styles.named_alignment(index as i32) {
-            Some(alignment) if index > 0 => cell_style_str.push(format!(
-                "<xf {properties}>{}</xf>",
-                get_alignment(&alignment)
-            )),
-            _ => cell_style_str.push(format!("<xf {properties}/>")),
+        let mut children = String::new();
+        if index > 0 {
+            if let Some(alignment) = styles.named_alignment(index as i32) {
+                children.push_str(&get_alignment(&alignment));
+            }
+            if let Some(protection) = styles.named_protection(index as i32) {
+                children.push_str(&get_protection_xml(&protection));
+            }
+        }
+        if children.is_empty() {
+            cell_style_str.push(format!("<xf {properties}/>"));
+        } else {
+            cell_style_str.push(format!("<xf {properties}>{children}</xf>"));
         }
     }
     let style_count = cell_style_str.len();
@@ -243,6 +226,18 @@ fn get_cell_xfs_xml(styles: &Styles) -> String {
         } else {
             ""
         };
+        // CellX: Excel ignores the element without the flag in some versions.
+        let own_protection = cell_xf.protection.filter(|p| *p != Protection::default());
+        let apply_protection_str = if cell_xf.apply_protection || own_protection.is_some() {
+            r#" applyProtection="1""#
+        } else {
+            ""
+        };
+        let pivot_button_str = if cell_xf.pivot_button {
+            r#" pivotButton="1""#
+        } else {
+            ""
+        };
         let properties = format!(
             "xfId=\"{xf_id}\" \
                 borderId=\"{border_id}\" \
@@ -250,13 +245,18 @@ fn get_cell_xfs_xml(styles: &Styles) -> String {
                 fontId=\"{font_id}\" \
                 numFmtId=\"{num_fmt_id}\"\
                 {quote_prefix_str}\
+                {pivot_button_str}\
                 {apply_alignment_str}\
                 {apply_font_str}\
                 {apply_fill_str}\
                 {apply_number_format_str}\
-                {apply_border_str}"
+                {apply_border_str}\
+                {apply_protection_str}"
         );
         let mut children = cell_xf.alignment.as_ref().map(get_alignment).unwrap_or_default();
+        if let Some(protection) = &cell_xf.protection {
+            children.push_str(&get_protection_xml(protection));
+        }
         if cell_xf.checkbox {
             children.push_str(CHECKBOX_XF_EXT);
         }

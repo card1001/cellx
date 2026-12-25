@@ -724,10 +724,12 @@ mod tests {
             font: None,
             fill: Some(Fill {
                 color: Color::Rgb("#FF0000".to_string()),
+                ..Default::default()
             }),
             border: None,
             num_fmt: None,
             alignment: None,
+            protection: None,
         }
     }
 

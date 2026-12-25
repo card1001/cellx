@@ -5,6 +5,7 @@ mod conditional_formatting;
 mod doc_props;
 mod dxfs_styles;
 mod escape;
+mod font_xml;
 mod shared_strings;
 mod styles;
 mod styles_util;

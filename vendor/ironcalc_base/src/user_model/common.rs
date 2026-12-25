@@ -15,8 +15,9 @@ use crate::{
     },
     model::{FmtSettings, Model},
     types::{
-        Alignment, ArrayKind, BorderItem, Cell, CellType, Col, Color, HorizontalAlignment,
-        MergedCell, SheetProperties, SheetState, Style, Theme, VerticalAlignment,
+        Alignment, ArrayKind, BorderItem, BorderStyle, Cell, CellType, Col, Color, Fill,
+        FillPattern, FontScheme, GradientFill, HorizontalAlignment, MergedCell, Protection,
+        SheetProperties, SheetState, Style, Theme, Underline, VertAlign, VerticalAlignment,
     },
 };
 
@@ -98,6 +99,58 @@ fn vertical(value: &str) -> Result<VerticalAlignment, String> {
     }
 }
 
+/// CellX: the largest indent the file format allows.
+const MAX_INDENT: i32 = 250;
+
+fn number(value: &str) -> Result<i32, String> {
+    value
+        .parse()
+        .map_err(|_| format!("Invalid value for a whole number: '{value}'."))
+}
+
+/// CellX: `thin #FF0000`, or a style alone for the automatic color.
+fn border_item(value: &str) -> Result<BorderItem, String> {
+    let (name, color) = value.split_once(' ').unwrap_or((value, ""));
+    Ok(BorderItem {
+        style: BorderStyle::parse(name)
+            .ok_or_else(|| format!("Invalid value for a border style: '{name}'."))?,
+        color: Color::from_param(color.trim())?,
+    })
+}
+
+/// CellX: `linear 90;0 #FFFFFF;1 #FF0000` or `path left right top bottom;…`.
+fn gradient(value: &str) -> Result<GradientFill, String> {
+    let bad = || format!("Invalid value for a gradient: '{value}'.");
+    let num = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(bad);
+    let mut parts = value.split(';');
+    let head: Vec<&str> = parts.next().unwrap_or("").split_whitespace().collect();
+    let mut g = GradientFill::default();
+    match head.as_slice() {
+        ["linear", degree] => g.degree = num(degree)?,
+        ["path", left, right, top, bottom] => {
+            g.path = true;
+            g.left = num(left)?;
+            g.right = num(right)?;
+            g.top = num(top)?;
+            g.bottom = num(bottom)?;
+        }
+        _ => return Err(bad()),
+    }
+    for stop in parts {
+        let (at, color) = stop.trim().split_once(' ').ok_or_else(bad)?;
+        let at = num(at)?;
+        let color = Color::from_param(color.trim())?;
+        if !(0.0..=1.0).contains(&at) || color == Color::None {
+            return Err(bad());
+        }
+        g.stops.push((at, color));
+    }
+    if g.stops.len() < 2 {
+        return Err(bad());
+    }
+    Ok(g)
+}
+
 fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Style, String> {
     let mut style = old_value.clone();
     match style_path {
@@ -106,6 +159,11 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
                 return Err("Font name cannot be empty".to_string());
             }
             style.font.name = value.to_string();
+            // CellX: the scheme would make Excel show the theme's font instead,
+            // and the family and character set belong to the old font.
+            style.font.scheme = FontScheme::None;
+            style.font.family = 0;
+            style.font.charset = None;
         }
         "font.b" => {
             style.font.b = boolean(value)?;
@@ -114,36 +172,119 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
             style.font.i = boolean(value)?;
         }
         "font.u" => {
-            style.font.u = boolean(value)?;
+            // CellX: also the kinds of ST_UnderlineValues.
+            match Underline::parse(value) {
+                Some(kind) => {
+                    style.font.u = true;
+                    style.font.u_kind = kind;
+                }
+                None => {
+                    style.font.u = value != "none" && boolean(value)?;
+                    style.font.u_kind = Underline::Single;
+                }
+            }
         }
         "font.strike" => {
             style.font.strike = boolean(value)?;
+        }
+        "font.vert_align" => {
+            style.font.vert_align = VertAlign::parse(value)
+                .ok_or_else(|| format!("Invalid value for font.vert_align: '{value}'."))?;
         }
         "font.color" => {
             style.font.color = Color::from_param(value)?;
         }
         "font.size" => {
-            let new_size: i32 = value
+            let new_size: f64 = value
                 .parse()
                 .map_err(|_| format!("Invalid value for font size: '{value}'."))?;
-            if new_size < 1 {
+            if !new_size.is_finite() || new_size < 1.0 {
                 return Err(format!("Invalid value for font size: '{new_size}'."));
             }
             style.font.sz = new_size;
         }
         "font.size_delta" => {
             // This is a special case, we need to add the value to the current size
-            let size_delta: i32 = value
+            let size_delta: f64 = value
                 .parse()
                 .map_err(|_| format!("Invalid value for font size: '{value}'."))?;
             let new_size = style.font.sz + size_delta;
-            if new_size < 1 {
+            if !new_size.is_finite() || new_size < 1.0 {
                 return Err(format!("Invalid value for font size: '{new_size}'."));
             }
             style.font.sz = new_size;
         }
         "fill.color" | "fill.bg_color" | "fill.fg_color" => {
-            style.fill.color = Color::from_param(value)?;
+            // CellX: a fill color replaces a pattern or a gradient, as in Excel.
+            style.fill = Fill::solid(Color::from_param(value)?);
+        }
+        "fill.pattern" => {
+            let fill = &mut style.fill;
+            let shown = if fill.is_plain() {
+                fill.color.clone()
+            } else {
+                fill.bg_color.clone()
+            };
+            *fill = match value {
+                "none" => Fill::default(),
+                "solid" => Fill::solid(shown),
+                _ => Fill {
+                    pattern: FillPattern::parse(value)
+                        .ok_or_else(|| format!("Invalid value for fill.pattern: '{value}'."))?,
+                    color: if fill.is_plain() {
+                        Color::None
+                    } else {
+                        fill.color.clone()
+                    },
+                    bg_color: shown,
+                    gradient: None,
+                },
+            };
+        }
+        // The dots or lines of a pattern, and what is behind them.
+        "fill.pattern_color" => {
+            if style.fill.pattern != FillPattern::Auto {
+                style.fill.color = Color::from_param(value)?;
+            }
+        }
+        "fill.gradient" => {
+            style.fill = Fill {
+                gradient: Some(Box::new(gradient(value)?)),
+                ..Default::default()
+            };
+        }
+        "border.diagonal_up" | "border.diagonal_down" => {
+            // `style color`, or empty for no line. Both directions share the
+            // line, as in the file.
+            let border = &mut style.border;
+            let up = style_path == "border.diagonal_up";
+            let on = !value.is_empty();
+            if up {
+                border.diagonal_up = on;
+            } else {
+                border.diagonal_down = on;
+            }
+            if on {
+                border.diagonal = Some(border_item(value)?);
+            } else if !border.diagonal_up && !border.diagonal_down {
+                border.diagonal = None;
+            }
+        }
+        "protection.locked" => {
+            let old = style.protection.unwrap_or_default();
+            let new = Protection {
+                locked: boolean(value)?,
+                ..old
+            };
+            style.protection = (new != Protection::default()).then_some(new);
+        }
+        "protection.hidden" => {
+            let old = style.protection.unwrap_or_default();
+            let new = Protection {
+                hidden: boolean(value)?,
+                ..old
+            };
+            style.protection = (new != Protection::default()).then_some(new);
         }
         "checkbox" => {
             style.checkbox = boolean(value)?;
@@ -158,7 +299,22 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
             style.alignment = None;
         }
         "alignment.horizontal" => match style.alignment {
-            Some(ref mut s) => s.horizontal = horizontal(value)?,
+            Some(ref mut s) => {
+                s.horizontal = horizontal(value)?;
+                // CellX: the others have no indent, and only distributed text
+                // has a last line to justify.
+                if !matches!(
+                    s.horizontal,
+                    HorizontalAlignment::Left
+                        | HorizontalAlignment::Right
+                        | HorizontalAlignment::Distributed
+                ) {
+                    s.indent = 0;
+                }
+                if s.horizontal != HorizontalAlignment::Distributed {
+                    s.justify_last_line = false;
+                }
+            }
             None => {
                 let alignment = Alignment {
                     horizontal: horizontal(value)?,
@@ -167,6 +323,48 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
                 style.alignment = Some(alignment)
             }
         },
+        // CellX: the rest of the alignment.
+        "alignment.text_rotation" => {
+            let n = number(value)?;
+            if !((0..=180).contains(&n) || n == 255) {
+                return Err(format!("Invalid value for text rotation: '{value}'."));
+            }
+            style.alignment.get_or_insert_with(Alignment::default).text_rotation = n;
+        }
+        "alignment.indent" | "alignment.indent_delta" => {
+            let a = style.alignment.get_or_insert_with(Alignment::default);
+            let n = number(value)?;
+            let n = if style_path == "alignment.indent" {
+                n
+            } else {
+                a.indent.saturating_add(n)
+            };
+            a.indent = n.clamp(0, MAX_INDENT);
+            // Only these three have an indent.
+            if a.indent > 0
+                && !matches!(
+                    a.horizontal,
+                    HorizontalAlignment::Left
+                        | HorizontalAlignment::Right
+                        | HorizontalAlignment::Distributed
+                )
+            {
+                a.horizontal = HorizontalAlignment::Left;
+            }
+        }
+        "alignment.shrink_to_fit" => {
+            style.alignment.get_or_insert_with(Alignment::default).shrink_to_fit = boolean(value)?;
+        }
+        "alignment.reading_order" => {
+            let n = number(value)?;
+            if !(0..=2).contains(&n) {
+                return Err(format!("Invalid value for reading order: '{value}'."));
+            }
+            style.alignment.get_or_insert_with(Alignment::default).reading_order = n;
+        }
+        "alignment.justify_last_line" => {
+            style.alignment.get_or_insert_with(Alignment::default).justify_last_line = boolean(value)?;
+        }
         "alignment.vertical" => match style.alignment {
             Some(ref mut s) => s.vertical = vertical(value)?,
             None => {
@@ -567,17 +765,22 @@ impl<'a> UserModel<'a> {
         let line_count = value.split('\n').count() as f64;
         let row_height = self.model.get_row_height(sheet, row)?;
         // This is in sync with the front-end auto fit row
-        let font_size = style.font.sz as f64;
+        let font_size = style.font.sz;
         let line_height = font_size * 1.5;
         let cell_height = (line_count - 1.0) * line_height + 8.0 + font_size;
         if cell_height > row_height {
+            // CellX: growing with the text does not make it a height set by hand.
+            let custom = self.model.is_row_custom_height(sheet, row)?;
             diff_list.push(Diff::SetRowHeight {
                 sheet,
                 row,
                 new_value: cell_height,
                 old_value: row_height,
+                old_custom: custom,
+                new_custom: custom,
             });
             self.model.set_row_height(sheet, row, cell_height)?;
+            self.model.set_row_custom_height(sheet, row, custom)?;
         }
 
         self.push_diff_list(diff_list);
@@ -1627,16 +1830,33 @@ impl<'a> UserModel<'a> {
         row_end: i32,
         height: f64,
     ) -> Result<(), String> {
+        self.set_rows_height_as(sheet, row_start, row_end, height, true)
+    }
+
+    /// CellX: [`Self::set_rows_height`]; `custom` is whether the height was set
+    /// by hand, or fitted to the text and free to change with it.
+    pub fn set_rows_height_as(
+        &mut self,
+        sheet: u32,
+        row_start: i32,
+        row_end: i32,
+        height: f64,
+        custom: bool,
+    ) -> Result<(), String> {
         let mut diff_list = Vec::new();
         for row in row_start..=row_end {
             let old_value = self.model.get_row_height(sheet, row)?;
+            let old_custom = self.model.is_row_custom_height(sheet, row)?;
             diff_list.push(Diff::SetRowHeight {
                 sheet,
                 row,
                 new_value: height,
                 old_value,
+                old_custom,
+                new_custom: custom,
             });
             self.model.set_row_height(sheet, row, height)?;
+            self.model.set_row_custom_height(sheet, row, custom)?;
         }
         self.push_diff_list(diff_list);
         Ok(())

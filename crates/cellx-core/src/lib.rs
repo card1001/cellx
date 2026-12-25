@@ -11,6 +11,7 @@
 
 pub mod bridge;
 pub mod calcfield;
+pub mod cell_format;
 pub mod cell_styles;
 pub mod color_filter;
 pub mod criteria;

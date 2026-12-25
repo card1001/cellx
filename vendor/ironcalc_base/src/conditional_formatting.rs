@@ -1160,7 +1160,7 @@ impl<'a> Model<'a> {
                     }
                 }
                 CfCellResult::ColorScale(color) => {
-                    style.fill.color = color.clone();
+                    style.fill = crate::types::Fill::solid(color.clone());
                 }
                 CfCellResult::DataBar {
                     positive_color,

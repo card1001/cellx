@@ -366,6 +366,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-page .print-table td, .print-page .print-table th { position: relative; }
 .print-cell { position: absolute; inset: 0; padding: 0 3px; display: flex; overflow: hidden; }
 .print-cell > span { flex: 1; min-width: 0; }
+.print-drawing { position: absolute; left: 0; top: 0; z-index: 1; overflow: hidden; }
 .print-page .print-table th { background: #f3f3f3; border: 1px solid #c8c8c8; font: 11px "맑은 고딕", sans-serif; color: #444; }
 @media print {
   .print-page { page-break-after: always; }
@@ -835,3 +836,6 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 
 /* 피벗 접기·펼치기 */
 .pivot-toggle { position: absolute; padding: 0; line-height: 1; display: flex; align-items: center; justify-content: center; border: 1px solid #7f7f7f; border-radius: 2px; background: #fff; color: #333; cursor: pointer; pointer-events: auto; }
+.fmt-swatch { display: inline-block; width: 28px; height: 12px; border: 1px solid var(--border); vertical-align: middle; }
+.fmt-preview { display: inline-block; width: 120px; height: 28px; border: 1px solid var(--border); margin-left: auto; }
+.orient-ic { display: inline-block; transform: rotate(-45deg); font-size: 11px; }

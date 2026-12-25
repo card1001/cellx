@@ -147,6 +147,8 @@ pub enum LineEdit {
     Delete,
     Hide,
     Unhide,
+    /// 행 높이 자동 맞춤 (columns are fitted by the screen, which has the fonts).
+    Fit,
     /// Row height or column width in pixels.
     Size(f64),
 }
@@ -247,6 +249,8 @@ impl Workbook {
                         let last = if axis == Axis::Row { refs::LAST_ROW } else { refs::LAST_COL };
                         wb.set_hidden(sheet, axis, (a - 1).max(1), (b + 1).min(last), false)?
                     }
+                    (LineEdit::Fit, Axis::Row) => wb.autofit_rows(sheet, a, b)?,
+                    (LineEdit::Fit, Axis::Column) => {}
                     (LineEdit::Size(px), Axis::Row) => wb.set_row_height(sheet, a, b, px)?,
                     (LineEdit::Size(px), Axis::Column) => wb.set_column_width(sheet, a, b, px)?,
                 }

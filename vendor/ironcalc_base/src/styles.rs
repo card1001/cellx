@@ -2,7 +2,7 @@ use crate::{
     model::Model,
     number_format::{get_default_num_fmt_id, get_new_num_fmt_index, get_num_fmt},
     types::{
-        Border, CellStyleXfs, CellStyles, CellXfs, Dxf, Fill, Font, NumFmt, Style, StyleIncludes,
+        Border, CellStyleXfs, CellStyles, CellXfs, Dxf, Fill, FillPattern, Font, NumFmt, Style, StyleIncludes,
         Styles,
     },
 };
@@ -119,6 +119,8 @@ impl Styles {
             quote_prefix: false,
             alignment: style.alignment.clone(),
             checkbox: false,
+            protection: style.protection,
+            pivot_button: false,
         });
         xf_id
     }
@@ -144,6 +146,8 @@ impl Styles {
             quote_prefix: style.quote_prefix,
             alignment: style.alignment.clone(),
             checkbox: style.checkbox,
+            protection: style.protection,
+            pivot_button: false,
         });
         self.cell_xfs.len() as i32 - 1
     }
@@ -175,10 +179,13 @@ impl Styles {
             apply_fill: !record.apply_fill || fill_id != record.fill_id,
             apply_border: !record.apply_border || border_id != record.border_id,
             apply_alignment: !record.apply_alignment || style.alignment != alignment,
-            apply_protection: !record.apply_protection,
+            apply_protection: !record.apply_protection
+                || style.protection != self.named_protection(style.named),
             quote_prefix: style.quote_prefix,
             alignment: style.alignment.clone(),
             checkbox: style.checkbox,
+            protection: style.protection,
+            pivot_button: false,
         })
     }
 
@@ -190,6 +197,14 @@ impl Styles {
             .and_then(|xf| xf.alignment.clone())
     }
 
+    /// CellX: the protection of a named style, kept on its plain cell xf.
+    pub fn named_protection(&self, xf_id: i32) -> Option<crate::types::Protection> {
+        self.cell_xfs
+            .iter()
+            .find(|xf| xf.xf_id == xf_id && !Self::cell_xf_has_overrides(xf))
+            .and_then(|xf| xf.protection)
+    }
+
     pub fn get_style_index(&self, style: &Style) -> Option<i32> {
         if self.is_named(style.named) {
             let same_components = |xf: &CellXfs| {
@@ -197,6 +212,7 @@ impl Styles {
                     && xf.quote_prefix == style.quote_prefix
                     && xf.checkbox == style.checkbox
                     && xf.alignment == style.alignment
+                    && xf.protection == style.protection
                     && self.fills.get(xf.fill_id as usize) == Some(&style.fill)
                     && self.fonts.get(xf.font_id as usize) == Some(&style.font)
                     && self.borders.get(xf.border_id as usize) == Some(&style.border)
@@ -230,6 +246,7 @@ impl Styles {
                     quote_prefix,
                     named: 0,
                     checkbox: cell_xf.checkbox,
+                    protection: cell_xf.protection,
                 })
             {
                 return Some(index as i32);
@@ -337,6 +354,8 @@ impl Styles {
             quote_prefix: false,
             alignment: None,
             checkbox: false,
+            protection: None,
+            pivot_button: false,
         });
         Ok(self.cell_xfs.len() as i32 - 1)
     }
@@ -366,11 +385,15 @@ impl Styles {
             .get(current_index as usize)
             .ok_or("Invalid index provided".to_string())?
             .clone();
-        // The style's alignment lives on its plain representative.
+        // The style's alignment and protection live on its plain representative.
         let style_alignment = self
             .get_style_index_by_name(style_name)
             .ok()
             .and_then(|index| self.cell_xfs[index as usize].alignment.clone());
+        let style_protection = self
+            .get_style_index_by_name(style_name)
+            .ok()
+            .and_then(|index| self.cell_xfs[index as usize].protection);
 
         let new_xf = CellXfs {
             xf_id,
@@ -407,6 +430,12 @@ impl Styles {
             apply_protection: !record.apply_protection,
             quote_prefix: current.quote_prefix,
             checkbox: current.checkbox,
+            protection: if record.apply_protection {
+                style_protection
+            } else {
+                current.protection
+            },
+            pivot_button: false,
         };
         if let Some(index) = self.cell_xfs.iter().position(|xf| xf == &new_xf) {
             return Ok(index as i32);
@@ -461,6 +490,7 @@ impl Styles {
             quote_prefix: false,
             named: 0,
             checkbox: false,
+            protection: None,
         })
     }
 
@@ -584,6 +614,7 @@ impl Styles {
                 0
             },
             checkbox: cell_xf.checkbox,
+            protection: cell_xf.protection,
         })
     }
 }
@@ -810,7 +841,11 @@ impl Dxf {
         let mut style = base.clone();
 
         if let Some(ref dxf_fill) = self.fill {
-            style.fill = dxf_fill.clone();
+            style.fill = if dxf_fill.pattern == FillPattern::None {
+                Fill::default()
+            } else {
+                dxf_fill.clone()
+            };
         }
 
         if let Some(ref dxf_font) = self.font {
@@ -826,6 +861,7 @@ impl Dxf {
             }
             if let Some(u) = dxf_font.u {
                 style.font.u = u;
+                style.font.u_kind = dxf_font.u_kind;
             }
             if let Some(strike) = dxf_font.strike {
                 style.font.strike = strike;

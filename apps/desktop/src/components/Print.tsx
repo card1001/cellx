@@ -6,6 +6,9 @@ import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SlicerView, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
+import { specialFillCss } from "../grid/cellFill";
+import { needsLayout } from "../grid/cellText";
+import { hasCellDrawing, PrintCellDrawing } from "./PrintCell";
 import type { Merge } from "../grid/sources";
 import { Modal } from "./Dialogs";
 import { axis, band, PageObjects } from "./printObjects";
@@ -225,18 +228,18 @@ export function paginate(job: PrintJob, setup: PageSetup): Pagination {
   return { scale, rowPages, colPages, order, titleRows, titleCols };
 }
 
-function cellCss(st: CellStyle | undefined, numeric: boolean, font: [string, number], grid: boolean): React.CSSProperties {
+function cellCss(st: CellStyle | undefined, numeric: boolean, font: [string, number], grid: boolean, size: [number, number]): React.CSSProperties {
   const b = (x?: { style: string; color: string }) =>
     x
-      ? `${x.style.startsWith("medium") ? 2 : x.style === "thick" || x.style === "double" ? 3 : 1}px ${x.style === "double" ? "double" : x.style.includes("dash") || x.style === "dotted" ? "dashed" : "solid"} ${x.color}`
+      ? `${x.style.startsWith("medium") ? 2 : x.style === "thick" || x.style === "double" ? 3 : 1}px ${x.style === "double" ? "double" : x.style === "dotted" || x.style === "hair" ? "dotted" : x.style.includes("dash") ? "dashed" : "solid"} ${x.color}`
       : grid
         ? "1px solid #c8c8c8"
         : undefined;
   return {
     font: fontCss(st, font, 1),
     color: st?.color,
-    background: st?.fill,
-    textAlign: (st?.align ?? (numeric ? "right" : "left")) as React.CSSProperties["textAlign"],
+    background: (st && specialFillCss(st, size[0], size[1])) ?? st?.fill,
+    textAlign: (st?.align === "left" || st?.align === "right" || st?.align === "center" ? st.align : numeric ? "right" : "left") as React.CSSProperties["textAlign"],
     whiteSpace: st?.wrap ? "pre-wrap" : "pre",
     borderTop: b(st?.border_top),
     borderRight: b(st?.border_right),
@@ -278,6 +281,26 @@ function pageMerges(merges: Merge[], rows: number[], cols: number[]) {
     spans.set(`${rs[0]}:${cs[0]}`, { r: m.r, c: m.c, rows: rs.length, cols: cs.length });
   }
   return { covered, spans };
+}
+
+/** The size of the part of a merge that the page draws from line `at` on. */
+function cellSpan(count: number, drawn: number[], size: (i: number) => number, at: number): number {
+  const from = drawn.indexOf(at);
+  return drawn.slice(from, from + count).reduce((n, i) => n + size(i), 0);
+}
+
+/** The width of a cell and of the empty cells after it that its text is
+ * centered across (선택 영역의 가운데로). */
+function centerSpan(job: PrintJob, r: number, c: number, cols: number[]): number | undefined {
+  const own = job.cells.get(`${r}:${c}`);
+  if (own?.style?.align !== "centerContinuous" || !own.text) return undefined;
+  let w = job.colWidth(c);
+  for (const next of cols.slice(cols.indexOf(c) + 1)) {
+    const cell = job.cells.get(`${r}:${next}`);
+    if (cell?.text || cell?.style?.align !== "centerContinuous") break;
+    w += job.colWidth(next);
+  }
+  return w;
 }
 
 /** One printed page. */
@@ -365,9 +388,16 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     // A merge cut by the page keeps its look; its text stays where it starts.
                     const own = !m || (m.r === r && m.c === c);
                     const cell = job.cells.get(m ? `${m.r}:${m.c}` : `${r}:${c}`);
+                    const st = cell?.style;
+                    const w = m ? cellSpan(m.cols, colsToDraw, job.colWidth, c) : job.colWidth(c);
+                    const h = m ? cellSpan(m.rows, rowsToDraw, job.rowHeight, r) : job.rowHeight(r);
+                    const span = m ? undefined : centerSpan(job, r, c, colsToDraw);
                     return (
-                      <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines)}>
-                        <CellText style={cell?.style}>{!own ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}</CellText>
+                      <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={{ ...cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines, [w, h]), ...(span && span > w ? { overflow: "visible" } : {}) }}>
+                        {st && hasCellDrawing(st) && (
+                          <PrintCellDrawing style={st} text={own && cell?.checkbox === undefined ? (cell?.text ?? "") : ""} numeric={cell?.numeric} error={cell?.error} merged={!!m} base={job.font} w={w} h={h} span={span} />
+                        )}
+                        <CellText style={st}>{!own || (needsLayout(st) && cell?.checkbox === undefined) ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}</CellText>
                       </td>
                     );
                   })}
