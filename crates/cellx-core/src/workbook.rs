@@ -634,6 +634,17 @@ impl Workbook {
         if self.data_path.as_deref() == Some(path) {
             return Ok(());
         }
+        self.persist_with(path, DataStore::open)
+    }
+
+    /// The same, to a new working folder that goes with the workbook.
+    pub(crate) fn persist_data_to_work_dir(&mut self) -> Result<()> {
+        let dir = crate::tempdir::WorkDir::new()?;
+        let path = dir.path().join("data.duckdb");
+        self.persist_with(&path, |p| DataStore::open_in_work_dir(p, dir))
+    }
+
+    fn persist_with(&mut self, path: &Path, open: impl FnOnce(&Path) -> Result<DataStore>) -> Result<()> {
         drop(DataStore::open(path)?);
         let p = path.to_string_lossy().replace('\'', "''");
         let mut sql = format!("ATTACH '{p}' AS _dest;");
@@ -643,7 +654,7 @@ impl Workbook {
         }
         sql.push_str("DETACH _dest;");
         self.data.execute_internal(&sql)?;
-        self.data = DataStore::open(path)?;
+        self.data = open(path)?;
         self.data_path = Some(path.to_path_buf());
         self.cache.clear();
         Ok(())

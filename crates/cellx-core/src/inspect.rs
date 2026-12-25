@@ -832,8 +832,7 @@ impl Workbook {
         self.drop_pivots(|p| !matches!(p.source, PivotSource::Range { .. }));
         self.clear_history();
         if let Some(old) = self.data_path().map(|p| p.to_path_buf()) {
-            let fresh = crate::project::new_work_dir()?.join("data.duckdb");
-            self.persist_data_to(&fresh)?;
+            self.persist_data_to_work_dir()?;
             let _ = std::fs::remove_file(old);
         }
         self.recalc()?;

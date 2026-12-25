@@ -76,6 +76,8 @@ fn main() {
         .manage(compare_commands::CompareState::default())
         .manage(spell_commands::SpellState::default())
         .setup(|app| {
+            // Working data that an earlier run left behind (a crash or a kill).
+            std::thread::spawn(cellx_core::tempdir::sweep);
             // 자동 복구 files live with the app's local data.
             let dir = app
                 .path()
@@ -404,6 +406,9 @@ fn main() {
         .run(|app, event| {
             // A clean exit leaves no recovery file behind.
             if let tauri::RunEvent::Exit = event {
+                if let Some(book) = app.try_state::<commands::AppState>() {
+                    book.0.close();
+                }
                 if let Some(r) = app.try_state::<recovery::RecoveryState>() {
                     if let Ok(mut r) = r.0.lock() {
                         r.finish();

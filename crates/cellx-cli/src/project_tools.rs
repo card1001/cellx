@@ -67,11 +67,10 @@ pub fn run(tool: Tool) -> Result<()> {
         ImportModel { file, out } => {
             project_path(out)?;
             let mut model = Workbook::from_xlsx_model(file)?;
-            let tmp = cellx_core::project::new_work_dir()?.join("model.cellx");
+            let dir = cellx_core::tempdir::WorkDir::new()?;
+            let tmp = dir.path().join("model.cellx");
             cellx_core::project::save_project(&mut model, &tmp)?;
-            let result = run(Restore { file: tmp.clone(), out: out.clone() });
-            let _ = fs::remove_file(tmp);
-            return result;
+            return run(Restore { file: tmp, out: out.clone() });
         }
         Lineage { file } | Profile { file, .. } | Diff { file, .. } | Preflight { file }
         | Snapshot { file, .. } | Restore { file, .. } | Template { file, .. } | Apply { file, .. } => file,
@@ -174,11 +173,10 @@ pub fn run(tool: Tool) -> Result<()> {
                 name: id.clone(), id, pipeline, last_incremental_source_rid: None,
                 incremental_output_table: None, incremental_source_signature: None, power_query: None,
             });
-            let tmp = cellx_core::project::new_work_dir()?.join("applied.cellx");
+            let dir = cellx_core::tempdir::WorkDir::new()?;
+            let tmp = dir.path().join("applied.cellx");
             save_project_assets(&mut wb, &tmp, &assets)?;
-            let result = run(Restore { file: tmp.clone(), out });
-            let _ = fs::remove_file(tmp);
-            result?;
+            run(Restore { file: tmp, out })?;
         }
     }
     Ok(())

@@ -132,6 +132,15 @@ impl BookLock {
     pub fn lock(&self) -> Result<parking_lot::FairMutexGuard<'_, Book>, LockError> {
         Ok(self.0.lock())
     }
+
+    /// Closes the open book as the app ends, so that its working data does not
+    /// stay on the disk. A long job still using it is not waited for: the next
+    /// start removes what it leaves.
+    pub fn close(&self) {
+        if let (Some(mut book), Ok(empty)) = (self.0.try_lock(), Book::new()) {
+            *book = empty;
+        }
+    }
 }
 
 pub(crate) type CmdResult<T> = Result<T, String>;
