@@ -2,7 +2,7 @@
 
 import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
-import { api, type EvalStep, type FormulaDependencyGraph, type FormulaNode, type TraceArea } from "../api";
+import { errorText, api, type EvalStep, type FormulaDependencyGraph, type FormulaNode, type TraceArea } from "../api";
 import type { OverlayGeometry } from "../grid/Grid";
 import { colName } from "../grid/model";
 import { Modal } from "./Dialogs";
@@ -138,7 +138,7 @@ export function EvaluateDialog(props: { sheet: number; sheetName(sheet: number):
     setError(null);
     open(props.sheet, props.row, props.col)
       .then((f) => setFrames([f]))
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorText(e)));
   };
   useEffect(load, [props.sheet, props.row, props.col]);
   const top = frames[frames.length - 1];
@@ -158,7 +158,7 @@ export function EvaluateDialog(props: { sheet: number; sheetName(sheet: number):
     } else {
       open(t.sheet, t.row, t.col)
         .then((f) => setFrames((list) => [...list, f]))
-        .catch((e) => setError(String(e)));
+        .catch((e) => setError(errorText(e)));
     }
   };
   const part = !!top && top.steps[top.i].text.includes("\u0002");
@@ -228,7 +228,7 @@ export function FormulaGraphDialog(props: { onClose(): void; onSelectCell(sheet:
     let live = true;
     api.formulaDependencyGraph()
       .then((value) => { if (live) setGraph(value); })
-      .catch((cause) => { if (live) setError(String(cause)); })
+      .catch((cause) => { if (live) setError(errorText(cause)); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, []);

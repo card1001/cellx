@@ -4,7 +4,7 @@ import { tr } from "../i18n";
 import { useEffect, useState } from "react";
 import { groupModelFields, parseModelField } from "../pivotModel";
 import { groupMeasures, toggleMeasure } from "../measures";
-import { type Aggregate, api, type CfView, type Chart, type ChartData, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
+import { errorText, type Aggregate, api, type CfView, type Chart, type ChartData, type ChartGrouping, type ChartKind, type PasteSpecial, type Measure, type PivotDef, type PivotSource, type DateGroup } from "../api";
 import { SHOW_AS, baseFields, dropLostBases, duplicateValue, removeValue, setShowAs, showAsKey } from "../pivotValues";
 import { isCalculated } from "../pivotCalc";
 import { SUBTOTALS, type SubtotalAt, hasGroups, setSubtotal, subtotalAt } from "../pivotSubtotals";
@@ -224,7 +224,7 @@ export function PivotDialog(props: {
         setFields(f);
         setError(null);
       })
-      .catch((e) => live && (setFields([]), setError(String(e))));
+      .catch((e) => live && (setFields([]), setError(errorText(e))));
     return () => {
       live = false;
     };
@@ -234,7 +234,7 @@ export function PivotDialog(props: {
   useEffect(() => {
     if (source.kind !== "Model") return;
     let live = true;
-    api.measures().then((m) => live && setMeasures(m)).catch((e) => live && setError(String(e)));
+    api.measures().then((m) => live && setMeasures(m)).catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
@@ -469,7 +469,7 @@ function PivotOptions(props: { def: PivotDef; fields: string[]; onChange(def: Pi
         </label>
         <button disabled={!filterField} onClick={() => {
           setError(null);
-          api.pivotFieldValues(def, filterField).then(setChoices).catch((e) => setError(String(e)));
+          api.pivotFieldValues(def, filterField).then(setChoices).catch((e) => setError(errorText(e)));
         }}>{tr("값 목록 불러오기")}</button>
         {current && <button onClick={() => setFilter([])}>{tr("필터 해제")}</button>}
       </div>

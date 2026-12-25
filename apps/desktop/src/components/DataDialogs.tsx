@@ -3,7 +3,7 @@
 import { ListSortMenu } from "./ListSort";
 import { tr } from "../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { TEXT_ENCODINGS } from "../api";
+import { errorText, TEXT_ENCODINGS } from "../api";
 import type {
   ColorKey,
   ColumnColors,
@@ -1445,7 +1445,7 @@ export function ImportDataDialog(props: {
         setSheet(list[0] ?? null);
         setError(null);
       })
-      .catch((e) => live && setError(String(e)));
+      .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
@@ -1462,7 +1462,7 @@ export function ImportDataDialog(props: {
         setPreview(p);
         setError(null);
       })
-      .catch((e) => live && setError(String(e)));
+      .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };

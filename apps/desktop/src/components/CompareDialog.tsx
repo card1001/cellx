@@ -2,7 +2,7 @@
 // side by side, like Excel's Spreadsheet Compare (docs/design/workbook-compare.md).
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { errorText, api } from "../api";
 import type { CellDiff, CompareReport, SheetDiff, WindowCell } from "../api";
 import {
   DIFF_CLASS,
@@ -124,7 +124,7 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
       await api.compareExport(kind, path);
       setSaved(`${tr("저장했습니다:")} ${baseName(path)}`);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 
@@ -139,7 +139,7 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
       setSheetIdx(Math.max(0, first));
       setPos(0);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -169,7 +169,7 @@ export function CompareDialog(props: { bookPath: string | null; onClose(): void 
         const [a, b] = await Promise.all([loadSide(anchor.side, index(anchor.side), own, ownCols), loadSide(other, index(other), otherRows, otherCols)]);
         if (!stale) setGrids(anchor.side === "new" ? { new: a, old: b } : { old: a, new: b });
       } catch (e) {
-        if (!stale) setError(String(e));
+        if (!stale) setError(errorText(e));
       }
     })();
     return () => {

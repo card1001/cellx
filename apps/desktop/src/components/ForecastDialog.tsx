@@ -1,6 +1,6 @@
 // 데이터 → 예측 시트: options of a new sheet with FORECAST.ETS formulas.
 import { useEffect, useState } from "react";
-import { api, type ForecastInfo, type ForecastOptions } from "../api";
+import { errorText, api, type ForecastInfo, type ForecastOptions } from "../api";
 import { colName, type Range } from "../grid/model";
 import { tr } from "../i18n";
 import { Modal } from "./Dialogs";
@@ -46,7 +46,7 @@ export function ForecastDialog(props: { sheet: number; range: Range; onCreate(o:
           setInfo(i);
           setError("");
         })
-        .catch((e) => live && setError(String(e)));
+        .catch((e) => live && setError(errorText(e)));
     }, 250);
     return () => {
       live = false;
