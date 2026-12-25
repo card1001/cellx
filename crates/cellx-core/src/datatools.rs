@@ -142,6 +142,13 @@ pub struct Validation {
     pub error_message: String,
 }
 
+impl Validation {
+    /// 「모든 값」 does something only when it has a message to show with the cell.
+    pub(crate) fn has_effect(&self) -> bool {
+        self.kind != ValidationKind::Any || !self.input_title.is_empty() || !self.input_message.is_empty()
+    }
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ValidationFailure {
     pub style: ErrorStyle,
@@ -1095,7 +1102,7 @@ impl Workbook {
         self.cut_validations(sheet, range);
         v.sheet = sheet;
         v.range = range_a1(range);
-        if v.kind != ValidationKind::Any {
+        if v.has_effect() {
             self.validations.insert(0, v);
         }
         self.commit(start)
@@ -1103,7 +1110,7 @@ impl Workbook {
 
     /// Adds a rule in front of the others (its range is already cut out of theirs).
     pub(crate) fn push_validation(&mut self, v: Validation) {
-        if v.kind != ValidationKind::Any {
+        if v.has_effect() {
             self.validations.insert(0, v);
         }
     }

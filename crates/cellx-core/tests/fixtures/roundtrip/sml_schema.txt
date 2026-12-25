@@ -1,0 +1,368 @@
+roots calcChain:CT_CalcChain comments:CT_Comments MapInfo:CT_MapInfo connections:CT_Connections pivotCacheDefinition:CT_PivotCacheDefinition pivotCacheRecords:CT_PivotCacheRecords pivotTableDefinition:CT_pivotTableDefinition queryTable:CT_QueryTable sst:CT_Sst headers:CT_RevisionHeaders revisions:CT_Revisions users:CT_Users worksheet:CT_Worksheet chartsheet:CT_Chartsheet dialogsheet:CT_Dialogsheet metadata:CT_Metadata singleXmlCells:CT_SingleXmlCells styleSheet:CT_Stylesheet externalLink:CT_ExternalLink table:CT_Table volTypes:CT_VolTypes workbook:CT_Workbook
+CT_AutoFilter @ref:s:-:0 filterColumn:CT_FilterColumn:0:0:u sortState:CT_SortState:1:0:1 extLst:CT_ExtensionList:2:0:1
+CT_FilterColumn @colId:n:-:1 @hiddenButton:b:false:0 @showButton:b:true:0 filters:CT_Filters:0:0:1 top10:CT_Top10:0:0:1 customFilters:CT_CustomFilters:0:0:1 dynamicFilter:CT_DynamicFilter:0:0:1 colorFilter:CT_ColorFilter:0:0:1 iconFilter:CT_IconFilter:0:0:1 extLst:CT_ExtensionList:0:0:1
+CT_Filters @blank:b:false:0 @calendarType:s:none:0 filter:CT_Filter:0:0:u dateGroupItem:CT_DateGroupItem:1:0:u
+CT_Filter @val:s:-:0
+CT_CustomFilters @and:b:false:0 customFilter:CT_CustomFilter:0:1:2
+CT_CustomFilter @operator:s:equal:0 @val:s:-:0
+CT_Top10 @top:b:true:0 @percent:b:false:0 @val:n:-:1 @filterVal:n:-:0
+CT_ColorFilter @dxfId:n:-:0 @cellColor:b:true:0
+CT_IconFilter @iconSet:s:-:1 @iconId:n:-:0
+CT_DynamicFilter @type:s:-:1 @val:n:-:0 @valIso:s:-:0 @maxVal:n:-:0 @maxValIso:s:-:0
+CT_SortState @columnSort:b:false:0 @caseSensitive:b:false:0 @sortMethod:s:none:0 @ref:s:-:1 sortCondition:CT_SortCondition:0:0:64 extLst:CT_ExtensionList:1:0:1
+CT_SortCondition @descending:b:false:0 @sortBy:s:value:0 @ref:s:-:1 @customList:s:-:0 @dxfId:n:-:0 @iconSet:s:3Arrows:0 @iconId:n:-:0
+CT_DateGroupItem @year:n:-:1 @month:n:-:0 @day:n:-:0 @hour:n:-:0 @minute:n:-:0 @second:n:-:0 @dateTimeGrouping:s:-:1
+CT_XStringElement @v:s:-:1
+CT_Extension @uri:s:-:0
+CT_ObjectAnchor @moveWithCells:b:false:0 @sizeWithCells:b:false:0
+CT_ExtensionList ext:CT_Extension:0:0:u
+CT_CalcChain c:CT_CalcCell:0:1:u extLst:CT_ExtensionList:1:0:1
+CT_CalcCell @r:s:-:0 @ref:s:-:0 @i:n:0:0 @s:b:false:0 @l:b:false:0 @t:b:false:0 @a:b:false:0
+CT_Comments authors:CT_Authors:0:1:1 commentList:CT_CommentList:1:1:1 extLst:CT_ExtensionList:2:0:1
+CT_Authors author:ST_Xstring:0:0:u
+CT_CommentList comment:CT_Comment:0:0:u
+CT_Comment @ref:s:-:1 @authorId:n:-:1 @guid:s:-:0 @shapeId:n:-:0 text:CT_Rst:0:1:1 commentPr:CT_CommentPr:1:0:1
+CT_CommentPr @locked:b:true:0 @defaultSize:b:true:0 @print:b:true:0 @disabled:b:false:0 @autoFill:b:true:0 @autoLine:b:true:0 @altText:s:-:0 @textHAlign:s:left:0 @textVAlign:s:top:0 @lockText:b:true:0 @justLastX:b:false:0 @autoScale:b:false:0 anchor:CT_ObjectAnchor:0:1:1
+CT_MapInfo @SelectionNamespaces:s:-:1 Schema:CT_Schema:0:1:u Map:CT_Map:1:1:u
+CT_Schema @ID:s:-:1 @SchemaRef:s:-:0 @Namespace:s:-:0 @SchemaLanguage:s:-:0
+CT_Map @ID:n:-:1 @Name:s:-:1 @RootElement:s:-:1 @SchemaID:s:-:1 @ShowImportExportValidationErrors:b:-:1 @AutoFit:b:-:1 @Append:b:-:1 @PreserveSortAFLayout:b:-:1 @PreserveFormat:b:-:1 DataBinding:CT_DataBinding:0:0:1
+CT_DataBinding @DataBindingName:s:-:0 @FileBinding:b:-:0 @ConnectionID:n:-:0 @FileBindingName:s:-:0 @DataBindingLoadMode:n:-:1
+CT_Connections connection:CT_Connection:0:1:u
+CT_Connection @id:n:-:1 @sourceFile:s:-:0 @odcFile:s:-:0 @keepAlive:b:false:0 @interval:n:0:0 @name:s:-:0 @description:s:-:0 @type:n:-:0 @reconnectionMethod:n:1:0 @refreshedVersion:n:-:1 @minRefreshableVersion:n:0:0 @savePassword:b:false:0 @new:b:false:0 @deleted:b:false:0 @onlyUseConnectionFile:b:false:0 @background:b:false:0 @refreshOnLoad:b:false:0 @saveData:b:false:0 @credentials:s:integrated:0 @singleSignOnId:s:-:0 dbPr:CT_DbPr:0:0:1 olapPr:CT_OlapPr:1:0:1 webPr:CT_WebPr:2:0:1 textPr:CT_TextPr:3:0:1 parameters:CT_Parameters:4:0:1 extLst:CT_ExtensionList:5:0:1
+CT_DbPr @connection:s:-:1 @command:s:-:0 @serverCommand:s:-:0 @commandType:n:2:0
+CT_OlapPr @local:b:false:0 @localConnection:s:-:0 @localRefresh:b:true:0 @sendLocale:b:false:0 @rowDrillCount:n:-:0 @serverFill:b:true:0 @serverNumberFormat:b:true:0 @serverFont:b:true:0 @serverFontColor:b:true:0
+CT_WebPr @xml:b:false:0 @sourceData:b:false:0 @parsePre:b:false:0 @consecutive:b:false:0 @firstRow:b:false:0 @xl97:b:false:0 @textDates:b:false:0 @xl2000:b:false:0 @url:s:-:0 @post:s:-:0 @htmlTables:b:false:0 @htmlFormat:s:none:0 @editPage:s:-:0 tables:CT_Tables:0:0:1
+CT_Parameters @count:n:-:0 parameter:CT_Parameter:0:1:u
+CT_Parameter @name:s:-:0 @sqlType:n:0:0 @parameterType:s:prompt:0 @refreshOnChange:b:false:0 @prompt:s:-:0 @boolean:b:-:0 @double:n:-:0 @integer:n:-:0 @string:s:-:0 @cell:s:-:0
+CT_Tables @count:n:-:0 m:CT_TableMissing:0:0:u s:CT_XStringElement:0:0:u x:CT_Index:0:0:u
+CT_TableMissing
+CT_TextPr @prompt:b:true:0 @fileType:s:win:0 @codePage:n:1252:0 @characterSet:s:-:0 @firstRow:n:1:0 @sourceFile:s:-:0 @delimited:b:true:0 @decimal:s:.:0 @thousands:s:,:0 @tab:b:true:0 @space:b:false:0 @comma:b:false:0 @semicolon:b:false:0 @consecutive:b:false:0 @qualifier:s:doubleQuote:0 @delimiter:s:-:0 textFields:CT_TextFields:0:0:1
+CT_TextFields @count:n:1:0 textField:CT_TextField:0:1:u
+CT_TextField @type:s:general:0 @position:n:0:0
+CT_PivotCacheDefinition @r:id:s:-:0 @invalid:b:false:0 @saveData:b:true:0 @refreshOnLoad:b:false:0 @optimizeMemory:b:false:0 @enableRefresh:b:true:0 @refreshedBy:s:-:0 @refreshedDate:n:-:0 @refreshedDateIso:s:-:0 @backgroundQuery:b:false:0 @missingItemsLimit:n:-:0 @createdVersion:n:0:0 @refreshedVersion:n:0:0 @minRefreshableVersion:n:0:0 @recordCount:n:-:0 @upgradeOnRefresh:b:false:0 @tupleCache:b:false:0 @supportSubquery:b:false:0 @supportAdvancedDrill:b:false:0 cacheSource:CT_CacheSource:0:1:1 cacheFields:CT_CacheFields:1:1:1 cacheHierarchies:CT_CacheHierarchies:2:0:1 kpis:CT_PCDKPIs:3:0:1 tupleCache:CT_TupleCache:4:0:1 calculatedItems:CT_CalculatedItems:5:0:1 calculatedMembers:CT_CalculatedMembers:6:0:1 dimensions:CT_Dimensions:7:0:1 measureGroups:CT_MeasureGroups:8:0:1 maps:CT_MeasureDimensionMaps:9:0:1 extLst:CT_ExtensionList:10:0:1
+CT_CacheFields @count:n:-:0 cacheField:CT_CacheField:0:0:u
+CT_CacheField @name:s:-:1 @caption:s:-:0 @propertyName:s:-:0 @serverField:b:false:0 @uniqueList:b:true:0 @numFmtId:n:-:0 @formula:s:-:0 @sqlType:n:0:0 @hierarchy:n:0:0 @level:n:0:0 @databaseField:b:true:0 @mappingCount:n:-:0 @memberPropertyField:b:false:0 sharedItems:CT_SharedItems:0:0:1 fieldGroup:CT_FieldGroup:1:0:1 mpMap:CT_X:2:0:u extLst:CT_ExtensionList:3:0:1
+CT_CacheSource @type:s:-:1 @connectionId:n:0:0 worksheetSource:CT_WorksheetSource:0:0:1 consolidation:CT_Consolidation:0:0:1 extLst:CT_ExtensionList:0:0:1
+CT_WorksheetSource @ref:s:-:0 @name:s:-:0 @sheet:s:-:0 @r:id:s:-:0
+CT_Consolidation @autoPage:b:true:0 pages:CT_Pages:0:0:1 rangeSets:CT_RangeSets:1:1:1
+CT_Pages @count:n:-:0 page:CT_PCDSCPage:0:1:4
+CT_PCDSCPage @count:n:-:0 pageItem:CT_PageItem:0:0:u
+CT_PageItem @name:s:-:1
+CT_RangeSets @count:n:-:0 rangeSet:CT_RangeSet:0:1:u
+CT_RangeSet @i1:n:-:0 @i2:n:-:0 @i3:n:-:0 @i4:n:-:0 @ref:s:-:0 @name:s:-:0 @sheet:s:-:0 @r:id:s:-:0
+CT_SharedItems @containsSemiMixedTypes:b:true:0 @containsNonDate:b:true:0 @containsDate:b:false:0 @containsString:b:true:0 @containsBlank:b:false:0 @containsMixedTypes:b:false:0 @containsNumber:b:false:0 @containsInteger:b:false:0 @minValue:n:-:0 @maxValue:n:-:0 @minDate:s:-:0 @maxDate:s:-:0 @count:n:-:0 @longText:b:false:0 m:CT_Missing:0:0:u n:CT_Number:0:0:u b:CT_Boolean:0:0:u e:CT_Error:0:0:u s:CT_String:0:0:u d:CT_DateTime:0:0:u
+CT_Missing @u:b:-:0 @f:b:-:0 @c:s:-:0 @cp:n:-:0 @in:n:-:0 @bc:s:-:0 @fc:s:-:0 @i:b:false:0 @un:b:false:0 @st:b:false:0 @b:b:false:0 tpls:CT_Tuples:0:0:u x:CT_X:1:0:u
+CT_Number @v:n:-:1 @u:b:-:0 @f:b:-:0 @c:s:-:0 @cp:n:-:0 @in:n:-:0 @bc:s:-:0 @fc:s:-:0 @i:b:false:0 @un:b:false:0 @st:b:false:0 @b:b:false:0 tpls:CT_Tuples:0:0:u x:CT_X:1:0:u
+CT_Boolean @v:b:-:1 @u:b:-:0 @f:b:-:0 @c:s:-:0 @cp:n:-:0 x:CT_X:0:0:u
+CT_Error @v:s:-:1 @u:b:-:0 @f:b:-:0 @c:s:-:0 @cp:n:-:0 @in:n:-:0 @bc:s:-:0 @fc:s:-:0 @i:b:false:0 @un:b:false:0 @st:b:false:0 @b:b:false:0 tpls:CT_Tuples:0:0:1 x:CT_X:1:0:u
+CT_String @v:s:-:1 @u:b:-:0 @f:b:-:0 @c:s:-:0 @cp:n:-:0 @in:n:-:0 @bc:s:-:0 @fc:s:-:0 @i:b:false:0 @un:b:false:0 @st:b:false:0 @b:b:false:0 tpls:CT_Tuples:0:0:u x:CT_X:1:0:u
+CT_DateTime @v:s:-:1 @u:b:-:0 @f:b:-:0 @c:s:-:0 @cp:n:-:0 x:CT_X:0:0:u
+CT_FieldGroup @par:n:-:0 @base:n:-:0 rangePr:CT_RangePr:0:0:1 discretePr:CT_DiscretePr:1:0:1 groupItems:CT_GroupItems:2:0:1
+CT_RangePr @autoStart:b:true:0 @autoEnd:b:true:0 @groupBy:s:range:0 @startNum:n:-:0 @endNum:n:-:0 @startDate:s:-:0 @endDate:s:-:0 @groupInterval:n:1:0
+CT_DiscretePr @count:n:-:0 x:CT_Index:0:1:u
+CT_GroupItems @count:n:-:0 m:CT_Missing:0:0:u n:CT_Number:0:0:u b:CT_Boolean:0:0:u e:CT_Error:0:0:u s:CT_String:0:0:u d:CT_DateTime:0:0:u
+CT_PivotCacheRecords @count:n:-:0 r:CT_Record:0:0:u extLst:CT_ExtensionList:1:0:1
+CT_Record m:CT_Missing:0:0:u n:CT_Number:0:0:u b:CT_Boolean:0:0:u e:CT_Error:0:0:u s:CT_String:0:0:u d:CT_DateTime:0:0:u x:CT_Index:0:0:u
+CT_PCDKPIs @count:n:-:0 kpi:CT_PCDKPI:0:0:u
+CT_PCDKPI @uniqueName:s:-:1 @caption:s:-:0 @displayFolder:s:-:0 @measureGroup:s:-:0 @parent:s:-:0 @value:s:-:1 @goal:s:-:0 @status:s:-:0 @trend:s:-:0 @weight:s:-:0 @time:s:-:0
+CT_CacheHierarchies @count:n:-:0 cacheHierarchy:CT_CacheHierarchy:0:0:u
+CT_CacheHierarchy @uniqueName:s:-:1 @caption:s:-:0 @measure:b:false:0 @set:b:false:0 @parentSet:n:-:0 @iconSet:n:0:0 @attribute:b:false:0 @time:b:false:0 @keyAttribute:b:false:0 @defaultMemberUniqueName:s:-:0 @allUniqueName:s:-:0 @allCaption:s:-:0 @dimensionUniqueName:s:-:0 @displayFolder:s:-:0 @measureGroup:s:-:0 @measures:b:false:0 @count:n:-:1 @oneField:b:false:0 @memberValueDatatype:n:-:0 @unbalanced:b:-:0 @unbalancedGroup:b:-:0 @hidden:b:false:0 fieldsUsage:CT_FieldsUsage:0:0:1 groupLevels:CT_GroupLevels:1:0:1 extLst:CT_ExtensionList:2:0:1
+CT_FieldsUsage @count:n:-:0 fieldUsage:CT_FieldUsage:0:0:u
+CT_FieldUsage @x:n:-:1
+CT_GroupLevels @count:n:-:0 groupLevel:CT_GroupLevel:0:1:u
+CT_GroupLevel @uniqueName:s:-:1 @caption:s:-:1 @user:b:false:0 @customRollUp:b:false:0 groups:CT_Groups:0:0:1 extLst:CT_ExtensionList:1:0:1
+CT_Groups @count:n:-:0 group:CT_LevelGroup:0:1:u
+CT_LevelGroup @name:s:-:1 @uniqueName:s:-:1 @caption:s:-:1 @uniqueParent:s:-:0 @id:n:-:0 groupMembers:CT_GroupMembers:0:1:1
+CT_GroupMembers @count:n:-:0 groupMember:CT_GroupMember:0:1:u
+CT_GroupMember @uniqueName:s:-:1 @group:b:false:0
+CT_TupleCache entries:CT_PCDSDTCEntries:0:0:1 sets:CT_Sets:1:0:1 queryCache:CT_QueryCache:2:0:1 serverFormats:CT_ServerFormats:3:0:1 extLst:CT_ExtensionList:4:0:1
+CT_ServerFormat @culture:s:-:0 @format:s:-:0
+CT_ServerFormats @count:n:-:0 serverFormat:CT_ServerFormat:0:0:u
+CT_PCDSDTCEntries @count:n:-:0 m:CT_Missing:0:0:u n:CT_Number:0:0:u e:CT_Error:0:0:u s:CT_String:0:0:u
+CT_Tuples @c:n:-:0 tpl:CT_Tuple:0:1:u
+CT_Tuple @fld:n:-:0 @hier:n:-:0 @item:n:-:1
+CT_Sets @count:n:-:0 set:CT_Set:0:1:u
+CT_Set @count:n:-:0 @maxRank:n:-:1 @setDefinition:s:-:1 @sortType:s:none:0 @queryFailed:b:false:0 tpls:CT_Tuples:0:0:u sortByTuple:CT_Tuples:1:0:1
+CT_QueryCache @count:n:-:0 query:CT_Query:0:1:u
+CT_Query @mdx:s:-:1 tpls:CT_Tuples:0:0:1
+CT_CalculatedItems @count:n:-:0 calculatedItem:CT_CalculatedItem:0:1:u
+CT_CalculatedItem @field:n:-:0 @formula:s:-:0 pivotArea:CT_PivotArea:0:1:1 extLst:CT_ExtensionList:1:0:1
+CT_CalculatedMembers @count:n:-:0 calculatedMember:CT_CalculatedMember:0:1:u
+CT_CalculatedMember @name:s:-:1 @mdx:s:-:1 @memberName:s:-:0 @hierarchy:s:-:0 @parent:s:-:0 @solveOrder:n:0:0 @set:b:false:0 extLst:CT_ExtensionList:0:0:1
+CT_pivotTableDefinition @name:s:-:1 @cacheId:n:-:1 @dataOnRows:b:false:0 @dataPosition:n:-:0 @dataCaption:s:-:1 @grandTotalCaption:s:-:0 @errorCaption:s:-:0 @showError:b:false:0 @missingCaption:s:-:0 @showMissing:b:true:0 @pageStyle:s:-:0 @pivotTableStyle:s:-:0 @vacatedStyle:s:-:0 @tag:s:-:0 @updatedVersion:n:0:0 @minRefreshableVersion:n:0:0 @asteriskTotals:b:false:0 @showItems:b:true:0 @editData:b:false:0 @disableFieldList:b:false:0 @showCalcMbrs:b:true:0 @visualTotals:b:true:0 @showMultipleLabel:b:true:0 @showDataDropDown:b:true:0 @showDrill:b:true:0 @printDrill:b:false:0 @showMemberPropertyTips:b:true:0 @showDataTips:b:true:0 @enableWizard:b:true:0 @enableDrill:b:true:0 @enableFieldProperties:b:true:0 @preserveFormatting:b:true:0 @useAutoFormatting:b:false:0 @pageWrap:n:0:0 @pageOverThenDown:b:false:0 @subtotalHiddenItems:b:false:0 @rowGrandTotals:b:true:0 @colGrandTotals:b:true:0 @fieldPrintTitles:b:false:0 @itemPrintTitles:b:false:0 @mergeItem:b:false:0 @showDropZones:b:true:0 @createdVersion:n:0:0 @indent:n:1:0 @showEmptyRow:b:false:0 @showEmptyCol:b:false:0 @showHeaders:b:true:0 @compact:b:true:0 @outline:b:false:0 @outlineData:b:false:0 @compactData:b:true:0 @published:b:false:0 @gridDropZones:b:false:0 @immersive:b:true:0 @multipleFieldFilters:b:true:0 @chartFormat:n:0:0 @rowHeaderCaption:s:-:0 @colHeaderCaption:s:-:0 @fieldListSortAscending:b:false:0 @mdxSubqueries:b:false:0 @customListSort:b:true:0 @autoFormatId:n:-:0 @applyNumberFormats:b:-:0 @applyBorderFormats:b:-:0 @applyFontFormats:b:-:0 @applyPatternFormats:b:-:0 @applyAlignmentFormats:b:-:0 @applyWidthHeightFormats:b:-:0 location:CT_Location:0:1:1 pivotFields:CT_PivotFields:1:0:1 rowFields:CT_RowFields:2:0:1 rowItems:CT_rowItems:3:0:1 colFields:CT_ColFields:4:0:1 colItems:CT_colItems:5:0:1 pageFields:CT_PageFields:6:0:1 dataFields:CT_DataFields:7:0:1 formats:CT_Formats:8:0:1 conditionalFormats:CT_ConditionalFormats:9:0:1 chartFormats:CT_ChartFormats:10:0:1 pivotHierarchies:CT_PivotHierarchies:11:0:1 pivotTableStyleInfo:CT_PivotTableStyle:12:0:1 filters:CT_PivotFilters:13:0:1 rowHierarchiesUsage:CT_RowHierarchiesUsage:14:0:1 colHierarchiesUsage:CT_ColHierarchiesUsage:15:0:1 extLst:CT_ExtensionList:16:0:1
+CT_Location @ref:s:-:1 @firstHeaderRow:n:-:1 @firstDataRow:n:-:1 @firstDataCol:n:-:1 @rowPageCount:n:0:0 @colPageCount:n:0:0
+CT_PivotFields @count:n:-:0 pivotField:CT_PivotField:0:1:u
+CT_PivotField @name:s:-:0 @axis:s:-:0 @dataField:b:false:0 @subtotalCaption:s:-:0 @showDropDowns:b:true:0 @hiddenLevel:b:false:0 @uniqueMemberProperty:s:-:0 @compact:b:true:0 @allDrilled:b:false:0 @numFmtId:n:-:0 @outline:b:true:0 @subtotalTop:b:true:0 @dragToRow:b:true:0 @dragToCol:b:true:0 @multipleItemSelectionAllowed:b:false:0 @dragToPage:b:true:0 @dragToData:b:true:0 @dragOff:b:true:0 @showAll:b:true:0 @insertBlankRow:b:false:0 @serverField:b:false:0 @insertPageBreak:b:false:0 @autoShow:b:false:0 @topAutoShow:b:true:0 @hideNewItems:b:false:0 @measureFilter:b:false:0 @includeNewItemsInFilter:b:false:0 @itemPageCount:n:10:0 @sortType:s:manual:0 @dataSourceSort:b:-:0 @nonAutoSortDefault:b:false:0 @rankBy:n:-:0 @defaultSubtotal:b:true:0 @sumSubtotal:b:false:0 @countASubtotal:b:false:0 @avgSubtotal:b:false:0 @maxSubtotal:b:false:0 @minSubtotal:b:false:0 @productSubtotal:b:false:0 @countSubtotal:b:false:0 @stdDevSubtotal:b:false:0 @stdDevPSubtotal:b:false:0 @varSubtotal:b:false:0 @varPSubtotal:b:false:0 @showPropCell:b:false:0 @showPropTip:b:false:0 @showPropAsCaption:b:false:0 @defaultAttributeDrillState:b:false:0 items:CT_Items:0:0:1 autoSortScope:CT_AutoSortScope:1:0:1 extLst:CT_ExtensionList:2:0:1
+CT_AutoSortScope pivotArea:CT_PivotArea:0:1:1
+CT_Items @count:n:-:0 item:CT_Item:0:1:u
+CT_Item @n:s:-:0 @t:s:data:0 @h:b:false:0 @s:b:false:0 @sd:b:true:0 @f:b:false:0 @m:b:false:0 @c:b:false:0 @x:n:-:0 @d:b:false:0 @e:b:true:0
+CT_PageFields @count:n:-:0 pageField:CT_PageField:0:1:u
+CT_PageField @fld:n:-:1 @item:n:-:0 @hier:n:-:0 @name:s:-:0 @cap:s:-:0 extLst:CT_ExtensionList:0:0:1
+CT_DataFields @count:n:-:0 dataField:CT_DataField:0:1:u
+CT_DataField @name:s:-:0 @fld:n:-:1 @subtotal:s:sum:0 @showDataAs:s:normal:0 @baseField:n:-1:0 @baseItem:n:1048832:0 @numFmtId:n:-:0 extLst:CT_ExtensionList:0:0:1
+CT_rowItems @count:n:-:0 i:CT_I:0:1:u
+CT_colItems @count:n:-:0 i:CT_I:0:1:u
+CT_I @t:s:data:0 @r:n:0:0 @i:n:0:0 x:CT_X:0:0:u
+CT_X @v:n:0:0
+CT_RowFields @count:n:0:0 field:CT_Field:0:1:u
+CT_ColFields @count:n:0:0 field:CT_Field:0:1:u
+CT_Field @x:n:-:1
+CT_Formats @count:n:0:0 format:CT_Format:0:1:u
+CT_Format @action:s:formatting:0 @dxfId:n:-:0 pivotArea:CT_PivotArea:0:1:1 extLst:CT_ExtensionList:1:0:1
+CT_ConditionalFormats @count:n:0:0 conditionalFormat:CT_ConditionalFormat:0:1:u
+CT_ConditionalFormat @scope:s:selection:0 @type:s:none:0 @priority:n:-:1 pivotAreas:CT_PivotAreas:0:1:1 extLst:CT_ExtensionList:1:0:1
+CT_PivotAreas @count:n:-:0 pivotArea:CT_PivotArea:0:0:u
+CT_ChartFormats @count:n:0:0 chartFormat:CT_ChartFormat:0:1:u
+CT_ChartFormat @chart:n:-:1 @format:n:-:1 @series:b:false:0 pivotArea:CT_PivotArea:0:1:1
+CT_PivotHierarchies @count:n:-:0 pivotHierarchy:CT_PivotHierarchy:0:1:u
+CT_PivotHierarchy @outline:b:false:0 @multipleItemSelectionAllowed:b:false:0 @subtotalTop:b:false:0 @showInFieldList:b:true:0 @dragToRow:b:true:0 @dragToCol:b:true:0 @dragToPage:b:true:0 @dragToData:b:false:0 @dragOff:b:true:0 @includeNewItemsInFilter:b:false:0 @caption:s:-:0 mps:CT_MemberProperties:0:0:1 members:CT_Members:1:0:u extLst:CT_ExtensionList:2:0:1
+CT_RowHierarchiesUsage @count:n:-:0 rowHierarchyUsage:CT_HierarchyUsage:0:1:u
+CT_ColHierarchiesUsage @count:n:-:0 colHierarchyUsage:CT_HierarchyUsage:0:1:u
+CT_HierarchyUsage @hierarchyUsage:n:-:1
+CT_MemberProperties @count:n:-:0 mp:CT_MemberProperty:0:1:u
+CT_MemberProperty @name:s:-:0 @showCell:b:false:0 @showTip:b:false:0 @showAsCaption:b:false:0 @nameLen:n:-:0 @pPos:n:-:0 @pLen:n:-:0 @level:n:-:0 @field:n:-:1
+CT_Members @count:n:-:0 @level:n:-:0 member:CT_Member:0:1:u
+CT_Member @name:s:-:1
+CT_Dimensions @count:n:-:0 dimension:CT_PivotDimension:0:0:u
+CT_PivotDimension @measure:b:false:0 @name:s:-:1 @uniqueName:s:-:1 @caption:s:-:1
+CT_MeasureGroups @count:n:-:0 measureGroup:CT_MeasureGroup:0:0:u
+CT_MeasureDimensionMaps @count:n:-:0 map:CT_MeasureDimensionMap:0:0:u
+CT_MeasureGroup @name:s:-:1 @caption:s:-:1
+CT_MeasureDimensionMap @measureGroup:n:-:0 @dimension:n:-:0
+CT_PivotTableStyle @name:s:-:0 @showRowHeaders:b:-:0 @showColHeaders:b:-:0 @showRowStripes:b:-:0 @showColStripes:b:-:0 @showLastColumn:b:-:0
+CT_PivotFilters @count:n:0:0 filter:CT_PivotFilter:0:0:u
+CT_PivotFilter @fld:n:-:1 @mpFld:n:-:0 @type:s:-:1 @evalOrder:n:0:0 @id:n:-:1 @iMeasureHier:n:-:0 @iMeasureFld:n:-:0 @name:s:-:0 @description:s:-:0 @stringValue1:s:-:0 @stringValue2:s:-:0 autoFilter:CT_AutoFilter:0:1:1 extLst:CT_ExtensionList:1:0:1
+CT_PivotArea @field:n:-:0 @type:s:normal:0 @dataOnly:b:true:0 @labelOnly:b:false:0 @grandRow:b:false:0 @grandCol:b:false:0 @cacheIndex:b:false:0 @outline:b:true:0 @offset:s:-:0 @collapsedLevelsAreSubtotals:b:false:0 @axis:s:-:0 @fieldPosition:n:-:0 references:CT_PivotAreaReferences:0:0:1 extLst:CT_ExtensionList:1:0:1
+CT_PivotAreaReferences @count:n:-:0 reference:CT_PivotAreaReference:0:1:u
+CT_PivotAreaReference @field:n:-:0 @count:n:-:0 @selected:b:true:0 @byPosition:b:false:0 @relative:b:false:0 @defaultSubtotal:b:false:0 @sumSubtotal:b:false:0 @countASubtotal:b:false:0 @avgSubtotal:b:false:0 @maxSubtotal:b:false:0 @minSubtotal:b:false:0 @productSubtotal:b:false:0 @countSubtotal:b:false:0 @stdDevSubtotal:b:false:0 @stdDevPSubtotal:b:false:0 @varSubtotal:b:false:0 @varPSubtotal:b:false:0 x:CT_Index:0:0:u extLst:CT_ExtensionList:1:0:1
+CT_Index @v:n:-:1
+CT_QueryTable @name:s:-:1 @headers:b:true:0 @rowNumbers:b:false:0 @disableRefresh:b:false:0 @backgroundRefresh:b:true:0 @firstBackgroundRefresh:b:false:0 @refreshOnLoad:b:false:0 @growShrinkType:s:insertDelete:0 @fillFormulas:b:false:0 @removeDataOnSave:b:false:0 @disableEdit:b:false:0 @preserveFormatting:b:true:0 @adjustColumnWidth:b:true:0 @intermediate:b:false:0 @connectionId:n:-:1 @autoFormatId:n:-:0 @applyNumberFormats:b:-:0 @applyBorderFormats:b:-:0 @applyFontFormats:b:-:0 @applyPatternFormats:b:-:0 @applyAlignmentFormats:b:-:0 @applyWidthHeightFormats:b:-:0 queryTableRefresh:CT_QueryTableRefresh:0:0:1 extLst:CT_ExtensionList:1:0:1
+CT_QueryTableRefresh @preserveSortFilterLayout:b:true:0 @fieldIdWrapped:b:false:0 @headersInLastRefresh:b:true:0 @minimumVersion:n:0:0 @nextId:n:1:0 @unboundColumnsLeft:n:0:0 @unboundColumnsRight:n:0:0 queryTableFields:CT_QueryTableFields:0:1:1 queryTableDeletedFields:CT_QueryTableDeletedFields:1:0:1 sortState:CT_SortState:2:0:1 extLst:CT_ExtensionList:3:0:1
+CT_QueryTableDeletedFields @count:n:-:0 deletedField:CT_DeletedField:0:1:u
+CT_DeletedField @name:s:-:1
+CT_QueryTableFields @count:n:0:0 queryTableField:CT_QueryTableField:0:0:u
+CT_QueryTableField @id:n:-:1 @name:s:-:0 @dataBound:b:true:0 @rowNumbers:b:false:0 @fillFormulas:b:false:0 @clipped:b:false:0 @tableColumnId:n:0:0 extLst:CT_ExtensionList:0:0:1
+CT_Sst @count:n:-:0 @uniqueCount:n:-:0 si:CT_Rst:0:0:u extLst:CT_ExtensionList:1:0:1
+CT_PhoneticRun @sb:n:-:1 @eb:n:-:1 t:ST_Xstring:0:1:1
+CT_RElt rPr:CT_RPrElt:0:0:1 t:ST_Xstring:1:1:1
+CT_RPrElt rFont:CT_FontName:0:0:u charset:CT_IntProperty:0:0:u family:CT_IntProperty:0:0:u b:CT_BooleanProperty:0:0:u i:CT_BooleanProperty:0:0:u strike:CT_BooleanProperty:0:0:u outline:CT_BooleanProperty:0:0:u shadow:CT_BooleanProperty:0:0:u condense:CT_BooleanProperty:0:0:u extend:CT_BooleanProperty:0:0:u color:CT_Color:0:0:u sz:CT_FontSize:0:0:u u:CT_UnderlineProperty:0:0:u vertAlign:CT_VerticalAlignFontProperty:0:0:u scheme:CT_FontScheme:0:0:u
+CT_Rst t:ST_Xstring:0:0:1 r:CT_RElt:1:0:u rPh:CT_PhoneticRun:2:0:u phoneticPr:CT_PhoneticPr:3:0:1
+CT_PhoneticPr @fontId:n:-:1 @type:s:fullwidthKatakana:0 @alignment:s:left:0
+CT_RevisionHeaders @guid:s:-:1 @lastGuid:s:-:0 @shared:b:true:0 @diskRevisions:b:false:0 @history:b:true:0 @trackRevisions:b:true:0 @exclusive:b:false:0 @revisionId:n:0:0 @version:n:1:0 @keepChangeHistory:b:true:0 @protected:b:false:0 @preserveHistory:n:30:0 header:CT_RevisionHeader:0:1:u
+CT_Revisions rrc:CT_RevisionRowColumn:0:0:u rm:CT_RevisionMove:0:0:u rcv:CT_RevisionCustomView:0:0:u rsnm:CT_RevisionSheetRename:0:0:u ris:CT_RevisionInsertSheet:0:0:u rcc:CT_RevisionCellChange:0:0:u rfmt:CT_RevisionFormatting:0:0:u raf:CT_RevisionAutoFormatting:0:0:u rdn:CT_RevisionDefinedName:0:0:u rcmt:CT_RevisionComment:0:0:u rqt:CT_RevisionQueryTableField:0:0:u rcft:CT_RevisionConflict:0:0:u
+CT_RevisionHeader @guid:s:-:1 @dateTime:s:-:1 @maxSheetId:n:-:1 @userName:s:-:1 @r:id:s:-:1 @minRId:n:-:0 @maxRId:n:-:0 sheetIdMap:CT_SheetIdMap:0:1:1 reviewedList:CT_ReviewedRevisions:1:0:1 extLst:CT_ExtensionList:2:0:1
+CT_SheetIdMap @count:n:-:0 sheetId:CT_SheetId:0:1:u
+CT_SheetId @val:n:-:1
+CT_ReviewedRevisions @count:n:-:0 reviewed:CT_Reviewed:0:1:u
+CT_Reviewed @rId:n:-:1
+CT_UndoInfo @index:n:-:1 @exp:s:-:1 @ref3D:b:false:0 @array:b:false:0 @v:b:false:0 @nf:b:false:0 @cs:b:false:0 @dr:s:-:1 @dn:s:-:0 @r:s:-:0 @sId:n:-:0
+CT_RevisionRowColumn @sId:n:-:1 @eol:b:false:0 @ref:s:-:1 @action:s:-:1 @edge:b:false:0 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0 undo:CT_UndoInfo:0:0:u rcc:CT_RevisionCellChange:0:0:u rfmt:CT_RevisionFormatting:0:0:u
+CT_RevisionMove @sheetId:n:-:1 @source:s:-:1 @destination:s:-:1 @sourceSheetId:n:0:0 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0 undo:CT_UndoInfo:0:0:u rcc:CT_RevisionCellChange:0:0:u rfmt:CT_RevisionFormatting:0:0:u
+CT_RevisionCustomView @guid:s:-:1 @action:s:-:1
+CT_RevisionSheetRename @sheetId:n:-:1 @oldName:s:-:1 @newName:s:-:1 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0 extLst:CT_ExtensionList:0:0:1
+CT_RevisionInsertSheet @sheetId:n:-:1 @name:s:-:1 @sheetPosition:n:-:1 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0
+CT_RevisionCellChange @sId:n:-:1 @odxf:b:false:0 @xfDxf:b:false:0 @s:b:false:0 @dxf:b:false:0 @numFmtId:n:-:0 @quotePrefix:b:false:0 @oldQuotePrefix:b:false:0 @ph:b:false:0 @oldPh:b:false:0 @endOfListFormulaUpdate:b:false:0 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0 oc:CT_Cell:0:0:1 nc:CT_Cell:1:1:1 odxf:CT_Dxf:2:0:1 ndxf:CT_Dxf:3:0:1 extLst:CT_ExtensionList:4:0:1
+CT_RevisionFormatting @sheetId:n:-:1 @xfDxf:b:false:0 @s:b:false:0 @sqref:s:-:1 @start:n:-:0 @length:n:-:0 dxf:CT_Dxf:0:0:1 extLst:CT_ExtensionList:1:0:1
+CT_RevisionAutoFormatting @sheetId:n:-:1 @ref:s:-:1 @autoFormatId:n:-:0 @applyNumberFormats:b:-:0 @applyBorderFormats:b:-:0 @applyFontFormats:b:-:0 @applyPatternFormats:b:-:0 @applyAlignmentFormats:b:-:0 @applyWidthHeightFormats:b:-:0
+CT_RevisionComment @sheetId:n:-:1 @cell:s:-:1 @guid:s:-:1 @action:s:add:0 @alwaysShow:b:false:0 @old:b:false:0 @hiddenRow:b:false:0 @hiddenColumn:b:false:0 @author:s:-:1 @oldLength:n:0:0 @newLength:n:0:0
+CT_RevisionDefinedName @localSheetId:n:-:0 @customView:b:false:0 @name:s:-:1 @function:b:false:0 @oldFunction:b:false:0 @functionGroupId:n:-:0 @oldFunctionGroupId:n:-:0 @shortcutKey:n:-:0 @oldShortcutKey:n:-:0 @hidden:b:false:0 @oldHidden:b:false:0 @customMenu:s:-:0 @oldCustomMenu:s:-:0 @description:s:-:0 @oldDescription:s:-:0 @help:s:-:0 @oldHelp:s:-:0 @statusBar:s:-:0 @oldStatusBar:s:-:0 @comment:s:-:0 @oldComment:s:-:0 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0 formula:ST_Formula:0:0:1 oldFormula:ST_Formula:1:0:1 extLst:CT_ExtensionList:2:0:1
+CT_RevisionConflict @sheetId:n:-:0 @rId:n:-:1 @ua:b:false:0 @ra:b:false:0
+CT_RevisionQueryTableField @sheetId:n:-:1 @ref:s:-:1 @fieldId:n:-:1
+CT_Users @count:n:-:0 userInfo:CT_SharedUser:0:0:256
+CT_SharedUser @guid:s:-:1 @name:s:-:1 @id:n:-:1 @dateTime:s:-:1 extLst:CT_ExtensionList:0:0:1
+CT_Macrosheet sheetPr:CT_SheetPr:0:0:1 dimension:CT_SheetDimension:1:0:1 sheetViews:CT_SheetViews:2:0:1 sheetFormatPr:CT_SheetFormatPr:3:0:1 cols:CT_Cols:4:0:u sheetData:CT_SheetData:5:1:1 sheetProtection:CT_SheetProtection:6:0:1 autoFilter:CT_AutoFilter:7:0:1 sortState:CT_SortState:8:0:1 dataConsolidate:CT_DataConsolidate:9:0:1 customSheetViews:CT_CustomSheetViews:10:0:1 phoneticPr:CT_PhoneticPr:11:0:1 conditionalFormatting:CT_ConditionalFormatting:12:0:u printOptions:CT_PrintOptions:13:0:1 pageMargins:CT_PageMargins:14:0:1 pageSetup:CT_PageSetup:15:0:1 headerFooter:CT_HeaderFooter:16:0:1 rowBreaks:CT_PageBreak:17:0:1 colBreaks:CT_PageBreak:18:0:1 customProperties:CT_CustomProperties:19:0:1 drawing:CT_Drawing:20:0:1 legacyDrawing:CT_LegacyDrawing:21:0:1 legacyDrawingHF:CT_LegacyDrawing:22:0:1 drawingHF:CT_DrawingHF:23:0:1 picture:CT_SheetBackgroundPicture:24:0:1 oleObjects:CT_OleObjects:25:0:1 extLst:CT_ExtensionList:26:0:1
+CT_Dialogsheet sheetPr:CT_SheetPr:0:0:1 sheetViews:CT_SheetViews:1:0:1 sheetFormatPr:CT_SheetFormatPr:2:0:1 sheetProtection:CT_SheetProtection:3:0:1 customSheetViews:CT_CustomSheetViews:4:0:1 printOptions:CT_PrintOptions:5:0:1 pageMargins:CT_PageMargins:6:0:1 pageSetup:CT_PageSetup:7:0:1 headerFooter:CT_HeaderFooter:8:0:1 drawing:CT_Drawing:9:0:1 legacyDrawing:CT_LegacyDrawing:10:0:1 legacyDrawingHF:CT_LegacyDrawing:11:0:1 drawingHF:CT_DrawingHF:12:0:1 oleObjects:CT_OleObjects:13:0:1 controls:CT_Controls:14:0:1 extLst:CT_ExtensionList:15:0:1
+CT_Worksheet sheetPr:CT_SheetPr:0:0:1 dimension:CT_SheetDimension:1:0:1 sheetViews:CT_SheetViews:2:0:1 sheetFormatPr:CT_SheetFormatPr:3:0:1 cols:CT_Cols:4:0:u sheetData:CT_SheetData:5:1:1 sheetCalcPr:CT_SheetCalcPr:6:0:1 sheetProtection:CT_SheetProtection:7:0:1 protectedRanges:CT_ProtectedRanges:8:0:1 scenarios:CT_Scenarios:9:0:1 autoFilter:CT_AutoFilter:10:0:1 sortState:CT_SortState:11:0:1 dataConsolidate:CT_DataConsolidate:12:0:1 customSheetViews:CT_CustomSheetViews:13:0:1 mergeCells:CT_MergeCells:14:0:1 phoneticPr:CT_PhoneticPr:15:0:1 conditionalFormatting:CT_ConditionalFormatting:16:0:u dataValidations:CT_DataValidations:17:0:1 hyperlinks:CT_Hyperlinks:18:0:1 printOptions:CT_PrintOptions:19:0:1 pageMargins:CT_PageMargins:20:0:1 pageSetup:CT_PageSetup:21:0:1 headerFooter:CT_HeaderFooter:22:0:1 rowBreaks:CT_PageBreak:23:0:1 colBreaks:CT_PageBreak:24:0:1 customProperties:CT_CustomProperties:25:0:1 cellWatches:CT_CellWatches:26:0:1 ignoredErrors:CT_IgnoredErrors:27:0:1 smartTags:CT_SmartTags:28:0:1 drawing:CT_Drawing:29:0:1 legacyDrawing:CT_LegacyDrawing:30:0:1 legacyDrawingHF:CT_LegacyDrawing:31:0:1 drawingHF:CT_DrawingHF:32:0:1 picture:CT_SheetBackgroundPicture:33:0:1 oleObjects:CT_OleObjects:34:0:1 controls:CT_Controls:35:0:1 webPublishItems:CT_WebPublishItems:36:0:1 tableParts:CT_TableParts:37:0:1 extLst:CT_ExtensionList:38:0:1
+CT_SheetData row:CT_Row:0:0:u
+CT_SheetCalcPr @fullCalcOnLoad:b:false:0
+CT_SheetFormatPr @baseColWidth:n:8:0 @defaultColWidth:n:-:0 @defaultRowHeight:n:-:1 @customHeight:b:false:0 @zeroHeight:b:false:0 @thickTop:b:false:0 @thickBottom:b:false:0 @outlineLevelRow:n:0:0 @outlineLevelCol:n:0:0
+CT_Cols col:CT_Col:0:1:u
+CT_Col @min:n:-:1 @max:n:-:1 @width:n:-:0 @style:n:0:0 @hidden:b:false:0 @bestFit:b:false:0 @customWidth:b:false:0 @phonetic:b:false:0 @outlineLevel:n:0:0 @collapsed:b:false:0
+CT_Row @r:n:-:0 @spans:s:-:0 @s:n:0:0 @customFormat:b:false:0 @ht:n:-:0 @hidden:b:false:0 @customHeight:b:false:0 @outlineLevel:n:0:0 @collapsed:b:false:0 @thickTop:b:false:0 @thickBot:b:false:0 @ph:b:false:0 c:CT_Cell:0:0:u extLst:CT_ExtensionList:1:0:1
+CT_Cell @r:s:-:0 @s:n:0:0 @t:s:n:0 @cm:n:0:0 @vm:n:0:0 @ph:b:false:0 f:CT_CellFormula:0:0:1 v:ST_Xstring:1:0:1 is:CT_Rst:2:0:1 extLst:CT_ExtensionList:3:0:1
+CT_SheetPr @syncHorizontal:b:false:0 @syncVertical:b:false:0 @syncRef:s:-:0 @transitionEvaluation:b:false:0 @transitionEntry:b:false:0 @published:b:true:0 @codeName:s:-:0 @filterMode:b:false:0 @enableFormatConditionsCalculation:b:true:0 tabColor:CT_Color:0:0:1 outlinePr:CT_OutlinePr:1:0:1 pageSetUpPr:CT_PageSetUpPr:2:0:1
+CT_SheetDimension @ref:s:-:1
+CT_SheetViews sheetView:CT_SheetView:0:1:u extLst:CT_ExtensionList:1:0:1
+CT_SheetView @windowProtection:b:false:0 @showFormulas:b:false:0 @showGridLines:b:true:0 @showRowColHeaders:b:true:0 @showZeros:b:true:0 @rightToLeft:b:false:0 @tabSelected:b:false:0 @showRuler:b:true:0 @showOutlineSymbols:b:true:0 @defaultGridColor:b:true:0 @showWhiteSpace:b:true:0 @view:s:normal:0 @topLeftCell:s:-:0 @colorId:n:64:0 @zoomScale:n:100:0 @zoomScaleNormal:n:0:0 @zoomScaleSheetLayoutView:n:0:0 @zoomScalePageLayoutView:n:0:0 @workbookViewId:n:-:1 pane:CT_Pane:0:0:1 selection:CT_Selection:1:0:4 pivotSelection:CT_PivotSelection:2:0:4 extLst:CT_ExtensionList:3:0:1
+CT_Pane @xSplit:n:0:0 @ySplit:n:0:0 @topLeftCell:s:-:0 @activePane:s:topLeft:0 @state:s:split:0
+CT_PivotSelection @pane:s:topLeft:0 @showHeader:b:false:0 @label:b:false:0 @data:b:false:0 @extendable:b:false:0 @count:n:0:0 @axis:s:-:0 @dimension:n:0:0 @start:n:0:0 @min:n:0:0 @max:n:0:0 @activeRow:n:0:0 @activeCol:n:0:0 @previousRow:n:0:0 @previousCol:n:0:0 @click:n:0:0 @r:id:s:-:0 pivotArea:CT_PivotArea:0:1:1
+CT_Selection @pane:s:topLeft:0 @activeCell:s:-:0 @activeCellId:n:0:0 @sqref:s:A1:0
+CT_PageBreak @count:n:0:0 @manualBreakCount:n:0:0 brk:CT_Break:0:0:u
+CT_Break @id:n:0:0 @min:n:0:0 @max:n:0:0 @man:b:false:0 @pt:b:false:0
+CT_OutlinePr @applyStyles:b:false:0 @summaryBelow:b:true:0 @summaryRight:b:true:0 @showOutlineSymbols:b:true:0
+CT_PageSetUpPr @autoPageBreaks:b:true:0 @fitToPage:b:false:0
+CT_DataConsolidate @function:s:sum:0 @startLabels:b:false:0 @leftLabels:b:false:0 @topLabels:b:false:0 @link:b:false:0 dataRefs:CT_DataRefs:0:0:1
+CT_DataRefs @count:n:-:0 dataRef:CT_DataRef:0:0:u
+CT_DataRef @ref:s:-:0 @name:s:-:0 @sheet:s:-:0 @r:id:s:-:0
+CT_MergeCells @count:n:-:0 mergeCell:CT_MergeCell:0:1:u
+CT_MergeCell @ref:s:-:1
+CT_SmartTags cellSmartTags:CT_CellSmartTags:0:1:u
+CT_CellSmartTags @r:s:-:1 cellSmartTag:CT_CellSmartTag:0:1:u
+CT_CellSmartTag @type:n:-:1 @deleted:b:false:0 @xmlBased:b:false:0 cellSmartTagPr:CT_CellSmartTagPr:0:0:u
+CT_CellSmartTagPr @key:s:-:1 @val:s:-:1
+CT_Drawing @r:id:s:-:1
+CT_LegacyDrawing @r:id:s:-:1
+CT_DrawingHF @r:id:s:-:1 @lho:n:-:0 @lhe:n:-:0 @lhf:n:-:0 @cho:n:-:0 @che:n:-:0 @chf:n:-:0 @rho:n:-:0 @rhe:n:-:0 @rhf:n:-:0 @lfo:n:-:0 @lfe:n:-:0 @lff:n:-:0 @cfo:n:-:0 @cfe:n:-:0 @cff:n:-:0 @rfo:n:-:0 @rfe:n:-:0 @rff:n:-:0
+CT_CustomSheetViews customSheetView:CT_CustomSheetView:0:1:u
+CT_CustomSheetView @guid:s:-:1 @scale:n:100:0 @colorId:n:64:0 @showPageBreaks:b:false:0 @showFormulas:b:false:0 @showGridLines:b:true:0 @showRowCol:b:true:0 @outlineSymbols:b:true:0 @zeroValues:b:true:0 @fitToPage:b:false:0 @printArea:b:false:0 @filter:b:false:0 @showAutoFilter:b:false:0 @hiddenRows:b:false:0 @hiddenColumns:b:false:0 @state:s:visible:0 @filterUnique:b:false:0 @view:s:normal:0 @showRuler:b:true:0 @topLeftCell:s:-:0 pane:CT_Pane:0:0:1 selection:CT_Selection:1:0:1 rowBreaks:CT_PageBreak:2:0:1 colBreaks:CT_PageBreak:3:0:1 pageMargins:CT_PageMargins:4:0:1 printOptions:CT_PrintOptions:5:0:1 pageSetup:CT_PageSetup:6:0:1 headerFooter:CT_HeaderFooter:7:0:1 autoFilter:CT_AutoFilter:8:0:1 extLst:CT_ExtensionList:9:0:1
+CT_DataValidations @disablePrompts:b:false:0 @xWindow:n:-:0 @yWindow:n:-:0 @count:n:-:0 dataValidation:CT_DataValidation:0:1:u
+CT_DataValidation @type:s:none:0 @errorStyle:s:stop:0 @imeMode:s:noControl:0 @operator:s:between:0 @allowBlank:b:false:0 @showDropDown:b:false:0 @showInputMessage:b:false:0 @showErrorMessage:b:false:0 @errorTitle:s:-:0 @error:s:-:0 @promptTitle:s:-:0 @prompt:s:-:0 @sqref:s:-:1 formula1:ST_Formula:0:0:1 formula2:ST_Formula:1:0:1
+CT_ConditionalFormatting @pivot:b:false:0 @sqref:s:-:0 cfRule:CT_CfRule:0:1:u extLst:CT_ExtensionList:1:0:1
+CT_CfRule @type:s:-:0 @dxfId:n:-:0 @priority:n:-:1 @stopIfTrue:b:false:0 @aboveAverage:b:true:0 @percent:b:false:0 @bottom:b:false:0 @operator:s:-:0 @text:s:-:0 @timePeriod:s:-:0 @rank:n:-:0 @stdDev:n:-:0 @equalAverage:b:false:0 formula:ST_Formula:0:0:3 colorScale:CT_ColorScale:1:0:1 dataBar:CT_DataBar:2:0:1 iconSet:CT_IconSet:3:0:1 extLst:CT_ExtensionList:4:0:1
+CT_Hyperlinks hyperlink:CT_Hyperlink:0:1:u
+CT_Hyperlink @ref:s:-:1 @r:id:s:-:0 @location:s:-:0 @tooltip:s:-:0 @display:s:-:0
+CT_CellFormula @t:s:normal:0 @aca:b:false:0 @ref:s:-:0 @dt2D:b:false:0 @dtr:b:false:0 @del1:b:false:0 @del2:b:false:0 @r1:s:-:0 @r2:s:-:0 @ca:b:false:0 @si:n:-:0 @bx:b:false:0
+CT_ColorScale cfvo:CT_Cfvo:0:1:u color:CT_Color:1:1:u
+CT_DataBar @minLength:n:10:0 @maxLength:n:90:0 @showValue:b:true:0 cfvo:CT_Cfvo:0:1:2 color:CT_Color:1:1:1
+CT_IconSet @iconSet:s:3TrafficLights1:0 @showValue:b:true:0 @percent:b:true:0 @reverse:b:false:0 cfvo:CT_Cfvo:0:1:u
+CT_Cfvo @type:s:-:1 @val:s:-:0 @gte:b:true:0 extLst:CT_ExtensionList:0:0:1
+CT_PageMargins @left:n:-:1 @right:n:-:1 @top:n:-:1 @bottom:n:-:1 @header:n:-:1 @footer:n:-:1
+CT_PrintOptions @horizontalCentered:b:false:0 @verticalCentered:b:false:0 @headings:b:false:0 @gridLines:b:false:0 @gridLinesSet:b:true:0
+CT_PageSetup @paperSize:n:1:0 @paperHeight:s:-:0 @paperWidth:s:-:0 @scale:n:100:0 @firstPageNumber:n:1:0 @fitToWidth:n:1:0 @fitToHeight:n:1:0 @pageOrder:s:downThenOver:0 @orientation:s:default:0 @usePrinterDefaults:b:true:0 @blackAndWhite:b:false:0 @draft:b:false:0 @cellComments:s:none:0 @useFirstPageNumber:b:false:0 @errors:s:displayed:0 @horizontalDpi:n:600:0 @verticalDpi:n:600:0 @copies:n:1:0 @r:id:s:-:0
+CT_HeaderFooter @differentOddEven:b:false:0 @differentFirst:b:false:0 @scaleWithDoc:b:true:0 @alignWithMargins:b:true:0 oddHeader:ST_Xstring:0:0:1 oddFooter:ST_Xstring:1:0:1 evenHeader:ST_Xstring:2:0:1 evenFooter:ST_Xstring:3:0:1 firstHeader:ST_Xstring:4:0:1 firstFooter:ST_Xstring:5:0:1
+CT_Scenarios @current:n:-:0 @show:n:-:0 @sqref:s:-:0 scenario:CT_Scenario:0:1:u
+CT_SheetProtection @password:s:-:0 @algorithmName:s:-:0 @hashValue:s:-:0 @saltValue:s:-:0 @spinCount:n:-:0 @sheet:b:false:0 @objects:b:false:0 @scenarios:b:false:0 @formatCells:b:true:0 @formatColumns:b:true:0 @formatRows:b:true:0 @insertColumns:b:true:0 @insertRows:b:true:0 @insertHyperlinks:b:true:0 @deleteColumns:b:true:0 @deleteRows:b:true:0 @selectLockedCells:b:false:0 @sort:b:true:0 @autoFilter:b:true:0 @pivotTables:b:true:0 @selectUnlockedCells:b:false:0
+CT_ProtectedRanges protectedRange:CT_ProtectedRange:0:1:u
+CT_ProtectedRange @password:s:-:0 @sqref:s:-:1 @name:s:-:1 @securityDescriptor:s:-:0 @algorithmName:s:-:0 @hashValue:s:-:0 @saltValue:s:-:0 @spinCount:n:-:0 securityDescriptor:string:0:0:u
+CT_Scenario @name:s:-:1 @locked:b:false:0 @hidden:b:false:0 @count:n:-:0 @user:s:-:0 @comment:s:-:0 inputCells:CT_InputCells:0:1:u
+CT_InputCells @r:s:-:1 @deleted:b:false:0 @undone:b:false:0 @val:s:-:1 @numFmtId:n:-:0
+CT_CellWatches cellWatch:CT_CellWatch:0:1:u
+CT_CellWatch @r:s:-:1
+CT_Chartsheet sheetPr:CT_ChartsheetPr:0:0:1 sheetViews:CT_ChartsheetViews:1:1:1 sheetProtection:CT_ChartsheetProtection:2:0:1 customSheetViews:CT_CustomChartsheetViews:3:0:1 pageMargins:CT_PageMargins:4:0:1 pageSetup:CT_CsPageSetup:5:0:1 headerFooter:CT_HeaderFooter:6:0:1 drawing:CT_Drawing:7:1:1 legacyDrawing:CT_LegacyDrawing:8:0:1 legacyDrawingHF:CT_LegacyDrawing:9:0:1 drawingHF:CT_DrawingHF:10:0:1 picture:CT_SheetBackgroundPicture:11:0:1 webPublishItems:CT_WebPublishItems:12:0:1 extLst:CT_ExtensionList:13:0:1
+CT_ChartsheetPr @published:b:true:0 @codeName:s:-:0 tabColor:CT_Color:0:0:1
+CT_ChartsheetViews sheetView:CT_ChartsheetView:0:1:u extLst:CT_ExtensionList:1:0:1
+CT_ChartsheetView @tabSelected:b:false:0 @zoomScale:n:100:0 @workbookViewId:n:-:1 @zoomToFit:b:false:0 extLst:CT_ExtensionList:0:0:1
+CT_ChartsheetProtection @password:s:-:0 @algorithmName:s:-:0 @hashValue:s:-:0 @saltValue:s:-:0 @spinCount:n:-:0 @content:b:false:0 @objects:b:false:0
+CT_CsPageSetup @paperSize:n:1:0 @paperHeight:s:-:0 @paperWidth:s:-:0 @firstPageNumber:n:1:0 @orientation:s:default:0 @usePrinterDefaults:b:true:0 @blackAndWhite:b:false:0 @draft:b:false:0 @useFirstPageNumber:b:false:0 @horizontalDpi:n:600:0 @verticalDpi:n:600:0 @copies:n:1:0 @r:id:s:-:0
+CT_CustomChartsheetViews customSheetView:CT_CustomChartsheetView:0:0:u
+CT_CustomChartsheetView @guid:s:-:1 @scale:n:100:0 @state:s:visible:0 @zoomToFit:b:false:0 pageMargins:CT_PageMargins:0:0:1 pageSetup:CT_CsPageSetup:1:0:1 headerFooter:CT_HeaderFooter:2:0:1
+CT_CustomProperties customPr:CT_CustomProperty:0:1:u
+CT_CustomProperty @name:s:-:1 @r:id:s:-:1
+CT_OleObjects oleObject:CT_OleObject:0:1:u
+CT_OleObject @progId:s:-:0 @dvAspect:s:DVASPECT_CONTENT:0 @link:s:-:0 @oleUpdate:s:-:0 @autoLoad:b:false:0 @shapeId:n:-:1 @r:id:s:-:0 objectPr:CT_ObjectPr:0:0:1
+CT_ObjectPr @locked:b:true:0 @defaultSize:b:true:0 @print:b:true:0 @disabled:b:false:0 @uiObject:b:false:0 @autoFill:b:true:0 @autoLine:b:true:0 @autoPict:b:true:0 @macro:s:-:0 @altText:s:-:0 @dde:b:false:0 @r:id:s:-:0 anchor:CT_ObjectAnchor:0:1:1
+CT_WebPublishItems @count:n:-:0 webPublishItem:CT_WebPublishItem:0:1:u
+CT_WebPublishItem @id:n:-:1 @divId:s:-:1 @sourceType:s:-:1 @sourceRef:s:-:0 @sourceObject:s:-:0 @destinationFile:s:-:1 @title:s:-:0 @autoRepublish:b:false:0
+CT_Controls control:CT_Control:0:1:u
+CT_Control @shapeId:n:-:1 @r:id:s:-:1 @name:s:-:0 controlPr:CT_ControlPr:0:0:1
+CT_ControlPr @locked:b:true:0 @defaultSize:b:true:0 @print:b:true:0 @disabled:b:false:0 @recalcAlways:b:false:0 @uiObject:b:false:0 @autoFill:b:true:0 @autoLine:b:true:0 @autoPict:b:true:0 @macro:s:-:0 @altText:s:-:0 @linkedCell:s:-:0 @listFillRange:s:-:0 @cf:s:pict:0 @r:id:s:-:0 anchor:CT_ObjectAnchor:0:1:1
+CT_IgnoredErrors ignoredError:CT_IgnoredError:0:1:u extLst:CT_ExtensionList:1:0:1
+CT_IgnoredError @sqref:s:-:1 @evalError:b:false:0 @twoDigitTextYear:b:false:0 @numberStoredAsText:b:false:0 @formula:b:false:0 @formulaRange:b:false:0 @unlockedFormula:b:false:0 @emptyCellReference:b:false:0 @listDataValidation:b:false:0 @calculatedColumn:b:false:0
+CT_TableParts @count:n:-:0 tablePart:CT_TablePart:0:0:u
+CT_TablePart @r:id:s:-:1
+CT_Metadata metadataTypes:CT_MetadataTypes:0:0:1 metadataStrings:CT_MetadataStrings:1:0:1 mdxMetadata:CT_MdxMetadata:2:0:1 futureMetadata:CT_FutureMetadata:3:0:u cellMetadata:CT_MetadataBlocks:4:0:1 valueMetadata:CT_MetadataBlocks:5:0:1 extLst:CT_ExtensionList:6:0:1
+CT_MetadataTypes @count:n:0:0 metadataType:CT_MetadataType:0:1:u
+CT_MetadataType @name:s:-:1 @minSupportedVersion:n:-:1 @ghostRow:b:false:0 @ghostCol:b:false:0 @edit:b:false:0 @delete:b:false:0 @copy:b:false:0 @pasteAll:b:false:0 @pasteFormulas:b:false:0 @pasteValues:b:false:0 @pasteFormats:b:false:0 @pasteComments:b:false:0 @pasteDataValidation:b:false:0 @pasteBorders:b:false:0 @pasteColWidths:b:false:0 @pasteNumberFormats:b:false:0 @merge:b:false:0 @splitFirst:b:false:0 @splitAll:b:false:0 @rowColShift:b:false:0 @clearAll:b:false:0 @clearFormats:b:false:0 @clearContents:b:false:0 @clearComments:b:false:0 @assign:b:false:0 @coerce:b:false:0 @adjust:b:false:0 @cellMeta:b:false:0
+CT_MetadataBlocks @count:n:0:0 bk:CT_MetadataBlock:0:1:u
+CT_MetadataBlock rc:CT_MetadataRecord:0:1:u
+CT_MetadataRecord @t:n:-:1 @v:n:-:1
+CT_FutureMetadata @name:s:-:1 @count:n:0:0 bk:CT_FutureMetadataBlock:0:0:u extLst:CT_ExtensionList:1:0:1
+CT_FutureMetadataBlock extLst:CT_ExtensionList:0:0:1
+CT_MdxMetadata @count:n:0:0 mdx:CT_Mdx:0:1:u
+CT_Mdx @n:n:-:1 @f:s:-:1 t:CT_MdxTuple:0:0:1 ms:CT_MdxSet:0:0:1 p:CT_MdxMemeberProp:0:0:1 k:CT_MdxKPI:0:0:1
+CT_MdxTuple @c:n:0:0 @ct:s:-:0 @si:n:-:0 @fi:n:-:0 @bc:s:-:0 @fc:s:-:0 @i:b:false:0 @u:b:false:0 @st:b:false:0 @b:b:false:0 n:CT_MetadataStringIndex:0:0:u
+CT_MdxSet @ns:n:-:1 @c:n:0:0 @o:s:u:0 n:CT_MetadataStringIndex:0:0:u
+CT_MdxMemeberProp @n:n:-:1 @np:n:-:1
+CT_MdxKPI @n:n:-:1 @np:n:-:1 @p:s:-:1
+CT_MetadataStringIndex @x:n:-:1 @s:b:false:0
+CT_MetadataStrings @count:n:0:0 s:CT_XStringElement:0:1:u
+CT_SingleXmlCells singleXmlCell:CT_SingleXmlCell:0:1:u
+CT_SingleXmlCell @id:n:-:1 @r:s:-:1 @connectionId:n:-:1 xmlCellPr:CT_XmlCellPr:0:1:1 extLst:CT_ExtensionList:1:0:1
+CT_XmlCellPr @id:n:-:1 @uniqueName:s:-:0 xmlPr:CT_XmlPr:0:1:1 extLst:CT_ExtensionList:1:0:1
+CT_XmlPr @mapId:n:-:1 @xpath:s:-:1 @xmlDataType:s:-:1 extLst:CT_ExtensionList:0:0:1
+CT_Stylesheet numFmts:CT_NumFmts:0:0:1 fonts:CT_Fonts:1:0:1 fills:CT_Fills:2:0:1 borders:CT_Borders:3:0:1 cellStyleXfs:CT_CellStyleXfs:4:0:1 cellXfs:CT_CellXfs:5:0:1 cellStyles:CT_CellStyles:6:0:1 dxfs:CT_Dxfs:7:0:1 tableStyles:CT_TableStyles:8:0:1 colors:CT_Colors:9:0:1 extLst:CT_ExtensionList:10:0:1
+CT_CellAlignment @horizontal:s:-:0 @vertical:s:bottom:0 @textRotation:s:-:0 @wrapText:b:-:0 @indent:n:-:0 @relativeIndent:n:-:0 @justifyLastLine:b:-:0 @shrinkToFit:b:-:0 @readingOrder:n:-:0
+CT_Borders @count:n:-:0 border:CT_Border:0:0:u
+CT_Border @diagonalUp:b:-:0 @diagonalDown:b:-:0 @outline:b:true:0 start:CT_BorderPr:0:0:1 end:CT_BorderPr:1:0:1 left:CT_BorderPr:2:0:1 right:CT_BorderPr:3:0:1 top:CT_BorderPr:4:0:1 bottom:CT_BorderPr:5:0:1 diagonal:CT_BorderPr:6:0:1 vertical:CT_BorderPr:7:0:1 horizontal:CT_BorderPr:8:0:1
+CT_BorderPr @style:s:none:0 color:CT_Color:0:0:1
+CT_CellProtection @locked:b:-:0 @hidden:b:-:0
+CT_Fonts @count:n:-:0 font:CT_Font:0:0:u
+CT_Fills @count:n:-:0 fill:CT_Fill:0:0:u
+CT_Fill patternFill:CT_PatternFill:0:0:1 gradientFill:CT_GradientFill:0:0:1
+CT_PatternFill @patternType:s:-:0 fgColor:CT_Color:0:0:1 bgColor:CT_Color:1:0:1
+CT_Color @auto:b:-:0 @indexed:n:-:0 @rgb:s:-:0 @theme:n:-:0 @tint:n:0.0:0
+CT_GradientFill @type:s:linear:0 @degree:n:0:0 @left:n:0:0 @right:n:0:0 @top:n:0:0 @bottom:n:0:0 stop:CT_GradientStop:0:0:u
+CT_GradientStop @position:n:-:1 color:CT_Color:0:1:1
+CT_NumFmts @count:n:-:0 numFmt:CT_NumFmt:0:0:u
+CT_NumFmt @numFmtId:n:-:1 @formatCode:s:-:1
+CT_CellStyleXfs @count:n:-:0 xf:CT_Xf:0:1:u
+CT_CellXfs @count:n:-:0 xf:CT_Xf:0:1:u
+CT_Xf @numFmtId:n:-:0 @fontId:n:-:0 @fillId:n:-:0 @borderId:n:-:0 @xfId:n:-:0 @quotePrefix:b:false:0 @pivotButton:b:false:0 @applyNumberFormat:b:-:0 @applyFont:b:-:0 @applyFill:b:-:0 @applyBorder:b:-:0 @applyAlignment:b:-:0 @applyProtection:b:-:0 alignment:CT_CellAlignment:0:0:1 protection:CT_CellProtection:1:0:1 extLst:CT_ExtensionList:2:0:1
+CT_CellStyles @count:n:-:0 cellStyle:CT_CellStyle:0:1:u
+CT_CellStyle @name:s:-:0 @xfId:n:-:1 @builtinId:n:-:0 @iLevel:n:-:0 @hidden:b:-:0 @customBuiltin:b:-:0 extLst:CT_ExtensionList:0:0:1
+CT_Dxfs @count:n:-:0 dxf:CT_Dxf:0:0:u
+CT_Dxf font:CT_Font:0:0:1 numFmt:CT_NumFmt:1:0:1 fill:CT_Fill:2:0:1 alignment:CT_CellAlignment:3:0:1 border:CT_Border:4:0:1 protection:CT_CellProtection:5:0:1 extLst:CT_ExtensionList:6:0:1
+CT_Colors indexedColors:CT_IndexedColors:0:0:1 mruColors:CT_MRUColors:1:0:1
+CT_IndexedColors rgbColor:CT_RgbColor:0:1:u
+CT_MRUColors color:CT_Color:0:1:u
+CT_RgbColor @rgb:s:-:0
+CT_TableStyles @count:n:-:0 @defaultTableStyle:s:-:0 @defaultPivotStyle:s:-:0 tableStyle:CT_TableStyle:0:0:u
+CT_TableStyle @name:s:-:1 @pivot:b:true:0 @table:b:true:0 @count:n:-:0 tableStyleElement:CT_TableStyleElement:0:0:u
+CT_TableStyleElement @type:s:-:1 @size:n:1:0 @dxfId:n:-:0
+CT_BooleanProperty @val:b:true:0
+CT_FontSize @val:n:-:1
+CT_IntProperty @val:n:-:1
+CT_FontName @val:s:-:1
+CT_VerticalAlignFontProperty @val:s:-:1
+CT_FontScheme @val:s:-:1
+CT_UnderlineProperty @val:s:single:0
+CT_Font name:CT_FontName:0:0:u charset:CT_IntProperty:0:0:u family:CT_FontFamily:0:0:u b:CT_BooleanProperty:0:0:u i:CT_BooleanProperty:0:0:u strike:CT_BooleanProperty:0:0:u outline:CT_BooleanProperty:0:0:u shadow:CT_BooleanProperty:0:0:u condense:CT_BooleanProperty:0:0:u extend:CT_BooleanProperty:0:0:u color:CT_Color:0:0:u sz:CT_FontSize:0:0:u u:CT_UnderlineProperty:0:0:u vertAlign:CT_VerticalAlignFontProperty:0:0:u scheme:CT_FontScheme:0:0:u
+CT_FontFamily @val:n:-:1
+CT_ExternalLink externalBook:CT_ExternalBook:0:0:1 ddeLink:CT_DdeLink:0:0:1 oleLink:CT_OleLink:0:0:1 extLst:CT_ExtensionList:1:0:1
+CT_ExternalBook @r:id:s:-:1 sheetNames:CT_ExternalSheetNames:0:0:1 definedNames:CT_ExternalDefinedNames:1:0:1 sheetDataSet:CT_ExternalSheetDataSet:2:0:1
+CT_ExternalSheetNames sheetName:CT_ExternalSheetName:0:1:u
+CT_ExternalSheetName @val:s:-:0
+CT_ExternalDefinedNames definedName:CT_ExternalDefinedName:0:0:u
+CT_ExternalDefinedName @name:s:-:1 @refersTo:s:-:0 @sheetId:n:-:0
+CT_ExternalSheetDataSet sheetData:CT_ExternalSheetData:0:1:u
+CT_ExternalSheetData @sheetId:n:-:1 @refreshError:b:false:0 row:CT_ExternalRow:0:0:u
+CT_ExternalRow @r:n:-:1 cell:CT_ExternalCell:0:0:u
+CT_ExternalCell @r:s:-:0 @t:s:n:0 @vm:n:0:0 v:ST_Xstring:0:0:1
+CT_DdeLink @ddeService:s:-:1 @ddeTopic:s:-:1 ddeItems:CT_DdeItems:0:0:1
+CT_DdeItems ddeItem:CT_DdeItem:0:0:u
+CT_DdeItem @name:s:0:0 @ole:b:false:0 @advise:b:false:0 @preferPic:b:false:0 values:CT_DdeValues:0:0:1
+CT_DdeValues @rows:n:1:0 @cols:n:1:0 value:CT_DdeValue:0:1:u
+CT_DdeValue @t:s:n:0 val:ST_Xstring:0:1:1
+CT_OleLink @r:id:s:-:1 @progId:s:-:1 oleItems:CT_OleItems:0:0:1
+CT_OleItems oleItem:CT_OleItem:0:0:u
+CT_OleItem @name:s:-:1 @icon:b:false:0 @advise:b:false:0 @preferPic:b:false:0
+CT_Table @id:n:-:1 @name:s:-:0 @displayName:s:-:1 @comment:s:-:0 @ref:s:-:1 @tableType:s:worksheet:0 @headerRowCount:n:1:0 @insertRow:b:false:0 @insertRowShift:b:false:0 @totalsRowCount:n:0:0 @totalsRowShown:b:true:0 @published:b:false:0 @headerRowDxfId:n:-:0 @dataDxfId:n:-:0 @totalsRowDxfId:n:-:0 @headerRowBorderDxfId:n:-:0 @tableBorderDxfId:n:-:0 @totalsRowBorderDxfId:n:-:0 @headerRowCellStyle:s:-:0 @dataCellStyle:s:-:0 @totalsRowCellStyle:s:-:0 @connectionId:n:-:0 autoFilter:CT_AutoFilter:0:0:1 sortState:CT_SortState:1:0:1 tableColumns:CT_TableColumns:2:1:1 tableStyleInfo:CT_TableStyleInfo:3:0:1 extLst:CT_ExtensionList:4:0:1
+CT_TableStyleInfo @name:s:-:0 @showFirstColumn:b:-:0 @showLastColumn:b:-:0 @showRowStripes:b:-:0 @showColumnStripes:b:-:0
+CT_TableColumns @count:n:-:0 tableColumn:CT_TableColumn:0:1:u
+CT_TableColumn @id:n:-:1 @uniqueName:s:-:0 @name:s:-:1 @totalsRowFunction:s:none:0 @totalsRowLabel:s:-:0 @queryTableFieldId:n:-:0 @headerRowDxfId:n:-:0 @dataDxfId:n:-:0 @totalsRowDxfId:n:-:0 @headerRowCellStyle:s:-:0 @dataCellStyle:s:-:0 @totalsRowCellStyle:s:-:0 calculatedColumnFormula:CT_TableFormula:0:0:1 totalsRowFormula:CT_TableFormula:1:0:1 xmlColumnPr:CT_XmlColumnPr:2:0:1 extLst:CT_ExtensionList:3:0:1
+CT_TableFormula @array:b:false:0
+CT_XmlColumnPr @mapId:n:-:1 @xpath:s:-:1 @denormalized:b:false:0 @xmlDataType:s:-:1 extLst:CT_ExtensionList:0:0:1
+CT_VolTypes volType:CT_VolType:0:1:u extLst:CT_ExtensionList:1:0:1
+CT_VolType @type:s:-:1 main:CT_VolMain:0:1:u
+CT_VolMain @first:s:-:1 tp:CT_VolTopic:0:1:u
+CT_VolTopic @t:s:n:0 v:ST_Xstring:0:1:1 stp:ST_Xstring:1:0:u tr:CT_VolTopicRef:2:1:u
+CT_VolTopicRef @r:s:-:1 @s:n:-:1
+CT_Workbook @conformance:s:-:0 fileVersion:CT_FileVersion:0:0:1 fileSharing:CT_FileSharing:1:0:1 workbookPr:CT_WorkbookPr:2:0:1 workbookProtection:CT_WorkbookProtection:3:0:1 bookViews:CT_BookViews:4:0:1 sheets:CT_Sheets:5:1:1 functionGroups:CT_FunctionGroups:6:0:1 externalReferences:CT_ExternalReferences:7:0:1 definedNames:CT_DefinedNames:8:0:1 calcPr:CT_CalcPr:9:0:1 oleSize:CT_OleSize:10:0:1 customWorkbookViews:CT_CustomWorkbookViews:11:0:1 pivotCaches:CT_PivotCaches:12:0:1 smartTagPr:CT_SmartTagPr:13:0:1 smartTagTypes:CT_SmartTagTypes:14:0:1 webPublishing:CT_WebPublishing:15:0:1 fileRecoveryPr:CT_FileRecoveryPr:16:0:u webPublishObjects:CT_WebPublishObjects:17:0:1 extLst:CT_ExtensionList:18:0:1
+CT_FileVersion @appName:s:-:0 @lastEdited:s:-:0 @lowestEdited:s:-:0 @rupBuild:s:-:0 @codeName:s:-:0
+CT_BookViews workbookView:CT_BookView:0:1:u
+CT_BookView @visibility:s:visible:0 @minimized:b:false:0 @showHorizontalScroll:b:true:0 @showVerticalScroll:b:true:0 @showSheetTabs:b:true:0 @xWindow:n:-:0 @yWindow:n:-:0 @windowWidth:n:-:0 @windowHeight:n:-:0 @tabRatio:n:600:0 @firstSheet:n:0:0 @activeTab:n:0:0 @autoFilterDateGrouping:b:true:0 extLst:CT_ExtensionList:0:0:1
+CT_CustomWorkbookViews customWorkbookView:CT_CustomWorkbookView:0:1:u
+CT_CustomWorkbookView @name:s:-:1 @guid:s:-:1 @autoUpdate:b:false:0 @mergeInterval:n:-:0 @changesSavedWin:b:false:0 @onlySync:b:false:0 @personalView:b:false:0 @includePrintSettings:b:true:0 @includeHiddenRowCol:b:true:0 @maximized:b:false:0 @minimized:b:false:0 @showHorizontalScroll:b:true:0 @showVerticalScroll:b:true:0 @showSheetTabs:b:true:0 @xWindow:n:0:0 @yWindow:n:0:0 @windowWidth:n:-:1 @windowHeight:n:-:1 @tabRatio:n:600:0 @activeSheetId:n:-:1 @showFormulaBar:b:true:0 @showStatusbar:b:true:0 @showComments:s:commIndicator:0 @showObjects:s:all:0 extLst:CT_ExtensionList:0:0:1
+CT_Sheets sheet:CT_Sheet:0:1:u
+CT_Sheet @name:s:-:1 @sheetId:n:-:1 @state:s:visible:0 @r:id:s:-:1
+CT_WorkbookPr @date1904:b:false:0 @showObjects:s:all:0 @showBorderUnselectedTables:b:true:0 @filterPrivacy:b:false:0 @promptedSolutions:b:false:0 @showInkAnnotation:b:true:0 @backupFile:b:false:0 @saveExternalLinkValues:b:true:0 @updateLinks:s:userSet:0 @codeName:s:-:0 @hidePivotFieldList:b:false:0 @showPivotChartFilter:b:false:0 @allowRefreshQuery:b:false:0 @publishItems:b:false:0 @checkCompatibility:b:false:0 @autoCompressPictures:b:true:0 @refreshAllConnections:b:false:0 @defaultThemeVersion:n:-:0
+CT_SmartTagPr @embed:b:false:0 @show:s:all:0
+CT_SmartTagTypes smartTagType:CT_SmartTagType:0:0:u
+CT_SmartTagType @namespaceUri:s:-:0 @name:s:-:0 @url:s:-:0
+CT_FileRecoveryPr @autoRecover:b:true:0 @crashSave:b:false:0 @dataExtractLoad:b:false:0 @repairLoad:b:false:0
+CT_CalcPr @calcId:n:-:0 @calcMode:s:auto:0 @fullCalcOnLoad:b:false:0 @refMode:s:A1:0 @iterate:b:false:0 @iterateCount:n:100:0 @iterateDelta:n:0.001:0 @fullPrecision:b:true:0 @calcCompleted:b:true:0 @calcOnSave:b:true:0 @concurrentCalc:b:true:0 @concurrentManualCount:n:-:0 @forceFullCalc:b:-:0
+CT_DefinedNames definedName:CT_DefinedName:0:0:u
+CT_DefinedName @name:s:-:1 @comment:s:-:0 @customMenu:s:-:0 @description:s:-:0 @help:s:-:0 @statusBar:s:-:0 @localSheetId:n:-:0 @hidden:b:false:0 @function:b:false:0 @vbProcedure:b:false:0 @xlm:b:false:0 @functionGroupId:n:-:0 @shortcutKey:s:-:0 @publishToServer:b:false:0 @workbookParameter:b:false:0
+CT_ExternalReferences externalReference:CT_ExternalReference:0:1:u
+CT_ExternalReference @r:id:s:-:1
+CT_SheetBackgroundPicture @r:id:s:-:1
+CT_PivotCaches pivotCache:CT_PivotCache:0:1:u
+CT_PivotCache @cacheId:n:-:1 @r:id:s:-:1
+CT_FileSharing @readOnlyRecommended:b:false:0 @userName:s:-:0 @reservationPassword:s:-:0 @algorithmName:s:-:0 @hashValue:s:-:0 @saltValue:s:-:0 @spinCount:n:-:0
+CT_OleSize @ref:s:-:1
+CT_WorkbookProtection @workbookPassword:s:-:0 @workbookPasswordCharacterSet:s:-:0 @revisionsPassword:s:-:0 @revisionsPasswordCharacterSet:s:-:0 @lockStructure:b:false:0 @lockWindows:b:false:0 @lockRevision:b:false:0 @revisionsAlgorithmName:s:-:0 @revisionsHashValue:s:-:0 @revisionsSaltValue:s:-:0 @revisionsSpinCount:n:-:0 @workbookAlgorithmName:s:-:0 @workbookHashValue:s:-:0 @workbookSaltValue:s:-:0 @workbookSpinCount:n:-:0
+CT_WebPublishing @css:b:true:0 @thicket:b:true:0 @longFileNames:b:true:0 @vml:b:false:0 @allowPng:b:false:0 @targetScreenSize:s:800x600:0 @dpi:n:96:0 @codePage:n:-:0 @characterSet:s:-:0
+CT_FunctionGroups @builtInGroupCount:n:16:0 functionGroup:CT_FunctionGroup:0:0:u
+CT_FunctionGroup @name:s:-:0
+CT_WebPublishObjects @count:n:-:0 webPublishObject:CT_WebPublishObject:0:1:u
+CT_WebPublishObject @id:n:-:1 @divId:s:-:1 @sourceObject:s:-:0 @destinationFile:s:-:1 @title:s:-:0 @autoRepublish:b:false:0
