@@ -77,9 +77,10 @@ jobs:
           done
           python3 scripts/perf/compare.py "${args[@]}" --fixtures "$RUNNER_TEMP/fixtures" --rounds "$ROUNDS" \
             --scenarios "$SCENARIOS" --markdown compare.md --json compare.json
-          cat compare.md >> "$GITHUB_STEP_SUMMARY"
+      - run: cat compare.md >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
       - name: 열기·저장 분석
-        if: ${{ inputs.profile }}
+        if: ${{ inputs.profile && !cancelled() }}
         run: |
           sudo apt-get update && sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
           sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
@@ -89,6 +90,7 @@ jobs:
             { echo "### $what"; perf report -i "$what.data" --stdio --percent-limit 0.7 --sort comm,symbol 2>/dev/null | grep -v '^#' | grep -v '^$' | cut -c1-170; } | tee -a profile.txt
           done
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: compare-${{ github.run_id }}
           path: |

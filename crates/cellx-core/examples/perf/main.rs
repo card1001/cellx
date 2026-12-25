@@ -161,7 +161,7 @@ fn data(r: &Report, work: &Path) -> Result<()> {
         (['서울','부산','대구','인천','광주','대전','울산','세종'])[(i * 13) % 8 + 1] AS region, \
         (['가전','의류','식품','도서','완구'])[(i * 17) % 5 + 1] AS category, (i * 11) % 20 + 1 AS quantity, ((i * 101) % 200) * 1000 AS amount \
         FROM range(1, 2000001) t(i)";
-    r.time("표 만들기 (200만 행)", || wb.create_table_from_query("orders", make))?;
+    r.time("표 만들기 (200만 행)", || wb.data().create_table_from_sql("orders", make))?;
     let csv = work.join("orders.csv");
     let mut lines = String::from("id,customer,region,quantity,amount\n");
     for i in 1..=1_000_000u64 {

@@ -16,13 +16,16 @@ import sys
 import tempfile
 from pathlib import Path
 
+failures = []
 SCENARIOS = ["start", "values", "styles", "cf", "data"]
 
 
 def measure(command, results, label, round_no):
     done = subprocess.run(command, capture_output=True, text=True, timeout=900)
     if done.returncode:
-        sys.exit(f"{label}: {' '.join(map(str, command))}\n{done.stdout[-2000:]}\n{done.stderr[-4000:]}")
+        # 나머지 측정은 살린다. 끝에서 실패로 끝난다.
+        failures.append(f"{label}: {' '.join(map(str, command[1:]))}: {done.stderr.strip()[-1000:]}")
+        print(failures[-1], flush=True)
     if done.stderr.strip():
         print(f"{label}: {done.stderr.strip()[:500]}", flush=True)
     for line in done.stdout.splitlines():
@@ -104,6 +107,8 @@ def main():
         a.markdown.write_text(f"{a.rounds}회 번갈아 실행한 중앙값 (ms, 크기·메모리는 이름의 단위 또는 MB), CPU {os.cpu_count()}개\n\n{text}")
     if a.json:
         a.json.write_text(json.dumps(results, ensure_ascii=False, indent=1))
+    if failures:
+        sys.exit("\n".join(dict.fromkeys(failures)))
 
 
 if __name__ == "__main__":
