@@ -21,6 +21,18 @@ pub struct TraceArea {
 pub struct EvalStep {
     pub text: String,
     pub value: String,
+    /// The cell the marked part refers to (들어가기).
+    pub target: Option<StepTarget>,
+}
+
+/// The cell a step of 수식 계산 can step into.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct StepTarget {
+    pub sheet: u32,
+    pub row: i32,
+    pub col: i32,
+    /// What the cell holds, when that is not a formula.
+    pub constant: Option<String>,
 }
 
 /// One formula cell in a bounded dependency-graph snapshot.
@@ -158,11 +170,37 @@ impl Workbook {
             .collect()
     }
 
-    /// 수식 계산: the formula of a cell worked out step by step. Reads values
-    /// only, so the next recalculation can still be incremental.
+    /// 수식 계산: the formula of a cell worked out step by step. No cell and
+    /// no undo entry changes. A data-sheet formula is one step: its value
+    /// comes from a query, not from the calculation engine.
     pub fn formula_steps(&mut self, sheet: u32, row: i32, col: i32) -> Result<Vec<EvalStep>> {
+        if let Some(bridge) = self.bridges().get(&(sheet, row, col)) {
+            let body = bridge.formula.trim_start_matches('=').to_string();
+            let value = self.value(sheet, row, col)?.to_formula_literal();
+            return Ok(vec![
+                EvalStep { text: format!("=\u{2}{body}\u{3}"), value: value.clone(), target: None },
+                EvalStep { text: format!("={value}"), value, target: None },
+            ]);
+        }
         let steps = self.um.get_model_mut().formula_steps(sheet, row, col)?;
-        Ok(steps.into_iter().map(|s| EvalStep { text: s.text, value: s.value }).collect())
+        steps
+            .into_iter()
+            .map(|s| {
+                let target = match s.target {
+                    Some((sheet, row, col)) => {
+                        let formula = self.bridges().contains_key(&(sheet, row, col))
+                            || self.model().get_cell_formula(sheet, row, col)?.is_some();
+                        let constant = match formula {
+                            true => None,
+                            false => Some(self.value(sheet, row, col)?.to_formula_literal()),
+                        };
+                        Some(StepTarget { sheet, row, col, constant })
+                    }
+                    None => None,
+                };
+                Ok(EvalStep { text: s.text, value: s.value, target })
+            })
+            .collect()
     }
 }
 
@@ -232,6 +270,10 @@ impl DependentIndex {
         seen.len()
     }
 }
+
+#[cfg(test)]
+#[path = "evaluate_tests.rs"]
+mod evaluate_tests;
 
 #[cfg(test)]
 mod tests {
@@ -318,6 +360,7 @@ mod tests {
         let steps = wb.formula_steps(0, 1, 3).unwrap();
         assert_eq!(steps.last().unwrap().value, "\"x!\"");
         assert!(wb.formula_steps(0, 1, 1).is_err());
+        super::evaluate_tests::check(&mut wb, 0, 1, 2);
 
         assert_eq!(
             wb.trace_precedents(0, 1, 2),

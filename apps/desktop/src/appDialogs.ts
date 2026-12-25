@@ -45,6 +45,8 @@ export type Dialog =
   | { kind: "solver" }
   | { kind: "evaluate"; sheet: number; row: number; col: number }
   | { kind: "formulaGraph" }
+  | { kind: "errorCheck"; sheet: number }
+  | { kind: "errorOptions" }
   | { kind: "shapeFormat"; shape: Shape }
   | { kind: "sparkCreate"; spark: SparkKind; data: string; location: string }
   | { kind: "sparkStyle"; group: SparklineGroup }

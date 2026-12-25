@@ -18,7 +18,9 @@ mod data_jobs;
 mod solver_commands;
 mod inspect_commands;
 mod spell_commands;
+mod entry_commands;
 mod watch_commands;
+mod group_commands;
 
 use std::sync::{Arc, Mutex};
 
@@ -104,6 +106,7 @@ fn main() {
             commands::save_file,
             commands::save_xlsx_with_data_sheets,
             commands::function_names,
+            commands::preview_formula,
             commands::add_sheet,
             commands::rename_sheet,
             commands::delete_sheet,
@@ -116,6 +119,8 @@ fn main() {
             commands::autosum_formula,
             commands::find,
             commands::find_all,
+            entry_commands::column_entries,
+            entry_commands::autocorrect_cell,
             spell_commands::spell_start,
             spell_commands::spell_next,
             spell_commands::spell_act,
@@ -232,11 +237,19 @@ fn main() {
             commands::add_picture_file,
             commands::add_picture_data,
             commands::update_picture,
+            commands::add_range_picture,
+            commands::linked_pictures,
+            commands::set_picture_snapshot,
             commands::delete_picture,
             commands::formula_dependency_graph,
             commands::trace_precedents,
             commands::trace_dependents,
             commands::formula_steps,
+            commands::check_errors,
+            commands::scan_errors,
+            commands::fix_errors,
+            commands::ignore_errors,
+            commands::reset_ignored_errors,
             commands::shapes,
             commands::add_shape,
             commands::update_shape,
@@ -265,6 +278,8 @@ fn main() {
             commands::scenario_summary,
             inspect_commands::inspect_document,
             inspect_commands::remove_inspected,
+            group_commands::group_edit,
+            group_commands::group_tabs,
             watch_commands::watches,
             watch_commands::add_watches,
             watch_commands::delete_watches,
@@ -288,6 +303,9 @@ fn main() {
             selection_commands::fill_ranges,
             selection_commands::selection_stats_of,
             selection_commands::edit_lines,
+            selection_commands::move_cells,
+            selection_commands::insert_copied,
+            selection_commands::edit_table_lines,
             selection_commands::copy_ranges,
             selection_commands::add_conditional_format_to,
             selection_commands::set_validation_of,
@@ -397,6 +415,8 @@ fn main() {
             commands::set_locked,
             commands::page_setup,
             commands::set_page_setup,
+            commands::page_view,
+            commands::set_page_view,
             commands::insert_page_break,
             commands::remove_page_break,
             commands::reset_page_breaks,

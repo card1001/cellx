@@ -1,5 +1,5 @@
 // Drop-down and context menus in the style of Excel's.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { tr } from "../i18n";
 
 export interface MenuItem {
@@ -70,6 +70,9 @@ export function ContextMenu(props: { x: number; y: number; items: MenuItem[]; on
   );
 }
 
+/** Left edge of a panel under a button, kept inside the window whatever the panel's width. */
+export const panelLeft = (button: number, width: number, windowWidth: number) => Math.max(4, Math.min(button, windowWidth - width - 4));
+
 /** A ribbon button with a drop-down menu (or arbitrary panel). */
 export function Dropdown(props: {
   label: ReactNode;
@@ -81,6 +84,13 @@ export function Dropdown(props: {
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState({ x: 0, y: 0 });
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // Wide panels (cell styles, table styles) would leave the window on the right.
+  useLayoutEffect(() => {
+    if (!open || !panel.current) return;
+    const x = panelLeft(at.x, panel.current.getBoundingClientRect().width, window.innerWidth);
+    if (x !== at.x) setAt({ ...at, x });
+  }, [open, at]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
@@ -98,7 +108,7 @@ export function Dropdown(props: {
         onClick={(e) => {
           // The ribbon clips overflowing children, so the panel is placed in window coordinates.
           const r = e.currentTarget.getBoundingClientRect();
-          setAt({ x: Math.min(r.left, window.innerWidth - 260), y: r.bottom + 1 });
+          setAt({ x: r.left, y: r.bottom + 1 });
           setOpen((o) => !o);
         }}
       >
@@ -106,7 +116,7 @@ export function Dropdown(props: {
         <span className="caret">▾</span>
       </button>
       {open && (
-        <div className="dropdown-panel" style={{ position: "fixed", left: at.x, top: at.y, maxHeight: window.innerHeight - at.y - 8 }}>
+        <div ref={panel} className="dropdown-panel" style={{ position: "fixed", left: at.x, top: at.y, maxHeight: window.innerHeight - at.y - 8 }}>
           {props.items ? (
             <MenuList items={props.items} onClose={() => setOpen(false)} />
           ) : (

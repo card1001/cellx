@@ -73,6 +73,9 @@ impl Workbook {
         for x in &mut self.scenarios {
             x.sheet = map(x.sheet);
         }
+        for x in &mut self.ignored_errors {
+            x.sheet = map(x.sheet);
+        }
         for x in &mut self.watches {
             x.sheet = map(x.sheet);
         }
@@ -103,6 +106,8 @@ impl Workbook {
 
     /// Copies what CellX keeps for sheet `from` to sheet `to` (a fresh copy of it).
     fn copy_sheet_state(&mut self, from: u32, to: u32) {
+        let view = self.page_view(from);
+        self.set_page_view(to, view);
         let copied: Vec<_> = self.bridges.iter().filter(|((s, _, _), _)| *s == from).map(|((_, r, c), b)| ((to, *r, *c), b.clone())).collect();
         self.bridges.extend(copied);
         self.copy_sheet_comments(from, to);
@@ -119,7 +124,15 @@ impl Workbook {
         }
         self.copy_pivots(from, to);
         let pictures: Vec<_> = self.pictures.iter().filter(|p| p.sheet == from).cloned().collect();
+        // A linked picture of the copy shows the copy's own cells, as in Excel.
+        let names = self.sheet_names();
+        let own = |i: u32| names.get(i as usize).map(|n| format!("{}!", crate::workbook::quote_sheet(n)));
         for mut p in pictures {
+            if let (Some(a), Some(b), Some(link)) = (own(from), own(to), p.link.as_mut()) {
+                if link.starts_with(&a) {
+                    *link = link.replacen(&a, &b, 1);
+                }
+            }
             p.id = self.next_object_id;
             self.next_object_id += 1;
             p.sheet = to;

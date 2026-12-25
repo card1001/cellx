@@ -1,3 +1,6 @@
+import { extendToText } from "./components/printSpill";
+import { pageMenu, PageViewButtons, usePageView, usePrintText } from "./components/PageBreakPreview";
+import { dragPageLine } from "./grid/pageBreakView";
 import { ThemePicker } from "./components/ThemePicker";
 import { getActiveLocale, tr } from "./i18n";
 import { DataJobProgress } from "./components/DataJobProgress";
@@ -58,6 +61,7 @@ import { ChartFormatPanel } from "./components/ChartFormatPanel";
 import type { FormatPart } from "./chartFormat";
 import { kindsFor } from "./components/PivotChart";
 import { PictureLayer, pictureUrl } from "./components/Picture";
+import { cellCount, copyPng, loadRange, MAX_PICTURE_CELLS, parseLink, PictureFace, shoot, useLinkedPictures, type Shot } from "./linkedPicture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
 import { DocumentInspector } from "./components/DocumentInspector";
@@ -70,6 +74,8 @@ import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
+import { ErrorCheckDialog, ErrorLayer, ErrorOptionsDialog, errorMenu, type ErrorActions } from "./components/ErrorChecking";
+import { loadErrorPrefs, saveErrorPrefs, type ErrorPrefs } from "./errorCheck";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
@@ -111,6 +117,10 @@ import {
 } from "./components/DataDialogs";
 import { FIND_PAGE } from "./components/FindAll";
 import { SpellDialog } from "./components/SpellDialog";
+import { AutoCorrectDialog } from "./components/AutoCorrectDialog";
+import { corrections, loadTyping, saveTyping } from "./autocorrect";
+import { accepted } from "./autocomplete";
+import { useEntryCompletion } from "./hooks/useEntryCompletion";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
 import { formatTitleCols, formatTitleRows, parseTitleCols, parseTitleRows, printRange, titleStrips } from "./components/printTitles";
@@ -118,6 +128,7 @@ import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from 
 import { readHtmlTable, textWithoutFormulas } from "./htmlTable";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
+import { useFunctionHelp } from "./hooks/useFunctionHelp";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
@@ -137,7 +148,7 @@ import {
 } from "./grid/selection";
 import { addr, colName, normalize, parseAddr, type Pos, type Range, rangeLabel, toTsv } from "./grid/model";
 import { DataSource, SheetSource } from "./grid/sources";
-import { START, tabKey, type Painter, type Session, type Tab } from "./appTypes";
+import { START, tabKey, type Painter, type PrintSheet, type Session, type Tab } from "./appTypes";
 import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
@@ -151,6 +162,10 @@ import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
+import { FillAcrossDialog } from "./components/FillAcrossDialog";
+import { useSheetGroup } from "./hooks/useSheetGroup";
+import { useCellMoves } from "./hooks/useCellMoves";
+import { clickTab, refusedMessage, sheetGroup, withGroup } from "./sheetGroup";
 import { CustomListsDialog } from "./components/CustomListsDialog";
 import { DataListSort } from "./components/ListSort";
 import { AiPanel } from "./components/AiPanel";
@@ -196,7 +211,7 @@ export default function App() {
   const selStatsFor = useRef<Selection | null>(null);
   const [quickButton, setQuickButton] = useState(loadQuickButton);
   // Command feedback and data-job lifecycle are owned by useAppCommands.
-  const [zoom, setZoom] = useState(1);
+  const [baseZoom, setBaseZoom] = useState(1);
   const [showSql, setShowSql] = useState(false);
   // Dialog state and prompt lifecycle are owned by useDialogController.
   const [findOpen, setFindOpen] = useState(false);
@@ -215,12 +230,14 @@ export default function App() {
   const [vAlert, setVAlert] = useState<{ failure: ValidationFailure; session: Session } | null>(null);
   const [argAlert, setArgAlert] = useState<{ problem: FormulaProblem; session: Session } | null>(null);
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
+  const [printGroup, setPrintGroup] = useState<{ job: PrintJob; setup: PageSetup }[] | null>(null);
   const [printState, setPrintState] = useState<{ job: PrintJob; setup: PageSetup; selection: boolean } | null>(null);
   const [outline, setOutline] = useState<{ rows: Map<number, number>; cols: Map<number, number>; maxRow: number; maxCol: number } | null>(null);
   const [tables, setTables] = useState<TableView[]>([]);
   const [protection, setProtection] = useState<ProtectionView | null>(null);
   const [pageSetupState, setPageSetupState] = useState<PageSetup | null>(null);
   const [showPageBreaks, setShowPageBreaks] = useState(false);
+  const { previewing, zoom, setZoom, loadPageView, showPreview } = usePageView(tab.kind === "sheet" ? tab.index : null, baseZoom, setBaseZoom, () => void refreshInfo());
   // 수식 분석: trace arrows, and the sheets showing formulas (Ctrl+`).
   const [arrows, setArrows] = useState<TraceArrow[]>([]);
   const traceFrontier = useRef<{ kind: "prec" | "dep"; root: string; cells: { sheet: number; row: number; col: number }[] } | null>(null);
@@ -235,6 +252,7 @@ export default function App() {
   protectionRef.current = protection;
   const linkClick = useRef<{ r: number; c: number; t: number } | null>(null);
   const [findMsg, setFindMsg] = useState<string | null>(null);
+  const [errorPrefs, setErrorPrefs] = useState<ErrorPrefs>(loadErrorPrefs);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [copyMark, setCopyMark] = useState<{ tab: string; range: Range | Range[]; cut: boolean } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
@@ -295,6 +313,10 @@ export default function App() {
   // 검토 → 수식 감사 (a floating window, not a modal dialog).
   const [auditOpen, setAuditOpen] = useState(false);
   const [spellOpen, setSpellOpen] = useState(false);
+  const [typing, setTyping] = useState(loadTyping);
+  const [typingOpen, setTypingOpen] = useState(false);
+  /** Alt+↓ on a cell without a validation list: the texts of its column. */
+  const [pickList, setPickList] = useState<{ x: number; y: number; items: string[] } | null>(null);
   const [watchOpen, setWatchOpen] = useState(false);
   // The watch window reads its cells again after every change.
   const watchVersion = useMemo(() => ({}), [info, chartVersion]);
@@ -337,6 +359,15 @@ export default function App() {
     sessionRef.current = s;
     setSessionState(s);
     setAcDismissed(false);
+  };
+  const completeEntry = useEntryCompletion({ enabled: typing.autocomplete, session, sessionRef, setSession, cellInput, barInput });
+  const openPickList = async () => {
+    const t = tabRef.current;
+    const f = selectionRef.current.focus;
+    if (t.kind !== "sheet") return;
+    const items = await api.columnEntries(t.index, f.r, f.c).catch(() => []);
+    const rect = document.querySelector(".cell-editor-host")?.getBoundingClientRect();
+    if (items.length && rect) setPickList({ x: rect.left, y: rect.bottom, items });
   };
   const setSelection = (s: Selection) => {
     selectionRef.current = s;
@@ -632,8 +663,8 @@ export default function App() {
     }
     let live = true;
     const sheet = tab.index;
-    Promise.all([api.outline(sheet), api.tablesOn(sheet), api.protection(sheet), api.pageSetup(sheet)])
-      .then(([o, t, p, ps]) => {
+    Promise.all([api.outline(sheet), api.tablesOn(sheet), api.protection(sheet), api.pageSetup(sheet), api.pageView(sheet).catch(() => null)])
+      .then(([o, t, p, ps, view]) => {
         if (!live) return;
         const rows = new Map(o.rows);
         const cols = new Map(o.cols);
@@ -641,6 +672,7 @@ export default function App() {
         setTables(t);
         setProtection(p);
         setPageSetupState(ps);
+        loadPageView(sheet, view);
       })
       .catch(() => {});
     return () => {
@@ -722,6 +754,21 @@ export default function App() {
     void refreshInfo();
   };
 
+  const errorActions = (sheet: number): ErrorActions => ({
+    fix: async (range, rule, century) => {
+      if ((await run("오류 수정", () => api.fixErrors(sheet, range, rule, century))) !== undefined) await afterChange();
+    },
+    ignore: async (range, rule) => {
+      if ((await run("오류 무시", () => api.ignoreErrors(sheet, range, [rule]))) !== undefined) await afterChange();
+    },
+    evaluate: (row, col) => setDialog({ kind: "evaluate", sheet, row, col }),
+    edit: () => {
+      const input = detailRef.current?.input ?? "";
+      startEdit(input, "edit", "cell", input);
+    },
+    options: () => setDialog({ kind: "errorOptions" }),
+  });
+
   const switchTab = (t: Tab, keepSession = false) => {
     if (!keepSession && sessionRef.current) void commit("none");
     selections.current.set(tabKey(tabRef.current), selectionRef.current);
@@ -732,6 +779,47 @@ export default function App() {
     selectionRef.current = s;
     setSelectionState(s);
     focusGrid();
+  };
+
+  // ---------------------------------------------------------------- 시트 그룹
+  const group = useSheetGroup(info, tab.kind === "sheet" && dashboardTab === null ? tab.index : null, session !== null, {
+    refused: (m) => say(m, true),
+    // The other grouped sheets changed too: read them again when shown.
+    edited: (sheets) => {
+      for (const index of sheets) {
+        const t = tabRef.current;
+        if (t.kind !== "sheet" || t.index !== index) sources.current.delete(tabKey({ kind: "sheet", index }));
+      }
+    },
+  });
+
+  const visibleSheets = () => info?.sheets.filter((_, i) => !info.tabs?.[i]?.hidden) ?? [];
+
+  const clickSheetTab = async (index: number, mods: { ctrl: boolean; shift: boolean }) => {
+    const s = sessionRef.current;
+    if (s && pointable(s)) return switchTab({ kind: "sheet", index }, true);
+    const t = tabRef.current;
+    const from = t.kind === "sheet" && dashboardTab === null ? info?.sheets[t.index] : undefined;
+    const name = info?.sheets[index];
+    if (!info || name === undefined || from === undefined || (!mods.ctrl && !mods.shift)) {
+      return switchTab({ kind: "sheet", index });
+    }
+    // The entry under way goes to the group it was typed in.
+    if (s) {
+      await commit("none");
+      if (sessionRef.current) return;
+    }
+    const next = clickTab(group.names.current, from, name, visibleSheets(), mods);
+    group.apply(next.group);
+    if (next.active !== from) switchTab({ kind: "sheet", index: info.sheets.indexOf(next.active) });
+  };
+
+  const selectAllSheets = async (index: number) => {
+    if (sessionRef.current) await commit("none");
+    if (sessionRef.current) return;
+    const all = visibleSheets();
+    group.apply(all.length > 1 ? all : []);
+    switchTab({ kind: "sheet", index });
   };
 
   // ---------------------------------------------------------------- pivot groups and source rows
@@ -878,8 +966,11 @@ export default function App() {
   };
 
   const commit = async (move: "down" | "up" | "right" | "left" | "none", fill = false) => {
-    const s = sessionRef.current;
+    let s = sessionRef.current;
     if (!s) return;
+    if (accepted(s) !== s.text) s = { ...s, text: accepted(s), complete: undefined };
+    // The tab clicked to commit may end the group while this waits.
+    const grouped = sheetGroup();
     // Excel refuses a formula that does not parse or has a wrong number of
     // arguments and stays in edit mode.
     if (s.tab.kind === "sheet" && s.text.startsWith("=") && s.text !== s.original) {
@@ -890,6 +981,7 @@ export default function App() {
         return;
       }
     }
+    s.group = grouped;
     setSession(null);
     // Back to the sheet being edited if the user pointed into another one.
     if (tabKey(tabRef.current) !== tabKey(s.tab)) switchTab(s.tab, true);
@@ -910,14 +1002,22 @@ export default function App() {
     if (s.tab.kind === "sheet") {
       const sheet = s.tab.index;
       const runs = s.runs && !s.text.startsWith("=") ? plainRuns(retype(s.runs, unquoted(s.text, s.runs))) : null;
+      const group = s.group ?? [];
       const st = await run("계산 중", () =>
-        fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : runs?.length ? api.setRichText(sheet, s.pos.r, s.pos.c, runs) : api.setCell(sheet, s.pos.r, s.pos.c, s.text),
+        withGroup(group, () =>
+          fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : runs?.length ? api.setRichText(sheet, s.pos.r, s.pos.c, runs) : api.setCell(sheet, s.pos.r, s.pos.c, s.text),
+        ),
       );
       if (st) await afterChange(st);
+      const options = corrections(typing);
+      if (st && !fill && options && !s.group?.length && !s.text.startsWith("=")) {
+        const fixed = await run("계산 중", () => api.autocorrectCell(sheet, s.pos.r, s.pos.c, s.mode === "edit" ? s.original : "", options));
+        if (fixed) await afterChange(fixed);
+      }
       // A formula typed into a table column that already holds values: offer
       // to make it a 계산된 열 (Excel's AutoCorrect Options).
       if (st && !fill && s.text.startsWith("=")) {
-        const offer = await api.calculatedColumnOffer(sheet, s.pos.r, s.pos.c).catch(() => null);
+        const offer = await withGroup(group, () => api.calculatedColumnOffer(sheet, s.pos.r, s.pos.c)).catch(() => null);
         if (offer) setColumnOffer({ sheet, r: s.pos.r, c: s.pos.c });
       }
     } else {
@@ -1005,7 +1105,11 @@ export default function App() {
   const pointAt = (anchor: Pos, focus: Pos) => {
     const s = sessionRef.current;
     if (!s) return;
-    const r = insertRef(s.text, s.caret, s.point, anchor, focus, pointSheet(s));
+    // 고른 글(도움말에서 누른 인수)은 참조로 바꾼다.
+    const el = s.origin === "bar" ? barInput.current : cellInput.current;
+    const picked =
+      !s.point && el && el.selectionEnd > el.selectionStart ? { start: el.selectionStart, end: el.selectionEnd, anchor, focus } : s.point;
+    const r = insertRef(s.text, s.caret, picked, anchor, focus, pointSheet(s));
     setSession({ ...s, text: r.text, caret: r.caret, point: r.point });
     setCaretSoon(s, r.caret);
   };
@@ -1025,6 +1129,23 @@ export default function App() {
     setSession({ ...s, text: out, caret, point: { start, end: caret, anchor: { r: 1, c }, focus: { r: 1, c } } });
     setCaretSoon(s, caret);
   };
+
+  // ---------------------------------------------------------------- function help
+  const fnHelp = useFunctionHelp({
+    locale,
+    sessionRef,
+    setSession,
+    newSession,
+    currentInput,
+    tabRef,
+    switchTab,
+    sheetName,
+    commit: () => void commit("none"),
+    focusGrid,
+    say,
+    barInput,
+    cellInput,
+  });
 
   // ---------------------------------------------------------------- autocomplete
   const ac = useMemo(() => {
@@ -1190,6 +1311,21 @@ export default function App() {
   const wholeCols = () => {
     return ranges().every((rg) => rg.r0 === 1 && rg.r1 >= rowCount());
   };
+  const cellMoves = useCellMoves({
+    onSheet: () => tabRef.current.kind === "sheet",
+    ranges,
+    size: () => ({ rows: rowCount(), cols: colCount() }),
+    tables,
+    copied: copyMark && (copyMark.cut ? "cut" : "copy"),
+    run: onSheetOnly,
+    done: async (st) => {
+      setCopyMark(null);
+      await afterChange(st);
+    },
+    refuse: (m) => say(m, true),
+    refuseMulti,
+    focus: focusGrid,
+  });
 
   const clearRange = async (what: "contents" | "formats" | "all") => {
     const st = await onSheetOnly("지우는 중", (s) => api.clearRanges(s, ranges(), what));
@@ -1232,6 +1368,13 @@ export default function App() {
       src = dir === "down" ? { ...rg, r1: rg.r0 } : { ...rg, c1: rg.c0 };
     }
     const st = await onSheetOnly("채우기", (s) => api.copyFill(s, src, target));
+    if (st) await afterChange(st);
+  };
+
+  const [fillAcrossOpen, setFillAcrossOpen] = useState(false);
+  const fillAcross = async (what: "all" | "contents" | "formats") => {
+    if (refuseMulti()) return;
+    const st = await onSheetOnly("채우기", (s) => api.fillAcross(s, range(), what));
     if (st) await afterChange(st);
   };
 
@@ -1313,6 +1456,7 @@ export default function App() {
     selections.current.clear();
     setCopyMark(null);
     setPainter(null);
+    group.apply([]);
     setInfo(i);
     switchTab({ kind: "sheet", index: 0 });
     setSelection(START);
@@ -1380,7 +1524,7 @@ export default function App() {
       sources.current.clear();
       selections.current.clear();
       setInfo(i);
-      switchTab({ kind: "sheet", index: Math.max(0, index - 1) });
+      switchTab({ kind: "sheet", index: Math.max(0, Math.min(index - 1, i.sheets.length - 1)) });
     }
   };
 
@@ -1396,8 +1540,12 @@ export default function App() {
     if (want !== undefined) switchTab({ kind: "sheet", index: want });
   };
 
-  const moveSheet = (from: number, to: number) =>
-    void sheetOp("시트 이동", () => api.moveSheet(from, to), () => to);
+  const moveSheet = (from: number, to: number) => {
+    // A group moves together; the sheet on screen stays on screen.
+    const t = tabRef.current;
+    const shown = group.indices.includes(from) && t.kind === "sheet" ? info?.sheets[t.index] : undefined;
+    void sheetOp("시트 이동", () => api.moveSheet(from, to), (i) => (shown === undefined ? to : i.sheets.indexOf(shown)));
+  };
 
   const copySheet = (sheet: number, to: number) =>
     void sheetOp("시트 복사", () => api.copySheet(sheet, to), () => to);
@@ -1416,7 +1564,11 @@ export default function App() {
     const name = await ask("시트 이름 바꾸기", "새 이름", info?.sheets[index] ?? "");
     if (!name) return;
     const i = await run("이름 바꾸기", () => api.renameSheet(index, name));
-    if (i) setInfo(i);
+    if (i) {
+      const old = info?.sheets[index];
+      group.apply(group.names.current.map((n) => (n === old ? i.sheets[index] : n)));
+      setInfo(i);
+    }
   };
 
   const undo = async () => {
@@ -1636,15 +1788,23 @@ export default function App() {
   };
 
   /** Builds what to print: the used range (or the selection), sizes, merges and charts. */
-  const buildPrintJob = async (selectionOnly: boolean, setup = pageSetupState): Promise<PrintJob | null> => {
-    const src = sourceRef.current;
-    const t = tabRef.current;
+  const buildPrintJob = async (selectionOnly: boolean, setup = pageSetupState, other?: PrintSheet): Promise<PrintJob | null> => {
+    // The sheet on screen, or another one of its 시트 그룹.
+    const { src, t, charts: onCharts, pictures: onPictures, shapes: onShapes, slicers: onSlicers, sparklines: onSparklines } = other ?? {
+      src: sourceRef.current,
+      t: tabRef.current,
+      charts,
+      pictures,
+      shapes,
+      slicers,
+      sparklines,
+    };
     if (!(src instanceof SheetSource) || t.kind !== "sheet") {
       say("일반 시트만 인쇄할 수 있습니다", true);
       return null;
     }
     // Objects outside the cells widen the printed area, as in Excel.
-    const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
+    const anchors = [...onCharts, ...onPictures, ...onShapes, ...onSlicers.map((v) => v.slicer)].map((o) => o.anchor);
     const selected = range();
     const rg = selectionOnly
       ? { ...selected, r1: Math.min(selected.r1, selected.r0 + 20000) }
@@ -1653,13 +1813,21 @@ export default function App() {
     const [vp, layout, chartData] = await Promise.all([
       api.viewport(t.index, rg.r0, rg.c0, r1, rg.c1),
       api.layout(t.index),
-      Promise.all(charts.map((c) => api.chartData(c.id).then((data) => ({ chart: c, data })).catch(() => null))),
+      Promise.all(onCharts.map((c) => api.chartData(c.id).then((data) => ({ chart: c, data })).catch(() => null))),
     ]);
     // 인쇄 제목 outside the range prints too.
     const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
     const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
-    const pics = selectionOnly ? [] : await Promise.all(pictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
-    return {
+    const pics = selectionOnly ? [] : await Promise.all(onPictures.map(async (p) => {
+      if (p.link) {
+        const sheets = infoRef.current?.sheets ?? [];
+        const to = parseLink(p.link, sheets);
+        const data = to ? await loadRange(to.sheet, to.range, sheets, src.font, [p.id]).catch(() => null) : ("broken" as const);
+        if (data) return { picture: p, url: "", face: <PictureFace data={data} width={p.anchor.width} height={p.anchor.height} /> };
+      }
+      return pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null);
+    }));
+    const job: PrintJob = {
       title: sheetName(t.index),
       file: infoRef.current?.path?.split(/[\\/]/).pop() ?? "통합 문서1",
       r0: rg.r0,
@@ -1673,10 +1841,12 @@ export default function App() {
       font: src.font,
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
       pictures: pics.filter((x): x is NonNullable<typeof x> => !!x),
-      shapes: selectionOnly ? [] : shapes,
-      slicers: selectionOnly ? [] : slicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
-      sparklines,
+      shapes: selectionOnly ? [] : onShapes,
+      slicers: selectionOnly ? [] : onSlicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
+      sparklines: onSparklines,
     };
+    // Without a print area the range also takes in where text runs on.
+    return selectionOnly || setup?.print_area ? job : extendToText(job, job);
   };
 
   const openPrint = async (selectionOnly = false) => {
@@ -1688,9 +1858,47 @@ export default function App() {
     setPrintState({ job, setup, selection: selectionOnly });
   };
 
-  const doPrint = () => {
+  /** Every sheet of the 시트 그룹 with its own page setup, in tab order. */
+  const buildPrintGroup = async (selectionOnly: boolean, active: { job: PrintJob; setup: PageSetup }) => {
+    const t = tabRef.current;
+    const font = sourceRef.current instanceof SheetSource ? sourceRef.current.font : undefined;
+    const out: { job: PrintJob; setup: PageSetup }[] = [];
+    for (const index of [...group.indices].sort((a, b) => a - b)) {
+      if (t.kind === "sheet" && index === t.index) {
+        out.push(active);
+        continue;
+      }
+      if (!font) return null;
+      const [layout, setup, onCharts, onPictures, onShapes, onSlicers, onSparklines] = await Promise.all([
+        api.layout(index),
+        api.pageSetup(index),
+        api.charts(index),
+        api.pictures(index),
+        api.shapes(index),
+        api.slicers(index),
+        api.sparklines(index),
+      ]);
+      const job = await buildPrintJob(selectionOnly, setup, {
+        src: new SheetSource(index, layout, font),
+        t: { kind: "sheet", index },
+        charts: onCharts,
+        pictures: onPictures,
+        shapes: onShapes,
+        slicers: onSlicers,
+        sparklines: onSparklines,
+      });
+      if (!job) return null;
+      out.push({ job, setup });
+    }
+    return out;
+  };
+
+  const doPrint = async () => {
     const ps = printState;
     if (!ps) return;
+    const sheets = group.indices.length ? await buildPrintGroup(ps.selection, ps).catch(fail) : undefined;
+    if (group.indices.length && !sheets) return;
+    setPrintGroup(sheets || null);
     setPrintJob(ps.job);
     setPrintState(null);
     setShowPageBreaks(true);
@@ -1702,32 +1910,49 @@ export default function App() {
     );
   };
 
-  /** Page break lines for the grid (Excel shows them after printing or in page layout). */
-  const pageBreakLines = useMemo(() => {
+  // The cells tell how far text runs, which printing without a print area takes in.
+  const textCells = usePrintText(source instanceof SheetSource && tab.kind === "sheet" && (previewing || showPageBreaks) && !pageSetupState?.print_area ? { sheet: tab.index, source, version: info } : null);
+
+  /** The pages of the sheet on screen, from the same computation as printing. */
+  const pageLayout = useMemo(() => {
     const src = source;
-    if (!showPageBreaks || !(src instanceof SheetSource) || !pageSetupState) return null;
+    if (!(showPageBreaks || previewing) || !(src instanceof SheetSource) || !pageSetupState) return null;
     const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
-    const job: PrintJob = {
+    const empty = {
       title: "",
       file: "",
-      ...printRange(pageSetupState.print_area, src.lastRow, src.lastCol, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r)),
-      colWidth: (c) => src.cols.size(c),
-      rowHeight: (r) => src.rows.size(r),
-      cells: new Map(),
-      merges: [],
+      colWidth: (c: number) => src.cols.size(c),
+      rowHeight: (r: number) => src.rows.size(r),
+      cells: textCells,
+      merges: src.merges,
       font: src.font,
       charts: [],
       pictures: [],
     };
-    const pag = paginate(job, pageSetupState);
+    const pages = (setup: PageSetup) => {
+      const range = printRange(setup.print_area, src.lastRow, src.lastCol, anchors, empty.colWidth, empty.rowHeight);
+      const area = setup.print_area ? range : extendToText(range, empty);
+      return { area, ...paginate({ ...empty, ...area }, setup) };
+    };
+    const pag = pages(pageSetupState);
     return {
-      rows: pag.rowPages.slice(1).map((p) => p[0]),
-      cols: pag.colPages.slice(1).map((p) => p[0]),
-      manualRows: pageSetupState.row_breaks,
-      manualCols: pageSetupState.col_breaks,
+      pages,
+      preview: {
+        area: pag.area,
+        rowPages: pag.rowPages,
+        colPages: pag.colPages,
+        overThenDown: !!pageSetupState.over_then_down,
+        manualRows: pageSetupState.row_breaks,
+        manualCols: pageSetupState.col_breaks,
+      },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPageBreaks, source, pageSetupState, chartVersion, charts, pictures, shapes, slicers]);
+  }, [showPageBreaks, previewing, source, info, textCells, pageSetupState, chartVersion, charts, pictures, shapes, slicers]);
+  /** Page break lines for the normal view (Excel shows them after printing). */
+  const pageBreakLines = useMemo(() => {
+    const p = showPageBreaks ? pageLayout?.preview : null;
+    return p ? { rows: p.rowPages.slice(1).map((x) => x[0]), cols: p.colPages.slice(1).map((x) => x[0]), manualRows: p.manualRows, manualCols: p.manualCols } : null;
+  }, [showPageBreaks, pageLayout]);
 
   const changePageSetup = async (ps: PageSetup) => {
     await api.setPageSetup(ps).catch(fail);
@@ -1832,6 +2057,55 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------- pictures
+  const linkedFaces = useLinkedPictures(pictures, info?.sheets ?? [], sourceRef.current?.font, chartVersion);
+  /** The last range copied as a picture: pasted back, it keeps its size at 100%. */
+  const lastShot = useRef<Shot | null>(null);
+
+  /** 그림으로 복사 (the selection), and 그림으로 붙여넣기 or 연결된 그림 (the copied range). */
+  const pictureOfRange = async (kind: "copy" | "paste" | "link") => {
+    const t = tabRef.current;
+    if (t.kind !== "sheet") return say("그림은 일반 시트에 넣습니다", true);
+    let from = t.index;
+    let rg = range();
+    if (kind === "copy") {
+      if (refuseMulti()) return;
+    } else {
+      const m = /^s:(\d+)$/.exec(copyMark?.tab ?? "");
+      const copied = copyMark && !copyMark.cut ? [copyMark.range].flat() : [];
+      if (copied.length !== 1 || !m) return say("먼저 셀 범위 하나를 복사하세요", true);
+      from = +m[1];
+      rg = copied[0];
+    }
+    if (cellCount(rg) > MAX_PICTURE_CELLS) return say("그림으로 보일 수 있는 범위는 5000칸까지입니다", true);
+    const font = sourceRef.current?.font;
+    const sheets = infoRef.current?.sheets ?? [];
+    if (!font) return;
+    const at = selectionRef.current.focus;
+    const added = await run("그림 삽입", async () => {
+      const shot = await shoot(await loadRange(from, rg, sheets, font));
+      if (kind === "copy") {
+        await copyPng(shot.png);
+        lastShot.current = shot;
+        setCopyMark(null);
+        return null;
+      }
+      return api.addRangePicture(t.index, at.r, at.c, shot.png, shot.width, shot.height, kind === "link" ? [from, rg] : null);
+    });
+    if (added) {
+      setSelectedChart(null);
+      setSelectedShape(null);
+      setSelectedSlicer(null);
+      setSelectedPicture(added.id);
+      await afterChange();
+    } else if (kind === "copy") say("선택한 범위를 그림으로 복사했습니다");
+  };
+
+  const openPictureSource = async (p: Picture) => {
+    if (!p.link) return;
+    setSelectedPicture(null);
+    if (!(await goTo(p.link))) say("연결된 그림의 원본이 삭제되었습니다", true);
+  };
+
   const deletePicture = async (id: number) => {
     await api.deletePicture(id).catch(fail);
     setSelectedPicture(null);
@@ -1871,7 +2145,14 @@ export default function App() {
       r.readAsDataURL(file);
     });
     const f = selectionRef.current.focus;
-    const p = await run("그림 붙여넣기", () => api.addPictureData(t.index, f.r, f.c, data));
+    // A range copied as a picture is drawn at twice its size: keep it at 100%.
+    const shot = lastShot.current;
+    const image = new Image();
+    image.src = data;
+    await image.decode?.().catch(() => {});
+    const own = shot && Math.abs(image.naturalWidth - shot.width * 2) <= 1 && Math.abs(image.naturalHeight - shot.height * 2) <= 1;
+    const p = await run("그림 붙여넣기", () =>
+      own ? api.addRangePicture(t.index, f.r, f.c, data, shot.width, shot.height, null) : api.addPictureData(t.index, f.r, f.c, data));
     if (p) {
       setSelectedChart(null);
       setSelectedPicture(p.id);
@@ -1881,6 +2162,8 @@ export default function App() {
 
   /** 원래 크기로: the image's own size, at most the size it was inserted at. */
   const resetPictureSize = async (p: Picture) => {
+    const face = linkedFaces.get(p.id);
+    if (face && typeof face !== "string") return updatePicture({ ...p, anchor: { ...p.anchor, width: Math.round(face.w), height: Math.round(face.h) } });
     const url = await pictureUrl(p.id);
     const img = new Image();
     img.src = url;
@@ -2163,6 +2446,11 @@ export default function App() {
       if (rect) setListOpen({ x: rect.left, y: rect.bottom });
       return;
     }
+    if (e.altKey && e.key === "ArrowDown") {
+      e.preventDefault();
+      void openPickList();
+      return;
+    }
     const dir = ARROWS[e.key];
     if (dir) {
       e.preventDefault();
@@ -2182,6 +2470,11 @@ export default function App() {
     const k = e.key;
     const code = e.code;
     const handled = () => e.preventDefault();
+    if (k === "F3" && e.shiftKey && !mod) {
+      handled();
+      void fnHelp.openInsert();
+      return;
+    }
     if (k === "Enter") {
       handled();
       if (copyMark && !mod && !e.shiftKey) {
@@ -2343,12 +2636,10 @@ export default function App() {
         void applyStyle("font.size", String(next));
       } else if (code === "Equal" || k === "+" || code === "NumpadAdd") {
         handled();
-        if (wholeCols()) void insertColumns();
-        else void insertRows();
+        cellMoves.insert();
       } else if (code === "Minus" || code === "NumpadSubtract") {
         handled();
-        if (wholeCols()) void deleteColumns();
-        else void deleteRows();
+        cellMoves.remove();
       } else if (code === "Digit9") {
         handled();
         void hide(true, !e.shiftKey);
@@ -2370,6 +2661,17 @@ export default function App() {
   // ---------------------------------------------------------------- keys while editing
   const editKey = (e: React.KeyboardEvent<HTMLTextAreaElement>, s: Session) => {
     const mod = e.ctrlKey || e.metaKey;
+    if (e.altKey && e.key === "ArrowDown" && s.tab.kind === "sheet" && !s.text.startsWith("=")) {
+      e.preventDefault();
+      void openPickList();
+      return;
+    }
+    // A suggestion shown beside the text goes with the first Delete or Backspace.
+    if ((e.key === "Delete" || e.key === "Backspace") && s.complete && s.complete.entry.length > s.text.length && s.text === s.complete.typed && s.complete.shown === s.text) {
+      e.preventDefault();
+      setSession({ ...s, complete: undefined });
+      return;
+    }
     if (ac) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -2423,6 +2725,15 @@ export default function App() {
       setSession({ ...s, mode: s.mode === "enter" ? "edit" : "enter", point: null });
       return;
     }
+    if (e.key === "F3" && e.shiftKey && !mod) {
+      e.preventDefault();
+      void fnHelp.openInsert();
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && e.code === "KeyA" && fnHelp.argsForTypedName(s.text, e.currentTarget.selectionStart ?? s.caret)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "F4") {
       e.preventDefault();
       const caret = e.currentTarget.selectionStart ?? s.caret;
@@ -2467,6 +2778,11 @@ export default function App() {
     setSelectedSlicer(null);
     const s = sessionRef.current;
     const src = sourceRef.current;
+    const column = src instanceof DataSource ? src.column(h.c) : undefined;
+    if (fnHelp.pickDown(h, src instanceof DataSource && column ? { table: src.info.name, name: column.name } : undefined)) {
+      drag.current = null;
+      return;
+    }
     if (s && pointable(s)) {
       if (src instanceof DataSource) {
         if (h.area === "colHeader" || h.area === "cell") pointTableColumn(h.c);
@@ -2523,6 +2839,8 @@ export default function App() {
   };
 
   const onCellDrag = (h: Hit) => {
+    fnHelp.pickDrag(h);
+    if (fnHelp.picking()) return;
     const d = drag.current;
     const s = sessionRef.current;
     // The ranges before this one stay (the first range has none).
@@ -2605,12 +2923,26 @@ export default function App() {
         ...clip,
         { label: "선택하여 붙여넣기...", shortcut: "Ctrl+Alt+V", disabled: !copyMark, onClick: () => actions.pasteSpecial() },
         { label: "연결하여 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pasteAs("Link") },
+        { label: "그림으로 복사", onClick: () => actions.pictureOfRange("copy") },
+        { label: "그림으로 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("paste") },
+        { label: "연결된 그림", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("link") },
         { separator: true },
         ...pivotItems,
+        ...(copyMark ? [{ label: copyMark.cut ? "잘라낸 셀 삽입..." : "복사한 셀 삽입...", onClick: cellMoves.insertCopied }] : []),
+        { label: "셀 삽입...", shortcut: "Ctrl+Shift++", onClick: cellMoves.insertCells },
+        { label: "셀 삭제...", shortcut: "Ctrl+-", onClick: cellMoves.removeCells },
         { label: "행 삽입", onClick: insertRows },
         { label: "열 삽입", onClick: insertColumns },
         { label: "행 삭제", onClick: deleteRows },
         { label: "열 삭제", onClick: deleteColumns },
+        ...(cellMoves.inTable()
+          ? [
+              { label: "위쪽에 표 행 삽입", onClick: () => cellMoves.tableLines(true, "insert_before") },
+              { label: "왼쪽에 표 열 삽입", onClick: () => cellMoves.tableLines(false, "insert_before") },
+              { label: "표 행 삭제", onClick: () => cellMoves.tableLines(true, "delete") },
+              { label: "표 열 삭제", onClick: () => cellMoves.tableLines(false, "delete") },
+            ]
+          : []),
         { label: "내용 지우기", shortcut: "Delete", onClick: () => clearRange("contents") },
         { separator: true },
         ...(sparklineAt(at)
@@ -2642,6 +2974,7 @@ export default function App() {
         ...(t.kind === "sheet" && hasLetters(detailRef.current?.input ?? "") ? [{ label: "글자 서식...", onClick: () => actions.formatLetters() }] : []),
       ];
     }
+    if (previewing && onSheet) items = [...items, ...pageMenu(actions, !!pageSetupState?.print_area)];
     setMenu({ x, y, items });
   };
 
@@ -2755,6 +3088,10 @@ export default function App() {
     formatLetters: () => {
       if (!editLetters("font")) say("글자마다 다른 서식은 텍스트가 든 셀에만 줄 수 있습니다", true);
     },
+    insertCells: cellMoves.insertCells,
+    insertCopiedCells: cellMoves.insertCopied,
+    deleteCells: cellMoves.removeCells,
+    tableLines: cellMoves.tableLines,
     insertRows,
     insertColumns,
     deleteRows,
@@ -2775,6 +3112,7 @@ export default function App() {
     hide: (rows, hidden) => void hide(rows, hidden),
     autosum: (fn) => void autosum(fn),
     fill: (d) => void fillDir(d),
+    fillAcross: () => (group.indices.length ? setFillAcrossOpen(true) : say("먼저 시트 탭을 Ctrl+클릭해 시트를 두 개 이상 선택하세요.", true)),
     clear: (w) => void clearRange(w),
     find: () => setFindOpen(true),
     insertFunction: (name) => {
@@ -2786,6 +3124,8 @@ export default function App() {
         setCaretSoon(s, caret);
       } else startEdit(`=${name}(`, "enter", "cell", shownInput());
     },
+    functionDialog: () => void fnHelp.openInsert(),
+    toggleFunctionTip: fnHelp.toggleTip,
     importData,
     toggleSql: () => setShowSql((v) => !v),
     exportTable,
@@ -2797,6 +3137,7 @@ export default function App() {
       await afterChange();
     },
     zoom: (z) => setZoom(z),
+    pictureOfRange: (kind) => void pictureOfRange(kind),
     pasteAs: (kind) =>
       void pasteSpecialNow({
         what: kind === "Transpose" ? "All" : kind,
@@ -2981,6 +3322,10 @@ export default function App() {
       if (!d?.input.startsWith("=")) return say("수식이 있는 셀을 선택하세요", true);
       setDialog({ kind: "evaluate", sheet: t.index, row: f.r, col: f.c });
     },
+    errorCheck: () => {
+      const t = tabRef.current;
+      if (t.kind === "sheet") setDialog({ kind: "errorCheck", sheet: t.index });
+    },
     formulaGraph: () => setDialog({ kind: "formulaGraph" }),
     nameManager: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: false }),
     relationships: () => setDialog({ kind: "relationships" }),
@@ -3049,8 +3394,10 @@ export default function App() {
     recentFiles: () => setDialog({ kind: "recentFiles" }),
     auditFormulas: () => setAuditOpen(true),
     spelling: () => {
+      if (group.indices.length) return say(refusedMessage(), true);
       if (sheetOrSay() !== null) setSpellOpen(true);
     },
+    autoCorrect: () => setTypingOpen(true),
     watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
     customLists: () => setDialog({ kind: "customLists" }),
@@ -3108,6 +3455,7 @@ export default function App() {
       await refreshInfo();
     },
     togglePageBreaks: () => setShowPageBreaks((v) => !v),
+    pageBreakPreview: showPreview,
     zoomToSelection: () => {
       const src = sourceRef.current;
       if (!src) return;
@@ -3143,9 +3491,10 @@ export default function App() {
   const scrollTarget = session?.point && tabKey(session.tab) === tabKey(tab) ? session.point.focus : selection.focus;
   const mode = !session ? "준비" : session.point ? "참조" : session.mode === "edit" ? "편집" : "입력";
   const fileName = info?.path?.split(/[\\/]/).pop() ?? "통합 문서1";
+  const grouped = group.indices.length > 0;
   useEffect(() => {
-    document.title = `${info?.dirty ? "● " : ""}${fileName} - CellX`;
-  }, [fileName, info?.dirty]);
+    document.title = `${info?.dirty ? "● " : ""}${fileName}${grouped ? ` ${tr("[그룹]")}` : ""} - CellX`;
+  }, [fileName, info?.dirty, grouped]);
 
   if (!isTauri()) {
     return (
@@ -3225,6 +3574,7 @@ export default function App() {
         sqlOpen={showSql}
         onDataSheet={tab.kind === "data"}
         functions={functions}
+        functionTip={fnHelp.tipOn}
         showMemos={showMemos}
         hasMemo={onSheetTab && !!memoAt(selection.focus)}
         hasComment={onSheetTab && !!threadAt(selection.focus)}
@@ -3234,6 +3584,7 @@ export default function App() {
         protectedSheet={!!protection?.protected}
         pageSetup={pageSetupState}
         showPageBreaks={showPageBreaks}
+        pagePreview={previewing}
         showFormulas={sheetIndex >= 0 && formulaSheets.has(sheetIndex)}
         protectedBook={!!info?.book_protected}
         date1904={!!info?.date1904}
@@ -3297,7 +3648,7 @@ export default function App() {
           <button title={tr("입력")} disabled={!session} onMouseDown={(e) => e.preventDefault()} onClick={() => void commit("none")}>
             ✓
           </button>
-          <button title={tr("함수 삽입")} onMouseDown={(e) => e.preventDefault()} onClick={() => actions.insertFunction("SUM")}>
+          <button title={tr("함수 삽입")} onMouseDown={(e) => e.preventDefault()} onClick={() => void fnHelp.openArgs()}>
             <i>fx</i>
           </button>
         </div>
@@ -3314,9 +3665,9 @@ export default function App() {
                 if (ns) setSession(ns);
               } else if (s.origin === "cell") setSession({ ...s, origin: "bar", mode: "edit" });
             }}
-            onChange={(text, caret) => {
+            onChange={(text, caret, composing, inputType) => {
               const s = sessionRef.current;
-              if (s) setSession({ ...s, text, caret, point: null });
+              if (s) setSession(completeEntry({ ...s, text, caret, point: null }, s, composing, inputType));
             }}
             onCaret={onBarCaret}
             onKeyDown={(e) => {
@@ -3362,13 +3713,13 @@ export default function App() {
                     font={font}
                     visible={editingHere}
                     value={editingHere ? session!.text : ""}
-                    onChange={(text, caret) => {
+                    onChange={(text, caret, composing, inputType) => {
                       const s = sessionRef.current;
-                      if (s) setSession({ ...s, text, caret, point: null, origin: "cell" });
+                      if (s) setSession(completeEntry({ ...s, text, caret, point: null, origin: "cell" }, s, composing, inputType));
                       else if (text) {
                         // Typing (or IME composition) on a selected cell starts entry mode.
                         const ns = newSession(text, "enter", "cell", shownInput());
-                        if (ns) setSession({ ...ns, caret });
+                        if (ns) setSession(completeEntry({ ...ns, caret }, null, composing, inputType));
                       }
                     }}
                     onCaret={(caret) => {
@@ -3395,12 +3746,17 @@ export default function App() {
                     }}
                   />
                   {session?.origin === "cell" && editingHere && acList}
+                  {editingHere && session?.complete && session.complete.entry.length > session.text.length && session.complete.shown === session.complete.typed && session.text === session.complete.typed && (
+                    <div className="entry-hint">{session.complete.entry}</div>
+                  )}
                 </div>
                 );
               }}
               onCellDown={onCellDown}
               onCellDrag={onCellDrag}
               onCellUp={() => {
+                fnHelp.pickUp();
+                if (fnHelp.picking()) return;
                 drag.current = null;
                 const lc = linkClick.current;
                 linkClick.current = null;
@@ -3423,9 +3779,15 @@ export default function App() {
                 if (st) await afterChange(st);
               }}
               pageBreaks={pageBreakLines}
+              pagePreview={previewing ? pageLayout?.preview : null}
+              onPageDrag={(drag) => {
+                if (!pageLayout || !pageSetupState) return;
+                const next = dragPageLine(pageSetupState, pageLayout.preview, drag, pageLayout.pages);
+                if (next) void changePageSetup(next);
+              }}
               onListButton={(x, y) => setListOpen({ x, y })}
               onDoubleClick={async (h) => {
-                if (sessionRef.current) return;
+                if (sessionRef.current || fnHelp.picking()) return;
                 moveTo({ r: h.r, c: h.c });
                 // In a pivot table a value shows its source rows and a group's label collapses it.
                 const t = tabRef.current;
@@ -3531,6 +3893,16 @@ export default function App() {
                       }
                     />
                     {source instanceof SheetSource && <TraceLayer arrows={arrows} sheet={source.sheet} geo={geo} />}
+                    {source instanceof SheetSource && (
+                      <ErrorLayer
+                        sheet={source.sheet}
+                        version={source.version}
+                        geo={geo}
+                        prefs={errorPrefs}
+                        focus={selection.focus}
+                        onMenu={(x, y, error) => setMenu({ x, y, items: errorMenu(error, range(), errorActions(source.sheet)) })}
+                      />
+                    )}
                     <ShapeLayer
                       shapes={shapes}
                       geo={geo}
@@ -3575,11 +3947,17 @@ export default function App() {
                         focusGrid();
                       }}
                       onChange={(p) => void updatePicture(p)}
+                      face={(p) => {
+                        const data = linkedFaces.get(p.id);
+                        return data ? <PictureFace data={data} width="100%" height="100%" /> : null;
+                      }}
+                      onOpen={(p) => void openPictureSource(p)}
                       onContextMenu={(p, x, y) =>
                         setMenu({
                           x,
                           y,
                           items: [
+                            ...(p.link ? [{ label: "원본으로 이동", disabled: p.link === "#REF!", onClick: () => void openPictureSource(p) }] : []),
                             { label: "원래 크기로", onClick: () => void resetPictureSize(p) },
                             {
                               label: "가로세로 비율 맞추기",
@@ -3779,7 +4157,8 @@ export default function App() {
             return (
             <button
               key={`s${i}`}
-              className={`tab ${on ? "on" : ""} ${dragOver === i ? "dragover" : ""}`}
+              className={`tab ${on ? "on" : ""} ${group.indices.includes(i) ? "grouped" : ""} ${dragOver === i ? "dragover" : ""}`}
+              aria-selected={on || group.indices.includes(i)}
               style={meta?.color ? (on ? { boxShadow: `inset 0 -3px 0 ${meta.color}` } : { background: meta.color, color: "#fff" }) : undefined}
               draggable
               onDragStart={(e) => {
@@ -3807,14 +4186,13 @@ export default function App() {
                 setDragOver(null);
               }}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                const s = sessionRef.current;
-                switchTab({ kind: "sheet", index: i }, !!s && pointable(s));
-              }}
+              onClick={(e) => void clickSheetTab(i, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
               onDoubleClick={() => renameSheet(i)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                const at = { x: e.clientX, y: e.clientY - 240 };
+                // A tab outside the group is selected alone first, as in Excel.
+                if (group.indices.length && !group.indices.includes(i)) switchTab({ kind: "sheet", index: i });
+                const at = { x: e.clientX, y: e.clientY - 280 };
                 setMenu({
                   x: at.x,
                   y: at.y,
@@ -3828,6 +4206,9 @@ export default function App() {
                     { separator: true },
                     { label: "숨기기", disabled: visible <= 1, onClick: () => hideSheet(i) },
                     { label: "숨기기 취소...", disabled: !anyHidden, onClick: () => setSheetDialog({ kind: "unhide" }) },
+                    { separator: true },
+                    { label: "모든 시트 선택", disabled: visible <= 1, onClick: () => void selectAllSheets(i) },
+                    { label: "시트 그룹 해제", disabled: !group.indices.includes(i), onClick: () => group.apply([]) },
                   ],
                 });
               }}
@@ -3900,7 +4281,13 @@ export default function App() {
       </footer>
 
       <footer className="statusbar">
-        <span className="mode">{mode}</span>
+        <span className="mode">{tr(mode)}</span>
+        {grouped && (
+          <span className="sheet-group" role="status">
+            <b>{tr("[그룹]")}</b> {tr("선택한 시트")} {group.indices.length} · {tr("편집이 모든 선택한 시트에 적용됩니다")}
+            <button onClick={() => group.apply([])}>{tr("시트 그룹 해제")}</button>
+          </span>
+        )}
         {message && (
           <span className={message.error ? "msg err" : "msg"} onClick={() => setMessage(null)} title={message.text}>
             {message.text}
@@ -3952,6 +4339,7 @@ export default function App() {
             {selStats.numeric_count > 0 && <span>{tr("합계:")} {formatNumber(selStats.sum)}</span>}
           </>
         )}
+        {tab.kind === "sheet" && <PageViewButtons preview={previewing} onChange={showPreview} />}
         <span className="zoom">
           <button onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 10) / 10))}>−</button>
           <input type="range" min={10} max={400} value={Math.round(zoom * 100)} onChange={(e) => setZoom(Number(e.target.value) / 100)} />
@@ -3964,6 +4352,8 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <DataJobProgress active={dataJob || gridBusy} />
+      {fnHelp.tip(session, !!ac, editingHere)}
+      {fnHelp.dialogs}
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}
@@ -4029,6 +4419,37 @@ export default function App() {
             if (st) await afterChange(st);
             focusGrid();
           }}
+        />
+      )}
+      {pickList && (
+        <ListDropdown
+          x={pickList.x}
+          y={pickList.y}
+          items={pickList.items}
+          current={detail?.text ?? ""}
+          onClose={() => {
+            setPickList(null);
+            focusGrid();
+          }}
+          onPick={async (v) => {
+            setPickList(null);
+            setSession(null);
+            focusGrid();
+            const f = selectionRef.current.focus;
+            // An apostrophe keeps a text such as "1-2" or "=a" a text.
+            const st = await onSheetOnly("입력", (s) => api.setCell(s, f.r, f.c, /^[=+\-'\d]/.test(v) ? `'${v}` : v));
+            if (st) await afterChange(st);
+          }}
+        />
+      )}
+      {typingOpen && (
+        <AutoCorrectDialog
+          options={typing}
+          onChange={(o) => {
+            setTyping(o);
+            saveTyping(o);
+          }}
+          onClose={() => setTypingOpen(false)}
         />
       )}
       {listOpen && listItems && (
@@ -4326,7 +4747,7 @@ export default function App() {
         />
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
-      {spellOpen && tabRef.current.kind === "sheet" && (
+      {spellOpen && !group.indices.length && tabRef.current.kind === "sheet" && (
         <SpellDialog
           sheet={tabRef.current.index}
           row={selectionRef.current.focus.r}
@@ -4570,9 +4991,38 @@ export default function App() {
       {dialog?.kind === "evaluate" && (
         <EvaluateDialog
           sheet={dialog.sheet}
-          sheetName={sheetName(dialog.sheet)}
+          sheetName={sheetName}
           row={dialog.row}
           col={dialog.col}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "errorCheck" && (
+        <ErrorCheckDialog
+          sheet={dialog.sheet}
+          rules={errorPrefs.rules}
+          actions={errorActions(dialog.sheet)}
+          onSelect={(r, c) => moveTo({ r, c })}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "errorOptions" && (
+        <ErrorOptionsDialog
+          prefs={errorPrefs}
+          onChange={(p) => {
+            saveErrorPrefs(p);
+            setErrorPrefs(p);
+          }}
+          onReset={async () => {
+            const t = tabRef.current;
+            if (t.kind === "sheet" && (await run("무시한 오류 다시 설정", () => api.resetIgnoredErrors(t.index))) !== undefined) await afterChange();
+          }}
           onClose={() => {
             setDialog(null);
             focusGrid();
@@ -4659,6 +5109,7 @@ export default function App() {
         <PrintPreviewDialog
           job={printState.job}
           setup={printState.setup}
+          groupCount={group.indices.length}
           selectionOnly={printState.selection}
           hasSelection={(() => {
             const rg = range();
@@ -4685,9 +5136,19 @@ export default function App() {
           }}
         />
       )}
-      {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} />}
+      {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} sheets={printGroup ?? undefined} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
       {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} features={xlsxPrompt.features} onChoose={xlsxPrompt.resolve} />}
+      {cellMoves.dialog}
+      {fillAcrossOpen && (
+        <FillAcrossDialog
+          onClose={() => setFillAcrossOpen(false)}
+          onOk={(what) => {
+            setFillAcrossOpen(false);
+            void fillAcross(what);
+          }}
+        />
+      )}
       {sheetDialog?.kind === "move" && info && (
         <MoveCopyDialog
           tabs={info.tabs}

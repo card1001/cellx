@@ -1,7 +1,7 @@
 // 리본 탭 옆의 명령 검색 상자(Alt+Q).
 import { useEffect, useRef, useState } from "react";
 import { searchCommands, type Command, type Reveal } from "../commandSearch";
-import { tr } from "../i18n";
+import { loadLocale, tr } from "../i18n";
 
 const RECENT_KEY = "cellx.recentCommands";
 const RECENT_MAX = 8;
@@ -57,6 +57,12 @@ export function CommandSearch(props: { build(): Command[]; openTab(tab: string):
   const list = useRef<HTMLDivElement>(null);
   /** 검색 상자로 오기 전에 입력을 받던 곳(격자나 수식 입력줄). */
   const back = useRef<HTMLElement | null>(null);
+
+  // 영어 이름으로도 찾으므로, 처음 열 때 영어 사전을 읽고 다시 그린다.
+  const [, setEnglish] = useState(false);
+  useEffect(() => {
+    if (open) loadLocale("en-US").then(() => setEnglish(true), () => {});
+  }, [open]);
 
   const recent = open ? loadRecent() : [];
   const results = open ? searchCommands(props.build(), query, recent).slice(0, SHOWN_MAX) : [];

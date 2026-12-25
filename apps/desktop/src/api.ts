@@ -1,5 +1,7 @@
 // Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
 import { invoke } from "@tauri-apps/api/core";
+import { withSheetGroup } from "./sheetGroup";
+import { tr } from "./i18n";
 
 export type Scalar =
   | { t: "Empty" }
@@ -9,6 +11,9 @@ export type Scalar =
   | { t: "Error"; v: string };
 
 /** Why Excel would refuse a typed formula (see `Workbook::formula_problem`). */
+/** 함수 인수 창의 미리 보기 결과. */
+export type FormulaPreview = { kind: "value"; text: string; error: boolean } | { kind: "invalid" } | { kind: "skipped" };
+
 export type FormulaProblem = { kind: "syntax" } | { kind: "too_many"; function: string } | { kind: "too_few"; function: string };
 
 export interface BorderView {
@@ -171,10 +176,38 @@ export interface TraceArea {
   col2: number;
 }
 
+/** A rule of 오류 검사, named as in xlsx `ignoredError`. */
+export type ErrorRule =
+  | "evalError"
+  | "calculatedColumn"
+  | "formula"
+  | "formulaRange"
+  | "numberStoredAsText"
+  | "twoDigitTextYear"
+  | "unlockedFormula"
+  | "emptyCellReference";
+
+export interface CellError {
+  row: number;
+  col: number;
+  rule: ErrorRule;
+  fix: string | null;
+}
+
 /** One step of 수식 계산: `text` marks the next part with \u0002 … \u0003. */
 export interface EvalStep {
   text: string;
   value: string;
+  /** The cell the marked part refers to (들어가기). */
+  target?: StepTarget | null;
+}
+
+export interface StepTarget {
+  sheet: number;
+  row: number;
+  col: number;
+  /** What the cell holds, when that is not a formula. */
+  constant: string | null;
 }
 
 export interface FormulaNode {
@@ -344,6 +377,8 @@ export interface Picture {
   anchor: ChartAnchor;
   /** Width ÷ height of the image itself. */
   ratio: number;
+  /** 연결된 그림: the cells it shows (`Sheet2!$A$1:$B$2`), or `#REF!`. */
+  link?: string | null;
 }
 
 export type ChartGrouping = "Clustered" | "Stacked" | "Percent";
@@ -881,6 +916,10 @@ export interface OutlineView {
 }
 
 export type SubtotalFn = "Sum" | "Count" | "Average" | "Max" | "Min";
+
+/** Which way cells move when others are inserted or deleted. */
+export type ShiftHow = "horizontal" | "vertical" | "rows" | "columns";
+export type TableEdit = "insert_before" | "insert_after" | "delete";
 
 export interface TableView {
   name: string;
@@ -1585,7 +1624,7 @@ export interface InspectCategory {
   warnings: { code: string; count: number }[];
 }
 
-export const api = {
+const commands = {
   inspectDocument: () => invoke<InspectCategory[]>("inspect_document"),
   removeInspected: (category: string) => invoke<BookInfo>("remove_inspected", { category }),
   bookInfo: () => invoke<BookInfo>("book_info"),
@@ -1652,6 +1691,13 @@ export const api = {
   addCustomView: (name: string, active: number, zoom: number) => invoke<unknown>("add_custom_view", { name, active, zoom }),
   deleteCustomView: (name: string) => invoke<void>("delete_custom_view", { name }),
   showCustomView: (name: string) => invoke<number>("show_custom_view", { name }),
+  checkErrors: (sheet: number, range: Range, rules: ErrorRule[]) => invoke<CellError[]>("check_errors", { sheet, range, rules }),
+  scanErrors: (sheet: number, fromRow: number, rules: ErrorRule[]) =>
+    invoke<{ errors: CellError[]; next_row: number | null }>("scan_errors", { sheet, fromRow, rules }),
+  fixErrors: (sheet: number, range: Range, rule: ErrorRule, century: number) =>
+    invoke<void>("fix_errors", { sheet, range, rule, century }),
+  ignoreErrors: (sheet: number, range: Range, rules: ErrorRule[]) => invoke<void>("ignore_errors", { sheet, range, rules }),
+  resetIgnoredErrors: (sheet: number) => invoke<void>("reset_ignored_errors", { sheet }),
   formulaSteps: (sheet: number, row: number, col: number) => invoke<EvalStep[]>("formula_steps", { sheet, row, col }),
   formulaDependencyGraph: () => invoke<FormulaDependencyGraph>("formula_dependency_graph"),
   cellDetail: (sheet: number, row: number, col: number) => invoke<CellDetail>("cell_detail", { sheet, row, col }),
@@ -1667,6 +1713,9 @@ export const api = {
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
+  columnEntries: (sheet: number, row: number, col: number) => invoke<string[]>("column_entries", { sheet, row, col }),
+  autocorrectCell: (sheet: number, row: number, col: number, before: string, options: import("./autocorrect").AutoCorrectOptions) =>
+    invoke<RecalcStats | null>("autocorrect_cell", { sheet, row, col, before, options }),
   setRichText: (sheet: number, row: number, col: number, runs: TextRun[]) => invoke<RecalcStats>("set_rich_text", { sheet, row, col, runs }),
   calculatedColumnOffer: (sheet: number, row: number, col: number) =>
     invoke<Range | null>("calculated_column_offer", { sheet, row, col }),
@@ -1691,6 +1740,13 @@ export const api = {
   formatRanges: (sheet: number, ranges: Range[], change: FormatChange) => invoke<RecalcStats>("format_ranges", { sheet, ranges, change }),
   editLines: (sheet: number, rows: boolean, ranges: Range[], change: LineEdit) =>
     invoke<RecalcStats>("edit_lines", { sheet, rows, ranges, change }),
+  /** 셀 삽입·삭제: the other cells of the rows or columns move. */
+  moveCells: (sheet: number, ranges: Range[], insert: boolean, how: ShiftHow) => invoke<RecalcStats>("move_cells", { sheet, ranges, insert, how }),
+  /** 복사한 셀 삽입, 잘라낸 셀 삽입 at a cell. */
+  insertCopied: (sheet: number, row: number, col: number, right: boolean) => invoke<RecalcStats>("insert_copied", { sheet, row, col, right }),
+  /** Rows (or columns) of the table around `range`. */
+  editTableLines: (sheet: number, range: Range, rows: boolean, change: TableEdit) =>
+    invoke<RecalcStats>("edit_table_lines", { sheet, range, rows, change }),
   goToSpecial: (sheet: number, ranges: Range[], row: number, col: number, kind: GoToKind) =>
     invoke<GoToResult>("go_to_special", { sheet, ranges, row, col, kind }),
   copyRanges: (sheet: number, ranges: Range[], cut: boolean) => invoke<string>("copy_ranges", { sheet, ranges, cut }),
@@ -1724,6 +1780,10 @@ export const api = {
   recoveryOpen: (id: string, password: string | null = null) => invoke<BookInfo>("recovery_open", { id, password }),
   recoveryDiscard: (id: string) => invoke<void>("recovery_discard", { id }),
   pictures: (sheet: number) => invoke<Picture[]>("pictures", { sheet }),
+  addRangePicture: (sheet: number, row: number, col: number, data: string, width: number, height: number, source: [number, { r0: number; c0: number; r1: number; c1: number }] | null) =>
+    invoke<Picture>("add_range_picture", { sheet, row, col, data, width, height, source }),
+  linkedPictures: () => invoke<Picture[]>("linked_pictures"),
+  setPictureSnapshot: (id: number, data: string) => invoke<void>("set_picture_snapshot", { id, data }),
   pictureData: (id: number) => invoke<string>("picture_data", { id }),
   addPictureFile: (sheet: number, row: number, col: number, path: string) => invoke<Picture>("add_picture_file", { sheet, row, col, path }),
   addPictureData: (sheet: number, row: number, col: number, data: string) => invoke<Picture>("add_picture_data", { sheet, row, col, data }),
@@ -1785,6 +1845,8 @@ export const api = {
   validationAt: (sheet: number, row: number, col: number) => invoke<Validation | null>("validation_at", { sheet, row, col }),
   /** One rule over all the ranges; null takes the rules there away. */
   setValidation: (sheet: number, ranges: Range[], rule: Validation | null) => invoke<RecalcStats>("set_validation_of", { sheet, ranges, rule }),
+  previewFormula: (sheet: number, row: number, col: number, expression: string) =>
+    invoke<FormulaPreview>("preview_formula", { sheet, row, col, expression }),
   formulaProblem: (sheet: number, row: number, col: number, input: string) =>
     invoke<FormulaProblem | null>("formula_problem", { sheet, row, col, input }),
   validateInput: (sheet: number, row: number, col: number, input: string) =>
@@ -1830,6 +1892,8 @@ export const api = {
   setLocked: (sheet: number, range: Range, locked: boolean) => invoke<RecalcStats>("set_locked", { sheet, range, locked }),
   pageSetup: (sheet: number) => invoke<PageSetup>("page_setup", { sheet }),
   setPageSetup: (setup: PageSetup) => invoke<void>("set_page_setup", { setup }),
+  pageView: (sheet: number) => invoke<{ preview: boolean; zoom: number | null }>("page_view", { sheet }),
+  setPageView: (sheet: number, view: { preview: boolean; zoom: number | null }) => invoke<void>("set_page_view", { sheet, view }),
   insertPageBreak: (sheet: number, row: number, col: number) => invoke<void>("insert_page_break", { sheet, row, col }),
   removePageBreak: (sheet: number, row: number, col: number) => invoke<void>("remove_page_break", { sheet, row, col }),
   resetPageBreaks: (sheet: number) => invoke<void>("reset_page_breaks", { sheet }),
@@ -1971,7 +2035,13 @@ export const api = {
   measurePreview: (expression: string, decimals: number | null) => invoke<string>("measure_preview", { expression, decimals }),
   dataJobProgress: () => invoke<DataJobStatus | null>("data_job_progress"),
   cancelDataJob: () => invoke<boolean>("cancel_data_job"),
+  /** 채우기 → 시트 그룹: from `sheet` to the other grouped sheets. */
+  fillAcross: (_sheet: number, _range: Range, _what: "all" | "contents" | "formats"): Promise<RecalcStats> =>
+    Promise.reject(tr("먼저 시트 탭을 Ctrl+클릭해 시트를 두 개 이상 선택하세요.")),
 };
+
+/** The commands, with 시트 그룹 applied (see `sheetGroup.ts`). */
+export const api = withSheetGroup(commands, (command, args) => invoke(command, args));
 
 /** A long data-sheet command (import, export, query) while it runs. */
 export interface DataJobStatus {

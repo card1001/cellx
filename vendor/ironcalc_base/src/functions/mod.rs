@@ -15,7 +15,7 @@ pub(crate) mod eta;
 mod financial;
 mod groupby;
 mod information;
-mod logical;
+pub(crate) mod logical;
 pub(crate) mod lookup_cache;
 mod lookup_and_reference;
 mod macros;
