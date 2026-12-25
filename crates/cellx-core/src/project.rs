@@ -24,8 +24,6 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
@@ -35,6 +33,7 @@ use crate::extras::ChartKind;
 use crate::error::{CellxError, Result};
 use crate::extras::PivotDef;
 use crate::report::ReportSpec;
+use crate::tempdir::WorkDir;
 use crate::workbook::{BridgeCell, Workbook};
 use crate::transform::TransformPipeline;
 
@@ -201,19 +200,11 @@ struct StoredBridge {
     formula: String,
 }
 
-/// A fresh working directory for a project's data engine file.
+/// A fresh working directory. Nothing removes it: use [`WorkDir`] for one that
+/// goes when it is no longer needed.
 pub fn new_work_dir() -> Result<PathBuf> {
-    // Two threads can read the same time.
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir()
-        .join("cellx")
-        .join(format!("{}-{nanos}-{count}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = crate::tempdir::root().join(crate::tempdir::unique_name());
+    crate::tempdir::create_private(&dir)?;
     Ok(dir)
 }
 
@@ -329,8 +320,7 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         return Err(crate::crypt::data_sheets_refused());
     }
     if !protected && wb.data_path().is_none() {
-        let dir = new_work_dir()?;
-        wb.persist_data_to(&dir.join("data.duckdb"))?;
+        wb.persist_data_to_work_dir()?;
     }
     wb.recalc()?;
     let data_path = if protected {
@@ -511,12 +501,12 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
         // No data sheets, so nothing to unpack to disk.
         (DataStore::open_in_memory()?, None)
     } else {
-        let dir = new_work_dir()?;
-        let data_path = dir.join("data.duckdb");
+        let dir = WorkDir::new()?;
+        let data_path = dir.path().join("data.duckdb");
         // The data file goes straight to disk, whatever its size: it is opened
         // from there anyway, and going through memory only cost RAM.
         extract_entry(&mut zip, "data.duckdb", &data_path)?;
-        (DataStore::open(&data_path)?, Some(data_path))
+        (DataStore::open_in_work_dir(&data_path, dir)?, Some(data_path))
     };
 
     let stored: Vec<StoredBridge> = serde_json::from_slice(&read_entry(&mut zip, "bridges.json")?).map_err(json_err)?;
