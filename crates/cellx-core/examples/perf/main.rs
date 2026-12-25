@@ -3,6 +3,8 @@
 //!
 //!   perf <start|values|styles|cf|data> <fixture folder> <work folder>
 //!
+//! `open` and `save` do only that, several times, for a profiler.
+//!
 //! Prints `name<TAB>value` lines: milliseconds, or MB for `메모리`/`크기`.
 //! The same file is built against older commits, so it only uses functions
 //! that have been there for long, and makes arguments whose structs have
@@ -199,6 +201,21 @@ fn data(r: &Report, work: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Opens (or opens once and saves) each file several times.
+fn repeat(fixtures: &Path, work: &Path, save: bool) -> Result<()> {
+    for file in ["values.xlsx", "styles.xlsx", "cf.xlsx"] {
+        let mut wb = Workbook::open_xlsx(&fixtures.join(file))?;
+        for _ in 0..5 {
+            if save {
+                wb.save_xlsx(&work.join("out.xlsx"))?;
+            } else {
+                wb = black_box(Workbook::open_xlsx(&fixtures.join(file))?);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [scenario, fixtures, work] = &args[..] else {
@@ -213,6 +230,8 @@ fn main() -> Result<()> {
         "styles" => styled(&Report("서식 4,000가지"), &fixtures.join("styles.xlsx"), &work),
         "cf" => styled(&Report("조건부 서식 400개"), &fixtures.join("cf.xlsx"), &work),
         "data" => data(&Report("데이터 시트 200만 행"), &work),
+        "open" => repeat(&fixtures, &work, false),
+        "save" => repeat(&fixtures, &work, true),
         other => panic!("unknown scenario {other}"),
     }
 }

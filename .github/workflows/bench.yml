@@ -23,6 +23,10 @@ on:
       scenarios:
         description: 커밋 비교에서 잴 것 (start,values,styles,cf,data)
         default: "start,values,styles,cf,data"
+      profile:
+        description: 커밋 비교 뒤 마지막 커밋의 xlsx 열기·저장을 perf로 분석
+        type: boolean
+        default: false
   schedule:
     - cron: "17 18 * * 0" # Monday 03:17 KST
 
@@ -74,12 +78,23 @@ jobs:
           python3 scripts/perf/compare.py "${args[@]}" --fixtures "$RUNNER_TEMP/fixtures" --rounds "$ROUNDS" \
             --scenarios "$SCENARIOS" --markdown compare.md --json compare.json
           cat compare.md >> "$GITHUB_STEP_SUMMARY"
+      - name: 열기·저장 분석
+        if: ${{ inputs.profile }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          ref=${REFS##* }
+          for what in open save; do
+            perf record -e cpu-clock -F 999 -o "$what.data" "$RUNNER_TEMP/perf/$ref/perf" "$what" "$RUNNER_TEMP/fixtures" "$RUNNER_TEMP/work"
+            { echo "### $what"; perf report -i "$what.data" --stdio --percent-limit 0.7 --sort comm,symbol 2>/dev/null | grep -v '^#' | grep -v '^$' | cut -c1-170; } | tee -a profile.txt
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: compare-${{ github.run_id }}
           path: |
             compare.md
             compare.json
+            profile.txt
 
   scale:
     name: 대용량 처리 측정
