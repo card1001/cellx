@@ -13,6 +13,7 @@ use crate::fill_series::SeriesOptions;
 use crate::multi_range::{ClearWhat, FormatChange, LineEdit};
 use crate::objects::{PasteSpecial, PasteWhat};
 use crate::paste::PasteTable;
+use ironcalc_base::types::TextRun;
 use crate::refs::Axis;
 use crate::sheetopts::PageSetup;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
@@ -42,6 +43,8 @@ pub enum PageBreakEdit {
 pub enum GroupEdit {
     SetCell { row: i32, col: i32, input: String },
     SetCells { cells: Vec<(i32, i32, String)> },
+    /// Text whose parts have their own fonts (서식 있는 텍스트).
+    SetRichText { row: i32, col: i32, runs: Vec<TextRun> },
     FillRanges { ranges: Vec<CellRange>, row: i32, col: i32, input: String },
     Clear { ranges: Vec<CellRange>, what: ClearWhat },
     Format { ranges: Vec<CellRange>, change: FormatChange },
@@ -154,6 +157,7 @@ impl Workbook {
         match edit {
             E::SetCell { row, col, input } => drop(self.set_input(sheet, *row, *col, input)?),
             E::SetCells { cells } => drop(self.set_inputs(sheet, cells)?),
+            E::SetRichText { row, col, runs } => drop(self.set_rich_text(sheet, *row, *col, runs.clone())?),
             E::FillRanges { ranges, row, col, input } => drop(self.fill_ranges(sheet, ranges, (*row, *col), input)?),
             E::Clear { ranges, what } => drop(self.clear_ranges(sheet, ranges, *what)?),
             E::Format { ranges, change } => drop(self.format_ranges(sheet, ranges, change)?),
@@ -257,9 +261,12 @@ impl Workbook {
             }
             for (row, col) in cells {
                 let input = self.input(active, row, col)?;
+                let rich = self.model().rich_index(active, row, col);
                 if self.input(sheet, row, col)? != input {
                     self.write_input(sheet, row, col, &input, true)?;
                 }
+                // The fonts of a text's parts are part of its contents.
+                self.follow_runs(sheet, row, col, rich)?;
             }
         }
         Ok(())
@@ -350,6 +357,12 @@ mod tests {
         (0..wb.sheet_names().len() as u32).map(|s| wb.input(s, row, col).unwrap()).collect()
     }
 
+    impl Workbook {
+        fn style_of(&self, sheet: u32, row: i32, col: i32) -> String {
+            format!("{:?}", self.um.get_cell_style(sheet, row, col).unwrap())
+        }
+    }
+
     fn set(row: i32, col: i32, input: &str) -> GroupEdit {
         GroupEdit::SetCell { row, col, input: input.into() }
     }
@@ -438,6 +451,33 @@ mod tests {
     }
 
     #[test]
+    fn letter_and_cell_formats_reach_every_sheet_in_one_step() {
+        let mut wb = three();
+        let runs: Vec<TextRun> = serde_json::from_str(r#"[{"text":"ab","font":{"b":true}},{"text":"cd"}]"#).unwrap();
+        wb.group_edit(&[0, 1], 0, &GroupEdit::SetRichText { row: 1, col: 1, runs }).unwrap();
+        let rich = |wb: &Workbook, s: u32| wb.detail(s, 1, 1).unwrap().runs.is_some();
+        assert!(rich(&wb, 0) && rich(&wb, 1) && !rich(&wb, 2));
+        wb.undo().unwrap();
+        assert_eq!(inputs(&wb, 1, 1), ["", "", ""]);
+        wb.redo().unwrap();
+        assert!(rich(&wb, 1));
+
+        // 채우기 → 시트 그룹 takes the fonts of the letters along.
+        wb.group_edit(&[0, 2], 0, &GroupEdit::FillAcross { range: r(1, 1, 1, 1), what: FillAcross::Contents }).unwrap();
+        assert!(rich(&wb, 2));
+
+        for (path, value) in [("alignment.horizontal", "distributed"), ("alignment.indent", "2"), ("alignment.text_rotation", "45")] {
+            let before = wb.style_of(2, 3, 3);
+            wb.group_edit(&[0, 2], 0, &GroupEdit::SetStyle { range: r(3, 3, 3, 3), path: path.into(), value: value.into() }).unwrap();
+            assert_eq!(wb.style_of(0, 3, 3), wb.style_of(2, 3, 3), "{path}");
+            assert_ne!(wb.style_of(2, 3, 3), before, "{path}");
+            assert_eq!(wb.style_of(1, 3, 3), before, "{path}");
+            wb.undo().unwrap();
+            assert_eq!(wb.style_of(2, 3, 3), before, "{path}");
+        }
+    }
+
+    #[test]
     fn tabs_move_copy_delete_together() {
         let mut wb = three();
         let names = wb.sheet_names();
@@ -465,6 +505,7 @@ mod tests {
         let mut edits: Vec<String> = [
             r#""op":"set_cell","row":1,"col":1,"input":"x""#,
             r#""op":"set_cells","cells":[[1,1,"x"]]"#,
+            r#""op":"set_rich_text","row":1,"col":1,"runs":[{"text":"a","font":{"b":true}},{"text":"b"}]"#,
             r#""op":"replace_all","find":"a","replace":"b","match_case":false,"whole_cell":false"#,
             r#""op":"replace_in_cell","row":1,"col":1,"find":"a","replace":"b","match_case":false,"whole_cell":false"#,
             r#""op":"paste","row":1,"col":1,"text":"x","internal":true"#,

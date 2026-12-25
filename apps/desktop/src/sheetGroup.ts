@@ -74,6 +74,7 @@ const lines = (op: string): Fan => cells(([, at, count]) => ({ op, at, count }))
 
 const FAN: Record<string, Fan> = {
   setCell: cells(([, row, col, input]) => ({ op: "set_cell", row, col, input })),
+  setRichText: cells(([, row, col, runs]) => ({ op: "set_rich_text", row, col, runs })),
   setCells: cells(([, list]) => ({ op: "set_cells", cells: list })),
   fillRanges: cells(([, ranges, row, col, input]) => ({ op: "fill_ranges", ranges, row, col, input })),
   clearRanges: cells(([, ranges, what]) => ({ op: "clear", ranges, what })),

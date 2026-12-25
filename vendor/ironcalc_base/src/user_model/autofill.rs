@@ -517,6 +517,10 @@ impl<'a> UserModel<'a> {
                     new_value: target_value.to_string(),
                     old_value: Box::new(old_value),
                 });
+                if possible_progression.is_none() {
+                    let rich = self.model.rich_index(sheet, source_row, column);
+                    self.keep_rich_diff(sheet, row, column, rich, &mut diff_list);
+                }
 
                 self.fill_cell_link(sheet, source_row, column, row, column, &mut diff_list)?;
 
@@ -700,6 +704,10 @@ impl<'a> UserModel<'a> {
                     new_value: target_value.to_string(),
                     old_value: Box::new(old_value),
                 });
+                if possible_progression.is_none() {
+                    let rich = self.model.rich_index(sheet, row, source_column);
+                    self.keep_rich_diff(sheet, row, column, rich, &mut diff_list);
+                }
 
                 self.fill_cell_link(sheet, row, source_column, row, column, &mut diff_list)?;
 

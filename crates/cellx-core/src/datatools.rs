@@ -629,6 +629,7 @@ impl Workbook {
     ) -> Result<()> {
         let width = (r.c1 - r.c0 + 1) as usize;
         let height = (r.r1 - r.r0 + 1) as usize;
+        let rich = self.rich_block(sheet, r);
         for i in 0..height {
             let row = r.r0 + i as i32;
             for j in 0..width {
@@ -648,6 +649,14 @@ impl Workbook {
                     self.bridges.remove(&(sheet, row, col));
                 } else {
                     self.write_input(sheet, row, col, &text, true)?;
+                }
+            }
+        }
+        // Text whose parts have their own fonts goes along with its row.
+        if !rich.is_empty() {
+            for (i, (orig, _, _)) in rows.iter().enumerate() {
+                for col in r.c0..=r.c1 {
+                    self.follow_runs(sheet, r.r0 + i as i32, col, rich.get(&(*orig, col)).copied())?;
                 }
             }
         }

@@ -584,7 +584,12 @@ impl<'a> Model<'a> {
                 &formula_or_value,
             )?;
         } else {
+            let rich = self.rich_index(sheet, source_row, source_column);
             self.set_user_input(sheet, target_row, target_column, formula_or_value)?;
+            // CellX: the text keeps the fonts of its parts.
+            if let Some(si) = rich {
+                self.set_string_index(sheet, target_row, target_column, si);
+            }
         }
 
         let worksheet = self.workbook.worksheet_mut(sheet)?;
@@ -1211,6 +1216,7 @@ impl<'a> Model<'a> {
                 .ok_or("Expected Cell to exist")?
                 .into_owned();
             let style_idx = cell.get_style();
+            let rich = self.rich_index(sheet, r.row, column);
             let formula_or_value =
                 self.get_cell_formula(sheet, r.row, column)?
                     .unwrap_or_else(|| {
@@ -1259,7 +1265,7 @@ impl<'a> Model<'a> {
                 }
             }
 
-            original_cells.push((r.row, formula_or_value, style_idx, array));
+            original_cells.push((r.row, formula_or_value, style_idx, array, rich));
             let ws = self.workbook.worksheet_mut(sheet)?;
             ws.remove_cell(r.row, column)?;
         }
@@ -1296,11 +1302,14 @@ impl<'a> Model<'a> {
                     .set_column_width_and_style(c + 1, w, h, s)?;
             }
         }
-        for (r, value, style_idx, array) in original_cells {
+        for (r, value, style_idx, array, rich) in original_cells {
             if let Some(a) = array {
                 self.set_user_array_formula(sheet, r, target_column, a.0, a.1, &value)?;
             } else {
                 self.set_user_input(sheet, r, target_column, value)?;
+                if let Some(si) = rich {
+                    self.set_string_index(sheet, r, target_column, si);
+                }
             }
             self.workbook
                 .worksheet_mut(sheet)?
@@ -1364,6 +1373,7 @@ impl<'a> Model<'a> {
                 .ok_or("Expected Cell to exist")?
                 .into_owned();
             let style_idx = cell.get_style();
+            let rich = self.rich_index(sheet, row, *c);
             let formula_or_value = self.get_cell_formula(sheet, row, *c)?.unwrap_or_else(|| {
                 cell.get_localized_text(&self.workbook.shared_strings, self.locale, self.language)
             });
@@ -1404,7 +1414,7 @@ impl<'a> Model<'a> {
                     array = Some(*r);
                 }
             }
-            original_cells.push((*c, formula_or_value, style_idx, array));
+            original_cells.push((*c, formula_or_value, style_idx, array, rich));
             let ws = self.workbook.worksheet_mut(sheet)?;
             ws.remove_cell(row, *c)?;
         }
@@ -1423,7 +1433,7 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        for (c, value, style_idx, array) in original_cells {
+        for (c, value, style_idx, array, rich) in original_cells {
             if let Some(array_range) = array {
                 self.set_user_array_formula(
                     sheet,
@@ -1435,6 +1445,9 @@ impl<'a> Model<'a> {
                 )?;
             } else {
                 self.set_user_input(sheet, target_row, c, value)?;
+                if let Some(si) = rich {
+                    self.set_string_index(sheet, target_row, c, si);
+                }
             }
             self.workbook
                 .worksheet_mut(sheet)?

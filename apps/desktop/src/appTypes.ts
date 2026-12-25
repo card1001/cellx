@@ -27,6 +27,8 @@ export interface Session {
   point: PointRef | null;
   /** The 시트 그룹 the entry goes to, as it was when it was entered. */
   group?: number[];
+  /** The fonts of the text's parts when the edit began; what stays keeps them. */
+  runs?: import("./api").TextRun[];
 }
 
 /** 서식 복사: the source picked from a sheet; `locked` keeps the brush on. */

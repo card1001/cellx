@@ -65,6 +65,32 @@ export interface CellStyle extends StyleExtras {
   icon?: { name: string; color: string; count: number; max: number; show_value: boolean };
 }
 
+/** The font of a part of a text, as the file has it. */
+export interface RunFont {
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+  u_kind?: "single" | "double" | "singleAccounting" | "doubleAccounting";
+  strike?: boolean;
+  sz?: number;
+  /** `#RRGGBB`, or a theme color as `[index, tint]`. */
+  color?: string | [number, number] | null;
+  vert_align?: "baseline" | "superscript" | "subscript";
+  name?: string;
+  family?: number;
+  charset?: number;
+  scheme?: string;
+  effects?: Record<string, boolean>;
+}
+
+/** A part of a cell's text (서식 있는 텍스트). No font: the cell's own. */
+export interface TextRun {
+  text: string;
+  font?: RunFont;
+  /** The font's color as `#RRGGBB`. */
+  color?: string;
+}
+
 /** The parts of a cell's format that few cells have (`cell_format.rs`). */
 export interface StyleExtras {
   underline_kind?: "double" | "singleAccounting" | "doubleAccounting";
@@ -959,6 +985,8 @@ export interface CellView {
   style?: CellStyle;
   /** The number, when shown in the General format: fitted to the column width. */
   general?: number;
+  /** The parts of a text that have their own fonts. */
+  runs?: TextRun[];
   /** The cell is drawn as a checkbox: checked or not. */
   checkbox?: boolean;
 }
@@ -1001,6 +1029,9 @@ export interface CellDetail {
   text: string;
   bridge_error: string | null;
   style: CurrentStyle;
+  runs?: TextRun[];
+  /** The cell's font, to start a formatted part from. */
+  run_font: RunFont;
 }
 
 /** The start of a data file, read with `encoding` (auto-detected unless chosen). */
@@ -1638,6 +1669,7 @@ const commands = {
 
   setCell: (sheet: number, row: number, col: number, input: string) =>
     invoke<RecalcStats>("set_cell", { sheet, row, col, input }),
+  setRichText: (sheet: number, row: number, col: number, runs: TextRun[]) => invoke<RecalcStats>("set_rich_text", { sheet, row, col, runs }),
   calculatedColumnOffer: (sheet: number, row: number, col: number) =>
     invoke<Range | null>("calculated_column_offer", { sheet, row, col }),
   overwriteCalculatedColumn: (sheet: number, row: number, col: number) =>

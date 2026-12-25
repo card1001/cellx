@@ -16,6 +16,8 @@ crates.io `ironcalc` 0.9.1의 라이브러리 부분만 가져왔습니다(실�
    - `dxf`의 위 항목들과 글꼴 이름·크기·protection, 자식 순서(numFmt가 border 뒤에 있어 스키마 순서와 달랐음).
    - 아직 버리는 것: `tableStyles`(사용자 지정 표 스타일)와 그 dxf의 vertical·horizontal 테두리, `cellStyle`의 hidden·customBuiltin·iLevel, `colors`의 mruColors(indexedColors는 실제 색으로 바꿔 저장), 알 수 없는 `extLst`, 전경색이 자동인 단색 채우기.
 
+6. 서식 있는 텍스트: 공유 문자열과 인라인 문자열의 `<r>`을 읽고(`import/shared_strings.rs`, `import/sheet_data.rs`) `<r><rPr>`로 저장(`export/shared_strings.rs`, `export/font_xml.rs`). 인라인 문자열은 공유 문자열로 저장됩니다. 후리가나(`<rPh>`)의 글자를 셀 값에 붙여 읽던 것과, 앞뒤 빈칸이 있는 텍스트를 `xml:space="preserve"` 없이 저장하던 것도 고침. 아직 버리는 것: 후리가나 자체(`rPh`·`phoneticPr`), 파일이 indexedColors를 바꾼 경우 글자 색의 indexed 번호(기본 색표로 읽음).
+
 
 ## 테스트
 `cargo test -p ironcalc --lib`(CI의 'IronCalc(내장 사본) 테스트' 작업에서도 실행). 통합 테스트(`xlsx/tests/*.rs`)는 build.rs가 만드는 생성 테스트가 필요해 가져오지 않았고, 그 xlsx 파일들은 CI 호환성 측정이 엽니다.
