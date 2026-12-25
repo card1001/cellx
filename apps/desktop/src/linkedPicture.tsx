@@ -6,7 +6,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { api, type CellStyle, type CellView, type Picture, type SheetLayout } from "./api";
 import { tr } from "./i18n";
-import { fontCss, ICON_GLYPHS } from "./grid/Grid";
+import { fontCss } from "./grid/Grid";
+import { CfMarks, hidesValue } from "./cfMarks";
 import { SheetSource, type Merge } from "./grid/sources";
 import { layoutCellText } from "./grid/cellText";
 import { borderDash, borderWidth, specialFillCss } from "./grid/cellFill";
@@ -158,7 +159,7 @@ interface Box {
 
 function cellText(job: PrintJob, cell: CellView, at: Box, clip: Box, key: string, span: number, merged: boolean): ReactNode {
   const st: CellStyle = cell.style ?? {};
-  if ((st.bar && !st.bar.show_value) || (st.icon && !st.icon.show_value)) return null;
+  if (hidesValue(st)) return null;
   const color = st.color ?? "#000000";
   let body: ReactNode;
   if (cell.checkbox !== undefined) {
@@ -266,37 +267,8 @@ function cells(data: RangeData): ReactNode {
       const spills = overflow.anchors.get(c) ?? [];
       if (st?.fill || m) fills.push(<rect key={key} x={box.x} y={box.y} width={box.w - (st?.fill ? 0 : 1)} height={box.h - (st?.fill ? 0 : 1)} fill={st?.fill ?? "#ffffff"} />);
       if (st && (st.gradient || st.pattern)) fills.push(specialFill(st, box, `p${key}`));
-      if (st?.bar) {
-        const b = st.bar;
-        const inner = box.w - 4;
-        const from = box.x + 2 + Math.min(b.axis, b.value) * inner;
-        const width = Math.max(Math.abs(b.value - b.axis), 0.002) * inner;
-        const negative = b.value < b.axis;
-        const color = negative ? b.negative : b.color;
-        const id = `lp-bar-${++ids}`;
-        fills.push(
-          <g key={`b${key}`}>
-            {b.gradient && (
-              <linearGradient id={id} x1={negative ? 1 : 0} x2={negative ? 0 : 1} y1={0} y2={0}>
-                <stop offset={0} stopColor={color} />
-                <stop offset={1} stopColor="#ffffff" />
-              </linearGradient>
-            )}
-            <rect x={from} y={box.y + 2} width={width} height={Math.max(0, box.h - 5)} fill={b.gradient ? `url(#${id})` : color} stroke={b.gradient ? color : undefined} />
-          </g>,
-        );
-      }
-      if (st?.icon) {
-        const ic = st.icon;
-        fills.push(
-          <g key={`i${key}`} style={{ font: `11px ${fontCss(undefined, job.font, 1).replace(/^.*?px /, "")}` }}>
-            {Array.from({ length: Math.max(1, ic.max > 1 ? ic.max : 1) }, (_, i) => (
-              <text key={i} x={box.x + 2 + i * 12} y={box.y + box.h / 2} dominantBaseline="central" fill={ic.max > 1 && i >= ic.count ? "#d4d4d8" : ic.color}>
-                {ICON_GLYPHS[ic.name] ?? "●"}
-              </text>
-            ))}
-          </g>,
-        );
+      if (st?.bar || st?.icon) {
+        fills.push(<CfMarks key={`b${key}`} style={st} {...box} id={`lp-bar-${++ids}`} family={fontCss(undefined, job.font, 1).replace(/^.*?px /, "")} />);
       }
       if (cell && !overflow.sources.has(c)) {
         let room = box.w;

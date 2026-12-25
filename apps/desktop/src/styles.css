@@ -371,6 +371,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-page .print-table { border-collapse: collapse; table-layout: fixed; }
 .print-page .print-table td { padding: 0; overflow: hidden; }
 .print-page .print-table td, .print-page .print-table th { position: relative; }
+.print-marks { position: absolute; left: 0; top: 0; }
 .print-cell { position: absolute; inset: 0; padding: 0 3px; display: flex; overflow: hidden; }
 .print-cell > span { flex: 1; min-width: 0; }
 .print-drawing { position: absolute; left: 0; top: 0; z-index: 1; overflow: hidden; }
@@ -885,9 +886,3 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .fn-list { height: 200px; overflow: auto; margin: 4px 0; padding: 0; list-style: none; border: 1px solid var(--border); }
 .fn-list li { padding: 1px 6px; cursor: pointer; }
 .fn-list li[aria-selected="true"] { background: var(--accent); color: #fff; }
-.error-layer { position: absolute; left: 0; top: 0; pointer-events: none; }
-.error-button { position: absolute; pointer-events: auto; width: 20px; height: 20px; padding: 0; border-radius: 3px; border: 1px solid #b8860b; background: #fff4ce; color: #7a5200; font-weight: 700; cursor: pointer; }
-.error-dialog { width: 520px; }
-.error-dialog .check { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
-.error-dialog .actions { flex-wrap: wrap; }
-.error-where { font-weight: 700; }
