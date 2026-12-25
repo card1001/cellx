@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Error, ErrorKind, Read, Result as IoResult, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Error, ErrorKind, Read, Result as IoResult, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -186,7 +186,7 @@ pub(crate) fn find(path: &Path) -> Option<Arc<Stored>> {
 
 /// A temporary text file, encrypted on disk with a key that is only in
 /// memory. Its path is one only CellX's DuckDB connections and [`open`] can
-/// read. It goes when this is dropped.
+/// read. It goes when this is dropped. (Within this crate also a plain one.)
 pub struct TempText {
     name: PathBuf,
     _dir: WorkDir,
@@ -198,7 +198,19 @@ impl TempText {
         ext: &str,
         write: impl FnOnce(&mut (dyn Write + Send)) -> std::result::Result<(), E>,
     ) -> std::result::Result<TempText, E> {
-        let mut sink = TempSink::new(ext)?;
+        Self::write_in(TempSink::new(ext)?, write)
+    }
+
+    /// The same for a data store of its own: encrypted only when `protected`,
+    /// so that a workbook without a password does not pay for it.
+    pub(crate) fn write_for(protected: bool, ext: &str, write: impl FnOnce(&mut (dyn Write + Send)) -> Result<()>) -> Result<TempText> {
+        Self::write_in(if protected { TempSink::new(ext)? } else { TempSink::plain(ext)? }, write)
+    }
+
+    fn write_in<E: From<crate::error::CellxError>>(
+        mut sink: TempSink,
+        write: impl FnOnce(&mut (dyn Write + Send)) -> std::result::Result<(), E>,
+    ) -> std::result::Result<TempText, E> {
         write(&mut sink)?;
         Ok(sink.finish()?)
     }
@@ -226,23 +238,46 @@ impl Drop for TempText {
 
 /// A [`TempText`] being written.
 pub struct TempSink {
-    file: Sealed<File>,
+    file: SinkFile,
     dir: WorkDir,
     ext: String,
+}
+
+enum SinkFile {
+    Sealed(Box<Sealed<File>>),
+    Plain(PathBuf, BufWriter<File>),
+}
+
+fn clean_ext(ext: &str) -> String {
+    let usable = !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    if usable { ext.to_ascii_lowercase() } else { "csv".into() }
 }
 
 impl TempSink {
     pub fn new(ext: &str) -> Result<TempSink> {
         let dir = WorkDir::new()?;
         let file = Sealed::create(&dir.path().join("text.sealed"))?;
-        let ext = if !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) { ext } else { "csv" };
-        Ok(TempSink { file, dir, ext: ext.to_ascii_lowercase() })
+        Ok(TempSink { file: SinkFile::Sealed(Box::new(file)), dir, ext: clean_ext(ext) })
+    }
+
+    fn plain(ext: &str) -> Result<TempSink> {
+        let (dir, ext) = (WorkDir::new()?, clean_ext(ext));
+        let path = dir.path().join(format!("text.{ext}"));
+        let file = BufWriter::with_capacity(1 << 20, File::create(&path)?);
+        Ok(TempSink { file: SinkFile::Plain(path, file), dir, ext })
     }
 
     pub fn finish(self) -> Result<TempText> {
+        let file = match self.file {
+            SinkFile::Sealed(file) => *file,
+            SinkFile::Plain(path, mut file) => {
+                file.flush()?;
+                return Ok(TempText { name: path, _dir: self.dir });
+            }
+        };
         static ID: AtomicU64 = AtomicU64::new(1);
         let name = PathBuf::from(format!("{SCHEME}temp/{}.{}", ID.fetch_add(1, Ordering::Relaxed), self.ext));
-        let (file, cipher, len) = self.file.into_parts()?;
+        let (file, cipher, len) = file.into_parts()?;
         let stored = Stored { file: Mutex::new(Sealed::reader(file, 0, cipher, len)), len };
         if let Ok(mut all) = STORED.lock() {
             all.insert(name.clone(), Arc::new(stored));
@@ -253,7 +288,10 @@ impl TempSink {
 
 impl Write for TempSink {
     fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
-        self.file.write(buf)
+        match &mut self.file {
+            SinkFile::Sealed(file) => file.write(buf),
+            SinkFile::Plain(_, file) => file.write(buf),
+        }
     }
 
     fn flush(&mut self) -> IoResult<()> {
@@ -336,5 +374,12 @@ mod tests {
         drop(t);
         assert!(!dir.exists());
         assert!(open(&name).is_err());
+
+        let plain = TempText::write_for(false, "TSV", |w| Ok(w.write_all(b"a")?)).unwrap();
+        let path = plain.path().to_path_buf();
+        assert_eq!(path.extension().unwrap(), "tsv");
+        assert_eq!(std::fs::read(&path).unwrap(), b"a");
+        drop(plain);
+        assert!(!path.exists());
     }
 }

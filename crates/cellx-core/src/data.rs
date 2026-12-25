@@ -276,6 +276,8 @@ pub struct DataStore {
     db_id: u64,
     /// Closed with the last connection (fields drop in order).
     _database: Arc<Database>,
+    /// For a protected workbook: nothing of it goes to disk unencrypted.
+    protected: bool,
     /// The key of the attached working file of a protected workbook.
     key: Option<FileKey>,
     /// Dropped after the connection (fields drop in order), so DuckDB has
@@ -335,6 +337,11 @@ impl DataStore {
         self.key.as_ref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_protected(&self) -> bool {
+        self.protected
+    }
+
     /// Opens `path` or memory. `protected`: what is spilled to disk is
     /// encrypted, and so is the working file given with its key.
     fn configure_new(path: Option<&Path>, protected: Option<Option<(&Path, FileKey)>>) -> Result<Self> {
@@ -356,7 +363,7 @@ impl DataStore {
                 conn.execute_batch(&format!("SET memory_limit = '{limit}';"))?;
             }
         }
-        let mut key = None;
+        let (is_protected, mut key) = (protected.is_some(), None);
         if let Some(file) = protected {
             // Before anything can be spilled. DuckDB does not turn it on by itself.
             conn.execute_batch("SET temp_file_encryption = true;")?;
@@ -365,7 +372,7 @@ impl DataStore {
                 key = Some(file_key);
             }
         }
-        Self::configure(conn, database, key, db_id, spill)
+        Self::configure(conn, database, is_protected, key, db_id, spill)
     }
 
     /// Another connection to the same database, for a long job that must not
@@ -377,7 +384,7 @@ impl DataStore {
         if self.key.is_some() {
             duck_secure::use_working_file(&conn)?;
         }
-        let mut store = Self::configure(conn, self._database.clone(), self.key.clone(), self.db_id, self._spill.clone())?;
+        let mut store = Self::configure(conn, self._database.clone(), self.protected, self.key.clone(), self.db_id, self._spill.clone())?;
         store._work = self._work.clone();
         Ok(store)
     }
@@ -393,7 +400,14 @@ impl DataStore {
         self.touch(table);
     }
 
-    fn configure(conn: Connection, database: Arc<Database>, key: Option<FileKey>, db_id: u64, spill: Arc<WorkDir>) -> Result<Self> {
+    fn configure(
+        conn: Connection,
+        database: Arc<Database>,
+        protected: bool,
+        key: Option<FileKey>,
+        db_id: u64,
+        spill: Arc<WorkDir>,
+    ) -> Result<Self> {
         // No silent downloads: CellX must work offline and never fetch code.
         conn.execute_batch(
             "SET autoinstall_known_extensions = false;
@@ -411,6 +425,7 @@ impl DataStore {
             page_count: None,
             db_id,
             _database: database,
+            protected,
             key,
             _spill: spill,
             _work: None,
@@ -799,7 +814,7 @@ impl DataStore {
                     sample.truncate(end + 1);
                 }
                 let (text, _) = enc.decode_without_bom_handling(&sample);
-                let temp = TempText::write::<CellxError>(&ext, |out| Ok(out.write_all(text.as_bytes())?))?;
+                let temp = TempText::write_for(self.protected, &ext, |out| Ok(out.write_all(text.as_bytes())?))?;
                 describe(&temp, csv_reader("utf-8"))
             }
             _ => describe(path, csv_reader("utf-8")),
@@ -807,7 +822,7 @@ impl DataStore {
     }
 
     /// Converts a CSV from a legacy encoding to a temporary UTF-8 file
-    /// (encrypted on disk), a megabyte at a time, and imports that. Bytes that are not valid in the
+    /// (encrypted for a protected workbook), a megabyte at a time, and imports that. Bytes that are not valid in the
     /// encoding make it an encoding error rather than silent replacement.
     fn import_transcoded(
         &mut self,
@@ -817,7 +832,7 @@ impl DataStore {
         reader: String,
     ) -> Result<TableInfo> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("csv");
-        let temp = TempText::write(ext, |out| transcode_to_utf8(path, out, encoding, &self.monitor))?;
+        let temp = TempText::write_for(self.protected, ext, |out| transcode_to_utf8(path, out, encoding, &self.monitor))?;
         self.import_with_reader(&temp, table, reader)
     }
 

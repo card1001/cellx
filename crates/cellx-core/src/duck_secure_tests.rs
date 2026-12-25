@@ -143,6 +143,20 @@ fn a_protected_xlsx_holds_the_data_sheets_too() {
     assert!(crate::crypt::is_encrypted(&std::fs::read(&report).unwrap()));
 }
 
+/// The temporary CSV of an import follows the workbook, also in a `share`.
+#[test]
+fn imports_know_whether_the_workbook_is_protected() {
+    let mut wb = Workbook::new().unwrap();
+    assert!(!wb.data().is_protected());
+    wb.set_password(Some(Password::new("암호"))).unwrap();
+    assert!(wb.data().is_protected(), "in memory");
+    wb.data().create_table_from_sql("t", "SELECT 1 AS a").unwrap();
+    wb.set_password(Some(Password::new("다른 암호"))).unwrap();
+    assert!(wb.data().is_protected() && wb.data().share().unwrap().is_protected());
+    wb.set_password(None).unwrap();
+    assert!(!wb.data().is_protected());
+}
+
 /// What a process leaves behind when it is killed. The other process is this
 /// test binary, running `child_that_is_killed` with its own temp folder.
 #[test]
@@ -209,50 +223,4 @@ fn child_that_is_killed() {
 
 fn writeln_mark(out: &mut dyn std::io::Write) -> std::io::Result<()> {
     writeln!(out, "name\n{MARK}")
-}
-
-/// Run with `CARGO_PROFILE_TEST_OPT_LEVEL=2 CELLX_ROWS=…` and `measure_protection -- --ignored --nocapture`.
-#[test]
-#[ignore = "a measurement"]
-fn measure_protection() {
-    let rows: u32 = std::env::var("CELLX_ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(3_000_000);
-    let peak = || {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        let line = status.lines().find(|l| l.starts_with("VmHWM")).unwrap_or_default().to_string();
-        line.split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) / 1024
-    };
-    for protected in [false, true] {
-        let dir = WorkDir::new().unwrap();
-        let path = dir.path().join("m.cellx");
-        let mut last = std::time::Instant::now();
-        let mut step = |what: &str| {
-            println!("{} {what}: {:.2} s (peak {} MB)", if protected { "protected" } else { "plain    " }, last.elapsed().as_secs_f64(), peak());
-            last = std::time::Instant::now();
-        };
-        let mut wb = Workbook::new().unwrap();
-        if protected {
-            wb.set_password(Some(Password::new("암호"))).unwrap();
-        }
-        wb.data().create_table_from_sql("t", &format!("SELECT i AS id, md5(i::VARCHAR) AS name, (i * 7919) % 100003 AS k, i * 1.5 AS amount FROM range({rows}) t(i)")).unwrap();
-        step("create (memory)");
-        project::save_project(&mut wb, &path).unwrap();
-        step("first save");
-        wb.data().execute_internal("UPDATE t SET amount = 0 WHERE id = 5").unwrap();
-        project::save_project(&mut wb, &path).unwrap();
-        step("save after an edit");
-        project::save_project(&mut wb, &path).unwrap();
-        step("save again");
-        drop(wb);
-        step("close");
-        let (wb, _) = project::open_project_with_password(&path, protected.then_some("암호")).unwrap();
-        step("open");
-        let query = |sql: &str| wb.data_store().execute_internal(sql).unwrap();
-        query("CREATE TEMP TABLE a AS SELECT k, sum(amount), max(name) FROM t GROUP BY k");
-        step("first aggregate, from disk");
-        query("CREATE TEMP TABLE b AS SELECT k, sum(amount), max(name) FROM t GROUP BY k");
-        step("second aggregate, in memory");
-        query("CREATE TEMP TABLE c AS SELECT _rid FROM t ORDER BY name");
-        step("sort");
-        println!("size {} MB", std::fs::metadata(&path).unwrap().len() >> 20);
-    }
 }

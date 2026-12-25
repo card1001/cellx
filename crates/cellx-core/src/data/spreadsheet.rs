@@ -362,7 +362,7 @@ impl DataStore {
 
     fn import_range_inner(&mut self, range: &Range<Data>, table: &str, header: bool) -> Result<TableInfo> {
         let mut columns = Vec::new();
-        let temp = TempText::write::<CellxError>("csv", |out| {
+        let temp = TempText::write_for(self.protected, "csv", |out| {
             columns = self.write_range_csv(range, header, out)?;
             Ok(())
         })?;
