@@ -15,7 +15,10 @@ import { fitGeneral } from "./general";
 import { checkboxRect, drawCheckbox } from "./checkbox";
 import { borderDash, borderWidth, drawDiagonals, drawSpecialFill, hasSpecialFill } from "./cellFill";
 import { drawRichLayout, layoutRichText } from "./richLayout";
-import { degreesOf, drawLayout, layoutCellText, needsLayout, wrapLines } from "./cellText";
+import { layoutOverflow, spillColumns } from "./spill";
+import { drawPagePreview, pageLineAt, type PageDrag, type PageLine, type PagePreview } from "./pageBreakView";
+import { tr } from "../i18n";
+import { drawLayout, layoutCellText, needsLayout, wrapLines } from "./cellText";
 
 /** Fitted General texts, by value, font and room. */
 const generalCache = new Map<string, string | null>();
@@ -83,6 +86,9 @@ interface Props {
   onOutlineLevel?(rows: boolean, level: number): void;
   /** Page breaks to draw: the first row / column of each new page. */
   pageBreaks?: { rows: number[]; cols: number[]; manualRows: number[]; manualCols: number[] } | null;
+  /** 페이지 나누기 미리 보기, in place of the lines above. */
+  pagePreview?: PagePreview | null;
+  onPageDrag?(drag: PageDrag): void;
 }
 
 export interface OverlayGeometry {
@@ -145,7 +151,9 @@ export function Grid(props: Props) {
     | { kind: "fill"; source: Range }
     | { kind: "colResize"; c: number; startX: number; startW: number }
     | { kind: "rowResize"; r: number; startY: number; startH: number }
+    | { kind: "page"; line: PageLine }
   >(null);
+  const [pageDrag, setPageDrag] = useState<PageDrag | null>(null);
 
   const rows = source.rows;
   const cols = source.cols;
@@ -477,21 +485,19 @@ export function Grid(props: Props) {
       // hides the grid lines. Returns where it may be drawn.
       const spill = (it: (typeof items)[number], align: string, needed: number): [number, number] => {
         const { rect } = it;
+        const { from, to } = spillColumns({
+          c: it.c,
+          align: align === "right" || align === "center" ? align : "left",
+          needed,
+          width: (c) => cols.size(c) * z,
+          isEmpty: (c) => isEmpty(it.r, c),
+          count: cols.count,
+        });
         let [clipX, clipW] = [rect.x, rect.w];
-        if (align === "left" || align === "center") {
-          let c = it.c + 1;
-          while (clipW < needed && c <= cols.count && isEmpty(it.r, c) && c - it.c < 40) {
-            clipW += cols.size(c) * z;
-            c++;
-          }
-        }
-        if (align === "right" || align === "center") {
-          let c = it.c - 1;
-          while (clipW < needed && c >= 1 && isEmpty(it.r, c) && it.c - c < 40) {
-            clipX -= cols.size(c) * z;
-            clipW += cols.size(c) * z;
-            c--;
-          }
+        for (let c = from; c <= to; c++) {
+          if (c === it.c) continue;
+          if (c < it.c) clipX -= cols.size(c) * z;
+          clipW += cols.size(c) * z;
         }
         if (clipW > rect.w) {
           ctx.fillStyle = bg;
@@ -577,8 +583,8 @@ export function Grid(props: Props) {
         const l = (rich ?? plain)!;
         let [clipX, clipW] = [rect.x, w];
         // Text at an angle and long text go on over empty neighbours.
-        const over = l.spills ?? (l.angle && Math.abs(degreesOf(st.rotation ?? 0)) !== 90 && (l.x0 < 0 || l.x1 > w) ? (l.x0 < 0 && l.x1 > w ? "center" : l.x0 < 0 ? "right" : "left") : null);
-        if (over && !it.merge && w === rect.w) [clipX, clipW] = spill(it, over, over === "left" ? l.x1 + 3 * z : over === "right" ? w - l.x0 + 3 * z : l.x1 - l.x0 + 6 * z);
+        const over = layoutOverflow(l, st, w, 3 * z);
+        if (over && !it.merge && w === rect.w) [clipX, clipW] = spill(it, over.side, over.needed);
         ctx.save();
         ctx.beginPath();
         ctx.rect(clipX, rect.y, clipW, rect.h);
@@ -742,6 +748,9 @@ export function Grid(props: Props) {
           ctx.fill();
         }
       }
+      if (props.pagePreview) {
+        drawPagePreview(ctx, props.pagePreview, reg, { pos: rowY, size: (i) => rows.size(i), zoom: z }, { pos: colX, size: (i) => cols.size(i), zoom: z }, (n) => tr("%d페이지").replace("%d", String(n)), (px) => `bold ${px.toFixed(1)}px ${UI_FONT}`);
+      }
       ctx.restore();
     }
 
@@ -835,7 +844,17 @@ export function Grid(props: Props) {
     }
 
     // Page breaks: dashed (automatic) or solid (manual), like Excel after printing.
-    const pb = props.pageBreaks;
+    if (pageDrag) {
+      const rowAxis = pageDrag.line.axis === "row";
+      const at = Math.round(rowAxis ? rowY(pageDrag.to) : colX(pageDrag.to)) - 0.5;
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rowAxis ? rowHeaderW : at, rowAxis ? at : HEADER_H);
+      ctx.lineTo(rowAxis ? size.w : at, rowAxis ? at : size.h);
+      ctx.stroke();
+    }
+    const pb = props.pagePreview ? null : props.pageBreaks;
     if (pb) {
       ctx.lineWidth = Math.max(1, 1.5 * z);
       for (const r of pb.rows) {
@@ -1134,6 +1153,26 @@ export function Grid(props: Props) {
     return null;
   };
 
+  const pageLine = (h: Hit & { x: number; y: number }): PageLine | null => {
+    if (!props.pagePreview || !props.onPageDrag || h.area !== "cell") return null;
+    const bodyX0 = rowHeaderW + frozenW * z;
+    const bodyY0 = HEADER_H + frozenH * z;
+    return pageLineAt(
+      props.pagePreview,
+      h.x,
+      h.y,
+      { pos: rowY, size: (i) => rows.size(i), zoom: z },
+      { pos: colX, size: (i) => cols.size(i), zoom: z },
+      (y, b) => b <= fr + 1 || y >= bodyY0,
+      (x, b) => b <= fc + 1 || x >= bodyX0,
+    );
+  };
+  /** The row or column boundary nearest the pointer. */
+  const pageTarget = (line: PageLine, h: Hit & { x: number; y: number }): PageDrag => {
+    if (line.axis === "row") return { line, to: h.y > rowY(h.r) + (rows.size(h.r) * z) / 2 ? h.r + 1 : h.r };
+    return { line, to: h.x > colX(h.c) + (cols.size(h.c) * z) / 2 ? h.c + 1 : h.c };
+  };
+
   const onFillHandle = (x: number, y: number) => {
     if (!props.onAutoFill || rangesOf(selection).length > 1) return false;
     const sr = rangeRect(expandForMerges(mainRange(selection)));
@@ -1245,6 +1284,12 @@ export function Grid(props: Props) {
       gesture.current = { kind: "fill", source: expandForMerges(mainRange(selection)) };
       return;
     }
+    const line = pageLine(h);
+    if (line) {
+      e.preventDefault();
+      gesture.current = { kind: "page", line };
+      return;
+    }
     e.preventDefault(); // keep focus in the cell editor
     gesture.current = { kind: "select" };
     const box = checkboxAt(h);
@@ -1263,6 +1308,7 @@ export function Grid(props: Props) {
       else if (h.area === "rowHeader") cursor = props.onRowResize && rowBorderAt(h.y) !== null ? "row-resize" : "e-resize";
       else if (h.area === "cell" && props.painting) cursor = BRUSH_CURSOR;
       else if (h.area === "cell" && onFillHandle(h.x, h.y)) cursor = "crosshair";
+      else if (pageLine(h)) cursor = pageLine(h)!.axis === "row" ? "row-resize" : "col-resize";
       else if (h.area === "cell" && source.cell(h.r, h.c)?.link) cursor = "pointer";
       else if (
         h.area === "cell" &&
@@ -1274,6 +1320,7 @@ export function Grid(props: Props) {
       return;
     }
     if (g.kind === "select") props.onCellDrag(h);
+    else if (g.kind === "page") setPageDrag(pageTarget(g.line, h));
     else if (g.kind === "colResize") props.onColumnResize?.(g.c, Math.max(0, g.startW + (e.clientX - g.startX) / z), false);
     else if (g.kind === "rowResize") props.onRowResize?.(g.r, Math.max(0, g.startH + (e.clientY - g.startY) / z), false);
     else if (g.kind === "fill") {
@@ -1289,6 +1336,8 @@ export function Grid(props: Props) {
 
   const fillTargetRef = useRef<Range | null>(null);
   fillTargetRef.current = fillTarget;
+  const pageDragRef = useRef<PageDrag | null>(null);
+  pageDragRef.current = pageDrag;
   const propsRef = useRef(props);
   propsRef.current = props;
   useEffect(() => {
@@ -1301,7 +1350,11 @@ export function Grid(props: Props) {
       if (g.kind === "select") p.onCellUp();
       else if (g.kind === "colResize") p.onColumnResize?.(g.c, Math.max(0, g.startW + (e.clientX - g.startX) / zz), true);
       else if (g.kind === "rowResize") p.onRowResize?.(g.r, Math.max(0, g.startH + (e.clientY - g.startY) / zz), true);
-      else if (g.kind === "fill") {
+      else if (g.kind === "page") {
+        const d = pageDragRef.current;
+        setPageDrag(null);
+        if (d) p.onPageDrag?.(d);
+      } else if (g.kind === "fill") {
         const t = fillTargetRef.current;
         setFillTarget(null);
         if (t) p.onAutoFill?.(g.source, t);

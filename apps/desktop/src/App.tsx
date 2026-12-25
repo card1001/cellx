@@ -1,3 +1,6 @@
+import { extendToText } from "./components/printSpill";
+import { pageMenu, PageViewButtons, usePageView, usePrintText } from "./components/PageBreakPreview";
+import { dragPageLine } from "./grid/pageBreakView";
 import { ThemePicker } from "./components/ThemePicker";
 import { getActiveLocale, tr } from "./i18n";
 import { DataJobProgress } from "./components/DataJobProgress";
@@ -203,7 +206,7 @@ export default function App() {
   const selStatsFor = useRef<Selection | null>(null);
   const [quickButton, setQuickButton] = useState(loadQuickButton);
   // Command feedback and data-job lifecycle are owned by useAppCommands.
-  const [zoom, setZoom] = useState(1);
+  const [baseZoom, setBaseZoom] = useState(1);
   const [showSql, setShowSql] = useState(false);
   // Dialog state and prompt lifecycle are owned by useDialogController.
   const [findOpen, setFindOpen] = useState(false);
@@ -229,6 +232,7 @@ export default function App() {
   const [protection, setProtection] = useState<ProtectionView | null>(null);
   const [pageSetupState, setPageSetupState] = useState<PageSetup | null>(null);
   const [showPageBreaks, setShowPageBreaks] = useState(false);
+  const { previewing, zoom, setZoom, loadPageView, showPreview } = usePageView(tab.kind === "sheet" ? tab.index : null, baseZoom, setBaseZoom, () => void refreshInfo());
   // 수식 분석: trace arrows, and the sheets showing formulas (Ctrl+`).
   const [arrows, setArrows] = useState<TraceArrow[]>([]);
   const traceFrontier = useRef<{ kind: "prec" | "dep"; root: string; cells: { sheet: number; row: number; col: number }[] } | null>(null);
@@ -653,8 +657,8 @@ export default function App() {
     }
     let live = true;
     const sheet = tab.index;
-    Promise.all([api.outline(sheet), api.tablesOn(sheet), api.protection(sheet), api.pageSetup(sheet)])
-      .then(([o, t, p, ps]) => {
+    Promise.all([api.outline(sheet), api.tablesOn(sheet), api.protection(sheet), api.pageSetup(sheet), api.pageView(sheet).catch(() => null)])
+      .then(([o, t, p, ps, view]) => {
         if (!live) return;
         const rows = new Map(o.rows);
         const cols = new Map(o.cols);
@@ -662,6 +666,7 @@ export default function App() {
         setTables(t);
         setProtection(p);
         setPageSetupState(ps);
+        loadPageView(sheet, view);
       })
       .catch(() => {});
     return () => {
@@ -1757,7 +1762,7 @@ export default function App() {
     const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
     const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
     const pics = selectionOnly ? [] : await Promise.all(onPictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
-    return {
+    const job: PrintJob = {
       title: sheetName(t.index),
       file: infoRef.current?.path?.split(/[\\/]/).pop() ?? "통합 문서1",
       r0: rg.r0,
@@ -1775,6 +1780,8 @@ export default function App() {
       slicers: selectionOnly ? [] : onSlicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
       sparklines: onSparklines,
     };
+    // Without a print area the range also takes in where text runs on.
+    return selectionOnly || setup?.print_area ? job : extendToText(job, job);
   };
 
   const openPrint = async (selectionOnly = false) => {
@@ -1838,32 +1845,49 @@ export default function App() {
     );
   };
 
-  /** Page break lines for the grid (Excel shows them after printing or in page layout). */
-  const pageBreakLines = useMemo(() => {
+  // The cells tell how far text runs, which printing without a print area takes in.
+  const textCells = usePrintText(source instanceof SheetSource && tab.kind === "sheet" && (previewing || showPageBreaks) && !pageSetupState?.print_area ? { sheet: tab.index, source, version: info } : null);
+
+  /** The pages of the sheet on screen, from the same computation as printing. */
+  const pageLayout = useMemo(() => {
     const src = source;
-    if (!showPageBreaks || !(src instanceof SheetSource) || !pageSetupState) return null;
+    if (!(showPageBreaks || previewing) || !(src instanceof SheetSource) || !pageSetupState) return null;
     const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
-    const job: PrintJob = {
+    const empty = {
       title: "",
       file: "",
-      ...printRange(pageSetupState.print_area, src.lastRow, src.lastCol, anchors, (c) => src.cols.size(c), (r) => src.rows.size(r)),
-      colWidth: (c) => src.cols.size(c),
-      rowHeight: (r) => src.rows.size(r),
-      cells: new Map(),
-      merges: [],
+      colWidth: (c: number) => src.cols.size(c),
+      rowHeight: (r: number) => src.rows.size(r),
+      cells: textCells,
+      merges: src.merges,
       font: src.font,
       charts: [],
       pictures: [],
     };
-    const pag = paginate(job, pageSetupState);
+    const pages = (setup: PageSetup) => {
+      const range = printRange(setup.print_area, src.lastRow, src.lastCol, anchors, empty.colWidth, empty.rowHeight);
+      const area = setup.print_area ? range : extendToText(range, empty);
+      return { area, ...paginate({ ...empty, ...area }, setup) };
+    };
+    const pag = pages(pageSetupState);
     return {
-      rows: pag.rowPages.slice(1).map((p) => p[0]),
-      cols: pag.colPages.slice(1).map((p) => p[0]),
-      manualRows: pageSetupState.row_breaks,
-      manualCols: pageSetupState.col_breaks,
+      pages,
+      preview: {
+        area: pag.area,
+        rowPages: pag.rowPages,
+        colPages: pag.colPages,
+        overThenDown: !!pageSetupState.over_then_down,
+        manualRows: pageSetupState.row_breaks,
+        manualCols: pageSetupState.col_breaks,
+      },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPageBreaks, source, pageSetupState, chartVersion, charts, pictures, shapes, slicers]);
+  }, [showPageBreaks, previewing, source, info, textCells, pageSetupState, chartVersion, charts, pictures, shapes, slicers]);
+  /** Page break lines for the normal view (Excel shows them after printing). */
+  const pageBreakLines = useMemo(() => {
+    const p = showPageBreaks ? pageLayout?.preview : null;
+    return p ? { rows: p.rowPages.slice(1).map((x) => x[0]), cols: p.colPages.slice(1).map((x) => x[0]), manualRows: p.manualRows, manualCols: p.manualCols } : null;
+  }, [showPageBreaks, pageLayout]);
 
   const changePageSetup = async (ps: PageSetup) => {
     await api.setPageSetup(ps).catch(fail);
@@ -2794,6 +2818,7 @@ export default function App() {
         ...(t.kind === "sheet" && hasLetters(detailRef.current?.input ?? "") ? [{ label: "글자 서식...", onClick: () => actions.formatLetters() }] : []),
       ];
     }
+    if (previewing && onSheet) items = [...items, ...pageMenu(actions, !!pageSetupState?.print_area)];
     setMenu({ x, y, items });
   };
 
@@ -3263,6 +3288,7 @@ export default function App() {
       await refreshInfo();
     },
     togglePageBreaks: () => setShowPageBreaks((v) => !v),
+    pageBreakPreview: showPreview,
     zoomToSelection: () => {
       const src = sourceRef.current;
       if (!src) return;
@@ -3390,6 +3416,7 @@ export default function App() {
         protectedSheet={!!protection?.protected}
         pageSetup={pageSetupState}
         showPageBreaks={showPageBreaks}
+        pagePreview={previewing}
         showFormulas={sheetIndex >= 0 && formulaSheets.has(sheetIndex)}
         protectedBook={!!info?.book_protected}
         date1904={!!info?.date1904}
@@ -3582,6 +3609,12 @@ export default function App() {
                 if (st) await afterChange(st);
               }}
               pageBreaks={pageBreakLines}
+              pagePreview={previewing ? pageLayout?.preview : null}
+              onPageDrag={(drag) => {
+                if (!pageLayout || !pageSetupState) return;
+                const next = dragPageLine(pageSetupState, pageLayout.preview, drag, pageLayout.pages);
+                if (next) void changePageSetup(next);
+              }}
               onListButton={(x, y) => setListOpen({ x, y })}
               onDoubleClick={async (h) => {
                 if (sessionRef.current) return;
@@ -4120,6 +4153,7 @@ export default function App() {
             {selStats.numeric_count > 0 && <span>{tr("합계:")} {formatNumber(selStats.sum)}</span>}
           </>
         )}
+        {tab.kind === "sheet" && <PageViewButtons preview={previewing} onChange={showPreview} />}
         <span className="zoom">
           <button onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 10) / 10))}>−</button>
           <input type="range" min={10} max={400} value={Math.round(zoom * 100)} onChange={(e) => setZoom(Number(e.target.value) / 100)} />

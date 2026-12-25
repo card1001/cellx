@@ -403,6 +403,8 @@ fn main() {
             commands::set_locked,
             commands::page_setup,
             commands::set_page_setup,
+            commands::page_view,
+            commands::set_page_view,
             commands::insert_page_break,
             commands::remove_page_break,
             commands::reset_page_breaks,
