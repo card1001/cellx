@@ -55,6 +55,7 @@ export interface RibbonActions {
   hide(rows: boolean, hidden: boolean): void;
   autosum(fn: string): void;
   fill(dir: "down" | "right"): void;
+  fillAcross(): void;
   clear(what: "all" | "formats" | "contents"): void;
   find(): void;
   insertFunction(name: string): void;
@@ -716,6 +717,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                     { label: tr("오른쪽"), shortcut: "Ctrl+R", onClick: () => a.fill("right") },
                     { separator: true },
                     { label: tr("계열..."), onClick: a.fillSeries },
+                    { label: tr("시트 그룹..."), onClick: a.fillAcross },
                   ]}
                 />
                 <Dropdown

@@ -66,6 +66,7 @@ pub mod refs;
 pub mod report;
 pub mod rich_text;
 pub mod sheet_csv;
+pub mod sheet_group;
 pub mod sheet_pick;
 pub mod sheetopts;
 pub mod shapes;
