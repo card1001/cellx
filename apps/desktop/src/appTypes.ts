@@ -23,6 +23,8 @@ export interface Session {
   mode: "enter" | "edit";
   origin: "cell" | "bar";
   point: PointRef | null;
+  /** The fonts of the text's parts when the edit began; what stays keeps them. */
+  runs?: import("./api").TextRun[];
 }
 
 /** 서식 복사: the source picked from a sheet; `locked` keeps the brush on. */

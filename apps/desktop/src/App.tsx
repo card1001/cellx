@@ -125,6 +125,10 @@ import { canPointAt, completeFunctions, cycleAbsolute, functionPrefixAt, insertR
 import { GoToDialog, GoToSpecialDialog } from "./components/GoToDialogs";
 import { extraOps } from "./components/FormatExtras";
 import { layoutWidth, needsLayout } from "./grid/cellText";
+import { richWidth } from "./grid/richLayout";
+import { RichTextDialog } from "./components/RichTextDialog";
+import { hasLetters, styleRuns } from "./richEdit";
+import { plainRuns, retype, unquoted } from "./richRuns";
 import { fontCss, Grid, type Hit, type RefBox } from "./grid/Grid";
 import {
   addToSelection, copyLayout, extendSelection, isAddClick, isOneCell, isSelected, lineSpans, mainRange, ONE_RANGE_ACTIONS,
@@ -852,7 +856,9 @@ export default function App() {
       setMsgBox(PROTECTED_MSG);
       return null;
     }
-    return { tab: tabRef.current, pos, text, original, caret: text.length, mode, origin, point: null };
+    // Editing a text keeps the fonts of its parts; typing over it does not.
+    const runs = mode === "edit" && tabRef.current.kind === "sheet" ? src?.cell(pos.r, pos.c)?.runs : undefined;
+    return { tab: tabRef.current, pos, text, original, caret: text.length, mode, origin, point: null, runs };
   };
 
   const startEdit = (text: string, mode: Session["mode"], origin: Session["origin"], original?: string) => {
@@ -902,7 +908,10 @@ export default function App() {
   const writeSession = async (s: Session, fill: boolean) => {
     if (s.tab.kind === "sheet") {
       const sheet = s.tab.index;
-      const st = await run("계산 중", () => (fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : api.setCell(sheet, s.pos.r, s.pos.c, s.text)));
+      const runs = s.runs && !s.text.startsWith("=") ? plainRuns(retype(s.runs, unquoted(s.text, s.runs))) : null;
+      const st = await run("계산 중", () =>
+        fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : runs?.length ? api.setRichText(sheet, s.pos.r, s.pos.c, runs) : api.setCell(sheet, s.pos.r, s.pos.c, s.text),
+      );
       if (st) await afterChange(st);
       // A formula typed into a table column that already holds values: offer
       // to make it a 계산된 열 (Excel's AutoCorrect Options).
@@ -937,6 +946,34 @@ export default function App() {
     if (move === "right" && tabStartCol.current === null) tabStartCol.current = from.c;
     if (move === "up" || move === "left") tabStartCol.current = null;
     moveTo({ r: from.r + dr, c: from.c + dc });
+  };
+
+  /** 글자 서식: opens the dialog for the letters picked in the editor (or the
+   * whole text of the cell), with the change `path` asks for. False when the
+   * change is for the cell. */
+  const editLetters = (path: string, value = ""): boolean => {
+    const t = tabRef.current;
+    const s = sessionRef.current;
+    const detail = detailRef.current;
+    if (t.kind !== "sheet" || !detail || (s && tabKey(s.tab) !== tabKey(t))) return false;
+    const input = s ? s.text : detail.input;
+    if (!hasLetters(input)) return false;
+    const pos = s ? s.pos : selectionRef.current.focus;
+    if (!s && lockedCell(pos)) {
+      setMsgBox(PROTECTED_MSG);
+      return true;
+    }
+    const before = s ? s.runs : sourceRef.current?.cell(pos.r, pos.c)?.runs;
+    const text = unquoted(input, before);
+    const cut = input.length - text.length;
+    const el = s ? (s.origin === "bar" ? barInput.current : cellInput.current) : null;
+    const picked: [number, number] = el ? [Math.max(0, el.selectionStart - cut), Math.max(0, el.selectionEnd - cut)] : [0, text.length];
+    if (s && picked[0] === picked[1] && path !== "font") return false;
+    const runs = styleRuns(before ? retype(before, text) : [{ text }], picked[0], picked[1], path, value, detail.run_font);
+    if (!runs) return false;
+    setSession(null);
+    setDialog({ kind: "richText", sheet: t.index, pos, runs, selection: picked, session: s });
+    return true;
   };
 
   const cancelEdit = () => {
@@ -1011,6 +1048,7 @@ export default function App() {
   // ---------------------------------------------------------------- styles
   const applyStyle = async (path: string, value: string) => {
     if (tabRef.current.kind !== "sheet") return say("데이터 시트에는 서식을 적용할 수 없습니다", true);
+    if (sessionRef.current && path.startsWith("font.") && editLetters(path, value)) return;
     const sheet = tabRef.current.index;
     const st = await run("서식", () => api.formatRanges(sheet, ranges(), { styles: [[path, value]] }));
     if (st) await afterChange(st);
@@ -1228,7 +1266,7 @@ export default function App() {
       for (const cell of vp.cells) {
         if (!cell.text || src.mergeAt(cell.row, cell.col)) continue;
         ctx.font = fontCss(cell.style, src.font, 1);
-        w = Math.max(w, (cell.style && needsLayout(cell.style) ? layoutWidth(ctx, cell.text, cell.style, src.font) : ctx.measureText(cell.text).width) + 10);
+        w = Math.max(w, (cell.runs ? richWidth(ctx, cell.runs, cell.style, src.font, fontCss) : cell.style && needsLayout(cell.style) ? layoutWidth(ctx, cell.text, cell.style, src.font) : ctx.measureText(cell.text).width) + 10);
       }
       if (w > 0) await api.setColumnWidth(src.sheet, c, c, Math.ceil(w)).catch(fail);
     }
@@ -2372,6 +2410,13 @@ export default function App() {
       cancelEdit();
       return;
     }
+    // Formats the picked letters; Ctrl+1 opens the same dialog.
+    const letters = mod && !e.shiftKey && !e.altKey ? { KeyB: "font.b", KeyI: "font.i", KeyU: "font.u", Digit5: "font.strike", Digit1: "font" }[e.code] : undefined;
+    if (letters) {
+      e.preventDefault();
+      if (!editLetters(letters) && hasLetters(s.text)) say("서식을 바꿀 글자를 먼저 선택하세요");
+      return;
+    }
     if (e.key === "F2") {
       e.preventDefault();
       setSession({ ...s, mode: s.mode === "enter" ? "edit" : "enter", point: null });
@@ -2593,6 +2638,7 @@ export default function App() {
         ...(memo ? [{ label: "메모 삭제", onClick: () => actions.deleteMemo() }] : []),
         { separator: true },
         format,
+        ...(t.kind === "sheet" && hasLetters(detailRef.current?.input ?? "") ? [{ label: "글자 서식...", onClick: () => actions.formatLetters() }] : []),
       ];
     }
     setMenu({ x, y, items });
@@ -2701,7 +2747,13 @@ export default function App() {
       const cur = detailRef.current?.style.num_fmt ?? "general";
       void applyStyle("num_fmt", d > 0 ? increaseDecimals(cur) : decreaseDecimals(cur));
     },
-    formatCells: () => tabRef.current.kind === "sheet" && setDialog({ kind: "format" }),
+    formatCells: () => {
+      if (tabRef.current.kind !== "sheet" || (sessionRef.current && editLetters("font"))) return;
+      setDialog({ kind: "format" });
+    },
+    formatLetters: () => {
+      if (!editLetters("font")) say("글자마다 다른 서식은 텍스트가 든 셀에만 줄 수 있습니다", true);
+    },
     insertRows,
     insertColumns,
     deleteRows,
@@ -4807,6 +4859,30 @@ export default function App() {
             setDialog(null);
             focusGrid();
             if (c) void updateChart(c);
+          }}
+        />
+      )}
+      {dialog?.kind === "richText" && detail && (
+        <RichTextDialog
+          runs={dialog.runs}
+          selection={dialog.selection}
+          style={source?.cell(dialog.pos.r, dialog.pos.c)?.style}
+          base={source?.font ?? ["맑은 고딕", 11]}
+          font={detail.run_font}
+          onDone={async (runs) => {
+            const d = dialog;
+            setDialog(null);
+            if (!runs) {
+              // Back to the entry that was being typed.
+              if (d.session) {
+                setSession(d.session);
+                setCaretSoon(d.session, d.session.caret);
+              } else focusGrid();
+              return;
+            }
+            focusGrid();
+            const st = await run("서식", () => (runs.length ? api.setRichText(d.sheet, d.pos.r, d.pos.c, runs) : api.setCell(d.sheet, d.pos.r, d.pos.c, "")));
+            if (st) await afterChange(st);
           }}
         />
       )}

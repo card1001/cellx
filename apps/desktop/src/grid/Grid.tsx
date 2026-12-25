@@ -14,6 +14,7 @@ import type { CellData, GridSource, Merge } from "./sources";
 import { fitGeneral } from "./general";
 import { checkboxRect, drawCheckbox } from "./checkbox";
 import { borderDash, borderWidth, drawDiagonals, drawSpecialFill, hasSpecialFill } from "./cellFill";
+import { drawRichLayout, layoutRichText } from "./richLayout";
 import { degreesOf, drawLayout, layoutCellText, needsLayout, wrapLines } from "./cellText";
 
 /** Fitted General texts, by value, font and room. */
@@ -539,10 +540,27 @@ export function Grid(props: Props) {
           }
         }
         const step = st.indent ? indentWidth() : 0;
+        const at = (style: CellStyle, px: number) => fontCss({ ...style, size: (px * 3) / 4 / z }, baseFont, z);
+        const rich = cell.runs
+          ? layoutRichText({
+              runs: cell.runs,
+              style: st,
+              w,
+              h: rect.h,
+              z,
+              indent: step,
+              merged: !!it.merge,
+              baseSize: baseFont[1],
+              measure: (t, style, px) => {
+                ctx.font = at(style, px);
+                return ctx.measureText(t).width;
+              },
+            })
+          : null;
         ctx.font = fontCss(st, baseFont, z);
         const px = (((st.size ?? baseFont[1]) * 4) / 3) * z;
         const general = cell.general;
-        const l = layoutCellText({
+        const plain = rich ? null : layoutCellText({
           text: cell.text,
           style: st,
           w,
@@ -556,6 +574,7 @@ export function Grid(props: Props) {
           measure: (t) => ctx.measureText(t).width,
           fit: general === undefined || st.shrink ? undefined : (room, measure) => fitGeneral(general, (t) => measure(t) <= room),
         });
+        const l = (rich ?? plain)!;
         let [clipX, clipW] = [rect.x, w];
         // Text at an angle and long text go on over empty neighbours.
         const over = l.spills ?? (l.angle && Math.abs(degreesOf(st.rotation ?? 0)) !== 90 && (l.x0 < 0 || l.x1 > w) ? (l.x0 < 0 && l.x1 > w ? "center" : l.x0 < 0 ? "right" : "left") : null);
@@ -565,7 +584,8 @@ export function Grid(props: Props) {
         ctx.rect(clipX, rect.y, clipW, rect.h);
         ctx.clip();
         ctx.fillStyle = st.color ?? (st.fill ? "#000000" : textColor);
-        drawLayout(ctx, l, st, rect.x, rect.y, (at) => fontCss({ ...st, size: (at * 3) / 4 / z }, baseFont, z));
+        if (rich) drawRichLayout(ctx, rich, rect.x, rect.y, st.fill ? "#000000" : textColor, at);
+        else if (plain) drawLayout(ctx, plain, st, rect.x, rect.y, (px) => at(st, px));
         ctx.restore();
       };
       for (const it of items) {
@@ -578,8 +598,8 @@ export function Grid(props: Props) {
           drawCheckbox(ctx, checkboxRect(it.rect, st, baseFont[1], z), cell.checkbox, color, st?.fill ?? bg);
           continue;
         }
-        if (st && needsLayout(st)) {
-          drawFormatted(it, cell, st);
+        if (cell.runs || (st && needsLayout(st))) {
+          drawFormatted(it, cell, st ?? {});
           if (cell.bridge) bridgeMark(it.rect);
           continue;
         }

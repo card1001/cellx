@@ -394,10 +394,10 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     const span = m ? undefined : centerSpan(job, r, c, colsToDraw);
                     return (
                       <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={{ ...cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines, [w, h]), ...(span && span > w ? { overflow: "visible" } : {}) }}>
-                        {st && hasCellDrawing(st) && (
-                          <PrintCellDrawing style={st} text={own && cell?.checkbox === undefined ? (cell?.text ?? "") : ""} numeric={cell?.numeric} error={cell?.error} merged={!!m} base={job.font} w={w} h={h} span={span} />
+                        {(cell?.runs || hasCellDrawing(st)) && (
+                          <PrintCellDrawing style={st ?? {}} runs={cell?.runs} text={own && cell?.checkbox === undefined ? (cell?.text ?? "") : ""} numeric={cell?.numeric} error={cell?.error} merged={!!m} base={job.font} w={w} h={h} span={span} />
                         )}
-                        <CellText style={st}>{!own || (needsLayout(st) && cell?.checkbox === undefined) ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}</CellText>
+                        <CellText style={st}>{!own || ((cell?.runs || needsLayout(st)) && cell?.checkbox === undefined) ? "" : cell?.checkbox === undefined ? (cell?.text ?? "") : cell.checkbox ? "☑" : "☐"}</CellText>
                       </td>
                     );
                   })}
