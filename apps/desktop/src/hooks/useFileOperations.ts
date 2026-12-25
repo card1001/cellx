@@ -24,6 +24,8 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
   const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
   const [xlsxPrompt, setXlsxPrompt] = useState<{ tables: string[]; features: string[]; resolve(c: boolean | null): void } | null>(null);
   const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
+  const [passwordPrompt, setPasswordPrompt] =
+    useState<{ name: string; wrong: boolean; resolve(password: string | null): void } | null>(null);
   /** One save at a time: a second Ctrl+S or a close request during a save must not start another. */
   const saving = useRef(false);
 
@@ -104,9 +106,32 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
     if (i) resetBook(i);
   };
 
+  /** Runs `open`, asking for the password as long as the file wants one. */
+  const unlock = async (label: string, name: string, open: (password: string | null) => Promise<BookInfo>): Promise<BookInfo | null> => {
+    let password: string | null = null;
+    for (;;) {
+      const result: { info: BookInfo } | { code: string } | null | undefined = await run(label, () =>
+        open(password).then(
+          (info) => ({ info }),
+          (error) => {
+            const code = errorText(error);
+            if (code === "PASSWORD_REQUIRED" || code === "PASSWORD_WRONG") return { code };
+            throw error;
+          },
+        ));
+      if (!result) return null;
+      if ("info" in result) return result.info;
+      password = await new Promise<string | null>((resolve) =>
+        setPasswordPrompt({ name, wrong: result.code === "PASSWORD_WRONG", resolve }));
+      setPasswordPrompt(null);
+      if (password === null) return null;
+    }
+  };
+
   const openRecovered = async (id: string) => {
     if (!(await confirmLeave())) return;
-    const i = await run("복구 중", () => api.recoveryOpen(id));
+    const name = recovered.find((f) => f.id === id)?.name ?? "";
+    const i = await unlock("복구 중", name, (password) => api.recoveryOpen(id, password));
     if (!i) return;
     resetBook(i);
     setRecovered((list) => list.filter((f) => f.id !== id));
@@ -135,12 +160,20 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
 
   const load = async (path: string) => {
     const t = performance.now();
-    const i = await run("여는 중", () => api.openFile(path));
+    const i = await unlock("여는 중", path.split(/[\\/]/).pop() ?? path, (password) => api.openFile(path, password));
     if (!i) return;
     resetBook(i);
     opened(path);
     say(`${path} (${Math.round(performance.now() - t)} ms)`);
   };
+
+  // A protected file given at start waits for its password.
+  const openRef = useRef(load);
+  openRef.current = load;
+  useEffect(() => {
+    if (!isTauri()) return;
+    void api.takeLockedFile().then((path) => (path ? openRef.current(path) : undefined)).catch(fail);
+  }, [fail]);
 
   /** The book as the backend has it now: the UI copy can predate an import or a data job. */
   const latest = async (): Promise<BookInfo | null> => {
@@ -236,5 +269,5 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
     return target ? saveTo(current, target) : askAndSave(current);
   });
 
-  return { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt };
+  return { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt };
 }

@@ -76,14 +76,23 @@ impl Book {
     }
 
     pub fn open(path: &Path) -> cellx_core::Result<Self> {
+        Self::open_with_password(path, None)
+    }
+
+    /// Opens a file that may be encrypted; its password is kept for saving.
+    pub fn open_with_password(path: &Path, password: Option<&str>) -> cellx_core::Result<Self> {
         let (mut wb, assets) = if is_project(path) {
-            project::open_project_assets(path)?
+            project::open_project_with_password(path, password)?
         } else {
-            let wb = Workbook::open_xlsx(path)?;
+            let wb = Workbook::open_xlsx_with_password(path, password)?;
             // A package that cannot be read only means no import is offered.
             let mashup = std::fs::read(path)
                 .ok()
-                .and_then(|bytes| cellx_core::powerquery::read_mashup_from_xlsx(&bytes).ok().flatten())
+                .and_then(|bytes| {
+                    let plain = cellx_core::crypt::decrypt(&bytes, password).ok()?;
+                    let package = plain.as_ref().map_or(bytes.as_slice(), |p| p.as_slice());
+                    cellx_core::powerquery::read_mashup_from_xlsx(package).ok().flatten()
+                })
                 .filter(|m| !m.queries.is_empty());
             (wb, project::ProjectAssets { power_query: mashup, ..Default::default() })
         };
@@ -213,6 +222,8 @@ pub struct BookInfo {
     iterate_delta: f64,
     /// Power Query queries in the opened xlsx (0 when none).
     power_queries: usize,
+    /// 암호 설정: saved files are encrypted.
+    encrypted: bool,
     /// Why XLSX would only be a copy (see [`Book::project_features`]).
     project_only: Vec<&'static str>,
 }
@@ -221,6 +232,7 @@ pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
     let tables = book.wb.tables().map_err(err)?;
     Ok(BookInfo {
         needs_project: book.needs_project(!tables.is_empty()),
+        encrypted: book.wb.password().is_some(),
         project_only: book.project_features(!tables.is_empty()),
         sheets: book.wb.sheet_names(),
         tables,
@@ -266,8 +278,15 @@ pub async fn new_book(state: State<'_, AppState>, recovery: State<'_, RecoverySt
 }
 
 #[tauri::command]
-pub async fn open_file(state: State<'_, AppState>, recovery: State<'_, RecoveryState>, path: String) -> CmdResult<BookInfo> {
-    let opened = Book::open(Path::new(&path)).map_err(err)?;
+pub async fn open_file(
+    state: State<'_, AppState>,
+    recovery: State<'_, RecoveryState>,
+    path: String,
+    password: Option<String>,
+) -> CmdResult<BookInfo> {
+    let password = password.map(cellx_core::crypt::Password::new);
+    let opened = Book::open_with_password(Path::new(&path), password.as_ref().map(|p| p.as_str()))
+        .map_err(crate::password_commands::open_error)?;
     let mut book = lock(&state)?;
     *book = opened;
     book.hold_project();
