@@ -93,7 +93,7 @@ export class SheetSource extends Emitter implements GridSource {
   lastRow = 0;
   lastCol = 0;
   private cells = new Map<number, CellData>();
-  private merges: Merge[] = [];
+  merges: Merge[] = [];
   private mergeIndex = new Map<number, Merge>();
   private loaded = new Set<string>();
   private inflight = new Set<string>();
