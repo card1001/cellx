@@ -29,10 +29,10 @@ test("셀 스타일을 고르면 서식이 바뀐다", () =>
   withApp("cell-styles", {}, async (app) => {
     await app.seed([["Title", "", ""], ["Good", 1234.5, ""], ["Bad", -5, ""], ["Total", "=SUM(B2:B3)", ""]]);
     for (const [cell, style, check] of [
-      ["A1", "제목 1", (s) => s.bold],
-      ["A2", "좋음", (s) => /C6EFCE/i.test(s.fill ?? "")],
-      ["A3", "나쁨", (s) => /FFC7CE/i.test(s.fill ?? "")],
-      ["B4", "요약", (s) => s.bold],
+      ["A1", "제목 1", (s) => s?.bold],
+      ["A2", "좋음", (s) => /C6EFCE/i.test(s?.fill ?? "")],
+      ["A3", "나쁨", (s) => /FFC7CE/i.test(s?.fill ?? "")],
+      ["B4", "요약", (s) => s?.bold && s.border_top],
     ]) {
       await app.go(cell);
       await app.click(".rtabs .rtab", "홈");
@@ -41,7 +41,7 @@ test("셀 스타일을 고르면 서식이 바뀐다", () =>
       if (cell === "A1") await app.shot("gallery");
       await app.click(".cell-styles .cell-style", style);
       let last;
-      await app.until(`${cell} = ${style}`, async () => check((last = (await app.detail(cell)).style))).catch((e) => {
+      await app.until(`${cell} = ${style}`, async () => check((last = (await app.cells())[cell]?.style))).catch((e) => {
         throw new Error(`${e.message} ${JSON.stringify(last)}`);
       });
     }
@@ -82,7 +82,7 @@ test("맞춤법 검사(F7)로 틀린 단어를 바꾼다", () =>
     await app.key("F7");
     await app.see(".modal strong", "recieve");
     await app.shot("found");
-    await app.click(".modal .check, .modal label, .modal button", "receive");
+    assert.equal(await app.js(() => document.querySelector(".modal input").value), "receive", "첫 추천 단어");
     await app.click(".modal button", "변경");
     await app.shows("A2", "A receive note");
     await app.see(".modal", "맞춤법 검사가 끝났습니다.");

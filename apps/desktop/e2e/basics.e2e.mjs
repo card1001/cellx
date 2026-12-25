@@ -79,8 +79,12 @@ test("빠른 분석(Ctrl+Q)이 합계를 넣는다", () =>
   withApp("quick-analysis", {}, async (app) => {
     await app.seed([["Item", "Q1", "Q2"], ["Pen", 10, 20], ["Ink", 30, 40], ["Pad", 50, 60]]);
     await app.go("A1:C4");
+    await app.see(".quick-button");
+    await app.js(() => window.addEventListener("keydown", (e) => (window.__keys ??= []).push([e.key, e.code, e.ctrlKey, e.altKey, e.defaultPrevented, e.target.className]), true));
     await app.key("Ctrl+q");
-    await app.see(".quick-panel");
+    await app.see(".quick-panel").catch(async (e) => {
+      throw new Error(`${e.message} ${JSON.stringify(await app.js(() => window.__keys))}`);
+    });
     await app.shot("panel");
     await app.click(".quick-tabs button", "합계");
     await app.shot("totals");

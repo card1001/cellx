@@ -171,7 +171,10 @@ export class App {
 
   async actions(...sources) {
     await this.request("POST", "/actions", { actions: sources });
-    await this.request("DELETE", "/actions");
+    // Lifts what is still held down. A click that ends the app leaves nothing to lift.
+    await this.request("DELETE", "/actions").catch((e) => {
+      if (this.running()) throw e;
+    });
   }
 
   /** `Ctrl+Shift+L`, `Enter`, `F7`; several in turn. */
@@ -342,6 +345,12 @@ export class App {
     return this.invoke("cell_detail", { sheet, row: Number(row), col });
   }
 
+  /** The filled cells of a sheet, by address: `{ A1: { text, style, … } }`. */
+  async cells(sheet = 0, rows = 40, cols = 20) {
+    const { cells } = await this.invoke("viewport", { sheet, row0: 1, col0: 1, row1: rows, col1: cols, formulas: false });
+    return Object.fromEntries(cells.map((c) => [`${String.fromCharCode(64 + c.col)}${c.row}`, c]));
+  }
+
   /** Waits for a cell to show `text`. */
   async shows(ref, text, sheet = 0) {
     let last;
@@ -359,7 +368,10 @@ export class App {
     mkdirSync(join(OUT, "screens"), { recursive: true });
     const file = `${this.name}-${String(++this.shots).padStart(2, "0")}-${label}`;
     writeFileSync(join(OUT, "screens", `${file}.png`), Buffer.from(png, "base64"));
-    if (layout) for (const f of await this.js(auditPage)) this.findings.push(`${file}: ${f}`);
+    // The same fault shows in every later picture: named once, with the first.
+    if (layout)
+      for (const f of await this.js(auditPage))
+        if (!this.findings.some((x) => x.endsWith(`: ${f}`))) this.findings.push(`${file}: ${f}`);
   }
 
   // ---- the end

@@ -100,7 +100,9 @@ test("슬라이서와 시간 표시 막대가 피벗을 거른다", () =>
     await app.shot("timeline");
     const tile = await app.until("4월 칸", () => app.find('.timeline-tile[title*="4"]'));
     await app.clickAt(tile.x, tile.y);
-    await app.until("4월만", async () => (await texts(app, 1)).some((r) => r.includes("40")) && !(await texts(app, 1)).some((r) => r.includes("120")));
+    await app.until("4월만", async () => (await texts(app, 1)).some((r) => r.includes("40")) && !(await texts(app, 1)).some((r) => r.includes("120"))).catch(async (e) => {
+      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), tile, await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
+    });
     await app.shot("april");
   }));
 

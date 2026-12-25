@@ -18,7 +18,6 @@ test("최근 파일은 다시 켜도 남고, 없어진 파일을 알려 준다",
       rmSync(two);
       await app.ribbon("파일", "최근 파일");
       await app.see(".recent-open", "one.xlsx");
-      await app.see(".recent-open", "two.xlsx");
       await app.until("없는 파일 표시", () => app.js(() => [...document.querySelectorAll(".recent-open")].some((e) => e.disabled && e.innerText.includes("two.xlsx"))));
       await app.shot("list");
       await app.click(".recent-open", "one.xlsx");
@@ -74,8 +73,15 @@ test("암호를 정해 저장하면 다시 열 때 암호를 묻는다", async (
   }
 });
 
-test("문서 검사가 메모를 찾아 지운다", () =>
-  withApp("inspector", { fixture: "rich_openpyxl.xlsx" }, async (app) => {
+test("문서 검사가 댓글을 찾아 지운다", () =>
+  withApp("inspector", {}, async (app) => {
+    await app.go("B2");
+    await app.key("Ctrl+Shift+F2");
+    await app.fill(".comment-box input", "Kim");
+    await app.click(".comment-box button", "확인");
+    await app.fill(".comment-box .comment-writer textarea", "Remove me");
+    await app.key("Ctrl+Enter");
+    await app.see(".comment-box .comment-text", "Remove me");
     await app.ribbon("파일", "문서 검사");
     await app.see(".modal section h4", "메모와 댓글");
     await app.shot("found");
@@ -84,5 +90,6 @@ test("문서 검사가 메모를 찾아 지운다", () =>
     await app.click('.modal section[aria-label="메모와 댓글"] .actions button', "제거");
     await app.gone('.modal section[aria-label="메모와 댓글"]');
     await app.shot("removed");
+    assert.deepEqual(await app.invoke("comment_threads", { sheet: 0 }), []);
   }));
 
