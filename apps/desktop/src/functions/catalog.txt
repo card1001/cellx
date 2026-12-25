@@ -128,9 +128,9 @@ MID text,start_num,num_chars
 MIDB text,start_num,num_bytes
 NUMBERVALUE text,[decimal_separator],[group_separator]
 PROPER text
-REGEXEXTRACT text,pattern,[return_mode],[case_sensitivity]
-REGEXREPLACE text,pattern,replacement,[occurrence],[case_sensitivity]
-REGEXTEST text,pattern,[case_sensitivity]
+REGEXEXTRACT text,pattern,[return_mode]
+REGEXREPLACE text,pattern,replacement
+REGEXTEST text,pattern
 REPLACE old_text,start_num,num_chars,new_text
 REPLACEB old_text,start_num,num_bytes,new_text
 REPT text,number_times
@@ -488,7 +488,7 @@ IMLN inumber
 IMLOG10 inumber
 IMLOG2 inumber
 IMPOWER inumber,number
-IMPRODUCT inumber1,[inumber2]…
+IMPRODUCT inumber1,inumber2
 IMREAL inumber
 IMSEC inumber
 IMSECH inumber
@@ -496,7 +496,7 @@ IMSIN inumber
 IMSINH inumber
 IMSQRT inumber
 IMSUB inumber1,inumber2
-IMSUM inumber1,[inumber2]…
+IMSUM inumber1,inumber2
 IMTAN inumber
 OCT2BIN number,[places]
 OCT2DEC number
