@@ -107,7 +107,6 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
         let temp = fetch_remote_to_temp(&saved_connector).await?;
         let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
         let Some(mut connector) = book.connectors.iter().find(|item| item.id == id).cloned() else {
-            let _ = std::fs::remove_file(&temp);
             return Err("저장된 데이터 연결을 찾을 수 없습니다".to_string());
         };
         let table = refresh::apply_remote(&mut book.wb, &mut connector, &temp, accept_schema_change).map_err(run_err)?;

@@ -43,10 +43,6 @@ impl<F: Read + Seek> Sealed<F> {
         Sealed { inner, base, cipher, len, pos: 0, block: Zeroizing::new(Vec::new()), at: None, dirty: false }
     }
 
-    pub fn len(&self) -> u64 {
-        self.len
-    }
-
     /// Decrypts block `index`, which has at least one byte.
     fn fetch(&mut self, index: u64) -> IoResult<()> {
         let start = index * BLOCK as u64;
