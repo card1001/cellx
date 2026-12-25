@@ -80,11 +80,8 @@ test("빠른 분석(Ctrl+Q)이 합계를 넣는다", () =>
     await app.seed([["Item", "Q1", "Q2"], ["Pen", 10, 20], ["Ink", 30, 40], ["Pad", 50, 60]]);
     await app.go("A1:C4");
     await app.see(".quick-button");
-    await app.js(() => window.addEventListener("keydown", (e) => (window.__keys ??= []).push([e.key, e.code, e.ctrlKey, e.altKey, e.defaultPrevented, e.target.className]), true));
     await app.key("Ctrl+q");
-    await app.see(".quick-panel").catch(async (e) => {
-      throw new Error(`${e.message} ${JSON.stringify(await app.js(() => window.__keys))}`);
-    });
+    await app.see(".quick-panel");
     await app.shot("panel");
     await app.click(".quick-tabs button", "합계");
     await app.shot("totals");
@@ -94,7 +91,7 @@ test("빠른 분석(Ctrl+Q)이 합계를 넣는다", () =>
     await app.shot("done");
   }));
 
-test("창을 닫으면 저장할지 묻고, 닫힌 뒤 임시 폴더가 남지 않는다", () =>
+test("입력하자마자 창을 닫아도 저장할지 묻고, 닫힌 뒤 임시 폴더가 남지 않는다", () =>
   withApp("close", {}, async (app) => {
     await app.go("A1");
     await app.type("1");

@@ -1,6 +1,6 @@
 // 피벗 테이블, 슬라이서, 시간 표시 막대, 차트, 인쇄 미리 보기.
 import { test } from "node:test";
-import { assert, withApp } from "./driver.mjs";
+import { assert, sleep, withApp } from "./driver.mjs";
 
 const SALES = [
   ["Region", "Item", "Date", "Amount"],
@@ -98,10 +98,13 @@ test("슬라이서와 시간 표시 막대가 피벗을 거른다", () =>
     await app.click(".modal button.primary", "확인");
     await app.see(".timeline-tile");
     await app.shot("timeline");
-    const tile = await app.until("4월 칸", () => app.find('.timeline-tile[title*="4"]'));
+    await app.js(() => ["mousedown", "mouseup", "click"].forEach((k) => window.addEventListener(k, (e) => (window.__mouse ??= []).push([k, e.clientX, e.clientY, e.target.outerHTML?.slice(0, 120)]), true)));
+    await app.see(".timeline-tile", "4월");
+    await sleep(300);
+    const tile = await app.until("4월 칸", () => app.find(".timeline-tile", "4월"));
     await app.clickAt(tile.x, tile.y);
     await app.until("4월만", async () => (await texts(app, 1)).some((r) => r.includes("40")) && !(await texts(app, 1)).some((r) => r.includes("120"))).catch(async (e) => {
-      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), tile, await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
+      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), tile, await app.js(() => window.__mouse), await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
     });
     await app.shot("april");
   }));
