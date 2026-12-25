@@ -245,11 +245,8 @@ impl Workbook {
     }
 
     /// Sparklines of an xlsx file.
-    pub(crate) fn import_sparklines(&mut self, sheets: &[(u32, String)]) {
+    pub(crate) fn import_sparklines<'a>(&mut self, sheets: impl Iterator<Item = (u32, &'a str)>) {
         for (sheet, xml) in sheets {
-            if !xml.contains("sparklineGroup") {
-                continue;
-            }
             let Ok(doc) = roxmltree::Document::parse(xml) else { continue };
             for g in doc.descendants().filter(|n| n.has_tag_name("sparklineGroup")) {
                 let color = |tag: &str, default: &str| {
@@ -280,7 +277,7 @@ impl Workbook {
                 let on = |a: &str| matches!(g.attribute(a), Some("1") | Some("true"));
                 self.sparklines.push(SparklineGroup {
                     id: self.next_object_id,
-                    sheet: *sheet,
+                    sheet,
                     kind,
                     color: color("colorSeries", "#376092"),
                     negative_color: color("colorNegative", "#D00000"),

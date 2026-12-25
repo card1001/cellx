@@ -876,12 +876,17 @@ impl Workbook {
 
     /// Objects IronCalc does not read from xlsx: charts, AutoFilter, data validation.
     pub(crate) fn import_extras(&mut self, xlsx: &[u8]) {
+        self.import_extras_with(xlsx, &ooxml::read_sheets(xlsx));
+    }
+
+    /// The same with the worksheets of `xlsx` already read.
+    pub(crate) fn import_extras_with(&mut self, xlsx: &[u8], sheets: &[ooxml::SheetXml]) {
         self.import_threads(xlsx);
         self.import_charts(xlsx);
         self.import_pictures(xlsx);
         self.import_shapes(xlsx);
-        self.import_whatif(xlsx);
-        self.import_book(xlsx);
+        self.import_whatif(sheets);
+        self.import_book(xlsx, sheets);
         self.import_hidden_names(xlsx);
         self.external_links = ooxml::read_external_links(xlsx);
         self.power_query_parts = crate::powerquery::read_power_query_parts(xlsx);
@@ -889,8 +894,8 @@ impl Workbook {
         let pivot_names = self.import_pivot_tables(xlsx);
         self.link_pivot_charts(&pivot_names);
         self.import_slicers(xlsx, &pivot_names);
-        self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
-        self.import_ignored_errors(&ooxml::sheet_xmls(xlsx, "ignoredError"));
+        self.import_sparklines(ooxml::sheet_xmls(sheets, "sparklineGroup"));
+        self.import_ignored_errors(ooxml::sheet_xmls(sheets, "ignoredError"));
         // CellX writes these names itself on save.
         self.model_mut()
             .workbook
@@ -901,7 +906,7 @@ impl Workbook {
                     && !d.name.eq_ignore_ascii_case("_xlnm.Print_Area")
                     && crate::book::wvu_name(&d.name).is_none()
             });
-        for o in ooxml::read_sheet_options(xlsx) {
+        for o in ooxml::read_sheet_options(xlsx, sheets) {
             let sheet = o.sheet as u32;
             for (r, l) in o.outline_rows {
                 self.outline_rows.insert((sheet, r), l);
@@ -947,7 +952,7 @@ impl Workbook {
             }
         }
         self.model_mut().refresh_parser_tables();
-        for (_, filter, validations) in ooxml::read_sheet_rules(xlsx) {
+        for (_, filter, validations) in ooxml::read_sheet_rules(sheets) {
             if let Some(f) = filter {
                 self.filters.retain(|x| x.sheet != f.sheet);
                 self.filters.push(f);

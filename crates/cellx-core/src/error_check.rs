@@ -498,7 +498,7 @@ impl Workbook {
     }
 
     /// Reads the `ignoredErrors` of the sheets of an xlsx file.
-    pub(crate) fn import_ignored_errors(&mut self, sheets: &[(u32, String)]) {
+    pub(crate) fn import_ignored_errors<'a>(&mut self, sheets: impl Iterator<Item = (u32, &'a str)>) {
         for (sheet, xml) in sheets {
             let Ok(doc) = roxmltree::Document::parse(xml) else { continue };
             for node in doc.descendants().filter(|n| n.tag_name().name() == "ignoredError") {
@@ -512,7 +512,7 @@ impl Workbook {
                 }
                 for part in node.attribute("sqref").unwrap_or_default().split_whitespace() {
                     let Some((_, r0, c0, r1, c1)) = crate::extras::parse_range(part) else { continue };
-                    self.ignored_errors.push(IgnoredError { sheet: *sheet, range: CellRange { r0, c0, r1, c1 }, flags: flags.clone() });
+                    self.ignored_errors.push(IgnoredError { sheet, range: CellRange { r0, c0, r1, c1 }, flags: flags.clone() });
                 }
             }
         }
