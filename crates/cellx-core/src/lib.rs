@@ -80,6 +80,7 @@ pub mod sparklines;
 pub mod threads;
 pub mod transform;
 pub mod value;
+pub mod tempdir;
 pub mod watch;
 pub mod whatif;
 pub mod workbook;

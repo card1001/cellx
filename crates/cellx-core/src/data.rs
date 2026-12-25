@@ -17,6 +17,7 @@ use crate::error::{CellxError, Result};
 use crate::value::{from_duckdb, Scalar};
 use crate::job::{JobMonitor, JobPhase};
 use crate::sql_guard;
+use crate::tempdir::WorkDir;
 use crate::transform::{TransformPipeline, TransformPlan, TransformStep, TransformValue};
 
 fn duckdb_parameters(values: &[TransformValue]) -> Vec<duckdb::types::Value> {
@@ -273,22 +274,12 @@ pub struct DataStore {
     db_id: u64,
     /// Dropped after the connection (fields drop in order), so DuckDB has
     /// closed its temp files before the folder goes.
-    _spill: Arc<SpillDir>,
+    _spill: Arc<WorkDir>,
+    /// The folder of the database file, when it is a working copy.
+    _work: Option<Arc<WorkDir>>,
 }
 
 static NEXT_DB_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Where DuckDB writes what does not fit in memory (a big sort, join or
-/// aggregate). For an in-memory database DuckDB would use `./.tmp`, which an
-/// installed app usually cannot write. One folder per database, removed when
-/// the last connection to it closes.
-struct SpillDir(std::path::PathBuf);
-
-impl Drop for SpillDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -310,16 +301,27 @@ impl DataStore {
         Self::configure_new(Connection::open(path)?)
     }
 
+    /// Opens a working copy; its folder goes when the last connection closes.
+    pub(crate) fn open_in_work_dir(path: &Path, dir: WorkDir) -> Result<Self> {
+        let mut store = Self::open(path)?;
+        store._work = Some(Arc::new(dir));
+        Ok(store)
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::configure_new(Connection::open_in_memory()?)
     }
 
     fn configure_new(conn: Connection) -> Result<Self> {
         let db_id = NEXT_DB_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("cellx-spill-{}-{db_id}", std::process::id()));
-        fs::create_dir_all(&dir)?;
-        let spill = Arc::new(SpillDir(dir));
-        let escaped = spill.0.to_string_lossy().replace('\'', "''");
+        // Where DuckDB writes what does not fit in memory (a big sort, join or
+        // aggregate). For an in-memory database it would use `./.tmp`, which an
+        // installed app usually cannot write. One folder per database, removed
+        // when the last connection to it closes.
+        let dir = std::env::temp_dir().join(format!("cellx-spill-{}", crate::tempdir::unique_name()));
+        crate::tempdir::create_private(&dir)?;
+        let spill = Arc::new(WorkDir::at(dir)?);
+        let escaped = spill.path().to_string_lossy().replace('\'', "''");
         conn.execute_batch(&format!("SET temp_directory = '{escaped}';"))?;
         // DuckDB's default is 80% of RAM; CELLX_MEMORY_LIMIT (e.g. "4GB") lowers it.
         if let Ok(limit) = std::env::var("CELLX_MEMORY_LIMIT") {
@@ -336,7 +338,9 @@ impl DataStore {
     /// to this store. Its caches are its own; after it writes a table, call
     /// `mark_changed` on this store.
     pub fn share(&self) -> Result<Self> {
-        Self::configure(self.conn.try_clone()?, self.db_id, self._spill.clone())
+        let mut store = Self::configure(self.conn.try_clone()?, self.db_id, self._spill.clone())?;
+        store._work = self._work.clone();
+        Ok(store)
     }
 
     /// Identifies the database: a store and its `share`s have the same id.
@@ -350,7 +354,7 @@ impl DataStore {
         self.touch(table);
     }
 
-    fn configure(conn: Connection, db_id: u64, spill: Arc<SpillDir>) -> Result<Self> {
+    fn configure(conn: Connection, db_id: u64, spill: Arc<WorkDir>) -> Result<Self> {
         // No silent downloads: CellX must work offline and never fetch code.
         conn.execute_batch(
             "SET autoinstall_known_extensions = false;
@@ -368,6 +372,7 @@ impl DataStore {
             page_count: None,
             db_id,
             _spill: spill,
+            _work: None,
             conn,
             schema_cache: HashMap::new(),
             versions: HashMap::new(),
