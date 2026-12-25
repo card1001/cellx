@@ -498,7 +498,7 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
     }
 
     let xlsx = read_entry(&mut zip, "workbook.xlsx")?;
-    let model = crate::workbook::model_from_xlsx_bytes(&xlsx, &name)?;
+    let (model, sheets) = crate::workbook::model_and_sheets(&xlsx, &name)?;
 
     let (store, data_path) = if protected {
         // No data sheets, so nothing to unpack to disk.
@@ -523,7 +523,7 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
 
     let mut wb = Workbook::from_model(model, store, data_path)?;
     wb.set_bridges(bridges);
-    wb.import_extras(&xlsx);
+    wb.import_extras_with(&xlsx, &sheets);
     if let Ok(bytes) = read_entry(&mut zip, "treemaps.json") {
         wb.restore_treemaps(serde_json::from_slice(&bytes).map_err(json_err)?);
     }

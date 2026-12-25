@@ -516,9 +516,9 @@ impl Workbook {
     pub fn from_xlsx_package(bytes: &[u8], name: &str) -> Result<Self> {
         // A Strict Open XML file is read as the transitional file it maps to.
         let bytes = crate::strict::to_transitional(bytes);
-        let model = model_from_xlsx_bytes(&bytes, name)?;
+        let (model, sheets) = model_and_sheets(&bytes, name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
-        wb.import_extras(&bytes);
+        wb.import_extras_with(&bytes, &sheets);
         Ok(wb)
     }
 
@@ -2329,6 +2329,17 @@ pub(crate) fn quote_sheet(name: &str) -> String {
     } else {
         format!("'{}'", name.replace('\'', "''"))
     }
+}
+
+/// The model of a package and, read on another core meanwhile, its worksheets
+/// for [`Workbook::import_extras_with`].
+pub(crate) fn model_and_sheets(bytes: &[u8], name: &str) -> Result<(Model<'static>, Vec<crate::ooxml::SheetXml>)> {
+    std::thread::scope(|s| {
+        let sheets = s.spawn(|| crate::ooxml::read_sheets(bytes));
+        let model = model_from_xlsx_bytes(bytes, name);
+        let sheets = sheets.join().map_err(|_| CellxError::Xlsx("시트 설정을 해석하지 못했습니다".into()));
+        Ok((model?, sheets?))
+    })
 }
 
 pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'static>> {
