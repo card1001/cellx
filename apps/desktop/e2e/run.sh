@@ -12,6 +12,6 @@ run=(node --test --test-concurrency=1 --test-timeout=240000 "${files[@]}")
 if [ "$(uname)" = Linux ] && [ -z "${CELLX_E2E_DISPLAY:-}" ]; then
   # A software-drawn screen of its own, with a window manager to press the close button through.
   export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
-  exec xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -c 'openbox >/dev/null 2>&1 & "$@"; s=$?; kill %1; exit $s' _ "${run[@]}"
+  exec xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -c 'openbox >/dev/null 2>&1 & for i in $(seq 50); do wmctrl -m >/dev/null 2>&1 && break; sleep 0.1; done; "$@"; s=$?; kill %1; exit $s' _ "${run[@]}"
 fi
 exec "${run[@]}"

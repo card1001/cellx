@@ -292,13 +292,37 @@ export class App {
     if (item !== null) await this.click(".dropdown-panel button", item);
   }
 
+  /** What an open context menu's entry does. */
+  menu(label) {
+    return this.click(".context-menu .menu-item", label);
+  }
+
+  /** A right click on a cell. */
+  async contextMenu(ref) {
+    const at = await this.cell(ref);
+    await this.clickAt(at.x, at.y, { button: 2 });
+    await this.see(".context-menu");
+  }
+
+  /** Ticks or clears a check box given by its label, when it is not so already. */
+  async check(scope, label, on = true) {
+    const state = () =>
+      this.js((s, l) => [...document.querySelectorAll(`${s} label`)].find((e) => e.innerText.replace(/\s+/g, " ").trim() === l)?.querySelector("input")?.checked ?? null, scope, label);
+    if ((await this.until(`확인란 ${label}`, async () => ({ on: await state() }))).on === on) return;
+    await this.click(`${scope} label`, label);
+    await this.until(`${label} 선택=${on}`, async () => (await state()) === on);
+  }
+
   // ---- the grid
 
   /** Goes to a cell or range through the name box. */
   async go(ref) {
     await this.fill(".name-box", ref);
     await this.key("Enter");
-    await this.until(`${ref}(으)로 이동`, () => this.js(() => document.activeElement?.classList.contains("cell-editor") ?? false));
+    await this.until(`${ref}(으)로 이동`, () => this.js(() => document.activeElement?.closest(".cell-editor-host") != null)).catch(async (e) => {
+      const seen = await this.js(() => ({ focus: document.hasFocus(), active: document.activeElement?.outerHTML.slice(0, 200), name: document.querySelector(".name-box").value }));
+      throw new Error(`${e.message} ${JSON.stringify(seen)}`);
+    });
   }
 
   /** Middle of the selected cell, in the window. */
