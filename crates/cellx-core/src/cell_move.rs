@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn conditional_formats_come_apart() {
-        use ironcalc_base::cf_types::{CfRuleInput, Dxf};
+        use ironcalc_base::{cf_types::CfRuleInput, types::Dxf};
         let mut wb = book(&[("A1", "1"), ("B1", "2")]);
         let format = CfRuleInput::Formula { formula: "=A1>$D$1".into(), format: Dxf::default(), stop_if_true: false };
         wb.add_conditional_format(0, area("A1:C5"), format).unwrap();

@@ -1,0 +1,318 @@
+SUM|将所有参数相加
+SUMIF|对符合条件的单元格求和
+SUMIFS|对同时满足多个条件的值求和
+SUMPRODUCT|将数组中对应元素相乘后求和
+SUBTOTAL|按指定方式(求和、平均等)计算分类汇总
+AGGREGATE|可忽略错误值或隐藏行进行汇总
+AVERAGE|返回参数的算术平均值
+AVERAGEA|计算平均值,文本和逻辑值也计入
+AVERAGEIF|计算符合条件的单元格的平均值
+AVERAGEIFS|计算同时满足多个条件的值的平均值
+COUNT|统计数字的个数
+COUNTA|统计非空项的个数
+COUNTBLANK|统计空单元格个数
+COUNTIF|统计符合条件的单元格个数
+COUNTIFS|统计同时满足多个条件的个数
+MAX|返回最大值
+MIN|返回最小值
+MAXIFS|返回满足条件的最大值
+MINIFS|返回满足条件的最小值
+MEDIAN|返回中位数
+MODE|返回出现次数最多的值
+MODE.SNGL|返回一个众数
+LARGE|返回第 k 大的值
+SMALL|返回第 k 小的值
+RANK|返回数字在列表中的排名
+RANK.EQ|返回排名(相同值同名次)
+RANK.AVG|返回排名(相同值取平均名次)
+PERCENTILE|返回第 k 个百分位数
+PERCENTILE.INC|返回百分位数(含 0 和 1)
+QUARTILE|返回四分位数
+STDEV|估算样本标准偏差
+STDEV.S|估算样本标准偏差
+STDEV.P|计算总体标准偏差
+VAR|估算样本方差
+VAR.S|估算样本方差
+VAR.P|计算总体方差
+CORREL|返回两组数据的相关系数
+FORECAST|按线性趋势预测值
+FORECAST.LINEAR|按线性趋势预测值
+FORECAST.ETS|用考虑季节性的指数平滑法预测
+TREND|返回线性趋势值
+SLOPE|返回回归直线的斜率
+INTERCEPT|返回回归直线的截距
+FREQUENCY|按区间统计频数
+IF|根据条件真假返回不同的值
+IFS|返回第一个为真的条件对应的值
+IFERROR|出错时返回替代值
+IFNA|结果为 #N/A 时返回替代值
+AND|所有条件为真时返回 TRUE
+OR|任一条件为真时返回 TRUE
+NOT|对逻辑值取反
+XOR|为真的条件个数为奇数时返回 TRUE
+SWITCH|返回与表达式值匹配的结果
+TRUE|返回 TRUE
+FALSE|返回 FALSE
+LET|为值命名并在公式中重复使用
+LAMBDA|创建带参数的自定义函数
+MAP|对每个值应用 LAMBDA 并返回数组
+REDUCE|用 LAMBDA 将各值累积为一个结果
+BYROW|对每一行应用 LAMBDA
+BYCOL|对每一列应用 LAMBDA
+XLOOKUP|查找值并返回对应位置的结果
+VLOOKUP|在表格首列查找并返回同行的值
+HLOOKUP|在表格首行查找并返回同列的值
+LOOKUP|在已排序数据中查找并返回对应值
+INDEX|返回区域中指定行列的值
+MATCH|返回值在区域中的位置
+XMATCH|按可选的搜索方式返回值的位置
+OFFSET|返回相对起点偏移后的引用
+INDIRECT|将文本形式的地址转为引用
+ADDRESS|根据行号列号生成地址文本
+CHOOSE|按序号选择值
+ROW|返回引用的行号
+ROWS|返回行数
+COLUMN|返回引用的列号
+COLUMNS|返回列数
+TRANSPOSE|行列转置
+FILTER|筛选出符合条件的行或列
+SORT|返回排序后的数组
+SORTBY|按其他区域的值排序
+UNIQUE|返回去重后的值
+TAKE|从数组开头或末尾提取
+DROP|从数组开头或末尾删除
+VSTACK|将数组纵向堆叠
+HSTACK|将数组横向拼接
+CHOOSECOLS|选取指定的列
+CHOOSEROWS|选取指定的行
+GROUPBY|按行分组汇总
+PIVOTBY|按行和列分组汇总
+GETPIVOTDATA|从数据透视表提取数据
+HYPERLINK|创建可点击的链接
+DQUERY|用 SQL 查询数据工作表并展开结果
+ROUND|按指定位数四舍五入
+ROUNDUP|向远离零的方向舍入
+ROUNDDOWN|向零方向舍入
+INT|向下取整
+TRUNC|截去小数部分
+MROUND|舍入到指定倍数
+CEILING|向上舍入到指定倍数
+FLOOR|向下舍入到指定倍数
+ABS|返回绝对值
+MOD|返回除法余数
+QUOTIENT|返回商的整数部分
+POWER|返回乘幂
+SQRT|返回平方根
+EXP|返回 e 的乘幂
+LN|返回自然对数
+LOG|返回指定底数的对数
+PI|返回圆周率
+PRODUCT|将所有参数相乘
+RAND|返回 0 到 1 之间的随机数
+RANDBETWEEN|返回两数之间的随机整数
+RANDARRAY|生成随机数数组
+SEQUENCE|生成序列数组
+CONCAT|连接文本(可用区域)
+CONCATENATE|连接文本
+TEXTJOIN|用分隔符连接文本
+TEXTSPLIT|按分隔符拆分文本
+TEXTBEFORE|返回分隔符之前的文本
+TEXTAFTER|返回分隔符之后的文本
+LEFT|从左侧提取字符
+RIGHT|从右侧提取字符
+MID|从指定位置提取字符
+LEN|返回字符数
+FIND|查找文本位置(区分大小写)
+SEARCH|查找文本位置(不区分大小写,支持通配符)
+SUBSTITUTE|将指定文本替换为新文本
+REPLACE|替换指定位置的字符
+TRIM|删除多余空格
+CLEAN|删除不可打印字符
+UPPER|转换为大写
+LOWER|转换为小写
+PROPER|将每个单词首字母大写
+TEXT|按格式将值转为文本
+VALUE|将文本转换为数字
+NUMBERVALUE|按指定分隔符将文本转为数字
+EXACT|判断两段文本是否完全相同
+REPT|重复文本
+CHAR|返回代码对应的字符
+CODE|返回首字符的代码
+FIXED|将数字按固定小数位转为文本
+REGEXTEST|判断文本是否匹配正则表达式
+REGEXEXTRACT|提取匹配正则表达式的部分
+REGEXREPLACE|替换匹配正则表达式的部分
+TODAY|返回当前日期
+NOW|返回当前日期和时间
+DATE|由年月日生成日期
+TIME|由时分秒生成时间
+YEAR|返回年份
+MONTH|返回月份
+DAY|返回日
+HOUR|返回小时
+MINUTE|返回分钟
+SECOND|返回秒
+WEEKDAY|返回星期序号
+WEEKNUM|返回一年中的周数
+EDATE|返回若干个月前后的日期
+EOMONTH|返回若干个月前后的月末日期
+DATEDIF|按年、月或日计算两日期之差
+DAYS|返回两日期间的天数
+NETWORKDAYS|计算两日期间的工作日数
+WORKDAY|返回若干工作日前后的日期
+YEARFRAC|返回两日期间隔的年数(小数)
+DATEVALUE|将日期文本转为序列号
+ISBLANK|判断是否为空
+ISNUMBER|判断是否为数字
+ISTEXT|判断是否为文本
+ISERROR|判断是否为错误值
+ISNA|判断是否为 #N/A
+ISFORMULA|判断单元格是否含公式
+NA|返回 #N/A
+CELL|返回单元格信息
+PMT|计算固定利率下的每期付款额
+IPMT|返回某期付款中的利息
+PPMT|返回某期付款中的本金
+PV|返回现值
+FV|返回终值
+NPV|按贴现率计算净现值
+XNPV|计算不定期现金流的净现值
+IRR|返回内部收益率
+XIRR|计算不定期现金流的内部收益率
+RATE|返回每期利率
+NPER|返回付款期数
+EFFECT|返回实际年利率
+SLN|按直线法计算折旧
+DB|按固定余额递减法计算折旧
+@number|数字或含数字的单元格、区域
+@value|值或单元格引用
+@text|文本或含文本的单元格
+@array|区域或数组
+@range|要判断的单元格区域
+@criteria|选择单元格的条件(如 ">10")
+@criteria_range|条件判断区域
+@sum_range|实际求和区域(省略则为 range)
+@SUMIFS.sum_range|求和区域
+@average_range|求平均值的区域
+@max_range|求最大值的区域
+@min_range|求最小值的区域
+@k|第几个
+@logical|结果为 TRUE 或 FALSE 的条件
+@logical_test|要判断的条件
+@value_if_true|条件为真时的值
+@value_if_false|条件为假时的值
+@value_if_error|出错时的值
+@value_if_na|为 #N/A 时的值
+@expression|要比较的表达式
+@result|匹配时返回的值
+@lookup_value|要查找的值
+@lookup_array|查找区域
+@lookup_vector|要查找的单行或单列
+@result_vector|返回结果的单行或单列
+@return_array|返回结果的区域
+@if_not_found|未找到时的值
+@match_mode|匹配方式(0 精确,-1 较小,1 较大,2 通配符)
+@TEXTBEFORE.match_mode|大小写(0 区分,1 忽略)
+@TEXTAFTER.match_mode|大小写(0 区分,1 忽略)
+@TEXTSPLIT.match_mode|大小写(0 区分,1 忽略)
+@search_mode|搜索方式(1 从头,-1 从尾,±2 二分)
+@table_array|查找的表格区域
+@col_index_num|返回值所在列号
+@row_index_num|返回值所在行号
+@range_lookup|TRUE 近似(需排序),FALSE 精确
+@match_type|1 小于等于,0 精确,-1 大于等于
+@row_num|行号
+@column_num|列号
+@col_num|要提取的列号
+@area_num|第几个区域
+@reference|单元格或区域引用
+@ref|引用区域
+@ref_text|表示地址的文本
+@a1|TRUE 为 A1 样式,FALSE 为 R1C1
+@rows|行数(负数表示反向)
+@cols|偏移列数
+@columns|列数
+@height|结果行数
+@width|结果列数
+@include|决定保留项的 TRUE/FALSE 数组
+@if_empty|无结果时的值
+@sort_index|排序依据的行列号
+@sort_order|1 升序,-1 降序
+@by_col|TRUE 按列处理
+@by_array|排序依据区域
+@exactly_once|TRUE 仅保留出现一次的值
+@delimiter|分隔符
+@col_delimiter|列分隔符
+@row_delimiter|行分隔符
+@ignore_empty|TRUE 忽略空值
+@instance_num|第几个匹配项
+@pad_with|填充缺位的值
+@format_text|数字格式(如 "#,##0")
+@find_text|要查找的文本
+@within_text|被查找的文本
+@start_num|起始位置
+@num_chars|字符数
+@old_text|被替换文本
+@new_text|新文本
+@pattern|正则表达式
+@replacement|替换内容
+@number_times|重复次数
+@decimals|小数位数
+@num_digits|位数(负数表示整数位)
+@significance|舍入基数
+@multiple|基准倍数
+@divisor|除数
+@numerator|被除数
+@denominator|除数
+@power|指数
+@base|对数的底数
+@function_num|汇总方式编号(如 9 为求和)
+@options|指定忽略项的编号
+@rate|每期利率或贴现率
+@nper|总付款期数
+@per|期次
+@pmt|每期付款额
+@pv|现值(本金)
+@fv|终值(余额)
+@type|付款时点(0 期末,1 期初)
+@values|现金流
+@dates|现金流日期
+@guess|预估值
+@cost|原值
+@salvage|残值
+@life|使用寿命
+@period|折旧期间
+@date|日期
+@start_date|开始日期
+@end_date|结束日期
+@serial_number|日期或时间值
+@year|年
+@month|月
+@day|日
+@hour|时
+@minute|分
+@second|秒
+@months|月数(负数表示之前)
+@days|天数(负数表示之前)
+@holidays|要排除的节假日
+@unit|单位("Y"、"M"、"D" 等)
+@return_type|编号方式
+@known_ys|已知 y 值
+@known_xs|已知 x 值
+@x|要计算的值
+@lambda|要应用的 LAMBDA
+@initial_value|累积初始值
+@name|值的名称
+@name_value|赋给名称的值
+@calculation|使用名称的计算式
+@row_fields|作为行分组的列
+@col_fields|作为列分组的列
+@function|汇总函数
+@sql|要执行的 SELECT 语句
+@link_location|链接目标
+@friendly_name|显示文本
+@index_num|要选的序号
+@data_field|值字段名
+@pivot_table|透视表中的单元格
+@bottom|最小整数
+@top|最大整数

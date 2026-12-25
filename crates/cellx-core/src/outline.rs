@@ -337,7 +337,7 @@ impl Workbook {
             let has = (r.c0..=r.c1).any(|c| self.input(sheet, row, c).unwrap_or_default().to_ascii_uppercase().starts_with("=SUBTOTAL("));
             if has {
                 self.um.delete_rows(sheet, row, 1)?;
-                self.shift_all_pub(sheet, Axis::Row, row, -1);
+                self.shift_all(sheet, &Axis::Row.shift(row, -1));
                 r.r1 -= 1;
             }
             row -= 1;

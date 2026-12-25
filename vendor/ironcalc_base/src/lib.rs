@@ -55,6 +55,7 @@ pub mod ets;
 pub mod grouping;
 mod structured;
 mod parallel;
+pub mod preview;
 mod arithmetic;
 mod cast;
 mod cell_shift;

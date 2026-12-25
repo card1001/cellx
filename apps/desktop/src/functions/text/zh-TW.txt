@@ -1,0 +1,318 @@
+SUM|將所有引數相加
+SUMIF|加總符合條件的儲存格
+SUMIFS|加總同時符合多個條件的值
+SUMPRODUCT|將陣列中對應元素相乘後加總
+SUBTOTAL|依指定方式(加總、平均等)計算小計
+AGGREGATE|可略過錯誤值或隱藏列進行彙總
+AVERAGE|傳回引數的算術平均值
+AVERAGEA|計算平均值,文字與邏輯值也計入
+AVERAGEIF|計算符合條件儲存格的平均值
+AVERAGEIFS|計算同時符合多個條件值的平均值
+COUNT|計算數字的個數
+COUNTA|計算非空白項目的個數
+COUNTBLANK|計算空白儲存格個數
+COUNTIF|計算符合條件的儲存格個數
+COUNTIFS|計算同時符合多個條件的個數
+MAX|傳回最大值
+MIN|傳回最小值
+MAXIFS|傳回符合條件的最大值
+MINIFS|傳回符合條件的最小值
+MEDIAN|傳回中位數
+MODE|傳回出現次數最多的值
+MODE.SNGL|傳回一個眾數
+LARGE|傳回第 k 大的值
+SMALL|傳回第 k 小的值
+RANK|傳回數字在清單中的排名
+RANK.EQ|傳回排名(相同值同名次)
+RANK.AVG|傳回排名(相同值取平均名次)
+PERCENTILE|傳回第 k 個百分位數
+PERCENTILE.INC|傳回百分位數(含 0 與 1)
+QUARTILE|傳回四分位數
+STDEV|估算樣本標準差
+STDEV.S|估算樣本標準差
+STDEV.P|計算母體標準差
+VAR|估算樣本變異數
+VAR.S|估算樣本變異數
+VAR.P|計算母體變異數
+CORREL|傳回兩組資料的相關係數
+FORECAST|依線性趨勢預測值
+FORECAST.LINEAR|依線性趨勢預測值
+FORECAST.ETS|以考慮季節性的指數平滑法預測
+TREND|傳回線性趨勢值
+SLOPE|傳回迴歸直線的斜率
+INTERCEPT|傳回迴歸直線的截距
+FREQUENCY|依區間計算次數
+IF|依條件真假傳回不同的值
+IFS|傳回第一個成立條件的值
+IFERROR|發生錯誤時傳回替代值
+IFNA|結果為 #N/A 時傳回替代值
+AND|所有條件成立時傳回 TRUE
+OR|任一條件成立時傳回 TRUE
+NOT|將邏輯值反轉
+XOR|成立條件為奇數個時傳回 TRUE
+SWITCH|傳回與運算式值相符的結果
+TRUE|傳回 TRUE
+FALSE|傳回 FALSE
+LET|為值命名並在公式中重複使用
+LAMBDA|建立帶參數的自訂函數
+MAP|對每個值套用 LAMBDA 並傳回陣列
+REDUCE|以 LAMBDA 將各值累積成一個結果
+BYROW|對每一列套用 LAMBDA
+BYCOL|對每一欄套用 LAMBDA
+XLOOKUP|尋找值並傳回對應位置的結果
+VLOOKUP|在表格首欄尋找並傳回同列的值
+HLOOKUP|在表格首列(橫向)尋找並傳回同欄的值
+LOOKUP|在已排序資料中尋找並傳回對應值
+INDEX|傳回範圍中指定列欄的值
+MATCH|傳回值在範圍中的位置
+XMATCH|以可選搜尋方式傳回值的位置
+OFFSET|傳回自起點位移後的參照
+INDIRECT|將文字形式的位址轉為參照
+ADDRESS|依列號欄號產生位址文字
+CHOOSE|依序號選取值
+ROW|傳回參照的列號
+ROWS|傳回列數
+COLUMN|傳回參照的欄號
+COLUMNS|傳回欄數
+TRANSPOSE|將列與欄對調
+FILTER|篩選出符合條件的列或欄
+SORT|傳回排序後的陣列
+SORTBY|依其他範圍的值排序
+UNIQUE|傳回去除重複後的值
+TAKE|從陣列開頭或結尾擷取
+DROP|從陣列開頭或結尾捨棄
+VSTACK|將陣列垂直堆疊
+HSTACK|將陣列水平堆疊
+CHOOSECOLS|選取指定的欄
+CHOOSEROWS|選取指定的列
+GROUPBY|依列分組彙總
+PIVOTBY|依列與欄分組彙總
+GETPIVOTDATA|從樞紐分析表擷取資料
+HYPERLINK|建立可點按的連結
+DQUERY|以 SQL 查詢資料工作表並展開結果
+ROUND|依指定位數四捨五入
+ROUNDUP|向遠離零的方向進位
+ROUNDDOWN|向零方向捨去
+INT|向下取整數
+TRUNC|截去小數部分
+MROUND|捨入到指定倍數
+CEILING|無條件進位到指定倍數
+FLOOR|無條件捨去到指定倍數
+ABS|傳回絕對值
+MOD|傳回除法餘數
+QUOTIENT|傳回商的整數部分
+POWER|傳回乘冪
+SQRT|傳回平方根
+EXP|傳回 e 的乘冪
+LN|傳回自然對數
+LOG|傳回指定底數的對數
+PI|傳回圓周率
+PRODUCT|將所有引數相乘
+RAND|傳回 0 到 1 之間的亂數
+RANDBETWEEN|傳回兩數之間的隨機整數
+RANDARRAY|產生亂數陣列
+SEQUENCE|產生序列陣列
+CONCAT|串接文字(可用範圍)
+CONCATENATE|串接文字
+TEXTJOIN|以分隔符號串接文字
+TEXTSPLIT|依分隔符號分割文字
+TEXTBEFORE|傳回分隔符號之前的文字
+TEXTAFTER|傳回分隔符號之後的文字
+LEFT|從左側擷取字元
+RIGHT|從右側擷取字元
+MID|從指定位置擷取字元
+LEN|傳回字元數
+FIND|尋找文字位置(區分大小寫)
+SEARCH|尋找文字位置(不分大小寫,支援萬用字元)
+SUBSTITUTE|將指定文字替換為新文字
+REPLACE|替換指定位置的字元
+TRIM|移除多餘空格
+CLEAN|移除無法列印的字元
+UPPER|轉換為大寫
+LOWER|轉換為小寫
+PROPER|將每個單字字首大寫
+TEXT|依格式將值轉為文字
+VALUE|將文字轉換為數字
+NUMBERVALUE|依指定分隔符號將文字轉為數字
+EXACT|判斷兩段文字是否完全相同
+REPT|重複文字
+CHAR|傳回代碼對應的字元
+CODE|傳回首字元的代碼
+FIXED|將數字依固定小數位轉為文字
+REGEXTEST|判斷文字是否符合規則運算式
+REGEXEXTRACT|擷取符合規則運算式的部分
+REGEXREPLACE|替換符合規則運算式的部分
+TODAY|傳回目前日期
+NOW|傳回目前日期和時間
+DATE|由年月日產生日期
+TIME|由時分秒產生時間
+YEAR|傳回年份
+MONTH|傳回月份
+DAY|傳回日
+HOUR|傳回小時
+MINUTE|傳回分鐘
+SECOND|傳回秒
+WEEKDAY|傳回星期序號
+WEEKNUM|傳回一年中的週數
+EDATE|傳回數個月前後的日期
+EOMONTH|傳回數個月前後的月底日期
+DATEDIF|依年、月或日計算兩日期差
+DAYS|傳回兩日期間的天數
+NETWORKDAYS|計算兩日期間的工作日數
+WORKDAY|傳回數個工作日前後的日期
+YEARFRAC|傳回兩日期相隔年數(小數)
+DATEVALUE|將日期文字轉為序列值
+ISBLANK|判斷是否空白
+ISNUMBER|判斷是否為數字
+ISTEXT|判斷是否為文字
+ISERROR|判斷是否為錯誤值
+ISNA|判斷是否為 #N/A
+ISFORMULA|判斷儲存格是否含公式
+NA|傳回 #N/A
+CELL|傳回儲存格資訊
+PMT|計算固定利率下的每期付款額
+IPMT|傳回某期付款中的利息
+PPMT|傳回某期付款中的本金
+PV|傳回現值
+FV|傳回終值
+NPV|依折現率計算淨現值
+XNPV|計算不定期現金流量的淨現值
+IRR|傳回內部報酬率
+XIRR|計算不定期現金流量的內部報酬率
+RATE|傳回每期利率
+NPER|傳回付款期數
+EFFECT|傳回實際年利率
+SLN|以直線法計算折舊
+DB|以定率遞減法計算折舊
+@number|數字或含數字的儲存格、範圍
+@value|值或儲存格參照
+@text|文字或含文字的儲存格
+@array|範圍或陣列
+@range|要判斷的儲存格範圍
+@criteria|選取儲存格的條件(如 ">10")
+@criteria_range|條件判斷範圍
+@sum_range|實際加總範圍(省略則為 range)
+@SUMIFS.sum_range|加總範圍
+@average_range|求平均值的範圍
+@max_range|求最大值的範圍
+@min_range|求最小值的範圍
+@k|第幾個
+@logical|結果為 TRUE 或 FALSE 的條件
+@logical_test|要判斷的條件
+@value_if_true|條件成立時的值
+@value_if_false|條件不成立時的值
+@value_if_error|錯誤時的值
+@value_if_na|為 #N/A 時的值
+@expression|要比較的運算式
+@result|相符時傳回的值
+@lookup_value|要尋找的值
+@lookup_array|尋找範圍
+@lookup_vector|要尋找的單列或單欄
+@result_vector|傳回結果的單列或單欄
+@return_array|傳回結果的範圍
+@if_not_found|找不到時的值
+@match_mode|比對方式(0 完全,-1 較小,1 較大,2 萬用字元)
+@TEXTBEFORE.match_mode|大小寫(0 區分,1 忽略)
+@TEXTAFTER.match_mode|大小寫(0 區分,1 忽略)
+@TEXTSPLIT.match_mode|大小寫(0 區分,1 忽略)
+@search_mode|搜尋方式(1 從頭,-1 從尾,±2 二分)
+@table_array|尋找的表格範圍
+@col_index_num|傳回值所在欄號
+@row_index_num|傳回值所在列號
+@range_lookup|TRUE 近似(需排序),FALSE 完全符合
+@match_type|1 小於等於,0 完全符合,-1 大於等於
+@row_num|列號
+@column_num|欄號
+@col_num|要擷取的欄號
+@area_num|第幾個區域
+@reference|儲存格或範圍參照
+@ref|參照範圍
+@ref_text|表示位址的文字
+@a1|TRUE 為 A1 樣式,FALSE 為 R1C1
+@rows|列數(負數表示反向)
+@cols|位移欄數
+@columns|欄數
+@height|結果列數
+@width|結果欄數
+@include|決定保留項的 TRUE/FALSE 陣列
+@if_empty|無結果時的值
+@sort_index|排序依據的列欄號
+@sort_order|1 遞增,-1 遞減
+@by_col|TRUE 按欄處理
+@by_array|排序依據範圍
+@exactly_once|TRUE 僅保留出現一次的值
+@delimiter|分隔符號
+@col_delimiter|欄分隔符號
+@row_delimiter|列分隔符號
+@ignore_empty|TRUE 忽略空值
+@instance_num|第幾個符合項
+@pad_with|填補缺位的值
+@format_text|數值格式(如 "#,##0")
+@find_text|要尋找的文字
+@within_text|被搜尋的文字
+@start_num|起始位置
+@num_chars|字元數
+@old_text|被取代文字
+@new_text|新文字
+@pattern|規則運算式
+@replacement|取代內容
+@number_times|重複次數
+@decimals|小數位數
+@num_digits|位數(負數表示整數位)
+@significance|捨入基數
+@multiple|基準倍數
+@divisor|除數
+@numerator|被除數
+@denominator|除數
+@power|指數
+@base|對數的底數
+@function_num|彙總方式編號(如 9 為加總)
+@options|指定略過項目的編號
+@rate|每期利率或折現率
+@nper|總付款期數
+@per|期次
+@pmt|每期付款額
+@pv|現值(本金)
+@fv|終值(餘額)
+@type|付款時點(0 期末,1 期初)
+@values|現金流量
+@dates|現金流量日期
+@guess|預估值
+@cost|成本
+@salvage|殘值
+@life|耐用年限
+@period|折舊期間
+@date|日期
+@start_date|開始日期
+@end_date|結束日期
+@serial_number|日期或時間值
+@year|年
+@month|月
+@day|日
+@hour|時
+@minute|分
+@second|秒
+@months|月數(負數表示之前)
+@days|天數(負數表示之前)
+@holidays|要排除的假日
+@unit|單位("Y"、"M"、"D" 等)
+@return_type|編號方式
+@known_ys|已知 y 值
+@known_xs|已知 x 值
+@x|要計算的值
+@lambda|要套用的 LAMBDA
+@initial_value|累積起始值
+@name|值的名稱
+@name_value|指定給名稱的值
+@calculation|使用名稱的計算式
+@row_fields|作為列分組的欄
+@col_fields|作為欄分組的欄
+@function|彙總函數
+@sql|要執行的 SELECT 陳述式
+@link_location|連結目標
+@friendly_name|顯示文字
+@index_num|要選的序號
+@data_field|值欄位名稱
+@pivot_table|樞紐分析表中的儲存格
+@bottom|最小整數
+@top|最大整數

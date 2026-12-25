@@ -63,6 +63,8 @@ export interface RibbonActions {
   clear(what: "all" | "formats" | "contents"): void;
   find(): void;
   insertFunction(name: string): void;
+  functionDialog(): void;
+  toggleFunctionTip(): void;
   importData(): void;
   toggleSql(): void;
   exportTable(): void;
@@ -183,6 +185,7 @@ interface Props {
   sqlOpen: boolean;
   onDataSheet: boolean;
   functions: string[];
+  functionTip?: boolean;
   showMemos: boolean;
   hasMemo: boolean;
   hasComment: boolean;
@@ -344,6 +347,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
             </Group>
             <Group label={tr("옵션")}>
+              <Btn big title={tr("수식을 입력할 때 함수의 인수 도움말을 보여 줍니다")} on={props.functionTip} onClick={a.toggleFunctionTip}>
+                <span className="ic">ƒ(x)</span>{tr("함수 도움말")}
+              </Btn>
               <Btn
                 big
                 title={tr("1904 날짜 체계: 일련번호 0을 1904-01-01로 셉니다(Mac용 옛 Excel 파일). 바꾸면 날짜 셀이 1462일(4년 1일)씩 다르게 표시됩니다")}
@@ -1007,6 +1013,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
         {tab === "수식" && (
           <>
             <Group label={tr("함수 라이브러리")}>
+              <Btn big title={tr("함수 삽입 (Shift+F3)")} onClick={a.functionDialog}>
+                <span className="ic">ƒx</span>{tr("함수 삽입")}
+              </Btn>
               <Btn big title={tr("자동 합계 (Alt+=)")} onClick={() => a.autosum("SUM")}>
                 <span className="ic">Σ</span>{tr("자동 합계")}
               </Btn>
