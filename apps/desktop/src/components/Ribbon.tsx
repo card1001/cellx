@@ -127,6 +127,7 @@ export interface RibbonActions {
   removeArrows(): void;
   toggleShowFormulas(): void;
   evaluateFormula(): void;
+  errorCheck(): void;
   watchWindow(): void;
   formulaGraph(): void;
   defineName(): void;
@@ -1026,6 +1027,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </div>
               <Btn big title={tr("수식을 단계별로 계산합니다")} onClick={a.evaluateFormula}>
                 <span className="ic">ⓕ</span>{tr("수식 계산")}
+              </Btn>
+              <Btn big title={tr("시트의 수식 오류를 하나씩 검토합니다")} onClick={a.errorCheck}>
+                <span className="ic">⚠</span>{tr("오류 검사")}
               </Btn>
               <Btn big title={tr("고른 셀의 값과 수식을 시트를 옮겨도 계속 보여 줍니다")} onClick={a.watchWindow}>
                 <span className="ic">👁</span>{tr("조사식 창")}
