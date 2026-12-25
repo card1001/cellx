@@ -3186,7 +3186,15 @@ impl<'a> Model<'a> {
             *lookup = build_shared_formula_lookup(shared_formulas);
         }
         if let Some(index) = lookup.index.get(&text) {
-            return Ok(*index);
+            let index = *index;
+            // A formula nobody used while its table was gone stopped being
+            // readable (CellX patch): the one given now is.
+            if let Some(slot) = self.parsed_formulas.get_mut(sheet_index).and_then(|f| f.get_mut(index as usize)) {
+                if matches!(*slot.0, Node::ParseErrorKind { .. }) && *slot.0 != parsed_formula {
+                    *slot = (Arc::new(parsed_formula), static_result);
+                }
+            }
+            return Ok(index);
         }
         let index = shared_formulas.len() as i32;
         lookup.index.insert(text.clone(), index);
