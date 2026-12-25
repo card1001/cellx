@@ -42,6 +42,10 @@ export interface RibbonActions {
   incDec(delta: number): void;
   formatCells(): void;
   formatLetters(): void;
+  insertCells(): void;
+  insertCopiedCells(): void;
+  deleteCells(): void;
+  tableLines(rows: boolean, change: "insert_before" | "insert_after" | "delete"): void;
   insertRows(): void;
   insertColumns(): void;
   deleteRows(): void;
@@ -158,6 +162,7 @@ export interface RibbonActions {
   recentFiles(): void;
   auditFormulas(): void;
   spelling(): void;
+  autoCorrect(): void;
   orientation(landscape: boolean): void;
   fitWidth(fit: FitMode): void;
   printGrid(v: boolean): void;
@@ -668,16 +673,25 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               <Dropdown
                 label={tr("삽입")}
                 items={[
+                  { label: tr("셀 삽입..."), shortcut: "Ctrl+Shift++", onClick: a.insertCells },
+                  { label: tr("복사한 셀 삽입..."), onClick: a.insertCopiedCells },
                   { label: tr("시트 행 삽입"), onClick: a.insertRows },
                   { label: tr("시트 열 삽입"), onClick: a.insertColumns },
+                  { label: tr("위쪽에 표 행 삽입"), onClick: () => a.tableLines(true, "insert_before") },
+                  { label: tr("아래쪽에 표 행 삽입"), onClick: () => a.tableLines(true, "insert_after") },
+                  { label: tr("왼쪽에 표 열 삽입"), onClick: () => a.tableLines(false, "insert_before") },
+                  { label: tr("오른쪽에 표 열 삽입"), onClick: () => a.tableLines(false, "insert_after") },
                   { label: tr("시트 삽입"), shortcut: "Shift+F11", onClick: a.insertSheet },
                 ]}
               />
               <Dropdown
                 label={tr("삭제")}
                 items={[
+                  { label: tr("셀 삭제..."), shortcut: "Ctrl+-", onClick: a.deleteCells },
                   { label: tr("시트 행 삭제"), onClick: a.deleteRows },
                   { label: tr("시트 열 삭제"), onClick: a.deleteColumns },
+                  { label: tr("표 행 삭제"), onClick: () => a.tableLines(true, "delete") },
+                  { label: tr("표 열 삭제"), onClick: () => a.tableLines(false, "delete") },
                   { label: tr("시트 삭제"), onClick: a.deleteSheet },
                 ]}
               />
@@ -1222,6 +1236,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
             <Group label={tr("검사")}>
               <Btn big title={tr("맞춤법 검사 (F7)")} onClick={a.spelling}>
                 <span className="ic">✓</span>{tr("맞춤법 검사")}
+              </Btn>
+              <Btn big title={tr("자동 고침 옵션: 셀 내용 자동 완성, 바꿀 목록, 두 대문자, 주소의 하이퍼링크")} onClick={a.autoCorrect}>
+                <span className="ic">✎</span>{tr("자동 고침 옵션")}
               </Btn>
               <Btn big title={tr("통합 문서 비교: 두 xlsx 파일(또는 파일과 열린 통합 문서)의 값·수식·서식 차이를 나란히 봅니다")} onClick={a.compareBooks}>
                 <span className="ic">⇆</span>{tr("통합 문서 비교")}

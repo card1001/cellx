@@ -194,6 +194,9 @@ fn formula_value_to_spill_value(v: &FormulaValue) -> SpillValue {
 /// * A dictionary with the shared strings and their indices.
 ///   This is an optimization for large files (~1 million rows)
 pub struct Model<'a> {
+    /// CellX: whether entering an address links it in the same step. CellX
+    /// turns it off and links typed addresses as a step of its own.
+    pub auto_link: bool,
     /// A Rust internal representation of an Excel workbook
     pub workbook: Workbook,
     /// A list of parsed formulas. They are shared, not owned, so that the
@@ -2237,6 +2240,7 @@ impl<'a> Model<'a> {
         }
 
         let mut model = Model {
+            auto_link: true,
             workbook,
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
@@ -3003,7 +3007,9 @@ impl<'a> Model<'a> {
                         // If the input looks like an URL or an email address a link is
                         // attached to the cell, the same way other inputs change the
                         // number format. Note that a quote prefix prevents this.
-                        self.auto_link_cell(sheet, row, column, &value)?;
+                        if self.auto_link {
+                            self.auto_link_cell(sheet, row, column, &value)?;
+                        }
                     }
                 }
             }
@@ -3180,7 +3186,15 @@ impl<'a> Model<'a> {
             *lookup = build_shared_formula_lookup(shared_formulas);
         }
         if let Some(index) = lookup.index.get(&text) {
-            return Ok(*index);
+            let index = *index;
+            // A formula nobody used while its table was gone stopped being
+            // readable (CellX patch): the one given now is.
+            if let Some(slot) = self.parsed_formulas.get_mut(sheet_index).and_then(|f| f.get_mut(index as usize)) {
+                if matches!(*slot.0, Node::ParseErrorKind { .. }) && *slot.0 != parsed_formula {
+                    *slot = (Arc::new(parsed_formula), static_result);
+                }
+            }
+            return Ok(index);
         }
         let index = shared_formulas.len() as i32;
         lookup.index.insert(text.clone(), index);

@@ -39,6 +39,7 @@ use crate::sheetopts::{Guard, PageSetup, SheetProtection};
 use crate::extras::{Chart, PivotDef};
 use crate::objects::{PasteOp, PasteSpecial, PasteWhat};
 use crate::refs::{self, Axis};
+use ironcalc_base::CellShift;
 use crate::value::{from_ironcalc, Scalar};
 
 pub const LOCALE: &str = "en";
@@ -521,9 +522,9 @@ impl Workbook {
     pub fn from_xlsx_package(bytes: &[u8], name: &str) -> Result<Self> {
         // A Strict Open XML file is read as the transitional file it maps to.
         let bytes = crate::strict::to_transitional(bytes);
-        let model = model_from_xlsx_bytes(&bytes, name)?;
+        let (model, sheets) = model_and_sheets(&bytes, name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
-        wb.import_extras(&bytes);
+        wb.import_extras_with(&bytes, &sheets);
         Ok(wb)
     }
 
@@ -538,6 +539,8 @@ impl Workbook {
         um.set_send_queue_enabled(false);
         // Full recalculations share independent formulas out over the cores.
         um.get_model_mut().set_evaluation_threads(calc_threads());
+        // Only 자동 고침 links what was typed (see `entry_assist`).
+        um.get_model_mut().auto_link = false;
         Ok(Workbook {
             um,
             data,
@@ -1327,42 +1330,26 @@ impl Workbook {
 
     // ------------------------------------------------------------ rows and columns
 
-    fn shift_all(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        self.shift_bridges(sheet, axis, at, count);
-        self.shift_objects(sheet, axis, at, count);
-        self.shift_outline(sheet, axis, at, count);
-        self.shift_tables(sheet, axis, at, count);
-        self.shift_sheet_options(sheet, axis, at, count);
+    /// Everything outside the engine follows cells that moved.
+    pub(crate) fn shift_all(&mut self, sheet: u32, shift: &CellShift) {
+        self.shift_bridges(sheet, shift);
+        self.shift_objects(sheet, shift);
+        self.shift_outline(sheet, shift);
+        self.shift_sheet_options(sheet, shift);
     }
 
-    /// For helpers that insert rows inside a larger action (subtotals, tables).
-    pub(crate) fn shift_all_pub(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        self.shift_all(sheet, axis, at, count);
-    }
-
-    fn shift_bridges(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
+    fn shift_bridges(&mut self, sheet: u32, shift: &CellShift) {
         let names = self.sheet_names();
         let target = names.get(sheet as usize).cloned().unwrap_or_default();
         let old = std::mem::take(&mut self.bridges);
         for ((s, r, c), mut b) in old {
             let own = names.get(s as usize).cloned().unwrap_or_default();
-            b.formula = refs::shift_refs(&b.formula, &own, &target, axis, at, count);
+            b.formula = refs::shift_refs(&b.formula, &own, &target, shift);
             b.rewritten = None;
-            let mut key = (s, r, c);
-            if s == sheet {
-                let v = if axis == Axis::Row { r } else { c };
-                let nv = if count > 0 {
-                    if v >= at { v + count } else { v }
-                } else if v >= at && v < at - count {
-                    continue; // the cell was deleted
-                } else if v >= at - count {
-                    v + count
-                } else {
-                    v
-                };
-                key = if axis == Axis::Row { (s, nv, c) } else { (s, r, nv) };
+            let to = if s == sheet { shift.cell(r, c) } else { Some((r, c)) };
+            if let Some((r, c)) = to {
+                self.bridges.insert((s, r, c), b);
             }
-            self.bridges.insert(key, b);
         }
     }
 
@@ -1370,15 +1357,17 @@ impl Workbook {
         self.guard(sheet, CellRange { r0: row, c0: 1, r1: row, c1: 1 }, Guard::InsertRows)?;
         let start = self.begin();
         self.um.insert_rows(sheet, row, count)?;
-        self.shift_all(sheet, Axis::Row, row, count);
+        self.shift_all(sheet, &Axis::Row.shift(row, count));
         self.commit(start)
     }
 
     pub fn delete_rows(&mut self, sheet: u32, row: i32, count: i32) -> Result<RecalcStats> {
         self.guard(sheet, CellRange { r0: row, c0: 1, r1: row, c1: 1 }, Guard::DeleteRows)?;
         let start = self.begin();
+        let shift = Axis::Row.shift(row, -count);
+        self.drop_slicers_of_deleted_tables(sheet, &shift);
         self.um.delete_rows(sheet, row, count)?;
-        self.shift_all(sheet, Axis::Row, row, -count);
+        self.shift_all(sheet, &shift);
         self.commit(start)
     }
 
@@ -1386,15 +1375,17 @@ impl Workbook {
         self.guard(sheet, CellRange { r0: 1, c0: col, r1: 1, c1: col }, Guard::InsertColumns)?;
         let start = self.begin();
         self.um.insert_columns(sheet, col, count)?;
-        self.shift_all(sheet, Axis::Column, col, count);
+        self.shift_all(sheet, &Axis::Column.shift(col, count));
         self.commit(start)
     }
 
     pub fn delete_columns(&mut self, sheet: u32, col: i32, count: i32) -> Result<RecalcStats> {
         self.guard(sheet, CellRange { r0: 1, c0: col, r1: 1, c1: col }, Guard::DeleteColumns)?;
         let start = self.begin();
+        let shift = Axis::Column.shift(col, -count);
+        self.drop_slicers_of_deleted_tables(sheet, &shift);
         self.um.delete_columns(sheet, col, count)?;
-        self.shift_all(sheet, Axis::Column, col, -count);
+        self.shift_all(sheet, &shift);
         self.commit(start)
     }
 
@@ -2342,6 +2333,17 @@ pub(crate) fn quote_sheet(name: &str) -> String {
     } else {
         format!("'{}'", name.replace('\'', "''"))
     }
+}
+
+/// The model of a package and, read on another core meanwhile, its worksheets
+/// for [`Workbook::import_extras_with`].
+pub(crate) fn model_and_sheets(bytes: &[u8], name: &str) -> Result<(Model<'static>, Vec<crate::ooxml::SheetXml>)> {
+    std::thread::scope(|s| {
+        let sheets = s.spawn(|| crate::ooxml::read_sheets(bytes));
+        let model = model_from_xlsx_bytes(bytes, name);
+        let sheets = sheets.join().map_err(|_| CellxError::Xlsx("시트 설정을 해석하지 못했습니다".into()));
+        Ok((model?, sheets?))
+    })
 }
 
 pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'static>> {

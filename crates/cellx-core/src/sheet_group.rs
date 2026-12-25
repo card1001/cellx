@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::cell_move::ShiftHow;
 use crate::error::{CellxError, Result};
 use crate::fill_series::SeriesOptions;
 use crate::multi_range::{ClearWhat, FormatChange, LineEdit};
@@ -69,6 +70,8 @@ pub enum GroupEdit {
     DeleteRows { at: i32, count: i32 },
     InsertColumns { at: i32, count: i32 },
     DeleteColumns { at: i32, count: i32 },
+    /// 셀 삽입·삭제 (셀 밀기).
+    MoveCells { ranges: Vec<CellRange>, insert: bool, how: ShiftHow },
     ColumnWidth { c0: i32, c1: i32, px: f64 },
     RowHeight { r0: i32, r1: i32, px: f64 },
     Hidden { rows: bool, from: i32, to: i32, hidden: bool },
@@ -193,6 +196,7 @@ impl Workbook {
             E::DeleteRows { at, count } => drop(self.delete_rows(sheet, *at, *count)?),
             E::InsertColumns { at, count } => drop(self.insert_columns(sheet, *at, *count)?),
             E::DeleteColumns { at, count } => drop(self.delete_columns(sheet, *at, *count)?),
+            E::MoveCells { ranges, insert, how } => drop(self.move_cells(sheet, ranges, *insert, *how)?),
             E::ColumnWidth { c0, c1, px } => self.set_column_width(sheet, *c0, *c1, *px)?,
             E::RowHeight { r0, r1, px } => self.set_row_height(sheet, *r0, *r1, *px)?,
             E::Hidden { rows, from, to, hidden } => {

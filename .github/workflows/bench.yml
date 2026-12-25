@@ -14,12 +14,93 @@ on:
         description: 데이터 모델 측정만 (CSV 없이, 1억 행용)
         type: boolean
         default: false
+      compare:
+        description: "커밋 비교: 기준과 비교할 커밋들 (쉼표로 구분, 첫째가 기준). 비우면 대용량 측정"
+        default: ""
+      rounds:
+        description: 커밋 비교에서 번갈아 실행할 횟수
+        default: "7"
+      scenarios:
+        description: 커밋 비교에서 잴 것 (start,values,styles,cf,data)
+        default: "start,values,styles,cf,data"
+      profile:
+        description: 커밋 비교 뒤 마지막 커밋의 xlsx 열기·저장을 perf로 분석
+        type: boolean
+        default: false
   schedule:
     - cron: "17 18 * * 0" # Monday 03:17 KST
 
 jobs:
+  # 두 커밋(또는 여럿)을 같은 러너에서 번갈아 실행해 중앙값을 비교한다.
+  compare:
+    name: 커밋 비교
+    if: ${{ inputs.compare }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: 비교할 커밋
+        env:
+          COMPARE: ${{ inputs.compare }}
+        run: |
+          refs=""
+          for ref in ${COMPARE//,/ }; do
+            sha=$(git rev-parse --short=7 --verify "$ref^{commit}" 2>/dev/null || git rev-parse --short=7 --verify "origin/$ref^{commit}")
+            refs="$refs $sha"
+          done
+          echo "REFS=$refs" >> "$GITHUB_ENV"
+      - name: 빌드
+        run: bash scripts/perf/build.sh "$RUNNER_TEMP/perf" $REFS
+      - name: 측정
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          SCENARIOS: ${{ inputs.scenarios }}
+        run: |
+          python3 scripts/perf/fixtures.py "$RUNNER_TEMP/fixtures"
+          args=()
+          for ref in $REFS; do
+            args+=(--core "$ref=$RUNNER_TEMP/perf/$ref/perf" --ui "$ref=$RUNNER_TEMP/perf/$ref/dist")
+          done
+          python3 scripts/perf/compare.py "${args[@]}" --fixtures "$RUNNER_TEMP/fixtures" --rounds "$ROUNDS" \
+            --scenarios "$SCENARIOS" --markdown compare.md --json compare.json
+      - run: cat compare.md >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+      - name: 열기·저장 분석
+        if: ${{ inputs.profile && !cancelled() }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          ref=${REFS##* }
+          for what in open save; do
+            perf record -e cpu-clock -F 999 -o "$what.data" "$RUNNER_TEMP/perf/$ref/perf" "$what" "$RUNNER_TEMP/fixtures" "$RUNNER_TEMP/work"
+            { echo "### $what"; perf report -i "$what.data" --stdio --percent-limit 0.7 --sort comm,symbol 2>/dev/null | grep -v '^#' | grep -v '^$' | cut -c1-170; } | tee -a profile.txt
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-${{ github.run_id }}
+          path: |
+            compare.md
+            compare.json
+            profile.txt
+
   scale:
     name: 대용량 처리 측정
+    if: ${{ !inputs.compare }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

@@ -131,3 +131,14 @@ fn a_long_sheet_is_scanned_in_slices() {
     assert_eq!(all, [100, 200, 300, 400, 500]);
     assert_eq!(slices, 8);
 }
+
+#[test]
+fn ignored_errors_go_with_cells_that_are_pushed_aside() {
+    let mut wb = book(&[(2, 1, "'1"), (2, 2, "'2")]);
+    wb.ignore_errors(0, CellRange { r0: 2, c0: 1, r1: 2, c1: 2 }, &[NumberAsText]).unwrap();
+    // A1 pushed down: only the first of the two cells moves.
+    wb.shift_ignored_errors(0, &ironcalc_base::CellShift::cells((1, 1, 1, 1), false, true));
+    let mut at: Vec<_> = wb.ignored_errors().iter().map(|i| (i.range.r0, i.range.c0, i.range.r1, i.range.c1)).collect();
+    at.sort_unstable();
+    assert_eq!(at, [(2, 2, 2, 2), (3, 1, 3, 1)]);
+}

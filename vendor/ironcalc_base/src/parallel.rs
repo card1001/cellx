@@ -82,6 +82,7 @@ impl Model<'_> {
     /// fresh evaluation state.
     fn evaluation_copy(&self) -> Self {
         Model {
+            auto_link: self.auto_link,
             workbook: self.workbook.clone(),
             parsed_formulas: self.parsed_formulas.clone(),
             parsed_defined_names: self.parsed_defined_names.clone(),
