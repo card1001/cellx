@@ -118,6 +118,7 @@ import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from 
 import { readHtmlTable, textWithoutFormulas } from "./htmlTable";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
+import { useFunctionHelp } from "./hooks/useFunctionHelp";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
@@ -1005,7 +1006,11 @@ export default function App() {
   const pointAt = (anchor: Pos, focus: Pos) => {
     const s = sessionRef.current;
     if (!s) return;
-    const r = insertRef(s.text, s.caret, s.point, anchor, focus, pointSheet(s));
+    // 고른 글(도움말에서 누른 인수)은 참조로 바꾼다.
+    const el = s.origin === "bar" ? barInput.current : cellInput.current;
+    const picked =
+      !s.point && el && el.selectionEnd > el.selectionStart ? { start: el.selectionStart, end: el.selectionEnd, anchor, focus } : s.point;
+    const r = insertRef(s.text, s.caret, picked, anchor, focus, pointSheet(s));
     setSession({ ...s, text: r.text, caret: r.caret, point: r.point });
     setCaretSoon(s, r.caret);
   };
@@ -1025,6 +1030,23 @@ export default function App() {
     setSession({ ...s, text: out, caret, point: { start, end: caret, anchor: { r: 1, c }, focus: { r: 1, c } } });
     setCaretSoon(s, caret);
   };
+
+  // ---------------------------------------------------------------- function help
+  const fnHelp = useFunctionHelp({
+    locale,
+    sessionRef,
+    setSession,
+    newSession,
+    currentInput,
+    tabRef,
+    switchTab,
+    sheetName,
+    commit: () => void commit("none"),
+    focusGrid,
+    say,
+    barInput,
+    cellInput,
+  });
 
   // ---------------------------------------------------------------- autocomplete
   const ac = useMemo(() => {
@@ -2182,6 +2204,11 @@ export default function App() {
     const k = e.key;
     const code = e.code;
     const handled = () => e.preventDefault();
+    if (k === "F3" && e.shiftKey && !mod) {
+      handled();
+      void fnHelp.openInsert();
+      return;
+    }
     if (k === "Enter") {
       handled();
       if (copyMark && !mod && !e.shiftKey) {
@@ -2423,6 +2450,15 @@ export default function App() {
       setSession({ ...s, mode: s.mode === "enter" ? "edit" : "enter", point: null });
       return;
     }
+    if (e.key === "F3" && e.shiftKey && !mod) {
+      e.preventDefault();
+      void fnHelp.openInsert();
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && e.code === "KeyA" && fnHelp.argsForTypedName(s.text, e.currentTarget.selectionStart ?? s.caret)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "F4") {
       e.preventDefault();
       const caret = e.currentTarget.selectionStart ?? s.caret;
@@ -2467,6 +2503,11 @@ export default function App() {
     setSelectedSlicer(null);
     const s = sessionRef.current;
     const src = sourceRef.current;
+    const column = src instanceof DataSource ? src.column(h.c) : undefined;
+    if (fnHelp.pickDown(h, src instanceof DataSource && column ? { table: src.info.name, name: column.name } : undefined)) {
+      drag.current = null;
+      return;
+    }
     if (s && pointable(s)) {
       if (src instanceof DataSource) {
         if (h.area === "colHeader" || h.area === "cell") pointTableColumn(h.c);
@@ -2523,6 +2564,8 @@ export default function App() {
   };
 
   const onCellDrag = (h: Hit) => {
+    fnHelp.pickDrag(h);
+    if (fnHelp.picking()) return;
     const d = drag.current;
     const s = sessionRef.current;
     // The ranges before this one stay (the first range has none).
@@ -2786,6 +2829,8 @@ export default function App() {
         setCaretSoon(s, caret);
       } else startEdit(`=${name}(`, "enter", "cell", shownInput());
     },
+    functionDialog: () => void fnHelp.openInsert(),
+    toggleFunctionTip: fnHelp.toggleTip,
     importData,
     toggleSql: () => setShowSql((v) => !v),
     exportTable,
@@ -3225,6 +3270,7 @@ export default function App() {
         sqlOpen={showSql}
         onDataSheet={tab.kind === "data"}
         functions={functions}
+        functionTip={fnHelp.tipOn}
         showMemos={showMemos}
         hasMemo={onSheetTab && !!memoAt(selection.focus)}
         hasComment={onSheetTab && !!threadAt(selection.focus)}
@@ -3297,7 +3343,7 @@ export default function App() {
           <button title={tr("입력")} disabled={!session} onMouseDown={(e) => e.preventDefault()} onClick={() => void commit("none")}>
             ✓
           </button>
-          <button title={tr("함수 삽입")} onMouseDown={(e) => e.preventDefault()} onClick={() => actions.insertFunction("SUM")}>
+          <button title={tr("함수 삽입")} onMouseDown={(e) => e.preventDefault()} onClick={() => void fnHelp.openArgs()}>
             <i>fx</i>
           </button>
         </div>
@@ -3401,6 +3447,8 @@ export default function App() {
               onCellDown={onCellDown}
               onCellDrag={onCellDrag}
               onCellUp={() => {
+                fnHelp.pickUp();
+                if (fnHelp.picking()) return;
                 drag.current = null;
                 const lc = linkClick.current;
                 linkClick.current = null;
@@ -3425,7 +3473,7 @@ export default function App() {
               pageBreaks={pageBreakLines}
               onListButton={(x, y) => setListOpen({ x, y })}
               onDoubleClick={async (h) => {
-                if (sessionRef.current) return;
+                if (sessionRef.current || fnHelp.picking()) return;
                 moveTo({ r: h.r, c: h.c });
                 // In a pivot table a value shows its source rows and a group's label collapses it.
                 const t = tabRef.current;
@@ -3964,6 +4012,8 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <DataJobProgress active={dataJob || gridBusy} />
+      {fnHelp.tip(session, !!ac, editingHere)}
+      {fnHelp.dialogs}
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}

@@ -104,6 +104,7 @@ fn main() {
             commands::save_file,
             commands::save_xlsx_with_data_sheets,
             commands::function_names,
+            commands::preview_formula,
             commands::add_sheet,
             commands::rename_sheet,
             commands::delete_sheet,
