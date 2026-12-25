@@ -764,6 +764,7 @@ fn test_cf_round_trip() {
         color,
         thresholds,
         show_value,
+        ..
     } = r9
     {
         assert_eq!(*icon, Icon::Star);

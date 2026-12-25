@@ -316,6 +316,32 @@ impl Workbook {
     }
 }
 
+/// The formats (`dxf`) conditional formats use, by number.
+pub(crate) fn dxfs_of_rules(book: &ironcalc_base::types::Workbook) -> std::collections::BTreeSet<u32> {
+    use ironcalc_base::cf_types::CfRule;
+    book.worksheets
+        .iter()
+        .flat_map(|w| w.conditional_formatting.iter())
+        .filter_map(|cf| match &cf.cf_rule {
+            CfRule::CellIs { dxf_id, .. }
+            | CfRule::Text { dxf_id, .. }
+            | CfRule::TimePeriod { dxf_id, .. }
+            | CfRule::DuplicateValues { dxf_id, .. }
+            | CfRule::UniqueValues { dxf_id, .. }
+            | CfRule::Blanks { dxf_id, .. }
+            | CfRule::NotBlanks { dxf_id, .. }
+            | CfRule::Errors { dxf_id, .. }
+            | CfRule::NoErrors { dxf_id, .. }
+            | CfRule::AboveAverage { dxf_id, .. }
+            | CfRule::BelowAverage { dxf_id, .. }
+            | CfRule::Top10 { dxf_id, .. }
+            | CfRule::Bottom10 { dxf_id, .. }
+            | CfRule::Formula { dxf_id, .. } => Some(*dxf_id),
+            _ => None,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

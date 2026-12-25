@@ -56,4 +56,9 @@ describe("closing or leaving the book", () => {
     // After the user confirmed, the second close event must go through.
     expect(leaveAction({ closing: true, saving: false, dirty: true })).toBe("close");
   });
+
+  it("offers xlsx for other spreadsheet formats, which it cannot write over", () => {
+    expect(defaultSavePath({ needs_project: false, tables: [], path: "C:/a/b.xlsm" })).toBe("C:/a/b.xlsx");
+    expect(saveTarget({ needs_project: false, tables: [], path: "C:/a/b.xlsm" })).toBeNull();
+  });
 });

@@ -1,4 +1,5 @@
 use super::escape::escape_xml;
+use crate::import::conditional_formatting::icon_from_excel_id;
 use ironcalc_base::cf_types::{
     icon_set_icons, CfRule, Cfvo, ConditionalFormatting, Icon, IconThreshold, PeriodType,
     TextOperator, ValueOperator,
@@ -189,28 +190,108 @@ const KNOWN_ICON_SETS: &[&str] = &[
     "3Flags",
 ];
 
-// Tries to get Excel's built-in icon set name for this set of thresholds.
-// we could do better with x14 custom sets. Similarly to what we do for DataBars.
-fn icon_set_name_from_thresholds(thresholds: &[IconThreshold]) -> Option<&'static str> {
-    // We first try to see if it is one of the standard sets by comparing the (icon, color) pairs of the thresholds to the known sets.
+/// CellX: the sets only an Excel 2010 extension can name; a standard rule with
+/// one of them makes Excel repair the file.
+const EXTENSION_ICON_SETS: &[&str] = &["3Stars", "3Triangles", "5Boxes"];
+
+/// CellX: an icon set rule in the worksheet's extension.
+fn x14_icon_set(
+    x14_parts: &mut Vec<String>,
+    range: &str,
+    priority: u32,
+    attributes: &str,
+    thresholds: &[(&Cfvo, bool)],
+    icons: &str,
+) -> String {
+    let cfvos: String = thresholds
+        .iter()
+        .map(|(cfvo, gte)| {
+            let xml = cfvo_x14_xml(cfvo);
+            if *gte {
+                xml
+            } else {
+                xml.replacen("<x14:cfvo ", r#"<x14:cfvo gte="0" "#, 1)
+            }
+        })
+        .collect();
+    // A number of its own, apart from those of the data bars.
+    let id = format!("{{{:08X}-0001-0000-0000-000000000000}}", x14_parts.len() + 1);
+    x14_parts.push(format!(
+        r#"<x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="iconSet" priority="{priority}" id="{id}"><x14:iconSet {attributes}>{cfvos}{icons}</x14:iconSet></x14:cfRule><xm:sqref>{range}</xm:sqref></x14:conditionalFormatting>"#
+    ));
+    String::new()
+}
+
+/// CellX: a rule with one named icon set, where the format has room for it.
+fn icon_set_xml(
+    x14_parts: &mut Vec<String>,
+    range: &str,
+    priority: u32,
+    set: &str,
+    attributes: &str,
+    thresholds: &[(&Cfvo, bool)],
+) -> String {
+    if EXTENSION_ICON_SETS.contains(&set) {
+        let attributes = format!(r#"iconSet="{set}"{attributes}"#);
+        return x14_icon_set(x14_parts, range, priority, &attributes, thresholds, "");
+    }
+    let cfvos: String = thresholds.iter().map(|(cfvo, gte)| cfvo_with_gte_xml(cfvo, *gte)).collect();
+    format!(
+        r#"<conditionalFormatting sqref="{range}"><cfRule type="iconSet" priority="{priority}"><iconSet iconSet="{set}"{attributes}>{cfvos}</iconSet></cfRule></conditionalFormatting>"#
+    )
+}
+
+/// CellX: how a rule names its icons.
+enum IconNames {
+    /// A set, and whether its order is reversed.
+    Set(&'static str, bool),
+    /// Icons from several sets, as (set, place in it).
+    Mixed(Vec<(&'static str, usize)>),
+}
+
+fn icon_names(thresholds: &[IconThreshold]) -> Option<IconNames> {
     let pairs: Vec<(Icon, Color)> = thresholds
         .iter()
         .map(|t| (t.icon.clone(), t.color.clone()))
         .collect();
-    for &name in KNOWN_ICON_SETS {
-        if let Some(set_pairs) = icon_set_icons(name) {
-            if set_pairs == pairs {
-                return Some(name);
+    let backwards: Vec<(Icon, Color)> = pairs.iter().rev().cloned().collect();
+    for (wanted, reverse) in [(&pairs, false), (&backwards, true)] {
+        for &name in KNOWN_ICON_SETS {
+            if icon_set_icons(name).as_ref() == Some(wanted) {
+                return Some(IconNames::Set(name, reverse));
             }
         }
     }
-    // Then take a wild guess
+    let place = |pair: &(Icon, Color)| {
+        KNOWN_ICON_SETS
+            .iter()
+            .find_map(|name| {
+                let at = icon_set_icons(name)?.iter().position(|p| p == pair)?;
+                Some((*name, at))
+            })
+            .or_else(|| {
+                ["3Stars", "5Rating", "5Quarters"].iter().find_map(|name| {
+                    let at = (0..5).find(|i| icon_from_excel_id(name, *i as u32) == *pair)?;
+                    Some((*name, at))
+                })
+            })
+    };
+    if let Some(places) = pairs.iter().map(place).collect() {
+        return Some(IconNames::Mixed(places));
+    }
+    // An icon no set has: the arrows are the closest a file can say.
     match thresholds.len() {
-        3 => Some("3Arrows"),
-        4 => Some("4Arrows"),
-        5 => Some("5Arrows"),
+        3 => Some(IconNames::Set("3Arrows", false)),
+        4 => Some(IconNames::Set("4Arrows", false)),
+        5 => Some(IconNames::Set("5Arrows", false)),
         _ => None,
     }
+}
+
+/// CellX: the attributes of an average rule beside its direction.
+fn average_attrs(std_dev: u32, equal: bool) -> String {
+    let deviations = if std_dev > 0 { format!(r#" stdDev="{std_dev}""#) } else { String::new() };
+    format!("{}{deviations}", if equal { r#" equalAverage="1""# } else { "" })
 }
 
 fn icon_rating_set_name(icon: &Icon, count: usize) -> Option<&'static str> {
@@ -296,19 +377,25 @@ fn build_cf_rule_xml(
         CfRule::AboveAverage {
             dxf_id,
             stop_if_true,
+            std_dev,
+            equal,
         } => {
+            let average = average_attrs(*std_dev, *equal);
             let sif = stop_if_true_attr(*stop_if_true);
             format!(
-                r#"<conditionalFormatting sqref="{range}"><cfRule type="aboveAverage" dxfId="{dxf_id}" priority="{excel_priority}"{sif}/></conditionalFormatting>"#
+                r#"<conditionalFormatting sqref="{range}"><cfRule type="aboveAverage" dxfId="{dxf_id}" priority="{excel_priority}"{average}{sif}/></conditionalFormatting>"#
             )
         }
         CfRule::BelowAverage {
             dxf_id,
             stop_if_true,
+            std_dev,
+            equal,
         } => {
+            let average = average_attrs(*std_dev, *equal);
             let sif = stop_if_true_attr(*stop_if_true);
             format!(
-                r#"<conditionalFormatting sqref="{range}"><cfRule type="aboveAverage" dxfId="{dxf_id}" priority="{excel_priority}" aboveAverage="0"{sif}/></conditionalFormatting>"#
+                r#"<conditionalFormatting sqref="{range}"><cfRule type="aboveAverage" dxfId="{dxf_id}" priority="{excel_priority}" aboveAverage="0"{average}{sif}/></conditionalFormatting>"#
             )
         }
         CfRule::Top10 {
@@ -492,33 +579,40 @@ fn build_cf_rule_xml(
             thresholds,
             show_value,
         } => {
-            let set_name = icon_set_name_from_thresholds(thresholds)?;
-            // Known named set → standard conditionalFormatting element.
             let show_val = if !show_value { r#" showValue="0""# } else { "" };
-            let cfvos: String = thresholds
-                .iter()
-                .map(|t| cfvo_with_gte_xml(&t.cfvo, t.is_strict))
-                .collect();
-            format!(
-                r#"<conditionalFormatting sqref="{range}"><cfRule type="iconSet" priority="{excel_priority}"><iconSet iconSet="{set_name}"{show_val}>{cfvos}</iconSet></cfRule></conditionalFormatting>"#
-            )
+            let values: Vec<(&Cfvo, bool)> = thresholds.iter().map(|t| (&t.cfvo, t.is_strict)).collect();
+            match icon_names(thresholds)? {
+                IconNames::Set(name, reverse) => {
+                    let reverse = if reverse { r#" reverse="1""# } else { "" };
+                    icon_set_xml(x14_parts, range, excel_priority, name, &format!("{show_val}{reverse}"), &values)
+                }
+                IconNames::Mixed(icons) => {
+                    let icons: String = icons
+                        .iter()
+                        .map(|(set, id)| format!(r#"<x14:cfIcon iconSet="{set}" iconId="{id}"/>"#))
+                        .collect();
+                    let set = match thresholds.len() {
+                        3 => "3Arrows",
+                        4 => "4Arrows",
+                        _ => "5Arrows",
+                    };
+                    let attributes = format!(r#"iconSet="{set}"{show_val} custom="1""#);
+                    x14_icon_set(x14_parts, range, excel_priority, &attributes, &values, &icons)
+                }
+            }
         }
         CfRule::IconRating {
             icon,
             thresholds,
             show_value,
+            reverse,
             ..
         } => {
             let set_name = icon_rating_set_name(icon, thresholds.len())?;
-            // Known rating set → standard conditionalFormatting element.
             let show_val = if !show_value { r#" showValue="0""# } else { "" };
-            let cfvos: String = thresholds
-                .iter()
-                .map(|(cfvo, is_strict)| cfvo_with_gte_xml(cfvo, *is_strict))
-                .collect();
-            format!(
-                r#"<conditionalFormatting sqref="{range}"><cfRule type="iconSet" priority="{excel_priority}"><iconSet iconSet="{set_name}"{show_val}>{cfvos}</iconSet></cfRule></conditionalFormatting>"#
-            )
+            let reverse = if *reverse { r#" reverse="1""# } else { "" };
+            let values: Vec<(&Cfvo, bool)> = thresholds.iter().map(|(cfvo, gte)| (cfvo, *gte)).collect();
+            icon_set_xml(x14_parts, range, excel_priority, set_name, &format!("{show_val}{reverse}"), &values)
         }
     };
     Some(rule)

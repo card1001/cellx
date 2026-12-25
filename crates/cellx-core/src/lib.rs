@@ -41,6 +41,7 @@ pub mod formula_audit;
 pub mod go_to_special;
 pub mod inspect;
 pub mod job;
+mod keep;
 pub mod measure;
 pub mod model;
 pub mod multi_range;
@@ -100,3 +101,5 @@ pub use value::Scalar;
 pub use workbook::Workbook;
 #[cfg(test)]
 mod inspect_tests;
+#[cfg(test)]
+mod keep_tests;

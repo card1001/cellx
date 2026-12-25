@@ -237,6 +237,8 @@ pub struct BookInfo {
     encrypted: bool,
     /// Why XLSX would only be a copy (see [`Book::project_features`]).
     project_only: Vec<&'static str>,
+    /// What the opened file has that saving it will lose; see `lostLabel`.
+    lost: Vec<&'static str>,
 }
 
 pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
@@ -245,6 +247,7 @@ pub(crate) fn info(book: &mut Book) -> CmdResult<BookInfo> {
         needs_project: book.needs_project(!tables.is_empty()),
         encrypted: book.wb.password().is_some(),
         project_only: book.project_features(!tables.is_empty()),
+        lost: book.wb.lost_on_save().to_vec(),
         sheets: book.wb.sheet_names(),
         tables,
         path: book.path.as_ref().map(|p| p.display().to_string()),
@@ -337,6 +340,7 @@ pub(crate) fn save_book(book: &mut Book, recovery: &RecoveryState, p: PathBuf, e
         }
     }
     book.path = Some(p);
+    book.wb.saved_without_the_rest();
     book.hold_project();
     book.dirty = false;
     if let Ok(mut r) = recovery.0.lock() {

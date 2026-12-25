@@ -1,56 +1,19 @@
 # xlsx를 열어 그대로 저장하면 없어지거나 달라지는 것(tests/xlsx_roundtrip.rs).
 # 이 목록은 줄어들기만 해야 합니다. 고친 뒤에는 그 줄을 지우고, 새 줄을 더해서 시험을 통과시키지 마세요.
 # 경로에서 [ ] 안의 셀·이름은 뺐습니다. 탭 뒤는 이유입니다.
-package/classificationlabels	모르는 파트는 읽지 않음
-package/core-properties/ext:category=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:contentStatus=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:creator	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:description=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:identifier	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:keywords=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:language	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:lastPrinted	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:revision=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:subject=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:title=	문서 속성은 만든 이와 만든 날짜만 읽음
-package/core-properties/ext:version	문서 속성은 만든 이와 만든 날짜만 읽음
-package/custom-properties	사용자 지정 문서 속성은 읽지 않음
-package/extended-properties/ext:Company	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:DocSecurity	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:HyperlinkBase	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:HyperlinksChanged	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:LinksUpToDate	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:Manager	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:ScaleCrop	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:SharedDoc	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:Template	문서 속성의 회사 등은 읽지 않음
-package/extended-properties/ext:TotalTime	문서 속성의 회사 등은 읽지 않음
+package/core-properties/ext:creator	비어 있는 만든 이는 적지 않음
 package/thumbnail	미리 보기 그림은 저장한 내용과 달라져 버림
-sheet	시트의 모르는 요소는 읽지 않음
-sheet/autoFilter/filterColumn	자동 필터의 상위 10·평균 조건은 읽지 않음
-sheet/autoFilter/filterColumn@hiddenButton	자동 필터의 상위 10·평균 조건은 읽지 않음
-sheet/cellWatches	시트의 모르는 요소는 읽지 않음
+sheet/autoFilter/filterColumn	상위 10·평균 조건과 숨긴 단추는 읽지 않음(저장 전에 알림)
+sheet/autoFilter/filterColumn@hiddenButton	상위 10·평균 조건과 숨긴 단추는 읽지 않음(저장 전에 알림)
 sheet/colBreaks/brk@max	페이지 나누기의 끝 번호 표기
-sheet/cols/col@bestFit	열의 표시 속성 일부는 읽지 않음
-sheet/cols/col@collapsed	열의 표시 속성 일부는 읽지 않음
-sheet/cols/col@phonetic	열의 표시 속성 일부는 읽지 않음
-sheet/conditionalFormatting/cfRule/formula	조건부 서식의 드문 설정
-sheet/conditionalFormatting/cfRule/formula=	조건부 서식의 드문 설정
-sheet/conditionalFormatting/cfRule/iconSet@reverse	조건부 서식의 드문 설정
-sheet/conditionalFormatting/cfRule@dxfId/dxf/border/horizontal	조건부 서식의 드문 설정
-sheet/conditionalFormatting/cfRule@dxfId/dxf/border/vertical	조건부 서식의 드문 설정
-sheet/conditionalFormatting/cfRule@stdDev	조건부 서식의 드문 설정
-sheet/customProperties	시트의 모르는 요소는 읽지 않음
+sheet/conditionalFormatting/cfRule@dxfId/dxf/border/horizontal	표에만 쓰는 안쪽 테두리
+sheet/conditionalFormatting/cfRule@dxfId/dxf/border/vertical	표에만 쓰는 안쪽 테두리
 sheet/customSheetViews/customSheetView/selection@activeCell	사용자 지정 보기의 일부만 읽음
 sheet/customSheetViews/customSheetView/selection@sqref	사용자 지정 보기의 일부만 읽음
 sheet/customSheetViews/customSheetView@hiddenColumns	사용자 지정 보기의 일부만 읽음
 sheet/customSheetViews/customSheetView@showGridLines	사용자 지정 보기의 일부만 읽음
-sheet/dataConsolidate	시트의 모르는 요소는 읽지 않음
 sheet/dataValidations/dataValidation/formula2	유효성 검사의 드문 설정
 sheet/dataValidations/dataValidation@imeMode	유효성 검사의 드문 설정
-sheet/dataValidations@disablePrompts	유효성 검사의 드문 설정
-sheet/dataValidations@xWindow	유효성 검사의 드문 설정
-sheet/dataValidations@yWindow	유효성 검사의 드문 설정
 sheet/drawing@r:id/mc:AlternateContent	그림·도형은 CellX가 그리는 만큼만 읽음
 sheet/drawing@r:id/xdr:absoluteAnchor	그림·도형은 CellX가 그리는 만큼만 읽음
 sheet/drawing@r:id/xdr:oneCellAnchor	그림·도형은 CellX가 그리는 만큼만 읽음
@@ -106,45 +69,42 @@ sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:colOff=	그림·도형은 CellX�
 sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:row=	그림·도형은 CellX가 그리는 만큼만 읽음
 sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:rowOff=	그림·도형은 CellX가 그리는 만큼만 읽음
 sheet/drawing@r:id/xdr:twoCellAnchor@editAs	그림·도형은 CellX가 그리는 만큼만 읽음
-sheet/extLst	시트의 모르는 확장은 읽지 않음
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:axisColor@rgb	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:borderColor	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:negativeBorderColor	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@axisPosition	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@border	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@direction	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@gradient	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@maxLength	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@minLength	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@negativeBarBorderColorSameAsPositive	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@negativeBarColorSameAsPositive	데이터 막대의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorFirst@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorFirst@tint	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorHigh@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorHigh@tint	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLast@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLast@tint	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLow@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLow@tint	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorMarkers@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorMarkers@tint	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorNegative@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorSeries@theme	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorSeries@tint	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@displayHidden	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@displayXAxis	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@lineWeight	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@manualMin	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@maxAxisType	스파크라인의 드문 설정
-sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@minAxisType	스파크라인의 드문 설정
-sheet/headerFooter	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter/evenFooter	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter/firstHeader	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter/oddFooter	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter/oddFooter=	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter/oddHeader=	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter@alignWithMargins	머리글·바닥글의 글꼴과 그림은 읽지 않음
-sheet/headerFooter@scaleWithDoc	머리글·바닥글의 글꼴과 그림은 읽지 않음
+sheet/extLst/ext	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting	확장의 수식 규칙은 보통 규칙으로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:axisColor@rgb	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:borderColor	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:negativeBorderColor	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@axisPosition	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@border	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@direction	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@gradient	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@maxLength	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@minLength	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@negativeBarBorderColorSameAsPositive	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@negativeBarColorSameAsPositive	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet/x14:cfIcon@iconId	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet/x14:cfIcon@iconSet	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet/x14:cfvo@type	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet@iconSet	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorFirst@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorFirst@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorHigh@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorHigh@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLast@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLast@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLow@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLow@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorMarkers@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorMarkers@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorNegative@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorSeries@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorSeries@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@displayHidden	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@displayXAxis	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@lineWeight	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@manualMin	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@maxAxisType	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@minAxisType	확장의 유효성 검사는 보통 유효성 검사로 저장
 sheet/hyperlinks/hyperlink@display	링크의 표시 글자 속성은 읽지 않음
 sheet/legacyDrawing@r:id/v:shape	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
 sheet/legacyDrawing@r:id/v:shape/v:fill@color2	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
@@ -167,30 +127,8 @@ sheet/legacyDrawing@r:id/v:shape@style.visibility	메모 상자의 크기·모�
 sheet/legacyDrawing@r:id/v:shape@style.width	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
 sheet/legacyDrawing@r:id/v:shapetype	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
 sheet/legacyDrawing@r:id/v:shapetype@path	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
-sheet/legacyDrawingHF	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
-sheet/mc:AlternateContent	시트의 모르는 요소는 읽지 않음
-sheet/oleObjects	시트의 모르는 요소는 읽지 않음
-sheet/pageSetup@blackAndWhite	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@cellComments	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@copies	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@draft	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@errors	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@horizontalDpi	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@paperHeight	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@paperWidth	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@r:id	인쇄 설정 일부는 읽지 않음
-sheet/pageSetup@verticalDpi	인쇄 설정 일부는 읽지 않음
-sheet/phoneticPr	시트의 모르는 요소는 읽지 않음
-sheet/picture	시트의 모르는 요소는 읽지 않음
-sheet/printOptions	시트의 모르는 요소는 읽지 않음
-sheet/protectedRanges/protectedRange	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@algorithmName	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@hashValue	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@name	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@password	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@saltValue	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@securityDescriptor	편집 허용 범위의 이름과 암호는 읽지 않음
-sheet/protectedRanges/protectedRange@spinCount	편집 허용 범위의 이름과 암호는 읽지 않음
+sheet/mc:AlternateContent	양식 컨트롤은 읽지 않음(저장 전에 알림)
+sheet/oleObjects	OLE 개체는 읽지 않음(저장 전에 알림)
 sheet/rel:comments/commentList/comment/text/run	메모의 글자 서식은 읽지 않음
 sheet/rel:comments/commentList/comment/text/run/color	메모의 글자 서식은 읽지 않음
 sheet/rel:comments/commentList/comment/text/run/family	메모의 글자 서식은 읽지 않음
@@ -198,153 +136,27 @@ sheet/rel:comments/commentList/comment/text/run/rFont@val	메모의 글자 서�
 sheet/rel:comments/commentList/comment/text/run/sz@val	메모의 글자 서식은 읽지 않음
 sheet/rel:comments/commentList/comment/text=	메모의 글자 서식은 읽지 않음
 sheet/rel:comments/commentList/comment@shapeId	메모의 글자 서식은 읽지 않음
-sheet/rowBreaks/brk@max	자동 페이지 나누기는 수동으로 저장
-sheet/rowBreaks/brk@min	자동 페이지 나누기는 수동으로 저장
-sheet/rowBreaks/brk@pt	자동 페이지 나누기는 수동으로 저장
-sheet/rowBreaks@manualBreakCount	자동 페이지 나누기는 수동으로 저장
+sheet/rowBreaks/brk@max	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/rowBreaks/brk@min	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/rowBreaks/brk@pt	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/rowBreaks@manualBreakCount	페이지 나누기의 범위와 자동 여부는 저장하지 않음
 sheet/scenarios/scenario@locked	시나리오의 만든 이 등은 읽지 않음
 sheet/scenarios/scenario@user	시나리오의 만든 이 등은 읽지 않음
-sheet/sheetCalcPr	시트의 모르는 요소는 읽지 않음
 sheet/sheetData/c/f@ca	항상 다시 계산 표시는 저장하지 않음(CellX는 함수로 판단)
 sheet/sheetData/c/phoneticPr	후리가나는 읽지 않음
 sheet/sheetData/c/rPh	후리가나는 읽지 않음
-sheet/sheetData/c/style/font/vertAlign	셀 서식의 표기 일부
+sheet/sheetData/c/style/font/vertAlign	보통 높이(baseline) 표시는 적지 않은 것과 같음
 sheet/sheetData/c=	ISO 날짜는 일련 번호로 저장(값은 같음)
 sheet/sheetData/c@ph	후리가나는 읽지 않음
-sheet/sheetData/row@collapsed	행의 표시 속성 일부는 읽지 않음
-sheet/sheetData/row@ph	행의 표시 속성 일부는 읽지 않음
-sheet/sheetData/row@thickBot	행의 표시 속성 일부는 읽지 않음
-sheet/sheetData/row@thickTop	행의 표시 속성 일부는 읽지 않음
-sheet/sheetFormatPr	기본 행 높이·열 너비 설정은 읽지 않음
-sheet/sheetFormatPr@baseColWidth	기본 행 높이·열 너비 설정은 읽지 않음
-sheet/sheetFormatPr@customHeight	기본 행 높이·열 너비 설정은 읽지 않음
-sheet/sheetFormatPr@defaultColWidth	기본 행 높이·열 너비 설정은 읽지 않음
-sheet/sheetFormatPr@defaultRowHeight	기본 행 높이·열 너비 설정은 읽지 않음
-sheet/sheetFormatPr@thickTop	기본 행 높이·열 너비 설정은 읽지 않음
-sheet/sheetPr	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr/outlinePr	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr/pageSetUpPr	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr/pageSetUpPr@autoPageBreaks	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr@codeName	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr@enableFormatConditionsCalculation	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr@published	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr@syncHorizontal	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetPr@transitionEvaluation	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetProtection@algorithmName	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetProtection@hashValue	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetProtection@pivotTables	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetProtection@saltValue	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetProtection@selectLockedCells	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetProtection@spinCount	시트 속성은 탭 색과 맞춤만 읽음
-sheet/sheetViews/sheetView/extLst	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView/pane	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView/pane@topLeftCell	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView/selection	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView/selection@activeCell	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView/selection@sqref	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@colorId	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@defaultGridColor	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@rightToLeft	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@showFormulas	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@showOutlineSymbols	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@showRowColHeaders	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@showRuler	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@showZeros	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@tabSelected	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@topLeftCell	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@view	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@zoomScale	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@zoomScaleNormal	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@zoomScalePageLayoutView	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/smartTags	시트의 모르는 요소는 읽지 않음
-sheet/tableParts/tablePart@r:id@headerRowCount	표의 드문 설정
-sheet/tableParts/tablePart@r:id@totalsRowShown	표의 드문 설정
+sheet/tableParts/tablePart@r:id@totalsRowShown	요약 행을 껐다 켠 적이 있는지
 styles/cellStyle/style/alignment	셀 스타일의 일부 속성은 읽지 않음
 styles/cellStyle/style/font/family	셀 스타일의 일부 속성은 읽지 않음
 styles/cellStyle/style/protection	셀 스타일의 일부 속성은 읽지 않음
-styles/cellStyle@customBuiltin	셀 스타일의 일부 속성은 읽지 않음
-styles/colors	색 대화 상자의 최근 색은 읽지 않음
-styles/extLst	스타일의 모르는 확장은 읽지 않음
-styles/tableStyles	사용자 지정 표 스타일은 읽지 않음
-theme/a:themeElements/a:clrScheme/a:dk1/a:srgbClr	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:clrScheme/a:lt1/a:srgbClr	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:clrScheme@name	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:satMod@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:shade@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:tint@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill/a:gsLst/a:gs@pos	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill/a:path	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:bgFillStyleLst/a:gradFill/a:tileRect	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:effectStyleLst/a:effectStyle/a:effectLst/a:outerShdw	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:effectStyleLst/a:effectStyle/a:effectLst/a:outerShdw/a:srgbClr/a:alpha@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:effectStyleLst/a:effectStyle/a:effectLst/a:outerShdw@blurRad	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:effectStyleLst/a:effectStyle/a:effectLst/a:outerShdw@dist	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:effectStyleLst/a:effectStyle/a:scene3d	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:effectStyleLst/a:effectStyle/a:sp3d	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:satMod@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:shade	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:shade@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:gsLst/a:gs/a:schemeClr/a:tint@val	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:gsLst/a:gs@pos	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:lin@ang	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:lin@scaled	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:fillStyleLst/a:gradFill/a:tileRect	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:lnStyleLst/a:ln/a:solidFill/a:schemeClr/a:satMod	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:lnStyleLst/a:ln/a:solidFill/a:schemeClr/a:shade	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme/a:lnStyleLst/a:ln@w	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fmtScheme@name	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:majorFont/a:font@typeface	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:majorFont/a:latin@charset	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:majorFont/a:latin@pitchFamily	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:majorFont/a:latin@typeface	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:minorFont/a:font@typeface	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:minorFont/a:latin@charset	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:minorFont/a:latin@pitchFamily	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme/a:minorFont/a:latin@typeface	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme/a:themeElements/a:fontScheme@name	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-theme@name	테마의 색만 읽고 글꼴·효과는 표준 테마로 다시 씀
-workbook/bookViews/workbookView	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@activeTab	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@autoFilterDateGrouping	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@firstSheet	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@showHorizontalScroll	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@showSheetTabs	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@tabRatio	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@windowHeight	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@windowWidth	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@xWindow	창의 크기와 활성 시트는 읽지 않음
-workbook/bookViews/workbookView@yWindow	창의 크기와 활성 시트는 읽지 않음
-workbook/calcPr@calcCompleted	계산 설정은 반복 계산만 읽음
-workbook/calcPr@calcMode	계산 설정은 반복 계산만 읽음
-workbook/calcPr@calcOnSave	계산 설정은 반복 계산만 읽음
-workbook/calcPr@concurrentCalc	계산 설정은 반복 계산만 읽음
-workbook/calcPr@forceFullCalc	계산 설정은 반복 계산만 읽음
-workbook/calcPr@fullCalcOnLoad	계산 설정은 반복 계산만 읽음
-workbook/calcPr@fullPrecision	계산 설정은 반복 계산만 읽음
-workbook/calcPr@iterateDelta	계산 설정은 반복 계산만 읽음
-workbook/calcPr@refMode	계산 설정은 반복 계산만 읽음
+workbook/bookViews/workbookView	두 번째 창은 저장하지 않음
 workbook/customWorkbookViews/customWorkbookView@includePrintSettings	사용자 지정 보기의 일부만 읽음
 workbook/customWorkbookViews/customWorkbookView@windowHeight	사용자 지정 보기의 일부만 읽음
 workbook/customWorkbookViews/customWorkbookView@windowWidth	사용자 지정 보기의 일부만 읽음
 workbook/customWorkbookViews/customWorkbookView@xWindow	사용자 지정 보기의 일부만 읽음
 workbook/customWorkbookViews/customWorkbookView@yWindow	사용자 지정 보기의 일부만 읽음
-workbook/definedNames/definedName=	인쇄 영역은 첫 범위만 읽음
-workbook/definedNames/definedName@comment	이름의 설명 등은 읽지 않음
-workbook/definedNames/definedName@customMenu	이름의 설명 등은 읽지 않음
-workbook/definedNames/definedName@description	이름의 설명 등은 읽지 않음
-workbook/definedNames/definedName@function	이름의 설명 등은 읽지 않음
-workbook/definedNames/definedName@xlm	이름의 설명 등은 읽지 않음
-workbook/extLst	통합 문서의 모르는 확장은 읽지 않음
-workbook/fileRecoveryPr	통합 문서 설정은 읽지 않음
-workbook/fileSharing	통합 문서 설정은 읽지 않음
-workbook/oleSize	통합 문서 설정은 읽지 않음
-workbook/rel:customXml	통합 문서의 모르는 파트는 읽지 않음
-workbook/rel:unknown	통합 문서의 모르는 파트는 읽지 않음
-workbook/rel:vbaProject	매크로는 지원하지 않아 xlsx로 저장
-workbook/rel:xmlMaps	통합 문서의 모르는 파트는 읽지 않음
-workbook/sheets/sheet	차트 시트는 읽지 않음
-workbook/sheets/sheet@position	차트 시트는 읽지 않음
+workbook/rel:vbaProject	매크로는 지원하지 않아 xlsx로 저장(저장 전에 알림)
 workbook/type	매크로는 지원하지 않아 xlsx로 저장
-workbook/workbookPr	통합 문서 설정은 읽지 않음
-workbook/workbookPr@defaultThemeVersion	통합 문서 설정은 읽지 않음

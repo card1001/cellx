@@ -176,7 +176,7 @@ pub struct TableXml {
 }
 
 impl SheetParts {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.memos.is_empty()
             && self.threads.is_none()
             && self.charts.is_empty()
@@ -326,12 +326,23 @@ fn patch_cols(xml: &str, cols: &[ironcalc_base::types::Col], levels: &[(i32, u8)
     }
 }
 
+/// The attributes of `<sheetProtection>` that [`SheetProtection`] has a field for.
+const PROTECTION_READ: [&str; 11] =
+    ["password", "sheet", "formatCells", "formatColumns", "formatRows", "insertColumns", "insertRows", "deleteColumns", "deleteRows", "sort", "autoFilter"];
+
 fn protection_xml(p: &SheetProtection, unlocked: &[CellRange]) -> String {
     let o = &p.options;
+    // Objects and scenarios are protected unless the file said otherwise.
+    let mut other: String = p.other.iter().map(|(n, v)| format!(r#" {n}="{}""#, esc(v))).collect();
+    for name in ["objects", "scenarios"] {
+        if p.other.is_empty() {
+            other.push_str(&format!(r#" {name}="1""#));
+        }
+    }
     // In xlsx a "1" means the action is *protected*.
     let flag = |allowed: bool| if allowed { "0" } else { "1" };
     let mut xml = format!(
-        r#"<sheetProtection{} sheet="1" objects="1" scenarios="1" formatCells="{}" formatColumns="{}" formatRows="{}" insertColumns="{}" insertRows="{}" deleteColumns="{}" deleteRows="{}" sort="{}" autoFilter="{}"/>"#,
+        r#"<sheetProtection{}{other} sheet="1" formatCells="{}" formatColumns="{}" formatRows="{}" insertColumns="{}" insertRows="{}" deleteColumns="{}" deleteRows="{}" sort="{}" autoFilter="{}"/>"#,
         p.password_hash.as_ref().map(|h| format!(r#" password="{h}""#)).unwrap_or_default(),
         flag(o.format_cells),
         flag(o.format_columns),
@@ -515,6 +526,16 @@ pub(crate) fn parse_print_area(text: &str) -> Option<CellRange> {
     crate::extras::parse_range(first.trim()).map(|(_, r0, c0, r1, c1)| CellRange { r0, c0, r1, c1 })
 }
 
+/// The areas of `Sheet1!$A$1:$B$3,'a,b'!$D$1`: at the commas outside quotes.
+fn split_areas(text: &str) -> Vec<&str> {
+    let mut quoted = false;
+    text.split(|c: char| {
+        quoted ^= c == '\'';
+        c == ',' && !quoted
+    })
+    .collect()
+}
+
 /// The row part of `Sheet1!$A:$B,Sheet1!$1:$2` (rows repeated at the top).
 pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
     title_span(text, |s| s.parse().ok())
@@ -591,7 +612,12 @@ fn table_xml(id: usize, t: &TableXml, dxfs: &crate::color_filter::ColorDxfs, qt:
         esc(&tb.display_name),
         esc(&tb.reference),
         qt.map(crate::powerquery::preserve::table_attrs).unwrap_or_default(),
-        if tb.totals_row_count > 0 { format!(r#" totalsRowCount="{}""#, tb.totals_row_count) } else { String::new() },
+        format!(
+            "{}{}",
+            // Without it Excel looks for the column names in the first row of data.
+            if tb.header_row_count == 0 { r#" headerRowCount="0""# } else { "" },
+            if tb.totals_row_count > 0 { format!(r#" totalsRowCount="{}""#, tb.totals_row_count) } else { String::new() }
+        ),
         format!(">{auto}"),
         tb.columns.len(),
         esc(si.name.as_deref().unwrap_or("TableStyleMedium2")),
@@ -767,6 +793,10 @@ pub(crate) fn abs_range(sheet: &str, (a, b): ((i32, i32), (i32, i32))) -> String
 /// What the workbook part gets besides its sheets.
 #[derive(Default)]
 pub struct BookParts {
+    /// What the opened file said that CellX has no place for.
+    pub(crate) kept: std::sync::Arc<crate::keep::Kept>,
+    /// The sheet the file opens on.
+    pub active: u32,
     /// The formats the colour filters of the sheets and views name.
     pub color_dxfs: crate::color_filter::ColorDxfs,
     /// `<workbookProtection>`.
@@ -1342,6 +1372,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                 new_sheet.insert_str(end, &format!("<extLst>{ext}</extLst>"));
             }
         }
+        if let Some(kept) = book.kept.sheet(i as u32) {
+            new_sheet = kept.patch(new_sheet, book.kept.selected(i as u32, book.active));
+        }
         put(&mut map, &mut order, sheet_path, new_sheet.into_bytes());
 
         if rels.is_empty() {
@@ -1393,17 +1426,14 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let area_names: String = parts
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| p.page.as_ref().and_then(|pg| pg.print_area).map(|a| (i, a)))
-        .filter_map(|(i, r)| {
-            let n = sheet_names.get(i)?;
-            Some(format!(
-                r#"<definedName name="_xlnm.Print_Area" localSheetId="{i}">{}!${}${}:${}${}</definedName>"#,
-                esc(&sheet_ref(n)),
-                column_name(r.c0),
-                r.r0,
-                column_name(r.c1),
-                r.r1
-            ))
+        .filter_map(|(i, p)| p.page.as_ref().and_then(|pg| Some((i, pg.print_area?, &pg.more_print_areas))))
+        .filter_map(|(i, first, more)| {
+            let n = esc(&sheet_ref(sheet_names.get(i)?));
+            let areas: Vec<String> = std::iter::once(&first)
+                .chain(more)
+                .map(|r| format!("{n}!${}${}:${}${}", column_name(r.c0), r.r0, column_name(r.c1), r.r1))
+                .collect();
+            Some(format!(r#"<definedName name="_xlnm.Print_Area" localSheetId="{i}">{}</definedName>"#, areas.join(",")))
         })
         .collect();
     // Slicer caches: one part each, named in the workbook, listed in its extLst.
@@ -2160,7 +2190,7 @@ fn related_parts<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &s
 }
 
 /// `[Content_Types].xml`: part name (with its `/`) or extension → content type.
-fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
+pub(crate) fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
     let Some(xml) = read_part(zip, "[Content_Types].xml") else { return HashMap::new() };
     let Ok(doc) = roxmltree::Document::parse(&xml) else { return HashMap::new() };
     doc.descendants()
@@ -2782,6 +2812,8 @@ pub(crate) struct SheetXml {
     pub with_tables: Option<String>,
     outline_rows: Vec<(i32, u8)>,
     unlocked_cells: Vec<(i32, i32)>,
+    /// Row attributes CellX does not know.
+    pub row_flags: crate::keep::Flags,
 }
 
 /// Reads every worksheet once. The XML of a large sheet takes longer to
@@ -2812,9 +2844,10 @@ pub(crate) fn read_sheets(xlsx: &[u8]) -> Vec<SheetXml> {
         let Some(xml) = read_part(&mut zip, part) else { continue };
         let (rest, data) = split_sheet_data(&xml);
         let (outline_rows, unlocked_cells) = scan_sheet_data(data, &unlocked_xf);
+        let row_flags = crate::keep::row_flags(data);
         let has_tables = data.contains("t=\"dataTable\"");
         let rest = rest.into_owned();
-        out.push(SheetXml { sheet, rest, with_tables: has_tables.then_some(xml), outline_rows, unlocked_cells });
+        out.push(SheetXml { sheet, rest, with_tables: has_tables.then_some(xml), outline_rows, unlocked_cells, row_flags });
     }
     out
 }
@@ -2825,14 +2858,15 @@ pub(crate) fn read_sheet_options(xlsx: &[u8], sheets: &[SheetXml]) -> Vec<SheetO
     let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
     // Print titles: _xlnm.Print_Titles = Sheet1!$A:$B,Sheet1!$1:$2.
     let mut titles = std::collections::HashMap::new();
-    let mut areas: std::collections::HashMap<usize, CellRange> = std::collections::HashMap::new();
+    let mut areas: std::collections::HashMap<usize, Vec<CellRange>> = std::collections::HashMap::new();
     for dn in wb_doc.descendants().filter(|n| n.has_tag_name("definedName")) {
         let name = dn.attribute("name");
         let Some(i) = dn.attribute("localSheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
         let text = dn.text().unwrap_or("");
         if name == Some("_xlnm.Print_Area") {
-            if let Some(r) = parse_print_area(text) {
-                areas.insert(i, r);
+            let all: Vec<CellRange> = split_areas(text).into_iter().filter_map(parse_print_area).collect();
+            if !all.is_empty() {
+                areas.insert(i, all);
             }
         } else if name == Some("_xlnm.Print_Titles") {
             titles.insert(i, (parse_title_rows(text), parse_title_cols(text)));
@@ -2876,6 +2910,11 @@ pub(crate) fn read_sheet_options(xlsx: &[u8], sheets: &[SheetXml]) -> Vec<SheetO
                         sort: allowed("sort", true),
                         auto_filter: allowed("autoFilter", true),
                     },
+                    other: sp
+                        .attributes()
+                        .filter(|a| a.namespace().is_none() && !PROTECTION_READ.contains(&a.name()))
+                        .map(|a| (a.name().to_string(), a.value().to_string()))
+                        .collect(),
                 });
             }
         }
@@ -2911,7 +2950,8 @@ pub(crate) fn read_sheet_options(xlsx: &[u8], sheets: &[SheetXml]) -> Vec<SheetO
         o.view = crate::page_view::parse_view(root);
         let mut page = parse_page(root, si as u32, fit_to_page);
         (page.title_rows, page.title_cols) = titles.get(&si).copied().unwrap_or_default();
-        page.print_area = areas.get(&si).copied();
+        page.print_area = areas.get(&si).map(|a| a[0]);
+        page.more_print_areas = areas.get(&si).map(|a| a[1..].to_vec()).unwrap_or_default();
         if !page.is_default() {
             o.page = Some(page);
         }
@@ -3084,7 +3124,7 @@ pub(crate) fn read_pivot_tables(xlsx: &[u8]) -> Vec<(u32, String, String)> {
     out
 }
 
-/// The worksheet parts in sheet order.
+/// The worksheet parts in sheet order, without chart sheets and the like.
 pub(crate) fn sheet_part_names<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Vec<String> {
     let Some(wb_xml) = read_part(zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(zip, "xl/workbook.xml");
@@ -3092,7 +3132,7 @@ pub(crate) fn sheet_part_names<R: Read + std::io::Seek>(zip: &mut zip::ZipArchiv
     wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).filter(|(kind, _)| kind == "worksheet").map(|(_, t)| t.clone()))
         .collect()
 }
 

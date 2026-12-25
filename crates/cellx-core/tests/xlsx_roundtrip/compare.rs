@@ -521,15 +521,20 @@ fn says_nothing_at_all(n: roxmltree::Node, path: &str) -> bool {
         "pageMargins" => {
             [("left", 0.7), ("right", 0.7), ("top", 0.75), ("bottom", 0.75), ("header", 0.3), ("footer", 0.3)].iter().all(|(a, d)| n.attribute(*a).and_then(|v| v.parse::<f64>().ok()) == Some(*d))
         }
+        // 아무것도 말하지 않는 빈 요소.
+        "sheetPr" | "pageSetUpPr" => !n.children().any(|c| c.is_element() && !says_nothing_at_all(c, path)) && n.attributes().all(|a| matches!((a.name(), a.value()), (_, "0" | "false") | ("autoPageBreaks", "1" | "true"))),
+        "headerFooter" => n.attributes().all(|a| matches!(a.value(), "0" | "false")) && n.children().filter(|c| c.is_element()).all(|c| c.text().is_none_or(str::is_empty)),
+        "oddHeader" | "oddFooter" | "evenHeader" | "evenFooter" | "firstHeader" | "firstFooter" => n.text().is_none_or(str::is_empty),
         // 어느 프로그램이 저장했는지: CellX가 저장했으므로 달라집니다. 계산 엔진 번호가 없으면 Excel이 다시 계산합니다.
         "fileVersion" => true,
         // 아무것도 보호하지 않는 보호와, 기본값뿐인 요소.
-        "workbookProtection" | "printOptions" => n.attributes().all(|a| matches!(a.value(), "0" | "false")),
+        "workbookProtection" | "printOptions" => n.attributes().all(|a| matches!((a.name(), a.value()), (_, "0" | "false") | ("gridLinesSet", _))),
         // 저장할 때의 시트 이름 목록은 이제 맞지 않아 쓰지 않습니다.
         "TitlesOfParts" | "HeadingPairs" | "Application" | "AppVersion" | "lastModifiedBy" | "modified" => path.starts_with("package/"),
         // 「사이」가 아닌 유효성 검사의 두 번째 수식(LibreOffice가 0을 씀).
         "formula2" => n.parent().is_some_and(|p| !matches!(p.attribute("operator"), None | Some("between" | "notBetween")) || matches!(p.attribute("type"), Some("list" | "custom"))),
-        "formula" => n.text().is_none_or(|t| t.trim().is_empty()),
+        // 텍스트·기간 같은 규칙의 수식은 규칙의 다른 속성이 말하는 것을 되풀이합니다.
+        "formula" => n.text().is_none_or(|t| t.trim().is_empty()) || n.parent().and_then(|p| p.attribute("type")).is_some_and(|t| !matches!(t, "cellIs" | "expression")),
         // 데이터 막대의 두 규칙을 잇는 GUID. 짝은 범위로 비교합니다.
         "id" => n.tag_name().namespace() == Some("http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"),
         _ => false,
@@ -554,7 +559,7 @@ fn ignored_attribute(element: &str, name: &str, ns: Option<&str>) -> bool {
         ("shape" | "shapetype", "id" | "type" | "gfxdata") => true,
         // 순위는 규칙의 차례로 비교합니다.
         ("cfRule", "priority" | "id") => true,
-        ("calcPr", "calcId") => true,
+        ("calcPr", "calcId" | "calcCompleted") => true,
         _ => false,
     }
 }

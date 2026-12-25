@@ -304,6 +304,7 @@ impl Workbook {
         self.shift_solver_models(sheet, shift);
         self.shift_watches(sheet, shift);
         self.shift_ignored_errors(sheet, shift);
+        std::sync::Arc::make_mut(&mut self.kept).shift(&names, sheet, shift);
         self.data_tables.retain_mut(|t| {
             if t.sheet != sheet {
                 return true;
@@ -830,6 +831,11 @@ impl Workbook {
 
     /// The same with the worksheets of `xlsx` already read.
     pub(crate) fn import_extras_with(&mut self, xlsx: &[u8], sheets: &[ooxml::SheetXml]) {
+        let (kept, lost) = crate::keep::read(xlsx, sheets, &self.model().workbook.theme);
+        self.lost = lost;
+        self.kept = std::sync::Arc::new(kept);
+        // The rest reads the worksheets only.
+        let xlsx = &crate::sheet_kinds::only_worksheets(xlsx);
         self.import_threads(xlsx);
         self.import_charts(xlsx);
         self.import_pictures(xlsx);

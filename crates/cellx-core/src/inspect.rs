@@ -6,8 +6,8 @@
 //! models. An xlsx holds only what Excel has a place for. Every finding says
 //! whether an xlsx would carry it; a `.cellx` carries all of them.
 //!
-//! Company, custom document properties and title are not listed: CellX reads
-//! none of them, so neither format it saves has them.
+//! Title, company and custom document properties are kept as the opened file
+//! has them (`keep`), and listed and removed with the author.
 //!
 //! What counts as "far from the data": cells cut off from the block of rows or
 //! columns that holds the most cells by a gap of more than [`ROW_GAP`] empty
@@ -403,6 +403,9 @@ impl Workbook {
         if !meta.created.is_empty() {
             properties.add("created", "", &meta.created, true);
         }
+        for (name, value) in self.kept.properties() {
+            properties.add("other", "", format!("{name}: {value}"), true);
+        }
         out.push(properties);
 
         let mut hidden = Category::new("hidden_sheets");
@@ -603,6 +606,7 @@ impl Workbook {
                 let meta = &mut self.um_model_mut().workbook.metadata;
                 let old = (std::mem::take(&mut meta.creator), std::mem::take(&mut meta.created));
                 let start = self.begin();
+                std::sync::Arc::make_mut(&mut self.kept).forget_properties();
                 self.commit_with_stash(start, Stash { properties: Some(old), external_links: None }).map(|_| ())
             }
             "hidden_sheets" => self.remove_hidden_sheets(),

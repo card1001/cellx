@@ -331,6 +331,7 @@ pub(crate) fn map_cf_rule_formulas(rule: CfRule, map: &mut dyn FnMut(String) -> 
             color,
             thresholds,
             show_value,
+            reverse,
         } => CfRule::IconRating {
             icon,
             color,
@@ -339,6 +340,7 @@ pub(crate) fn map_cf_rule_formulas(rule: CfRule, map: &mut dyn FnMut(String) -> 
                 .map(|(cfvo, strict)| (map_cfvo(cfvo, map), strict))
                 .collect(),
             show_value,
+            reverse,
         },
         // No formula fields in remaining variants
         other => other,
