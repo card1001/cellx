@@ -4570,7 +4570,7 @@ export default function App() {
       {dialog?.kind === "evaluate" && (
         <EvaluateDialog
           sheet={dialog.sheet}
-          sheetName={sheetName(dialog.sheet)}
+          sheetName={sheetName}
           row={dialog.row}
           col={dialog.col}
           onClose={() => {
