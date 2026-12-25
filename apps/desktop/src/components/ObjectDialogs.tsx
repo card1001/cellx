@@ -88,7 +88,7 @@ export function HighlightDialog(props: { kind: HighlightKind; onDone(r: { a: str
   const [b, setB] = useState("");
   const [style, setStyle] = useState(0);
   return (
-    <Modal title={spec.title} onClose={() => props.onDone(null)}>
+    <Modal title={tr(spec.title)} onClose={() => props.onDone(null)}>
       <form
         className="modal-body"
         onSubmit={(e) => {
@@ -97,7 +97,7 @@ export function HighlightDialog(props: { kind: HighlightKind; onDone(r: { a: str
           props.onDone({ a, b, style: CF_STYLES[style] });
         }}
       >
-        <div>{spec.prompt}</div>
+        <div>{tr(spec.prompt)}</div>
         <div className="cf-row">
           {spec.values >= 1 && <input autoFocus value={a} onChange={(e) => setA(e.target.value)} placeholder={tr("값 또는 =A1")} />}
           {spec.values === 2 && (
