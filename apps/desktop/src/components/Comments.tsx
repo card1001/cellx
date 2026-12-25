@@ -1,7 +1,7 @@
 // 댓글(스레드 메모): the box at a cell and the panel of every comment in the workbook.
 import { useEffect, useState } from "react";
 import { api, type CommentEntry, type CommentThread } from "../api";
-import { tr } from "../i18n";
+import { getActiveLocale, tr } from "../i18n";
 import { colName } from "../grid/model";
 
 // 댓글에 쓰는 이름: 앱 설정이라 화면(localStorage)이 보관한다. 운영 체제의 사용자 이름은 쓰지 않는다.
@@ -28,7 +28,7 @@ export function saveCommentAuthor(name: string): string {
 /** A UTC date of a file in the reader's own time. */
 export function commentTime(date: string): string {
   const d = new Date(date);
-  return date && !Number.isNaN(d.getTime()) ? d.toLocaleString() : "";
+  return date && !Number.isNaN(d.getTime()) ? d.toLocaleString(getActiveLocale()) : "";
 }
 
 /** Text to type into, sent with the button or Ctrl+Enter. */

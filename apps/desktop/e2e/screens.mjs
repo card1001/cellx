@@ -11,7 +11,7 @@ async function findCommands(app, tabs) {
   const places = [];
   for (let i = 0; i < tabs; i++) {
     await app.js((n) => document.querySelectorAll(".rtabs .rtab")[n].click(), i);
-    const names = await app.js(() => [...document.querySelectorAll(".ribbon .rbody button.big")].map((e) => e.innerText.replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim()));
+    const names = await app.js(() => [...document.querySelectorAll(".ribbon .rbody button.big")].map((e) => e.innerText.replace(/\s+/g, " ").replace(/[^\p{L}\p{N} ]/gu, "").trim()));
     names.forEach((name, k) => COMMANDS.includes(name) && !places.some((p) => p[0] === name) && places.push([name, i, k]));
   }
   for (const name of COMMANDS) if (!places.some((p) => p[0] === name)) app.findings.push(`리본에서 찾지 못함: ${name}`);
