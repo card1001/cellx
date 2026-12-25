@@ -49,6 +49,7 @@ export interface RibbonActions {
   deleteSheet(): void;
   rowHeight(): void;
   columnWidth(): void;
+  autofitRows(): void;
   autofitColumns(): void;
   hide(rows: boolean, hidden: boolean): void;
   autosum(fn: string): void;
@@ -499,6 +500,27 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   <Btn title={tr("아래쪽 맞춤")} on={s?.valign === "bottom"} onClick={() => a.valign("bottom")}>
                     ⤓
                   </Btn>
+                  <Dropdown
+                    label={<span className="orient-ic">ab</span>}
+                    title={tr("글자 방향")}
+                    items={[
+                      ...(
+                        [
+                          [45, tr("시계 반대 방향 각도")],
+                          [135, tr("시계 방향 각도")],
+                          [255, tr("세로 쓰기")],
+                          [90, tr("텍스트 위로 회전")],
+                          [180, tr("텍스트 아래로 회전")],
+                        ] as const
+                      ).map(([n, label]) => ({
+                        label: `${(s?.rotation ?? 0) === n ? "✓ " : ""}${label}`,
+                        // The direction the cell has is turned off, as in Excel.
+                        onClick: () => a.style("alignment.text_rotation", String((s?.rotation ?? 0) === n ? 0 : n)),
+                      })),
+                      { separator: true },
+                      { label: tr("셀 맞춤 서식..."), onClick: a.formatCells },
+                    ]}
+                  />
                   <Btn title={tr("자동 줄 바꿈")} on={s?.wrap} onClick={a.wrap}>
                     {tr("↵ 자동 줄 바꿈")}
                   </Btn>
@@ -512,6 +534,12 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   </Btn>
                   <Btn title={tr("오른쪽 맞춤")} on={s?.align === "right"} onClick={() => a.align("right")}>
                     ⇥☰
+                  </Btn>
+                  <Btn title={tr("내어쓰기")} onClick={() => a.style("alignment.indent_delta", "-1")}>
+                    ⇤
+                  </Btn>
+                  <Btn title={tr("들여쓰기")} onClick={() => a.style("alignment.indent_delta", "1")}>
+                    ⇥
                   </Btn>
                   <Btn title={tr("병합하고 가운데 맞춤")} on={s?.merged} onClick={a.mergeCenter}>
                     {tr("⇔ 병합하고 가운데 맞춤")}
@@ -642,6 +670,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                 label={tr("서식")}
                 items={[
                   { label: tr("행 높이..."), onClick: a.rowHeight },
+                  { label: tr("행 높이 자동 맞춤"), onClick: a.autofitRows },
                   { label: tr("열 너비..."), onClick: a.columnWidth },
                   { label: tr("열 너비 자동 맞춤"), onClick: a.autofitColumns },
                   { separator: true },

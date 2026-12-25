@@ -5,6 +5,7 @@ mod conditional_formatting;
 mod doc_props;
 mod dxfs_styles;
 mod escape;
+mod font_xml;
 mod shared_strings;
 mod styles;
 mod styles_util;
@@ -192,4 +193,12 @@ pub fn save_to_icalc(model: &Model, file_name: &str) -> Result<(), XlsxError> {
     file.write_all(&s)?;
 
     Ok(())
+}
+
+/// CellX: lets the reader's tests compare with what is written.
+#[cfg(test)]
+pub(crate) mod format_xml_for_tests {
+    pub(crate) fn dxf(d: &ironcalc_base::types::Dxf) -> String {
+        super::dxfs_styles::get_dxf_xml(d)
+    }
 }

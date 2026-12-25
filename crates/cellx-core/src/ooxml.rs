@@ -2833,7 +2833,11 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
                 r1 += 1;
                 i += 1;
             }
-            o.unlocked.push(CellRange { r0, c0: c, r1, c1: c });
+            // Saving writes both the cells' own setting and the range.
+            let run = CellRange { r0, c0: c, r1, c1: c };
+            if !o.unlocked.iter().any(|u| u.contains(r0, c) && u.contains(r1, c)) {
+                o.unlocked.push(run);
+            }
             i += 1;
         }
         let fit_to_page = root

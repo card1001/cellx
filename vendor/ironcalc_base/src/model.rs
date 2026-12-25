@@ -4091,6 +4091,28 @@ impl<'a> Model<'a> {
         self.workbook.worksheet(sheet)?.row_height(row)
     }
 
+    /// CellX: whether the height of a row was set by hand.
+    pub fn is_row_custom_height(&self, sheet: u32, row: i32) -> Result<bool, String> {
+        let rows = &self.workbook.worksheet(sheet)?.rows;
+        Ok(rows
+            .binary_search_by_key(&row, |r| r.r)
+            .is_ok_and(|i| rows[i].custom_height))
+    }
+
+    /// CellX: marks the height of a row as set by hand, or as automatic.
+    pub fn set_row_custom_height(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        custom: bool,
+    ) -> Result<(), String> {
+        let rows = &mut self.workbook.worksheet_mut(sheet)?.rows;
+        if let Ok(i) = rows.binary_search_by_key(&row, |r| r.r) {
+            rows[i].custom_height = custom;
+        }
+        Ok(())
+    }
+
     /// Sets the height of a row
     #[inline]
     pub fn set_row_height(&mut self, sheet: u32, column: i32, height: f64) -> Result<(), String> {

@@ -145,9 +145,13 @@ impl<'a> UserModel<'a> {
                 Diff::SetRowHeight {
                     sheet,
                     row,
-                    new_value: _,
                     old_value,
-                } => self.model.set_row_height(*sheet, *row, *old_value)?,
+                    old_custom,
+                    ..
+                } => {
+                    self.model.set_row_height(*sheet, *row, *old_value)?;
+                    self.model.set_row_custom_height(*sheet, *row, *old_custom)?;
+                }
                 Diff::RangeClearContents {
                     sheet,
                     row,
@@ -727,9 +731,11 @@ impl<'a> UserModel<'a> {
                     sheet,
                     row,
                     new_value,
-                    old_value: _,
+                    new_custom,
+                    ..
                 } => {
                     self.model.set_row_height(*sheet, *row, *new_value)?;
+                    self.model.set_row_custom_height(*sheet, *row, *new_custom)?;
                 }
                 Diff::RangeClearContents {
                     sheet,

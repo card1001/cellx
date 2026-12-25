@@ -872,6 +872,10 @@ impl Workbook {
             out.push((sheet, r));
         }
         self.unlocked = out;
+        // Cells a file unlocked say so in their own format too.
+        if locked && self.model().workbook.styles.cell_xfs.iter().any(|x| x.protection.is_some_and(|p| !p.locked)) {
+            self.um.update_range_style(&range.area(sheet), "protection.locked", "true")?;
+        }
         self.commit(start)
     }
 

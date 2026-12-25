@@ -16,11 +16,13 @@ fn red_fill() -> Dxf {
     Dxf {
         fill: Some(Fill {
             color: Color::Rgb("#FF0000".to_string()),
+            ..Default::default()
         }),
         font: None,
         border: None,
         num_fmt: None,
         alignment: None,
+        protection: None,
     }
 }
 

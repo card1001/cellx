@@ -241,7 +241,8 @@ fn basic_alignment() {
         Some(Alignment {
             horizontal: HorizontalAlignment::Center,
             vertical: VerticalAlignment::Bottom,
-            wrap_text: false
+            wrap_text: false,
+            ..Default::default()
         })
     );
 
@@ -254,7 +255,8 @@ fn basic_alignment() {
         Some(Alignment {
             horizontal: HorizontalAlignment::CenterContinuous,
             vertical: VerticalAlignment::Bottom,
-            wrap_text: false
+            wrap_text: false,
+            ..Default::default()
         })
     );
 
@@ -275,7 +277,8 @@ fn basic_alignment() {
         Some(Alignment {
             horizontal: HorizontalAlignment::General,
             vertical: VerticalAlignment::Distributed,
-            wrap_text: false
+            wrap_text: false,
+            ..Default::default()
         })
     );
 
@@ -288,7 +291,8 @@ fn basic_alignment() {
         Some(Alignment {
             horizontal: HorizontalAlignment::General,
             vertical: VerticalAlignment::Justify,
-            wrap_text: false
+            wrap_text: false,
+            ..Default::default()
         })
     );
 
@@ -304,7 +308,8 @@ fn basic_alignment() {
         Some(Alignment {
             horizontal: HorizontalAlignment::General,
             vertical: VerticalAlignment::Justify,
-            wrap_text: false
+            wrap_text: false,
+            ..Default::default()
         })
     );
 }
@@ -380,7 +385,8 @@ fn basic_wrap_text() {
         Some(Alignment {
             horizontal: HorizontalAlignment::General,
             vertical: VerticalAlignment::Bottom,
-            wrap_text: true
+            wrap_text: true,
+            ..Default::default()
         })
     );
     model.undo().unwrap();
@@ -395,7 +401,8 @@ fn basic_wrap_text() {
         Some(Alignment {
             horizontal: HorizontalAlignment::General,
             vertical: VerticalAlignment::Bottom,
-            wrap_text: true
+            wrap_text: true,
+            ..Default::default()
         })
     );
 
@@ -483,25 +490,25 @@ fn basic_font_size() {
 
     let style = model.get_cell_style(0, 1, 1).unwrap();
     // CellX: default font is 11pt (Korean Excel).
-    assert_eq!(style.font.sz, 11);
+    assert_eq!(style.font.sz, 11.0);
 
     model.update_range_style(&range, "font.size", "24").unwrap();
     let style = model.get_cell_style(0, 1, 1).unwrap();
-    assert_eq!(style.font.sz, 24);
+    assert_eq!(style.font.sz, 24.0);
 
     model.undo().unwrap();
     let style = model.get_cell_style(0, 1, 1).unwrap();
-    assert_eq!(style.font.sz, 11);
+    assert_eq!(style.font.sz, 11.0);
 
     model.redo().unwrap();
     let style = model.get_cell_style(0, 1, 1).unwrap();
-    assert_eq!(style.font.sz, 24);
+    assert_eq!(style.font.sz, 24.0);
 
     let send_queue = model.flush_send_queue();
     let mut model2 = new_empty_user_model();
     model2.apply_external_diffs(&send_queue).unwrap();
     let style = model2.get_cell_style(0, 1, 1).unwrap();
-    assert_eq!(style.font.sz, 24);
+    assert_eq!(style.font.sz, 24.0);
 }
 
 #[test]

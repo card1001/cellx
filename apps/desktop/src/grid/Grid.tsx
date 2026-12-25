@@ -13,6 +13,8 @@ import { mainRange, rangesOf, type Selection } from "./selection";
 import type { CellData, GridSource, Merge } from "./sources";
 import { fitGeneral } from "./general";
 import { checkboxRect, drawCheckbox } from "./checkbox";
+import { borderDash, borderWidth, drawDiagonals, drawSpecialFill, hasSpecialFill } from "./cellFill";
+import { degreesOf, drawLayout, layoutCellText, needsLayout, wrapLines } from "./cellText";
 
 /** Fitted General texts, by value, font and room. */
 const generalCache = new Map<string, string | null>();
@@ -125,34 +127,6 @@ export function fontCss(style: CellStyle | undefined, base: [string, number], zo
   const pt = style?.size ?? base[1];
   const px = ((pt * 4) / 3) * zoom;
   return `${style?.italic ? "italic " : ""}${style?.bold ? "bold " : ""}${px.toFixed(2)}px "${family}", ${UI_FONT}`;
-}
-
-function borderWidth(style: string): number {
-  if (style.startsWith("medium")) return 2;
-  if (style === "thick" || style === "double") return 3;
-  return 1;
-}
-
-function wrapLines(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
-  const out: string[] = [];
-  for (const para of text.split("\n")) {
-    let line = "";
-    for (const ch of para) {
-      if (line && ctx.measureText(line + ch).width > width) {
-        // Prefer breaking at the last space, like Excel.
-        const sp = line.lastIndexOf(" ");
-        if (sp > 0 && ch !== " ") {
-          out.push(line.slice(0, sp));
-          line = line.slice(sp + 1) + ch;
-        } else {
-          out.push(line);
-          line = ch === " " ? "" : ch;
-        }
-      } else line += ch;
-    }
-    out.push(line);
-  }
-  return out;
 }
 
 export function Grid(props: Props) {
@@ -436,6 +410,7 @@ export function Grid(props: Props) {
             const cell = source.cell(m.r, m.c);
             ctx.fillStyle = cell?.style?.fill ?? (cell?.style?.color ? "#ffffff" : bg);
             ctx.fillRect(rect.x, rect.y, rect.w - 1, rect.h - 1);
+            if (cell?.style && hasSpecialFill(cell.style)) drawSpecialFill(ctx, cell.style, rect.x, rect.y, rect.w - 1, rect.h - 1);
             items.push({ r: m.r, c: m.c, rect, cell, merge: m });
             continue;
           }
@@ -444,6 +419,7 @@ export function Grid(props: Props) {
           if (cell?.style?.fill) {
             ctx.fillStyle = cell.style.fill;
             ctx.fillRect(rect.x - 0.5, rect.y - 0.5, rect.w, rect.h);
+            if (hasSpecialFill(cell.style)) drawSpecialFill(ctx, cell.style, rect.x - 0.5, rect.y - 0.5, rect.w, rect.h);
           }
           if (cell) items.push({ r, c, rect, cell });
         }
@@ -496,6 +472,102 @@ export function Grid(props: Props) {
 
       // Text.
       ctx.textBaseline = "alphabetic";
+      // Text goes on over the empty cells beside its own; their background
+      // hides the grid lines. Returns where it may be drawn.
+      const spill = (it: (typeof items)[number], align: string, needed: number): [number, number] => {
+        const { rect } = it;
+        let [clipX, clipW] = [rect.x, rect.w];
+        if (align === "left" || align === "center") {
+          let c = it.c + 1;
+          while (clipW < needed && c <= cols.count && isEmpty(it.r, c) && c - it.c < 40) {
+            clipW += cols.size(c) * z;
+            c++;
+          }
+        }
+        if (align === "right" || align === "center") {
+          let c = it.c - 1;
+          while (clipW < needed && c >= 1 && isEmpty(it.r, c) && it.c - c < 40) {
+            clipX -= cols.size(c) * z;
+            clipW += cols.size(c) * z;
+            c--;
+          }
+        }
+        if (clipW > rect.w) {
+          ctx.fillStyle = bg;
+          ctx.fillRect(clipX, rect.y, clipW - 1, rect.h - 1);
+          const st = it.cell?.style;
+          if (st?.fill) {
+            ctx.fillStyle = st.fill;
+            ctx.fillRect(rect.x, rect.y, rect.w - 1, rect.h - 1);
+            if (hasSpecialFill(st)) drawSpecialFill(ctx, st, rect.x, rect.y, rect.w - 1, rect.h - 1);
+          }
+        }
+        return [clipX, clipW];
+      };
+      const bridgeMark = (rect: CellRect) => {
+        // A small mark: this value is computed by the data engine.
+        ctx.fillStyle = ACCENT;
+        ctx.beginPath();
+        ctx.moveTo(rect.x + rect.w - 1, rect.y);
+        ctx.lineTo(rect.x + rect.w - 1 - 5 * z, rect.y);
+        ctx.lineTo(rect.x + rect.w - 1, rect.y + 5 * z);
+        ctx.closePath();
+        ctx.fill();
+      };
+      // One indent step is three spaces of the default font (ECMA-376 §18.8.1).
+      let indentStep = 0;
+      const indentWidth = () => {
+        if (!indentStep) {
+          ctx.font = fontCss(undefined, baseFont, z);
+          indentStep = 3 * ctx.measureText(" ").width;
+        }
+        return indentStep;
+      };
+      /** Rotated, indented, shrunk, justified… text (see `cellText.ts`). */
+      const drawFormatted = (it: (typeof items)[number], cell: CellData, st: CellStyle) => {
+        const { rect } = it;
+        let w = rect.w;
+        if (st.align === "centerContinuous" && !it.merge) {
+          // Centered over the empty cells after it that ask for the same.
+          for (let c = it.c + 1; c <= cols.count && !source.cell(it.r, c)?.text && source.cell(it.r, c)?.style?.align === "centerContinuous"; c++) {
+            const cw = cols.size(c) * z;
+            if (!st.fill && !source.cell(it.r, c)?.style?.fill) {
+              ctx.fillStyle = bg;
+              ctx.fillRect(rect.x + w - 1, rect.y, 1, rect.h - 1);
+            }
+            w += cw;
+          }
+        }
+        const step = st.indent ? indentWidth() : 0;
+        ctx.font = fontCss(st, baseFont, z);
+        const px = (((st.size ?? baseFont[1]) * 4) / 3) * z;
+        const general = cell.general;
+        const l = layoutCellText({
+          text: cell.text,
+          style: st,
+          w,
+          h: rect.h,
+          px,
+          z,
+          indent: step,
+          numeric: cell.numeric,
+          error: cell.error,
+          merged: !!it.merge,
+          measure: (t) => ctx.measureText(t).width,
+          fit: general === undefined || st.shrink ? undefined : (room, measure) => fitGeneral(general, (t) => measure(t) <= room),
+        });
+        let [clipX, clipW] = [rect.x, w];
+        // Text at an angle and long text go on over empty neighbours.
+        const over = l.spills ?? (l.angle && Math.abs(degreesOf(st.rotation ?? 0)) !== 90 && (l.x0 < 0 || l.x1 > w) ? (l.x0 < 0 && l.x1 > w ? "center" : l.x0 < 0 ? "right" : "left") : null);
+        if (over && !it.merge && w === rect.w) [clipX, clipW] = spill(it, over, over === "left" ? l.x1 + 3 * z : over === "right" ? w - l.x0 + 3 * z : l.x1 - l.x0 + 6 * z);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(clipX, rect.y, clipW, rect.h);
+        ctx.clip();
+        ctx.fillStyle = st.color ?? (st.fill ? "#000000" : textColor);
+        drawLayout(ctx, l, st, rect.x, rect.y, (at) => fontCss({ ...st, size: (at * 3) / 4 / z }, baseFont, z));
+        ctx.restore();
+      };
       for (const it of items) {
         const cell = it.cell;
         if (!cell?.text) continue;
@@ -504,6 +576,11 @@ export function Grid(props: Props) {
         if (cell.checkbox !== undefined) {
           const color = st?.color ?? (st?.fill ? "#000000" : textColor);
           drawCheckbox(ctx, checkboxRect(it.rect, st, baseFont[1], z), cell.checkbox, color, st?.fill ?? bg);
+          continue;
+        }
+        if (st && needsLayout(st)) {
+          drawFormatted(it, cell, st);
+          if (cell.bridge) bridgeMark(it.rect);
           continue;
         }
         ctx.font = fontCss(st, baseFont, z);
@@ -533,37 +610,14 @@ export function Grid(props: Props) {
           text = "#".repeat(Math.max(1, Math.floor((rect.w - 2 * pad) / hw)));
           align = "center";
         } else if (!st?.wrap && !it.merge && measured > rect.w - 2 * pad) {
-          // Text spills into empty neighbours.
-          if (align === "left" || align === "center") {
-            let c = it.c + 1;
-            while (clipW < measured + 2 * pad && c <= cols.count && isEmpty(it.r, c) && c - it.c < 40) {
-              clipW += cols.size(c) * z;
-              c++;
-            }
-          }
-          if (align === "right" || align === "center") {
-            let c = it.c - 1;
-            while (clipW < measured + 2 * pad && c >= 1 && isEmpty(it.r, c) && it.c - c < 40) {
-              clipX -= cols.size(c) * z;
-              clipW += cols.size(c) * z;
-              c--;
-            }
-          }
-          if (clipW > rect.w) {
-            ctx.fillStyle = bg;
-            ctx.fillRect(clipX, rect.y, clipW - 1, rect.h - 1);
-            if (st?.fill) {
-              ctx.fillStyle = st.fill;
-              ctx.fillRect(rect.x, rect.y, rect.w - 1, rect.h - 1);
-            }
-          }
+          [clipX, clipW] = spill(it, align, measured + 2 * pad);
         }
         ctx.save();
         ctx.beginPath();
         ctx.rect(clipX, rect.y, clipW, rect.h);
         ctx.clip();
         ctx.fillStyle = st?.color ?? (st?.fill ? "#000000" : textColor);
-        const lines = st?.wrap ? wrapLines(ctx, text, rect.w - 2 * pad) : [text];
+        const lines = st?.wrap ? wrapLines((t) => ctx.measureText(t).width, text, rect.w - 2 * pad) : [text];
         const lineH = fontPx * 1.25;
         const blockH = lines.length * lineH;
         const valign = st?.valign ?? "bottom";
@@ -594,16 +648,7 @@ export function Grid(props: Props) {
           y0 += lineH;
         }
         ctx.restore();
-        if (cell.bridge) {
-          // A small mark: this value is computed by the data engine.
-          ctx.fillStyle = ACCENT;
-          ctx.beginPath();
-          ctx.moveTo(rect.x + rect.w - 1, rect.y);
-          ctx.lineTo(rect.x + rect.w - 1 - 5 * z, rect.y);
-          ctx.lineTo(rect.x + rect.w - 1, rect.y + 5 * z);
-          ctx.closePath();
-          ctx.fill();
-        }
+        if (cell.bridge) bridgeMark(rect);
       }
 
       // Borders.
@@ -616,7 +661,7 @@ export function Grid(props: Props) {
           const bw = borderWidth(b.style);
           ctx.strokeStyle = b.color;
           ctx.lineWidth = bw;
-          ctx.setLineDash(b.style === "dotted" ? [1, 2] : b.style.includes("dash") ? [4, 2] : []);
+          ctx.setLineDash(borderDash(b.style));
           const off = bw % 2 ? 0.5 : 0;
           ctx.beginPath();
           ctx.moveTo(Math.round(x0) - off, Math.round(y0) - off);
@@ -632,6 +677,7 @@ export function Grid(props: Props) {
           }
           ctx.setLineDash([]);
         };
+        if (st.diagonal) drawDiagonals(ctx, st, x, y, w, h);
         side(st.border_top, x, y, x + w, y);
         side(st.border_bottom, x, y + h, x + w, y + h);
         side(st.border_left, x, y, x, y + h);

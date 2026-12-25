@@ -490,10 +490,26 @@ pub struct DxfFont {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub i: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sz: Option<i32>,
+    pub sz: Option<f64>,
     #[serde(skip_serializing_if = "Color::is_none")]
     #[serde(default)]
     pub color: Color,
+    /// CellX: the kind of underline when `u` is on.
+    #[serde(default, skip_serializing_if = "Underline::is_default")]
+    pub u_kind: Underline,
+    /// CellX: what a table style or an imported rule may also set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vert_align: Option<VertAlign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charset: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<FontScheme>,
+    #[serde(default, skip_serializing_if = "FontEffects::is_default")]
+    pub effects: FontEffects,
 }
 
 // Dxf stands for "Differential Formatting". It is used in places like:
@@ -507,6 +523,9 @@ pub struct Dxf {
     pub border: Option<Border>,
     pub num_fmt: Option<NumFmt>,
     pub alignment: Option<Alignment>,
+    /// CellX: kept for table styles; a rule does not use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection: Option<Protection>,
 }
 
 #[derive(Encode, Decode, Debug, PartialEq, Clone)]
@@ -547,15 +566,14 @@ pub struct Style {
     pub quote_prefix: bool,
     /// CellX: the `cellStyleXfs` index of the named cell style the cell uses
     /// (0 = Normal), so copying, undo and later formatting keep it.
-    #[serde(default, skip_serializing_if = "is_zero_style")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub named: i32,
     /// CellX: a boolean in this cell is shown as a checkbox (Excel's cell control).
     #[serde(default, skip_serializing_if = "is_false")]
     pub checkbox: bool,
-}
-
-fn is_zero_style(n: &i32) -> bool {
-    *n == 0
+    /// CellX: the cell's own `protection` element (`None` = locked, not hidden).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection: Option<Protection>,
 }
 
 impl Default for Style {
@@ -569,6 +587,7 @@ impl Default for Style {
             quote_prefix: false,
             named: 0,
             checkbox: false,
+            protection: None,
         }
     }
 }
@@ -611,6 +630,91 @@ impl Display for FontScheme {
     }
 }
 
+/// CellX: ST_UnderlineValues (§18.18.82). `Font::u` says whether there is one.
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Underline {
+    #[default]
+    Single,
+    Double,
+    SingleAccounting,
+    DoubleAccounting,
+}
+
+impl Underline {
+    fn is_default(&self) -> bool {
+        self == &Underline::default()
+    }
+    /// The value of `<u val="…"/>`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Underline::Single => "single",
+            Underline::Double => "double",
+            Underline::SingleAccounting => "singleAccounting",
+            Underline::DoubleAccounting => "doubleAccounting",
+        }
+    }
+    /// `None` for `none` and for anything that is not an underline.
+    pub fn parse(value: &str) -> Option<Underline> {
+        Some(match value {
+            "single" => Underline::Single,
+            "double" => Underline::Double,
+            "singleAccounting" => Underline::SingleAccounting,
+            "doubleAccounting" => Underline::DoubleAccounting,
+            _ => return None,
+        })
+    }
+}
+
+/// CellX: ST_VerticalAlignRun (§22.9.2.17).
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum VertAlign {
+    #[default]
+    Baseline,
+    Superscript,
+    Subscript,
+}
+
+impl VertAlign {
+    fn is_default(&self) -> bool {
+        self == &VertAlign::default()
+    }
+    /// The value of `<vertAlign val="…"/>`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VertAlign::Baseline => "baseline",
+            VertAlign::Superscript => "superscript",
+            VertAlign::Subscript => "subscript",
+        }
+    }
+    pub fn parse(value: &str) -> Option<VertAlign> {
+        Some(match value {
+            "baseline" => VertAlign::Baseline,
+            "superscript" => VertAlign::Superscript,
+            "subscript" => VertAlign::Subscript,
+            _ => return None,
+        })
+    }
+}
+
+/// CellX: font flags Excel keeps but does not show (Excel for Mac draws the
+/// first two).
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(default)]
+pub struct FontEffects {
+    pub outline: bool,
+    pub shadow: bool,
+    pub condense: bool,
+    pub extend: bool,
+}
+
+impl FontEffects {
+    fn is_default(&self) -> bool {
+        self == &FontEffects::default()
+    }
+}
+
 #[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Clone)]
 pub struct Font {
     #[serde(default = "default_as_false")]
@@ -625,7 +729,8 @@ pub struct Font {
     #[serde(default = "default_as_false")]
     #[serde(skip_serializing_if = "is_false")]
     pub i: bool,
-    pub sz: i32,
+    /// CellX: points, not always whole (10.5).
+    pub sz: f64,
     #[serde(skip_serializing_if = "Color::is_none")]
     #[serde(default)]
     pub color: Color,
@@ -635,8 +740,20 @@ pub struct Font {
     // 2 -> sans serif
     // 3 -> monospaced
     // ...
+    // 0 -> not given
     pub family: i32,
     pub scheme: FontScheme,
+    /// CellX: the kind of underline when `u` is on.
+    #[serde(default, skip_serializing_if = "Underline::is_default")]
+    pub u_kind: Underline,
+    /// CellX: superscript or subscript.
+    #[serde(default, skip_serializing_if = "VertAlign::is_default")]
+    pub vert_align: VertAlign,
+    /// CellX: the character set (129 = Korean), if the file gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charset: Option<i32>,
+    #[serde(default, skip_serializing_if = "FontEffects::is_default")]
+    pub effects: FontEffects,
 }
 
 impl Default for Font {
@@ -646,20 +763,124 @@ impl Default for Font {
             u: false,
             b: false,
             i: false,
-            sz: 11,
+            sz: 11.0,
             color: Color::None,
             name: "맑은 고딕".to_string(),
             family: 2,
             scheme: FontScheme::Minor,
+            u_kind: Underline::Single,
+            vert_align: VertAlign::Baseline,
+            charset: None,
+            effects: FontEffects::default(),
         }
     }
 }
 
+/// CellX: ST_PatternType (§18.18.55). `Auto` is a solid fill when the fill has
+/// a color, and no fill otherwise.
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum FillPattern {
+    #[default]
+    Auto,
+    /// Only in a dxf: the rule takes the cell's fill away.
+    None,
+    Gray125,
+    Gray0625,
+    LightGray,
+    MediumGray,
+    DarkGray,
+    DarkHorizontal,
+    DarkVertical,
+    DarkDown,
+    DarkUp,
+    DarkGrid,
+    DarkTrellis,
+    LightHorizontal,
+    LightVertical,
+    LightDown,
+    LightUp,
+    LightGrid,
+    LightTrellis,
+}
+
+impl FillPattern {
+    const ALL: [(&'static str, FillPattern); 17] = [
+        ("gray125", FillPattern::Gray125),
+        ("gray0625", FillPattern::Gray0625),
+        ("lightGray", FillPattern::LightGray),
+        ("mediumGray", FillPattern::MediumGray),
+        ("darkGray", FillPattern::DarkGray),
+        ("darkHorizontal", FillPattern::DarkHorizontal),
+        ("darkVertical", FillPattern::DarkVertical),
+        ("darkDown", FillPattern::DarkDown),
+        ("darkUp", FillPattern::DarkUp),
+        ("darkGrid", FillPattern::DarkGrid),
+        ("darkTrellis", FillPattern::DarkTrellis),
+        ("lightHorizontal", FillPattern::LightHorizontal),
+        ("lightVertical", FillPattern::LightVertical),
+        ("lightDown", FillPattern::LightDown),
+        ("lightUp", FillPattern::LightUp),
+        ("lightGrid", FillPattern::LightGrid),
+        ("lightTrellis", FillPattern::LightTrellis),
+    ];
+    fn is_default(&self) -> bool {
+        self == &FillPattern::default()
+    }
+    /// A pattern of dots or lines (not solid and not none).
+    pub fn parse(value: &str) -> Option<FillPattern> {
+        Self::ALL.iter().find(|(n, _)| *n == value).map(|(_, p)| *p)
+    }
+    /// The `patternType` of a dotted or lined pattern.
+    pub fn name(self) -> Option<&'static str> {
+        Self::ALL.iter().find(|(_, p)| *p == self).map(|(n, _)| *n)
+    }
+}
+
+/// CellX: CT_GradientFill (§18.8.24).
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Clone, Default)]
+#[serde(default)]
+pub struct GradientFill {
+    /// `type="path"`: from the inner rectangle given by the four edges
+    /// outwards. Otherwise linear, at `degree`.
+    pub path: bool,
+    pub degree: f64,
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+    /// Position (0 to 1) and color.
+    pub stops: Vec<(f64, Color)>,
+}
+
 #[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Clone, Default)]
 pub struct Fill {
+    /// The color of a solid fill; with a `pattern`, the color of its dots or
+    /// lines (none = automatic, black).
     #[serde(skip_serializing_if = "Color::is_none")]
     #[serde(default)]
     pub color: Color,
+    #[serde(default, skip_serializing_if = "FillPattern::is_default")]
+    pub pattern: FillPattern,
+    /// CellX: what is behind a pattern (none = automatic, white).
+    #[serde(default, skip_serializing_if = "Color::is_none")]
+    pub bg_color: Color,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Box<GradientFill>>,
+}
+
+impl Fill {
+    /// CellX: a plain fill of one color (no fill for `Color::None`).
+    pub fn solid(color: Color) -> Fill {
+        Fill {
+            color,
+            ..Default::default()
+        }
+    }
+    /// CellX: whether this is exactly the kind of fill `Fill::solid` makes.
+    pub fn is_plain(&self) -> bool {
+        self.pattern == FillPattern::Auto && self.gradient.is_none()
+    }
 }
 
 #[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, Clone)]
@@ -743,6 +964,44 @@ pub struct Alignment {
     #[serde(default = "default_as_false")]
     #[serde(skip_serializing_if = "is_false")]
     pub wrap_text: bool,
+    /// CellX: 0 to 90 = degrees counterclockwise, 91 to 180 = 90 minus the
+    /// degrees clockwise, 255 = letters stacked from top to bottom.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub text_rotation: i32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub indent: i32,
+    /// CellX: only a dxf uses it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub relative_indent: i32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shrink_to_fit: bool,
+    /// CellX: 0 = by context, 1 = left to right, 2 = right to left.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reading_order: i32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub justify_last_line: bool,
+}
+
+fn is_zero(n: &i32) -> bool {
+    *n == 0
+}
+
+/// CellX: CT_CellProtection (§18.8.33).
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, Clone, Copy)]
+pub struct Protection {
+    pub locked: bool,
+    /// The formula is hidden once the sheet is protected.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+impl Default for Protection {
+    fn default() -> Self {
+        Protection {
+            locked: true,
+            hidden: false,
+        }
+    }
 }
 
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
@@ -822,6 +1081,11 @@ pub struct CellXfs {
     pub alignment: Option<Alignment>,
     /// CellX: see [`Style::checkbox`].
     pub checkbox: bool,
+    /// CellX: see [`Style::protection`].
+    pub protection: Option<Protection>,
+    /// CellX: the cell is a pivot table's drop-down button. The cell loses it
+    /// when its format is changed.
+    pub pivot_button: bool,
 }
 
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
@@ -844,6 +1108,11 @@ impl Default for CellStyles {
 #[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Eq, PartialOrd, Clone)]
 #[serde(rename_all = "lowercase")]
 pub enum BorderStyle {
+    // CellX: the first four were read as thin.
+    Hair,
+    DashDotDot,
+    DashDot,
+    Dashed,
     Thin,
     Medium,
     Thick,
@@ -855,15 +1124,34 @@ pub enum BorderStyle {
     MediumDashDot,
 }
 
+impl BorderStyle {
+    /// CellX: from the schema's name, whatever its case.
+    pub fn parse(name: &str) -> Option<BorderStyle> {
+        use BorderStyle::*;
+        [
+            Hair, DashDotDot, DashDot, Dashed, Thin, Medium, Thick, Double, Dotted, SlantDashDot,
+            MediumDashed, MediumDashDotDot, MediumDashDot,
+        ]
+        .into_iter()
+        .find(|s| s.to_string().eq_ignore_ascii_case(name))
+    }
+}
+
+// CellX: the names of the schema (they were in lower case, which Excel does not
+// accept).
 impl Display for BorderStyle {
     fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
+            BorderStyle::Hair => write!(formatter, "hair"),
+            BorderStyle::DashDotDot => write!(formatter, "dashDotDot"),
+            BorderStyle::DashDot => write!(formatter, "dashDot"),
+            BorderStyle::Dashed => write!(formatter, "dashed"),
             BorderStyle::Thin => write!(formatter, "thin"),
             BorderStyle::Thick => write!(formatter, "thick"),
-            BorderStyle::SlantDashDot => write!(formatter, "slantdashdot"),
-            BorderStyle::MediumDashed => write!(formatter, "mediumdashed"),
-            BorderStyle::MediumDashDotDot => write!(formatter, "mediumdashdotdot"),
-            BorderStyle::MediumDashDot => write!(formatter, "mediumdashdot"),
+            BorderStyle::SlantDashDot => write!(formatter, "slantDashDot"),
+            BorderStyle::MediumDashed => write!(formatter, "mediumDashed"),
+            BorderStyle::MediumDashDotDot => write!(formatter, "mediumDashDotDot"),
+            BorderStyle::MediumDashDot => write!(formatter, "mediumDashDot"),
             BorderStyle::Medium => write!(formatter, "medium"),
             BorderStyle::Double => write!(formatter, "double"),
             BorderStyle::Dotted => write!(formatter, "dotted"),

@@ -124,6 +124,8 @@ import { Ribbon, type RibbonActions } from "./components/Ribbon";
 import { decreaseDecimals, increaseDecimals } from "./formats";
 import { canPointAt, completeFunctions, cycleAbsolute, functionPrefixAt, insertRef, quoteSheet, refSpans } from "./formula";
 import { GoToDialog, GoToSpecialDialog } from "./components/GoToDialogs";
+import { extraOps } from "./components/FormatExtras";
+import { layoutWidth, needsLayout } from "./grid/cellText";
 import { fontCss, Grid, type Hit, type RefBox } from "./grid/Grid";
 import {
   addToSelection, copyLayout, extendSelection, isAddClick, isOneCell, isSelected, lineSpans, mainRange, ONE_RANGE_ACTIONS,
@@ -1026,18 +1028,15 @@ export default function App() {
     const sheet = tabRef.current.index;
     const ops: [string, string][] = [];
     if (r.numFmt !== undefined) ops.push(["num_fmt", r.numFmt]);
-    if (r.align !== undefined) ops.push(["alignment.horizontal", r.align]);
-    if (r.valign !== undefined) ops.push(["alignment.vertical", r.valign]);
     if (r.wrap !== undefined) ops.push(["alignment.wrap_text", String(r.wrap)]);
     if (r.font !== undefined) ops.push(["font.name", r.font]);
     if (r.size !== undefined) ops.push(["font.size", String(r.size)]);
     if (r.bold !== undefined) ops.push(["font.b", String(r.bold)]);
     if (r.italic !== undefined) ops.push(["font.i", String(r.italic)]);
-    if (r.underline !== undefined) ops.push(["font.u", String(r.underline)]);
     if (r.strike !== undefined) ops.push(["font.strike", String(r.strike)]);
     if (r.color !== undefined) ops.push(["font.color", r.color ?? "#000000"]);
-    if (r.fill !== undefined) ops.push(["fill.fg_color", r.fill ?? ""]);
-    const border = r.border ? { kind: r.border, style: "thin", color: "#000000" } : undefined;
+    if (detailRef.current) ops.push(...extraOps(r, detailRef.current.style));
+    const border = r.border ? { kind: r.border, style: r.borderStyle ?? "thin", color: r.borderColor ?? "#000000" } : undefined;
     const st = await run("서식", () => api.formatRanges(sheet, ranges(), { styles: ops, border, locked: r.locked }));
     if (st) await afterChange(st);
   };
@@ -1230,7 +1229,7 @@ export default function App() {
       for (const cell of vp.cells) {
         if (!cell.text || src.mergeAt(cell.row, cell.col)) continue;
         ctx.font = fontCss(cell.style, src.font, 1);
-        w = Math.max(w, ctx.measureText(cell.text).width + 10);
+        w = Math.max(w, (cell.style && needsLayout(cell.style) ? layoutWidth(ctx, cell.text, cell.style, src.font) : ctx.measureText(cell.text).width) + 10);
       }
       if (w > 0) await api.setColumnWidth(src.sheet, c, c, Math.ceil(w)).catch(fail);
     }
@@ -2712,6 +2711,10 @@ export default function App() {
     deleteSheet: () => void deleteSheet(sheetIndex),
     rowHeight: () => void setSize(true),
     columnWidth: () => void setSize(false),
+    autofitRows: async () => {
+      const st = await onSheetOnly("행 높이 자동 맞춤", (s) => api.editLines(s, true, ranges(), "fit"));
+      if (st) await afterChange(st);
+    },
     autofitColumns: () => {
       void (async () => {
         for (const [a, b] of lineSpans(ranges(), false)) await autofit(a, b);
