@@ -63,7 +63,7 @@ export interface RibbonActions {
   toggleGrid(): void;
   zoom(z: number): void;
   zoomToSelection(): void;
-  pasteAs(kind: "Values" | "Formulas" | "Formats" | "Transpose"): void;
+  pasteAs(kind: "Values" | "Formulas" | "Formats" | "Transpose" | "Link"): void;
   pasteSpecial(): void;
   /** 서식 복사: `lock` keeps the brush on until Esc (double click). */
   formatPainter(lock: boolean): void;
@@ -382,6 +382,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                     { label: tr("값"), onClick: () => a.pasteAs("Values") },
                     { label: tr("서식"), onClick: () => a.pasteAs("Formats") },
                     { label: tr("행/열 바꿈"), onClick: () => a.pasteAs("Transpose") },
+                    { label: tr("연결하여 붙여넣기"), onClick: () => a.pasteAs("Link") },
                     { separator: true },
                     { label: tr("선택하여 붙여넣기..."), shortcut: "Ctrl+Alt+V", onClick: a.pasteSpecial },
                   ]}

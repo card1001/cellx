@@ -40,6 +40,7 @@ pub mod model;
 pub mod multi_range;
 pub mod objects;
 pub mod outline;
+pub mod paste;
 pub mod ai;
 pub mod analysis;
 pub mod audit;

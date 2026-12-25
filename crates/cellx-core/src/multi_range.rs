@@ -339,7 +339,8 @@ impl Workbook {
     }
 
     pub(crate) fn paste_multi(&mut self, sheet: u32, at_row: i32, at_col: i32, opts: PasteSpecial) -> Result<RecalcStats> {
-        if opts.op != PasteOp::None || opts.what == PasteWhat::ColumnWidths {
+        let supported = matches!(opts.what, PasteWhat::All | PasteWhat::Formulas | PasteWhat::Values | PasteWhat::Formats);
+        if opts.op != PasteOp::None || !supported {
             return Err(CellxError::Calc(MULTI_REFUSED.into()));
         }
         let Some(clip) = self.multi_clipboard.take() else {
