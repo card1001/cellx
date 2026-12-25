@@ -874,18 +874,25 @@ dependencies = [
 name = "cellx-core"
 version = "0.1.2"
 dependencies = [
+ "aes",
  "base64 0.23.1",
  "calamine",
+ "cbc",
+ "cfb",
  "duckdb",
  "encoding_rs",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
  "ironcalc",
  "ironcalc_base",
  "quick-xml",
  "roxmltree",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "zeroize",
  "zip",
 ]
 

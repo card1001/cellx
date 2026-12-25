@@ -436,6 +436,8 @@ pub struct Workbook {
     /// 조사식 (saved in the project as watches.json).
     pub(crate) watches: Vec<crate::watch::Watch>,
     pub(crate) book_protection: Option<crate::book::BookProtection>,
+    /// 암호로 암호화: saved files are encrypted with it (see `crypt`).
+    pub(crate) password: Option<crate::crypt::Password>,
     /// Names the opened file marked hidden, as (lowercased name, sheet id of a
     /// local one). Written back on save.
     pub(crate) hidden_names: Vec<(String, Option<u32>)>,
@@ -488,12 +490,33 @@ impl Workbook {
     }
 
     /// Opens an xlsx file. Cached values from Excel are kept until the first recalculation.
+    /// An encrypted file is [`CellxError::PasswordRequired`].
     pub fn open_xlsx(path: &Path) -> Result<Self> {
+        Self::open_xlsx_with_password(path, None)
+    }
+
+    /// Opens an xlsx file that may be encrypted. The password of an encrypted
+    /// one is kept for saving; for a plain file it is ignored.
+    pub fn open_xlsx_with_password(path: &Path, password: Option<&str>) -> Result<Self> {
         let bytes = std::fs::read(path)?;
-        // A Strict Open XML file is read as the transitional file it maps to.
-        let bytes = crate::strict::to_transitional(&bytes).into_owned();
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
-        let model = model_from_xlsx_bytes(&bytes, &name)?;
+        match crate::crypt::decrypt(&bytes, password)? {
+            Some(package) => {
+                // The reader's own message could quote the decrypted file.
+                let mut wb = Self::from_xlsx_package(&package, &name)
+                    .map_err(|_| CellxError::Xlsx("복호화한 내용을 통합 문서로 읽지 못했습니다".into()))?;
+                wb.password = password.map(crate::crypt::Password::new);
+                Ok(wb)
+            }
+            None => Self::from_xlsx_package(&bytes, &name),
+        }
+    }
+
+    /// A workbook from the bytes of an (unencrypted) xlsx package.
+    pub fn from_xlsx_package(bytes: &[u8], name: &str) -> Result<Self> {
+        // A Strict Open XML file is read as the transitional file it maps to.
+        let bytes = crate::strict::to_transitional(bytes);
+        let model = model_from_xlsx_bytes(&bytes, name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
         wb.import_extras(&bytes);
         Ok(wb)
@@ -533,6 +556,7 @@ impl Workbook {
             solver_models: Vec::new(),
             watches: Vec::new(),
             book_protection: None,
+            password: None,
             hidden_names: Vec::new(),
             custom_views: Vec::new(),
             external_links: Vec::new(),
@@ -2205,7 +2229,7 @@ impl Workbook {
     /// Saves the workbook as xlsx. Bridge formulas are written with their current
     /// results inlined (`=ROUND(1234.5,0)`), so Excel shows the same values.
     pub fn save_xlsx(&self, path: &Path) -> Result<()> {
-        let bytes = self.xlsx_bytes()?;
+        let bytes = self.sealed(self.xlsx_bytes()?)?;
         let tmp = path.with_extension("cellx-tmp.xlsx");
         std::fs::write(&tmp, bytes)?;
         std::fs::rename(&tmp, path)?;
@@ -2241,9 +2265,13 @@ impl Workbook {
             None => self.xlsx_bytes()?,
         };
         let tables = self.data.table_names()?;
+        // The rows are streamed to a file as they are: not for a protected book.
+        if self.password.is_some() && !tables.is_empty() {
+            return Err(crate::crypt::data_sheets_refused());
+        }
         let tmp = path.with_extension("cellx-tmp.xlsx");
         let written = if tables.is_empty() {
-            std::fs::write(&tmp, &book).map_err(CellxError::from)
+            std::fs::write(&tmp, self.sealed(book)?).map_err(CellxError::from)
         } else {
             self.data.write_xlsx_with_data_sheets(&book, &tables, &tmp)
         }
@@ -2290,6 +2318,9 @@ pub(crate) fn quote_sheet(name: &str) -> String {
 pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'static>> {
     // A malformed file can trip an assumption deep in the xlsx reader. Report
     // that as a file error instead of letting the panic take the app down.
+    if crate::crypt::is_encrypted(bytes) {
+        return Err(CellxError::PasswordRequired);
+    }
     let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
             .map_err(|e| CellxError::Xlsx(e.to_string()))
@@ -2312,6 +2343,9 @@ pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'s
 pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
     let bytes = std::fs::read(path)?;
     let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Book1".into());
+    if crate::crypt::is_encrypted(&bytes) {
+        return Err(CellxError::PasswordRequired);
+    }
     let bytes = crate::strict::to_transitional(&bytes);
     let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
     let mut model = Model::from_workbook(workbook, LANGUAGE)?;

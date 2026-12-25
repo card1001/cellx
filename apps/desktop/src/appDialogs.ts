@@ -53,6 +53,7 @@ export type Dialog =
   | { kind: "series"; range: Range; defaults: import("./api").SeriesDefaults }
   | { kind: "consolidate"; dest: Pos; sheet: string }
   | { kind: "bookProtect" }
+  | { kind: "filePassword" }
   | { kind: "bookUnprotect" }
   | { kind: "customViews" }
   | { kind: "compare" }

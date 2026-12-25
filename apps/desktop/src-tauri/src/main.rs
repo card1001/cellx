@@ -3,6 +3,7 @@
 
 mod comment_commands;
 mod commands;
+mod password_commands;
 mod compare_commands;
 mod selection_commands;
 mod recovery;
@@ -48,8 +49,14 @@ fn main() {
     }
     // A file passed on the command line (double-click on a .cellx/.xlsx file) opens at start.
     let initial = std::env::args().nth(1).map(std::path::PathBuf::from);
+    let locked = password_commands::LockedFile::default();
     let mut book = match initial.as_deref() {
         Some(path) => commands::Book::open(path).unwrap_or_else(|e| {
+            if matches!(e, cellx_core::CellxError::PasswordRequired) {
+                if let Ok(mut waiting) = locked.0.lock() {
+                    *waiting = Some(path.display().to_string());
+                }
+            }
             eprintln!("{}: {e}", path.display());
             commands::Book::new().expect("CellX 엔진을 시작하지 못했습니다")
         }),
@@ -61,6 +68,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(commands::AppState(Arc::new(commands::BookLock::new(book))))
+        .manage(locked)
         .manage(transform_jobs::JobState::default())
         .manage(report_commands::ReportRunState::default())
         .manage(schedule_commands::SchedulerState::default())
@@ -88,6 +96,8 @@ fn main() {
             recovery::recovery_discard,
             commands::new_book,
             commands::open_file,
+            password_commands::set_file_password,
+            password_commands::take_locked_file,
             commands::files_exist,
             commands::save_file,
             commands::save_xlsx_with_data_sheets,

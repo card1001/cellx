@@ -64,6 +64,7 @@ import { DocumentInspector } from "./components/DocumentInspector";
 import { RecentFilesDialog } from "./components/RecentFilesDialog";
 import { loadRecent, type Recent, remember, storeRecent } from "./recentFiles";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
+import { FilePasswordDialog, OpenPasswordDialog } from "./components/FilePassword";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
@@ -1334,7 +1335,7 @@ export default function App() {
     if (info?.path) noteRecent(info.path);
   }, [info?.path, noteRecent]);
 
-  const { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt } =
+  const { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt } =
     useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, opened: noteRecent, run, runDataJob, say, fail });
 
   const importData = () => importDataFiles({
@@ -3044,6 +3045,7 @@ export default function App() {
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
     inspectDocument: () => setDialog({ kind: "inspect" }),
+    filePassword: () => setDialog({ kind: "filePassword" }),
     recentFiles: () => setDialog({ kind: "recentFiles" }),
     auditFormulas: () => setAuditOpen(true),
     spelling: () => {
@@ -4233,6 +4235,19 @@ export default function App() {
                 ? await onSheetOnly("링크 제거", (s) => api.deleteLink(s, f.r, f.c))
                 : await onSheetOnly("링크", (s) => api.setLink(s, f.r, f.c, r.target, r.internal, r.text || null));
             if (st) await afterChange(st);
+          }}
+        />
+      )}
+      {passwordPrompt && <OpenPasswordDialog key={String(passwordPrompt.wrong)} name={passwordPrompt.name} wrong={passwordPrompt.wrong} onDone={passwordPrompt.resolve} />}
+      {dialog?.kind === "filePassword" && (
+        <FilePasswordDialog
+          encrypted={!!info?.encrypted}
+          onDone={async (password) => {
+            setDialog(null);
+            focusGrid();
+            if (password === undefined) return;
+            const next = await run("암호 설정", () => api.setFilePassword(password));
+            if (next) setInfo(next);
           }}
         />
       )}

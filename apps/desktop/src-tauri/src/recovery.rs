@@ -150,14 +150,21 @@ pub async fn recovery_list(recovery: State<'_, RecoveryState>) -> CmdResult<Vec<
 /// Opens a recovered workbook in place of the current one. It keeps the file
 /// it came from, but is unsaved until the user saves it.
 #[tauri::command]
-pub async fn recovery_open(state: State<'_, AppState>, recovery: State<'_, RecoveryState>, id: String) -> CmdResult<BookInfo> {
+pub async fn recovery_open(
+    state: State<'_, AppState>,
+    recovery: State<'_, RecoveryState>,
+    id: String,
+    password: Option<String>,
+) -> CmdResult<BookInfo> {
+    let password = password.map(cellx_core::crypt::Password::new);
     let r = rec(&recovery)?;
     let meta = r
         .left_behind()
         .into_iter()
         .find(|m| m.id == id)
         .ok_or_else(|| "복구할 파일이 없습니다".to_string())?;
-    let mut opened = Book::open(&r.file(&id, "cellx")).map_err(|e| e.to_string())?;
+    let mut opened = Book::open_with_password(&r.file(&id, "cellx"), password.as_ref().map(|p| p.as_str()))
+        .map_err(crate::password_commands::open_error)?;
     opened.path = meta.original.map(PathBuf::from);
     opened.dirty = true;
     opened.edits += 1;
@@ -238,6 +245,31 @@ mod tests {
         save_book(&mut book, &recovery, dir.join("manual.xlsx"), false).unwrap();
         drop(book);
         assert!(!worker.join().unwrap().unwrap());
+    }
+
+    #[test]
+    fn the_recovery_copy_of_a_protected_workbook_is_encrypted() {
+        let dir = project::new_work_dir().unwrap();
+        let mut book = Book::new().unwrap();
+        book.wb.set_input(0, 1, 1, "비밀").unwrap();
+        book.wb.set_password(Some(cellx_core::crypt::Password::new("암호"))).unwrap();
+        book.dirty = true;
+        book.edits = 1;
+        let mut recovery = Recovery::new(dir.clone());
+        assert!(recovery.save(&mut book).unwrap());
+        let copy = recovery.file(&recovery.id, "cellx");
+        assert!(cellx_core::crypt::is_encrypted(&std::fs::read(&copy).unwrap()));
+        assert!(Book::open(&copy).is_err());
+        let back = Book::open_with_password(&copy, Some("암호")).unwrap();
+        assert!(back.wb.password().is_some());
+        // With a data sheet there is no copy rather than a plain one.
+        recovery.clear();
+        let csv = dir.join("d.csv");
+        std::fs::write(&csv, "a\n1\n").unwrap();
+        book.wb.import_data(&csv, "t").unwrap();
+        book.edits += 1;
+        assert!(recovery.save(&mut book).is_err());
+        assert!(!copy.exists());
     }
 
     #[test]

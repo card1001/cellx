@@ -26,6 +26,14 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 csv = "1"
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "linux-native-sync-persistent", "crypto-rust"] }
 encoding_rs = "0.8"
+# 암호로 암호화 ([MS-OFFCRYPTO]): RustCrypto (MIT OR Apache-2.0) and the OLE compound file crate (MIT).
+aes = "0.8"
+cbc = "0.1"
+sha1 = "0.10"
+hmac = "0.12"
+zeroize = "1"
+getrandom = "0.3"
+cfb = "0.14"
 # Reads xlsx, xlsm, xlsb, xls and ods into data sheets.
 calamine = { version = "0.38", default-features = false }
 

@@ -1535,6 +1535,8 @@ export interface BookInfo {
   /** 반복 계산의 최대 변화 */
   iterate_delta: number;
   book_password: boolean;
+  /** 암호 설정: saved files are encrypted. */
+  encrypted?: boolean;
   /** Power Query queries in the opened xlsx. */
   power_queries?: number;
 }
@@ -1588,7 +1590,9 @@ export const api = {
   removeInspected: (category: string) => invoke<BookInfo>("remove_inspected", { category }),
   bookInfo: () => invoke<BookInfo>("book_info"),
   newBook: () => invoke<BookInfo>("new_book"),
-  openFile: (path: string) => invoke<BookInfo>("open_file", { path }),
+  openFile: (path: string, password: string | null = null) => invoke<BookInfo>("open_file", { path, password }),
+  setFilePassword: (password: string | null) => invoke<BookInfo>("set_file_password", { password }),
+  takeLockedFile: () => invoke<string | null>("take_locked_file"),
   /** Writes one sheet as shown (Excel "CSV UTF-8"); `encoding` null = UTF-8 with BOM. */
   exportSheetCsv: (sheet: number, path: string, encoding: string | null = null) =>
     invoke<void>("export_sheet_csv", { sheet, path, encoding }),
@@ -1717,7 +1721,7 @@ export const api = {
   setSheetHidden: (sheet: number, hidden: boolean) => invoke<BookInfo>("set_sheet_hidden", { sheet, hidden }),
   autosave: () => invoke<boolean>("autosave"),
   recoveryList: () => invoke<RecoveredFile[]>("recovery_list"),
-  recoveryOpen: (id: string) => invoke<BookInfo>("recovery_open", { id }),
+  recoveryOpen: (id: string, password: string | null = null) => invoke<BookInfo>("recovery_open", { id, password }),
   recoveryDiscard: (id: string) => invoke<void>("recovery_discard", { id }),
   pictures: (sheet: number) => invoke<Picture[]>("pictures", { sheet }),
   pictureData: (id: number) => invoke<string>("picture_data", { id }),
