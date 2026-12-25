@@ -153,6 +153,7 @@ import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
 import { FillAcrossDialog } from "./components/FillAcrossDialog";
 import { useSheetGroup } from "./hooks/useSheetGroup";
+import { useCellMoves } from "./hooks/useCellMoves";
 import { clickTab, refusedMessage, sheetGroup, withGroup } from "./sheetGroup";
 import { CustomListsDialog } from "./components/CustomListsDialog";
 import { DataListSort } from "./components/ListSort";
@@ -1241,6 +1242,21 @@ export default function App() {
   const wholeCols = () => {
     return ranges().every((rg) => rg.r0 === 1 && rg.r1 >= rowCount());
   };
+  const cellMoves = useCellMoves({
+    onSheet: () => tabRef.current.kind === "sheet",
+    ranges,
+    size: () => ({ rows: rowCount(), cols: colCount() }),
+    tables,
+    copied: copyMark && (copyMark.cut ? "cut" : "copy"),
+    run: onSheetOnly,
+    done: async (st) => {
+      setCopyMark(null);
+      await afterChange(st);
+    },
+    refuse: (m) => say(m, true),
+    refuseMulti,
+    focus: focusGrid,
+  });
 
   const clearRange = async (what: "contents" | "formats" | "all") => {
     const st = await onSheetOnly("지우는 중", (s) => api.clearRanges(s, ranges(), what));
@@ -2456,12 +2472,10 @@ export default function App() {
         void applyStyle("font.size", String(next));
       } else if (code === "Equal" || k === "+" || code === "NumpadAdd") {
         handled();
-        if (wholeCols()) void insertColumns();
-        else void insertRows();
+        cellMoves.insert();
       } else if (code === "Minus" || code === "NumpadSubtract") {
         handled();
-        if (wholeCols()) void deleteColumns();
-        else void deleteRows();
+        cellMoves.remove();
       } else if (code === "Digit9") {
         handled();
         void hide(true, !e.shiftKey);
@@ -2720,10 +2734,21 @@ export default function App() {
         { label: "연결하여 붙여넣기", disabled: !copyMark || copyMark.cut, onClick: () => actions.pasteAs("Link") },
         { separator: true },
         ...pivotItems,
+        ...(copyMark ? [{ label: copyMark.cut ? "잘라낸 셀 삽입..." : "복사한 셀 삽입...", onClick: cellMoves.insertCopied }] : []),
+        { label: "셀 삽입...", shortcut: "Ctrl+Shift++", onClick: cellMoves.insertCells },
+        { label: "셀 삭제...", shortcut: "Ctrl+-", onClick: cellMoves.removeCells },
         { label: "행 삽입", onClick: insertRows },
         { label: "열 삽입", onClick: insertColumns },
         { label: "행 삭제", onClick: deleteRows },
         { label: "열 삭제", onClick: deleteColumns },
+        ...(cellMoves.inTable()
+          ? [
+              { label: "위쪽에 표 행 삽입", onClick: () => cellMoves.tableLines(true, "insert_before") },
+              { label: "왼쪽에 표 열 삽입", onClick: () => cellMoves.tableLines(false, "insert_before") },
+              { label: "표 행 삭제", onClick: () => cellMoves.tableLines(true, "delete") },
+              { label: "표 열 삭제", onClick: () => cellMoves.tableLines(false, "delete") },
+            ]
+          : []),
         { label: "내용 지우기", shortcut: "Delete", onClick: () => clearRange("contents") },
         { separator: true },
         ...(sparklineAt(at)
@@ -2868,6 +2893,10 @@ export default function App() {
     formatLetters: () => {
       if (!editLetters("font")) say("글자마다 다른 서식은 텍스트가 든 셀에만 줄 수 있습니다", true);
     },
+    insertCells: cellMoves.insertCells,
+    insertCopiedCells: cellMoves.insertCopied,
+    deleteCells: cellMoves.removeCells,
+    tableLines: cellMoves.tableLines,
     insertRows,
     insertColumns,
     deleteRows,
@@ -4814,6 +4843,7 @@ export default function App() {
       {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} sheets={printGroup ?? undefined} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
       {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} features={xlsxPrompt.features} onChoose={xlsxPrompt.resolve} />}
+      {cellMoves.dialog}
       {fillAcrossOpen && (
         <FillAcrossDialog
           onClose={() => setFillAcrossOpen(false)}

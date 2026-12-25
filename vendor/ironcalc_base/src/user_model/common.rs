@@ -2629,7 +2629,7 @@ impl<'a> UserModel<'a> {
         self.history.push(diff_list);
     }
 
-    pub(super) fn evaluate_if_not_paused(&mut self) {
+    pub(crate) fn evaluate_if_not_paused(&mut self) {
         if !self.pause_evaluation {
             self.model.evaluate();
         }

@@ -141,15 +141,15 @@ impl Workbook {
         for m in merged {
             let r = CellRange { r0: m.row, c0: m.column, r1: m.last_row(), c1: m.last_column() };
             if shift.splits(r.rect()) {
-                return Err(CellxError::Calc(format!("병합된 셀({})의 일부만 이동하게 되어 이 작업을 할 수 없습니다. 병합을 해제하거나 병합된 셀 전체가 들어가게 선택하세요.", range_a1(r))));
+                return Err(refused("병합된 셀의 일부만 이동하게 되어 이 작업을 할 수 없습니다. 병합을 해제하거나 병합된 셀 전체가 들어가게 선택하세요."));
             }
             if leaves(r) {
                 return Err(refused(OFF_SHEET));
             }
         }
-        for r in model.array_areas(sheet).map_err(CellxError::Calc)? {
+        for r in model.areas_of_arrays(sheet).map_err(CellxError::Calc)? {
             if shift.splits(r) {
-                return Err(CellxError::Calc(format!("배열 수식의 결과 범위({})의 일부만 이동하게 되어 이 작업을 할 수 없습니다.", range_a1(CellRange::of(r)))));
+                return Err(refused("배열 수식이 채운 범위의 일부만 이동하게 되어 이 작업을 할 수 없습니다."));
             }
         }
         for t in self.tables_on(sheet) {
@@ -157,7 +157,7 @@ impl Workbook {
                 continue;
             }
             if shift.splits(t.range.rect()) {
-                return Err(CellxError::Calc(format!("표 '{}'의 일부만 이동하게 되어 이 작업을 할 수 없습니다. 표 안에서는 표 행이나 표 열을 삽입하거나 삭제하세요.", t.name)));
+                return Err(refused("표의 일부만 이동하게 되어 이 작업을 할 수 없습니다. 표 안에서는 표 행이나 표 열을 삽입하거나 삭제하세요."));
             }
             if leaves(t.range) {
                 return Err(refused(OFF_SHEET));

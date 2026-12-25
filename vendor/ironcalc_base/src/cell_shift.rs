@@ -234,7 +234,7 @@ impl Model<'_> {
     }
 
     /// The areas of the array formulas and spills on a sheet.
-    pub fn array_areas(&self, sheet: u32) -> Result<Vec<Rect>, String> {
+    pub fn areas_of_arrays(&self, sheet: u32) -> Result<Vec<Rect>, String> {
         let data = &self.workbook.worksheet(sheet)?.sheet_data;
         Ok(data
             .cells()
@@ -278,7 +278,7 @@ impl UserModel<'_> {
         {
             return Err("Invalid range".to_string());
         }
-        if self.model.array_areas(sheet)?.into_iter().any(|r| shift.splits(r)) {
+        if self.model.areas_of_arrays(sheet)?.into_iter().any(|r| shift.splits(r)) {
             return Err("Cannot shift cells because that would break an array formula".to_string());
         }
         let merged = self.model.get_merged_cells(sheet)?;
