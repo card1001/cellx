@@ -15,7 +15,8 @@ use crate::extras::{
     ChartData, ChartKind, DateGroup, PivotDef, PivotFilter, PivotSource, PivotValue, ShowAs,
 };
 use crate::ooxml::{self, ChartXml, Marker, MemoXml, SheetParts, EMU_PER_PX};
-use crate::refs::{self, column_name, Axis};
+use crate::refs::{self, column_name};
+use ironcalc_base::CellShift;
 use crate::value::Scalar;
 use crate::workbook::{quote_sheet, CellRange, RecalcStats, Workbook};
 
@@ -78,20 +79,6 @@ fn parse_cell_ref(s: &str) -> Option<(i32, i32)> {
         col = col * 26 + (ch.to_ascii_uppercase() as i32 - 'A' as i32 + 1);
     }
     Some((digits.parse().ok()?, col))
-}
-
-/// New position of an index after inserting (`count` > 0) or deleting (`count` < 0) at `at`.
-/// `None` when the index was deleted.
-fn shift_index(v: i32, at: i32, count: i32) -> Option<i32> {
-    if count > 0 {
-        Some(if v >= at { v + count } else { v })
-    } else if v >= at && v < at - count {
-        None
-    } else if v >= at - count {
-        Some(v + count)
-    } else {
-        Some(v)
-    }
 }
 
 pub(crate) fn range_a1(r: CellRange) -> String {
@@ -280,16 +267,16 @@ impl Workbook {
         }
     }
 
-    /// Rows or columns were inserted or deleted: memos, chart ranges and positions,
-    /// and pivot sources and positions follow, like cell references do.
-    pub(crate) fn shift_objects(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
+    /// Cells, rows or columns were inserted or deleted: memos, chart ranges
+    /// and positions, and pivot sources and positions follow, like cell
+    /// references do. Floating objects stay where they are unless whole rows
+    /// or columns move.
+    pub(crate) fn shift_objects(&mut self, sheet: u32, shift: &CellShift) {
         let names = self.sheet_names();
         let target = names.get(sheet as usize).cloned().unwrap_or_default();
         let shift_range = |range: &str, own: u32| -> String {
             let own = names.get(own as usize).cloned().unwrap_or_default();
-            refs::shift_refs(&format!("={range}"), &own, &target, axis, at, count)
-                .trim_start_matches('=')
-                .to_string()
+            refs::shift_refs(&format!("={range}"), &own, &target, shift).trim_start_matches('=').to_string()
         };
         for p in &mut self.pictures {
             if let Some(link) = p.link.as_mut().filter(|l| l.as_str() != crate::linked_picture::BROKEN_LINK) {
@@ -297,73 +284,56 @@ impl Workbook {
                 let moved = shift_range(link, p.sheet);
                 *link = if moved.contains("#REF!") { crate::linked_picture::BROKEN_LINK.into() } else { moved };
             }
-            if p.sheet == sheet {
-                let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
-                *v = shift_index(*v, at, count).unwrap_or(at).max(1);
-            }
         }
-        self.shift_sparklines(sheet, axis, at, count);
-        self.shift_solver_models(sheet, axis, at, count);
-        self.shift_watches(sheet, axis, at, count);
-        self.shift_ignored_errors(sheet, axis, at, count);
-        let mv = |v: i32| shift_index(v, at, count);
-        let row_axis = axis == Axis::Row;
+        let move_anchor = |row: &mut i32, col: &mut i32| {
+            if shift.whole() {
+                let v = if shift.columns { col } else { row };
+                *v = shift.index(*v).unwrap_or(shift.at).max(1);
+            }
+        };
+        for p in self.pictures.iter_mut().filter(|p| p.sheet == sheet) {
+            move_anchor(&mut p.anchor.row, &mut p.anchor.col);
+        }
+        for p in self.slicers.iter_mut().filter(|p| p.sheet == sheet) {
+            move_anchor(&mut p.anchor.row, &mut p.anchor.col);
+        }
+        for p in self.shapes.iter_mut().filter(|p| p.sheet == sheet) {
+            move_anchor(&mut p.anchor.row, &mut p.anchor.col);
+        }
+        self.shift_sparklines(sheet, shift);
+        self.shift_solver_models(sheet, shift);
+        self.shift_watches(sheet, shift);
+        self.shift_ignored_errors(sheet, shift);
         self.data_tables.retain_mut(|t| {
             if t.sheet != sheet {
                 return true;
             }
-            let (a, b) = if row_axis { (&mut t.range.r0, &mut t.range.r1) } else { (&mut t.range.c0, &mut t.range.c1) };
-            match (mv(*a), mv(*b)) {
-                (Some(x), Some(y)) => {
-                    *a = x;
-                    *b = y;
-                }
-                _ => return false,
-            }
+            let corners = (shift.cell(t.range.r0, t.range.c0), shift.cell(t.range.r1, t.range.c1));
+            let (Some(_), Some(_), Some(range)) = (corners.0, corners.1, t.range.shifted(shift)) else { return false };
+            t.range = range;
             for input in [&mut t.row_input, &mut t.col_input].into_iter().flatten() {
-                let v = if row_axis { &mut input.0 } else { &mut input.1 };
-                *v = mv(*v).unwrap_or(*v);
+                *input = shift.cell(input.0, input.1).unwrap_or(*input);
             }
             true
         });
         for s in self.scenarios.iter_mut().filter(|s| s.sheet == sheet) {
-            s.cells.retain_mut(|(r, c, _)| {
-                let v = if row_axis { r } else { c };
-                match mv(*v) {
-                    Some(x) => {
-                        *v = x;
-                        true
-                    }
-                    None => false,
-                }
-            });
-        }
-        for p in &mut self.slicers {
-            if p.sheet == sheet {
-                let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
-                *v = shift_index(*v, at, count).unwrap_or(at).max(1);
-            }
-        }
-        for p in &mut self.shapes {
-            if p.sheet == sheet {
-                let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
-                *v = shift_index(*v, at, count).unwrap_or(at).max(1);
-            }
+            s.cells.retain_mut(|(r, c, _)| shift.cell(*r, *c).map(|to| (*r, *c) = to).is_some());
         }
         for c in &mut self.charts {
             let range = shift_range(&c.range, c.sheet);
-            let on = parse_range(&c.range).and_then(|(sheet, ..)| sheet).or_else(|| names.get(c.sheet as usize).cloned());
-            // The points of a series in a column are rows.
-            if c.series_in_rows == (axis == Axis::Column) && on.is_some_and(|n| n.eq_ignore_ascii_case(&target)) {
-                c.shift_totals(&range, |v| shift_index(v, at, count));
+            if let Some((on, r0, c0, r1, c1)) = parse_range(&c.range) {
+                let on = on.or_else(|| names.get(c.sheet as usize).cloned());
+                // The points of a series in a column are rows.
+                if c.series_in_rows == shift.columns && shift.covers((r0, c0, r1, c1)) && on.is_some_and(|n| n.eq_ignore_ascii_case(&target)) {
+                    c.shift_totals(&range, |v| shift.index(v));
+                }
             }
             c.range = range;
             let own = c.sheet;
             c.shift_error_ranges(|r| shift_range(r, own));
             c.follow_original(|r| shift_range(r, own));
             if c.sheet == sheet {
-                let v = if axis == Axis::Row { &mut c.anchor.row } else { &mut c.anchor.col };
-                *v = shift_index(*v, at, count).unwrap_or(at).max(1);
+                move_anchor(&mut c.anchor.row, &mut c.anchor.col);
             }
         }
         for p in &mut self.pivots {
@@ -372,62 +342,31 @@ impl Workbook {
                 *range = shift_range(range, p.sheet);
             }
             if p.sheet == sheet {
-                let v = if axis == Axis::Row { &mut p.row } else { &mut p.col };
-                *v = shift_index(*v, at, count).unwrap_or(at).max(1);
-            }
-        }
-        for v in self.validations.iter_mut().filter(|v| v.sheet == sheet) {
-            let parts: Vec<String> = v
-                .range
-                .split_whitespace()
-                .map(|p| shift_range(p, sheet))
-                .filter(|p| !p.contains("#REF!") && !p.is_empty())
-                .collect();
-            v.range = parts.join(" ");
-        }
-        self.validations.retain(|v| !v.range.is_empty());
-        for f in self.filters.iter_mut().filter(|f| f.sheet == sheet) {
-            let a1 = shift_range(&range_a1(f.range), sheet);
-            match parse_range(&a1) {
-                Some((_, r0, c0, r1, c1)) => {
-                    let old_c0 = f.range.c0;
-                    f.range = CellRange { r0, c0, r1, c1 };
-                    if axis == Axis::Column {
-                        let delta = c0 - old_c0;
-                        for cf in &mut f.columns {
-                            cf.col = shift_index(cf.col, at, count).unwrap_or(-1);
-                        }
-                        let _ = delta;
-                        f.columns.retain(|cf| cf.col > 0);
-                    }
-                    f.sort = f.sort.take().and_then(|s| {
-                        s.shifted(|col| if axis == Axis::Column { shift_index(col, at, count) } else { Some(col) })
-                    });
+                match shift.cell(p.row, p.col) {
+                    Some(to) => (p.row, p.col) = to,
+                    None => move_anchor(&mut p.row, &mut p.col),
                 }
-                None => f.columns.clear(),
             }
         }
-        self.threads.retain_mut(|t| {
-            if t.sheet != sheet {
+        self.shift_validations(sheet, shift);
+        self.filters.retain_mut(|f| {
+            if f.sheet != sheet {
                 return true;
             }
-            let v = if axis == Axis::Row { &mut t.row } else { &mut t.col };
-            shift_index(*v, at, count).map(|to| *v = to).is_some()
-        });
-        if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
-            let old = std::mem::take(&mut ws.comments);
-            for mut c in old {
-                let Some((r, col)) = parse_cell_ref(&c.cell_ref) else { continue };
-                let moved = if axis == Axis::Row {
-                    shift_index(r, at, count).map(|r| (r, col))
-                } else {
-                    shift_index(col, at, count).map(|col| (r, col))
-                };
-                if let Some((r, col)) = moved {
-                    c.cell_ref = format!("{}{}", column_name(col), r);
-                    ws.comments.push(c);
-                }
+            let Some(range) = f.range.shifted(shift) else { return false };
+            if shift.columns && range != f.range {
+                f.columns.retain_mut(|cf| shift.index(cf.col).map(|to| cf.col = to).is_some());
+                f.sort = f.sort.take().and_then(|s| s.shifted(|col| shift.index(col)));
             }
+            f.range = range;
+            true
+        });
+        self.threads.retain_mut(|t| t.sheet != sheet || shift.cell(t.row, t.col).map(|to| (t.row, t.col) = to).is_some());
+        if let Some(ws) = self.model_mut().workbook.worksheets.get_mut(sheet as usize) {
+            ws.comments.retain_mut(|c| {
+                let to = parse_cell_ref(&c.cell_ref).and_then(|(r, col)| shift.cell(r, col));
+                to.map(|(r, col)| c.cell_ref = format!("{}{}", column_name(col), r)).is_some()
+            });
         }
     }
 
@@ -886,12 +825,17 @@ impl Workbook {
 
     /// Objects IronCalc does not read from xlsx: charts, AutoFilter, data validation.
     pub(crate) fn import_extras(&mut self, xlsx: &[u8]) {
+        self.import_extras_with(xlsx, &ooxml::read_sheets(xlsx));
+    }
+
+    /// The same with the worksheets of `xlsx` already read.
+    pub(crate) fn import_extras_with(&mut self, xlsx: &[u8], sheets: &[ooxml::SheetXml]) {
         self.import_threads(xlsx);
         self.import_charts(xlsx);
         self.import_pictures(xlsx);
         self.import_shapes(xlsx);
-        self.import_whatif(xlsx);
-        self.import_book(xlsx);
+        self.import_whatif(sheets);
+        self.import_book(xlsx, sheets);
         self.import_hidden_names(xlsx);
         self.external_links = ooxml::read_external_links(xlsx);
         self.power_query_parts = crate::powerquery::read_power_query_parts(xlsx);
@@ -899,8 +843,8 @@ impl Workbook {
         let pivot_names = self.import_pivot_tables(xlsx);
         self.link_pivot_charts(&pivot_names);
         self.import_slicers(xlsx, &pivot_names);
-        self.import_sparklines(&ooxml::sheet_xmls(xlsx, "sparklineGroup"));
-        self.import_ignored_errors(&ooxml::sheet_xmls(xlsx, "ignoredError"));
+        self.import_sparklines(ooxml::sheet_xmls(sheets, "sparklineGroup"));
+        self.import_ignored_errors(ooxml::sheet_xmls(sheets, "ignoredError"));
         // CellX writes these names itself on save.
         self.model_mut()
             .workbook
@@ -911,7 +855,7 @@ impl Workbook {
                     && !d.name.eq_ignore_ascii_case("_xlnm.Print_Area")
                     && crate::book::wvu_name(&d.name).is_none()
             });
-        for o in ooxml::read_sheet_options(xlsx) {
+        for o in ooxml::read_sheet_options(xlsx, sheets) {
             let sheet = o.sheet as u32;
             for (r, l) in o.outline_rows {
                 self.outline_rows.insert((sheet, r), l);
@@ -957,7 +901,7 @@ impl Workbook {
             }
         }
         self.model_mut().refresh_parser_tables();
-        for (_, filter, validations) in ooxml::read_sheet_rules(xlsx) {
+        for (_, filter, validations) in ooxml::read_sheet_rules(sheets) {
             if let Some(f) = filter {
                 self.filters.retain(|x| x.sheet != f.sheet);
                 self.filters.push(f);

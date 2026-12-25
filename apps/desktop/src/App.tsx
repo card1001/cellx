@@ -117,6 +117,10 @@ import {
 } from "./components/DataDialogs";
 import { FIND_PAGE } from "./components/FindAll";
 import { SpellDialog } from "./components/SpellDialog";
+import { AutoCorrectDialog } from "./components/AutoCorrectDialog";
+import { corrections, loadTyping, saveTyping } from "./autocorrect";
+import { accepted } from "./autocomplete";
+import { useEntryCompletion } from "./hooks/useEntryCompletion";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
 import { formatTitleCols, formatTitleRows, parseTitleCols, parseTitleRows, printRange, titleStrips } from "./components/printTitles";
@@ -124,6 +128,7 @@ import { CommentBox, CommentsPanel, loadCommentAuthor, saveCommentAuthor } from 
 import { readHtmlTable, textWithoutFormulas } from "./htmlTable";
 import { CfManagerDialog, ChartDialog, HighlightDialog, MemoBox, PasteSpecialDialog, PivotDialog } from "./components/ObjectDialogs";
 import { FormulaText } from "./components/FormulaText";
+import { useFunctionHelp } from "./hooks/useFunctionHelp";
 import { AGGREGATE_FUNCTIONS, CAST_TYPES, castTypeLabel, describeStep, LETTER_CASES, letterCaseLabel, fitsForm, LIST_KINDS, moveStep, selectionAfterSteps, sqlSummary, stepKindLabel, transformPreviewAsSql, type StepKind } from "./transformSteps";
 import { ContextMenu, type MenuItem } from "./components/Menu";
 import { Ribbon, type RibbonActions } from "./components/Ribbon";
@@ -159,6 +164,7 @@ import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
 import { FillAcrossDialog } from "./components/FillAcrossDialog";
 import { useSheetGroup } from "./hooks/useSheetGroup";
+import { useCellMoves } from "./hooks/useCellMoves";
 import { clickTab, refusedMessage, sheetGroup, withGroup } from "./sheetGroup";
 import { CustomListsDialog } from "./components/CustomListsDialog";
 import { DataListSort } from "./components/ListSort";
@@ -307,6 +313,10 @@ export default function App() {
   // 검토 → 수식 감사 (a floating window, not a modal dialog).
   const [auditOpen, setAuditOpen] = useState(false);
   const [spellOpen, setSpellOpen] = useState(false);
+  const [typing, setTyping] = useState(loadTyping);
+  const [typingOpen, setTypingOpen] = useState(false);
+  /** Alt+↓ on a cell without a validation list: the texts of its column. */
+  const [pickList, setPickList] = useState<{ x: number; y: number; items: string[] } | null>(null);
   const [watchOpen, setWatchOpen] = useState(false);
   // The watch window reads its cells again after every change.
   const watchVersion = useMemo(() => ({}), [info, chartVersion]);
@@ -349,6 +359,15 @@ export default function App() {
     sessionRef.current = s;
     setSessionState(s);
     setAcDismissed(false);
+  };
+  const completeEntry = useEntryCompletion({ enabled: typing.autocomplete, session, sessionRef, setSession, cellInput, barInput });
+  const openPickList = async () => {
+    const t = tabRef.current;
+    const f = selectionRef.current.focus;
+    if (t.kind !== "sheet") return;
+    const items = await api.columnEntries(t.index, f.r, f.c).catch(() => []);
+    const rect = document.querySelector(".cell-editor-host")?.getBoundingClientRect();
+    if (items.length && rect) setPickList({ x: rect.left, y: rect.bottom, items });
   };
   const setSelection = (s: Selection) => {
     selectionRef.current = s;
@@ -947,8 +966,9 @@ export default function App() {
   };
 
   const commit = async (move: "down" | "up" | "right" | "left" | "none", fill = false) => {
-    const s = sessionRef.current;
+    let s = sessionRef.current;
     if (!s) return;
+    if (accepted(s) !== s.text) s = { ...s, text: accepted(s), complete: undefined };
     // The tab clicked to commit may end the group while this waits.
     const grouped = sheetGroup();
     // Excel refuses a formula that does not parse or has a wrong number of
@@ -989,6 +1009,11 @@ export default function App() {
         ),
       );
       if (st) await afterChange(st);
+      const options = corrections(typing);
+      if (st && !fill && options && !s.group?.length && !s.text.startsWith("=")) {
+        const fixed = await run("계산 중", () => api.autocorrectCell(sheet, s.pos.r, s.pos.c, s.mode === "edit" ? s.original : "", options));
+        if (fixed) await afterChange(fixed);
+      }
       // A formula typed into a table column that already holds values: offer
       // to make it a 계산된 열 (Excel's AutoCorrect Options).
       if (st && !fill && s.text.startsWith("=")) {
@@ -1080,7 +1105,11 @@ export default function App() {
   const pointAt = (anchor: Pos, focus: Pos) => {
     const s = sessionRef.current;
     if (!s) return;
-    const r = insertRef(s.text, s.caret, s.point, anchor, focus, pointSheet(s));
+    // 고른 글(도움말에서 누른 인수)은 참조로 바꾼다.
+    const el = s.origin === "bar" ? barInput.current : cellInput.current;
+    const picked =
+      !s.point && el && el.selectionEnd > el.selectionStart ? { start: el.selectionStart, end: el.selectionEnd, anchor, focus } : s.point;
+    const r = insertRef(s.text, s.caret, picked, anchor, focus, pointSheet(s));
     setSession({ ...s, text: r.text, caret: r.caret, point: r.point });
     setCaretSoon(s, r.caret);
   };
@@ -1100,6 +1129,23 @@ export default function App() {
     setSession({ ...s, text: out, caret, point: { start, end: caret, anchor: { r: 1, c }, focus: { r: 1, c } } });
     setCaretSoon(s, caret);
   };
+
+  // ---------------------------------------------------------------- function help
+  const fnHelp = useFunctionHelp({
+    locale,
+    sessionRef,
+    setSession,
+    newSession,
+    currentInput,
+    tabRef,
+    switchTab,
+    sheetName,
+    commit: () => void commit("none"),
+    focusGrid,
+    say,
+    barInput,
+    cellInput,
+  });
 
   // ---------------------------------------------------------------- autocomplete
   const ac = useMemo(() => {
@@ -1265,6 +1311,21 @@ export default function App() {
   const wholeCols = () => {
     return ranges().every((rg) => rg.r0 === 1 && rg.r1 >= rowCount());
   };
+  const cellMoves = useCellMoves({
+    onSheet: () => tabRef.current.kind === "sheet",
+    ranges,
+    size: () => ({ rows: rowCount(), cols: colCount() }),
+    tables,
+    copied: copyMark && (copyMark.cut ? "cut" : "copy"),
+    run: onSheetOnly,
+    done: async (st) => {
+      setCopyMark(null);
+      await afterChange(st);
+    },
+    refuse: (m) => say(m, true),
+    refuseMulti,
+    focus: focusGrid,
+  });
 
   const clearRange = async (what: "contents" | "formats" | "all") => {
     const st = await onSheetOnly("지우는 중", (s) => api.clearRanges(s, ranges(), what));
@@ -2385,6 +2446,11 @@ export default function App() {
       if (rect) setListOpen({ x: rect.left, y: rect.bottom });
       return;
     }
+    if (e.altKey && e.key === "ArrowDown") {
+      e.preventDefault();
+      void openPickList();
+      return;
+    }
     const dir = ARROWS[e.key];
     if (dir) {
       e.preventDefault();
@@ -2404,6 +2470,11 @@ export default function App() {
     const k = e.key;
     const code = e.code;
     const handled = () => e.preventDefault();
+    if (k === "F3" && e.shiftKey && !mod) {
+      handled();
+      void fnHelp.openInsert();
+      return;
+    }
     if (k === "Enter") {
       handled();
       if (copyMark && !mod && !e.shiftKey) {
@@ -2565,12 +2636,10 @@ export default function App() {
         void applyStyle("font.size", String(next));
       } else if (code === "Equal" || k === "+" || code === "NumpadAdd") {
         handled();
-        if (wholeCols()) void insertColumns();
-        else void insertRows();
+        cellMoves.insert();
       } else if (code === "Minus" || code === "NumpadSubtract") {
         handled();
-        if (wholeCols()) void deleteColumns();
-        else void deleteRows();
+        cellMoves.remove();
       } else if (code === "Digit9") {
         handled();
         void hide(true, !e.shiftKey);
@@ -2592,6 +2661,17 @@ export default function App() {
   // ---------------------------------------------------------------- keys while editing
   const editKey = (e: React.KeyboardEvent<HTMLTextAreaElement>, s: Session) => {
     const mod = e.ctrlKey || e.metaKey;
+    if (e.altKey && e.key === "ArrowDown" && s.tab.kind === "sheet" && !s.text.startsWith("=")) {
+      e.preventDefault();
+      void openPickList();
+      return;
+    }
+    // A suggestion shown beside the text goes with the first Delete or Backspace.
+    if ((e.key === "Delete" || e.key === "Backspace") && s.complete && s.complete.entry.length > s.text.length && s.text === s.complete.typed && s.complete.shown === s.text) {
+      e.preventDefault();
+      setSession({ ...s, complete: undefined });
+      return;
+    }
     if (ac) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -2645,6 +2725,15 @@ export default function App() {
       setSession({ ...s, mode: s.mode === "enter" ? "edit" : "enter", point: null });
       return;
     }
+    if (e.key === "F3" && e.shiftKey && !mod) {
+      e.preventDefault();
+      void fnHelp.openInsert();
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && e.code === "KeyA" && fnHelp.argsForTypedName(s.text, e.currentTarget.selectionStart ?? s.caret)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "F4") {
       e.preventDefault();
       const caret = e.currentTarget.selectionStart ?? s.caret;
@@ -2689,6 +2778,11 @@ export default function App() {
     setSelectedSlicer(null);
     const s = sessionRef.current;
     const src = sourceRef.current;
+    const column = src instanceof DataSource ? src.column(h.c) : undefined;
+    if (fnHelp.pickDown(h, src instanceof DataSource && column ? { table: src.info.name, name: column.name } : undefined)) {
+      drag.current = null;
+      return;
+    }
     if (s && pointable(s)) {
       if (src instanceof DataSource) {
         if (h.area === "colHeader" || h.area === "cell") pointTableColumn(h.c);
@@ -2745,6 +2839,8 @@ export default function App() {
   };
 
   const onCellDrag = (h: Hit) => {
+    fnHelp.pickDrag(h);
+    if (fnHelp.picking()) return;
     const d = drag.current;
     const s = sessionRef.current;
     // The ranges before this one stay (the first range has none).
@@ -2832,10 +2928,21 @@ export default function App() {
         { label: "연결된 그림", disabled: !copyMark || copyMark.cut, onClick: () => actions.pictureOfRange("link") },
         { separator: true },
         ...pivotItems,
+        ...(copyMark ? [{ label: copyMark.cut ? "잘라낸 셀 삽입..." : "복사한 셀 삽입...", onClick: cellMoves.insertCopied }] : []),
+        { label: "셀 삽입...", shortcut: "Ctrl+Shift++", onClick: cellMoves.insertCells },
+        { label: "셀 삭제...", shortcut: "Ctrl+-", onClick: cellMoves.removeCells },
         { label: "행 삽입", onClick: insertRows },
         { label: "열 삽입", onClick: insertColumns },
         { label: "행 삭제", onClick: deleteRows },
         { label: "열 삭제", onClick: deleteColumns },
+        ...(cellMoves.inTable()
+          ? [
+              { label: "위쪽에 표 행 삽입", onClick: () => cellMoves.tableLines(true, "insert_before") },
+              { label: "왼쪽에 표 열 삽입", onClick: () => cellMoves.tableLines(false, "insert_before") },
+              { label: "표 행 삭제", onClick: () => cellMoves.tableLines(true, "delete") },
+              { label: "표 열 삭제", onClick: () => cellMoves.tableLines(false, "delete") },
+            ]
+          : []),
         { label: "내용 지우기", shortcut: "Delete", onClick: () => clearRange("contents") },
         { separator: true },
         ...(sparklineAt(at)
@@ -2981,6 +3088,10 @@ export default function App() {
     formatLetters: () => {
       if (!editLetters("font")) say("글자마다 다른 서식은 텍스트가 든 셀에만 줄 수 있습니다", true);
     },
+    insertCells: cellMoves.insertCells,
+    insertCopiedCells: cellMoves.insertCopied,
+    deleteCells: cellMoves.removeCells,
+    tableLines: cellMoves.tableLines,
     insertRows,
     insertColumns,
     deleteRows,
@@ -3013,6 +3124,8 @@ export default function App() {
         setCaretSoon(s, caret);
       } else startEdit(`=${name}(`, "enter", "cell", shownInput());
     },
+    functionDialog: () => void fnHelp.openInsert(),
+    toggleFunctionTip: fnHelp.toggleTip,
     importData,
     toggleSql: () => setShowSql((v) => !v),
     exportTable,
@@ -3284,6 +3397,7 @@ export default function App() {
       if (group.indices.length) return say(refusedMessage(), true);
       if (sheetOrSay() !== null) setSpellOpen(true);
     },
+    autoCorrect: () => setTypingOpen(true),
     watchWindow: () => setWatchOpen((on) => !on),
     iterate: () => setDialog({ kind: "iteration" }),
     customLists: () => setDialog({ kind: "customLists" }),
@@ -3460,6 +3574,7 @@ export default function App() {
         sqlOpen={showSql}
         onDataSheet={tab.kind === "data"}
         functions={functions}
+        functionTip={fnHelp.tipOn}
         showMemos={showMemos}
         hasMemo={onSheetTab && !!memoAt(selection.focus)}
         hasComment={onSheetTab && !!threadAt(selection.focus)}
@@ -3533,7 +3648,7 @@ export default function App() {
           <button title={tr("입력")} disabled={!session} onMouseDown={(e) => e.preventDefault()} onClick={() => void commit("none")}>
             ✓
           </button>
-          <button title={tr("함수 삽입")} onMouseDown={(e) => e.preventDefault()} onClick={() => actions.insertFunction("SUM")}>
+          <button title={tr("함수 삽입")} onMouseDown={(e) => e.preventDefault()} onClick={() => void fnHelp.openArgs()}>
             <i>fx</i>
           </button>
         </div>
@@ -3550,9 +3665,9 @@ export default function App() {
                 if (ns) setSession(ns);
               } else if (s.origin === "cell") setSession({ ...s, origin: "bar", mode: "edit" });
             }}
-            onChange={(text, caret) => {
+            onChange={(text, caret, composing, inputType) => {
               const s = sessionRef.current;
-              if (s) setSession({ ...s, text, caret, point: null });
+              if (s) setSession(completeEntry({ ...s, text, caret, point: null }, s, composing, inputType));
             }}
             onCaret={onBarCaret}
             onKeyDown={(e) => {
@@ -3598,13 +3713,13 @@ export default function App() {
                     font={font}
                     visible={editingHere}
                     value={editingHere ? session!.text : ""}
-                    onChange={(text, caret) => {
+                    onChange={(text, caret, composing, inputType) => {
                       const s = sessionRef.current;
-                      if (s) setSession({ ...s, text, caret, point: null, origin: "cell" });
+                      if (s) setSession(completeEntry({ ...s, text, caret, point: null, origin: "cell" }, s, composing, inputType));
                       else if (text) {
                         // Typing (or IME composition) on a selected cell starts entry mode.
                         const ns = newSession(text, "enter", "cell", shownInput());
-                        if (ns) setSession({ ...ns, caret });
+                        if (ns) setSession(completeEntry({ ...ns, caret }, null, composing, inputType));
                       }
                     }}
                     onCaret={(caret) => {
@@ -3631,12 +3746,17 @@ export default function App() {
                     }}
                   />
                   {session?.origin === "cell" && editingHere && acList}
+                  {editingHere && session?.complete && session.complete.entry.length > session.text.length && session.complete.shown === session.complete.typed && session.text === session.complete.typed && (
+                    <div className="entry-hint">{session.complete.entry}</div>
+                  )}
                 </div>
                 );
               }}
               onCellDown={onCellDown}
               onCellDrag={onCellDrag}
               onCellUp={() => {
+                fnHelp.pickUp();
+                if (fnHelp.picking()) return;
                 drag.current = null;
                 const lc = linkClick.current;
                 linkClick.current = null;
@@ -3667,7 +3787,7 @@ export default function App() {
               }}
               onListButton={(x, y) => setListOpen({ x, y })}
               onDoubleClick={async (h) => {
-                if (sessionRef.current) return;
+                if (sessionRef.current || fnHelp.picking()) return;
                 moveTo({ r: h.r, c: h.c });
                 // In a pivot table a value shows its source rows and a group's label collapses it.
                 const t = tabRef.current;
@@ -4161,7 +4281,7 @@ export default function App() {
       </footer>
 
       <footer className="statusbar">
-        <span className="mode">{mode}</span>
+        <span className="mode">{tr(mode)}</span>
         {grouped && (
           <span className="sheet-group" role="status">
             <b>{tr("[그룹]")}</b> {tr("선택한 시트")} {group.indices.length} · {tr("편집이 모든 선택한 시트에 적용됩니다")}
@@ -4232,6 +4352,8 @@ export default function App() {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       <DataJobProgress active={dataJob || gridBusy} />
+      {fnHelp.tip(session, !!ac, editingHere)}
+      {fnHelp.dialogs}
       {dialog?.kind === "importData" && (
         <ImportDataDialog
           path={dialog.path}
@@ -4297,6 +4419,37 @@ export default function App() {
             if (st) await afterChange(st);
             focusGrid();
           }}
+        />
+      )}
+      {pickList && (
+        <ListDropdown
+          x={pickList.x}
+          y={pickList.y}
+          items={pickList.items}
+          current={detail?.text ?? ""}
+          onClose={() => {
+            setPickList(null);
+            focusGrid();
+          }}
+          onPick={async (v) => {
+            setPickList(null);
+            setSession(null);
+            focusGrid();
+            const f = selectionRef.current.focus;
+            // An apostrophe keeps a text such as "1-2" or "=a" a text.
+            const st = await onSheetOnly("입력", (s) => api.setCell(s, f.r, f.c, /^[=+\-'\d]/.test(v) ? `'${v}` : v));
+            if (st) await afterChange(st);
+          }}
+        />
+      )}
+      {typingOpen && (
+        <AutoCorrectDialog
+          options={typing}
+          onChange={(o) => {
+            setTyping(o);
+            saveTyping(o);
+          }}
+          onClose={() => setTypingOpen(false)}
         />
       )}
       {listOpen && listItems && (
@@ -4986,6 +5139,7 @@ export default function App() {
       {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} sheets={printGroup ?? undefined} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
       {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} features={xlsxPrompt.features} onChoose={xlsxPrompt.resolve} />}
+      {cellMoves.dialog}
       {fillAcrossOpen && (
         <FillAcrossDialog
           onClose={() => setFillAcrossOpen(false)}

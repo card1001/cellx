@@ -18,6 +18,7 @@ mod data_jobs;
 mod solver_commands;
 mod inspect_commands;
 mod spell_commands;
+mod entry_commands;
 mod watch_commands;
 mod group_commands;
 
@@ -105,6 +106,7 @@ fn main() {
             commands::save_file,
             commands::save_xlsx_with_data_sheets,
             commands::function_names,
+            commands::preview_formula,
             commands::add_sheet,
             commands::rename_sheet,
             commands::delete_sheet,
@@ -117,6 +119,8 @@ fn main() {
             commands::autosum_formula,
             commands::find,
             commands::find_all,
+            entry_commands::column_entries,
+            entry_commands::autocorrect_cell,
             spell_commands::spell_start,
             spell_commands::spell_next,
             spell_commands::spell_act,
@@ -299,6 +303,9 @@ fn main() {
             selection_commands::fill_ranges,
             selection_commands::selection_stats_of,
             selection_commands::edit_lines,
+            selection_commands::move_cells,
+            selection_commands::insert_copied,
+            selection_commands::edit_table_lines,
             selection_commands::copy_ranges,
             selection_commands::add_conditional_format_to,
             selection_commands::set_validation_of,

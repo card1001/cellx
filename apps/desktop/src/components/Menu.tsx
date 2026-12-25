@@ -1,5 +1,6 @@
 // Drop-down and context menus in the style of Excel's.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { bigLabel } from "./ribbonLabel";
 import { tr } from "../i18n";
 
 export interface MenuItem {
@@ -112,7 +113,7 @@ export function Dropdown(props: {
           setOpen((o) => !o);
         }}
       >
-        {props.label}
+        {props.className === "big-dd" ? bigLabel(props.label) : props.label}
         <span className="caret">▾</span>
       </button>
       {open && (

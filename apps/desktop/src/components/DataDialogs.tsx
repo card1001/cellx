@@ -1234,7 +1234,7 @@ export const TABLE_STYLES: { name: string; label: string; header: string; stripe
 export function TableStyleSwatch(props: { name: string }) {
   const s = TABLE_STYLES.find((x) => x.name === props.name) ?? TABLE_STYLES[2];
   return (
-    <span className="table-swatch" title={s.label}>
+    <span className="table-swatch" title={tr(s.label)}>
       <span style={{ background: s.header }} />
       <span style={{ background: s.stripe }} />
       <span style={{ background: "#ffffff" }} />
@@ -1278,7 +1278,7 @@ export function CreateTableDialog(props: { range: string; header: boolean; onDon
 // ---------------------------------------------------------------- 시트 보호
 
 
-const PROTECT_LABELS: [keyof ProtectOptions, string][] = [
+export const PROTECT_LABELS: [keyof ProtectOptions, string][] = [
   ["format_cells", "셀 서식"],
   ["format_columns", "열 서식"],
   ["format_rows", "행 서식"],

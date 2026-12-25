@@ -1312,6 +1312,13 @@ pub async fn formula_problem(state: State<'_, AppState>, sheet: u32, row: i32, c
     read(&state, |wb| Ok(wb.formula_problem(sheet, row, col, &input)))
 }
 
+/// 함수 인수 창의 미리 보기: 아무것도 바꾸지 않는다.
+#[tauri::command]
+pub async fn preview_formula(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, expression: String) -> CmdResult<cellx_core::funcargs::FormulaPreview> {
+    let mut book = lock(&state)?;
+    Ok(book.wb.preview_formula(sheet, row, col, &expression))
+}
+
 #[tauri::command]
 pub async fn validate_input(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<Option<ValidationFailure>> {
     read(&state, |wb| Ok(wb.validate_input(sheet, row, col, &input)))
