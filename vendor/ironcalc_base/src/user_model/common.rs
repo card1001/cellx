@@ -5,6 +5,7 @@ use std::{collections::HashMap, fmt::Debug};
 
 use serde::{Deserialize, Serialize};
 
+use crate::row_insert::{FormulaBefore, Structure};
 use crate::{
     cf_types::ExtendedStyle,
     constants::{LAST_COLUMN, LAST_ROW},
@@ -1395,9 +1396,11 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.insert_rows(sheet, row, row_count)?;
+        let before = self.model.structure(sheet)?;
+        let formulas = self.model.insert_rows_logged(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.structure_diff(before, formulas));
         diff_list.push(Diff::InsertRows {
             sheet,
             row,
@@ -1427,9 +1430,11 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.insert_columns(sheet, column, column_count)?;
+        let before = self.model.structure(sheet)?;
+        let formulas = self.model.insert_columns_logged(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.structure_diff(before, formulas));
         diff_list.push(Diff::InsertColumns {
             sheet,
             column,
@@ -1492,10 +1497,11 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let refs = self.model.formulas_reading_rows(sheet, row, row_count, false);
-        self.model.delete_rows(sheet, row, row_count)?;
+        let before = self.model.structure(sheet)?;
+        let refs = self.model.delete_rows_logged(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.structure_diff(before, Vec::new()));
         diff_list.extend(link_diffs);
         diff_list.push(Diff::DeleteRows {
             sheet,
@@ -1574,10 +1580,11 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let refs = self.model.formulas_reading_rows(sheet, column, column_count, true);
-        self.model.delete_columns(sheet, column, column_count)?;
+        let before = self.model.structure(sheet)?;
+        let refs = self.model.delete_columns_logged(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.structure_diff(before, Vec::new()));
         diff_list.extend(link_diffs);
         diff_list.push(Diff::DeleteColumns {
             sheet,
@@ -2602,6 +2609,14 @@ impl<'a> UserModel<'a> {
         } else {
             Ok(vec![])
         }
+    }
+
+    /// CellX: what undoing a structural change must put back besides (names,
+    /// conditional formats and formulas its inverse cannot work out). Goes
+    /// before the structural diff in the list.
+    pub(crate) fn structure_diff(&self, mut before: Structure, formulas: Vec<FormulaBefore>) -> Option<Diff> {
+        let changed = self.model.keep_changed(&mut before);
+        (changed || !formulas.is_empty()).then(|| Diff::KeepStructure { before: Box::new(before), formulas })
     }
 
     pub(crate) fn push_diff_list(&mut self, diff_list: DiffList) {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CellxError, Result};
 use crate::refs::{column_name, Axis};
+use ironcalc_base::CellShift;
 use crate::value::Scalar;
 use crate::workbook::{CellRange, RecalcStats, Workbook};
 
@@ -219,27 +220,16 @@ impl Workbook {
         self.commit(start)
     }
 
-    pub(crate) fn shift_outline(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        let map = self.levels_mut(axis);
-        let old = std::mem::take(map);
-        for ((s, i), l) in old {
-            if s != sheet {
-                map.insert((s, i), l);
-                continue;
-            }
-            let ni = if count > 0 {
-                Some(if i >= at { i + count } else { i })
-            } else if i >= at && i < at - count {
-                None
-            } else if i >= at - count {
-                Some(i + count)
-            } else {
-                Some(i)
-            };
-            if let Some(ni) = ni {
-                map.insert((s, ni), l);
-            }
+    pub(crate) fn shift_outline(&mut self, sheet: u32, shift: &CellShift) {
+        if !shift.whole() {
+            return;
         }
+        let map = self.levels_mut(if shift.columns { Axis::Column } else { Axis::Row });
+        let old = std::mem::take(map);
+        map.extend(old.into_iter().filter_map(|((s, i), l)| {
+            let to = if s == sheet { shift.index(i)? } else { i };
+            Some(((s, to), l))
+        }));
     }
 
     pub(crate) fn outline_after_sheet_delete(&mut self, sheet: u32) {
@@ -299,7 +289,7 @@ impl Workbook {
             let (a, b) = (a + offset, b + offset);
             let at = b + 1;
             self.um.insert_rows(sheet, at, 1)?;
-            self.shift_all_pub(sheet, Axis::Row, at, 1);
+            self.shift_all(sheet, &Axis::Row.shift(at, 1));
             self.write_input(sheet, at, opts.group_col, &format!("{label} {}", opts.func.label()), true)?;
             for c in &opts.value_cols {
                 let col = column_name(*c);
@@ -315,7 +305,7 @@ impl Workbook {
         let last = r.r1 + offset;
         let total = last + 1;
         self.um.insert_rows(sheet, total, 1)?;
-        self.shift_all_pub(sheet, Axis::Row, total, 1);
+        self.shift_all(sheet, &Axis::Row.shift(total, 1));
         self.write_input(sheet, total, opts.group_col, &format!("총 {}", opts.func.label()), true)?;
         for c in &opts.value_cols {
             let col = column_name(*c);

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CellxError, Result};
 use crate::extras::parse_range;
 use crate::ooxml::esc;
-use crate::refs::{self, column_name, Axis};
+use crate::refs::{self, column_name};
+use ironcalc_base::CellShift;
 use crate::value::Scalar;
 use crate::workbook::{CellRange, Workbook};
 
@@ -177,25 +178,16 @@ impl Workbook {
     }
 
     /// Rows or columns inserted or deleted: sparklines and their data follow.
-    pub(crate) fn shift_sparklines(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
+    pub(crate) fn shift_sparklines(&mut self, sheet: u32, shift: &CellShift) {
         let names = self.sheet_names();
         let target = names.get(sheet as usize).cloned().unwrap_or_default();
         for g in &mut self.sparklines {
             let own = names.get(g.sheet as usize).cloned().unwrap_or_default();
             for s in &mut g.items {
-                s.range = refs::shift_refs(&format!("={}", s.range), &own, &target, axis, at, count).trim_start_matches('=').to_string();
+                s.range = refs::shift_refs(&format!("={}", s.range), &own, &target, shift).trim_start_matches('=').to_string();
             }
             if g.sheet == sheet {
-                g.items.retain_mut(|s| {
-                    let v = if axis == Axis::Row { &mut s.row } else { &mut s.col };
-                    if count < 0 && *v >= at && *v < at - count {
-                        return false;
-                    }
-                    if *v >= at {
-                        *v += count;
-                    }
-                    true
-                });
+                g.items.retain_mut(|s| shift.cell(s.row, s.col).map(|to| (s.row, s.col) = to).is_some());
             }
         }
         self.sparklines.retain(|g| !g.items.is_empty());
