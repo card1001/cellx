@@ -985,6 +985,7 @@ impl Workbook {
                 self.bridges.insert((s - 1, r, c), b);
             }
         }
+        self.break_picture_links(&gone);
         self.objects_after_sheet_delete(sheet);
         self.outline_after_sheet_delete(sheet);
         if let Some(id) = self.sheet_id(sheet) {

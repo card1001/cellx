@@ -374,6 +374,8 @@ export interface Picture {
   anchor: ChartAnchor;
   /** Width ÷ height of the image itself. */
   ratio: number;
+  /** 연결된 그림: the cells it shows (`Sheet2!$A$1:$B$2`), or `#REF!`. */
+  link?: string | null;
 }
 
 export type ChartGrouping = "Clustered" | "Stacked" | "Percent";
@@ -1761,6 +1763,10 @@ const commands = {
   recoveryOpen: (id: string, password: string | null = null) => invoke<BookInfo>("recovery_open", { id, password }),
   recoveryDiscard: (id: string) => invoke<void>("recovery_discard", { id }),
   pictures: (sheet: number) => invoke<Picture[]>("pictures", { sheet }),
+  addRangePicture: (sheet: number, row: number, col: number, data: string, width: number, height: number, source: [number, { r0: number; c0: number; r1: number; c1: number }] | null) =>
+    invoke<Picture>("add_range_picture", { sheet, row, col, data, width, height, source }),
+  linkedPictures: () => invoke<Picture[]>("linked_pictures"),
+  setPictureSnapshot: (id: number, data: string) => invoke<void>("set_picture_snapshot", { id, data }),
   pictureData: (id: number) => invoke<string>("picture_data", { id }),
   addPictureFile: (sheet: number, row: number, col: number, path: string) => invoke<Picture>("add_picture_file", { sheet, row, col, path }),
   addPictureData: (sheet: number, row: number, col: number, data: string) => invoke<Picture>("add_picture_data", { sheet, row, col, data }),

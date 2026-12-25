@@ -41,6 +41,10 @@ pub struct Picture {
     pub ratio: f64,
     #[serde(skip)]
     pub data: Blob,
+    /// 연결된 그림: the cells it shows, as `Sheet2!$A$1:$B$2`, or
+    /// `#REF!` once they are deleted. `None` for an ordinary picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// What the bytes are and how big the image is, in pixels, from its header.
@@ -156,6 +160,7 @@ impl Workbook {
             anchor: Anchor { row, col, dx: 0.0, dy: 0.0, width: (w * scale).round(), height: (h * scale).round(), no_print: false },
             ratio: w / h,
             data: Blob(Arc::new(bytes)),
+            link: None,
         };
         let start = self.begin();
         self.pictures.push(picture.clone());
@@ -234,6 +239,7 @@ impl Workbook {
                         to,
                         cx: (p.anchor.width * EMU_PER_PX) as i64,
                         cy: (p.anchor.height * EMU_PER_PX) as i64,
+                        camera: p.link.as_deref().and_then(|l| self.camera_range(p.sheet, l)),
                     },
                 )
             })
@@ -243,8 +249,15 @@ impl Workbook {
     /// Pictures of an xlsx file.
     pub(crate) fn import_pictures(&mut self, xlsx: &[u8]) {
         for ip in ooxml::read_pictures(xlsx) {
-            let Some((mime, _, w, h)) = image_info(&ip.data) else { continue };
             let sheet = ip.sheet as u32;
+            let link = ip.camera.as_deref().and_then(|r| self.link_from_camera(sheet, r));
+            let mut data = ip.data;
+            // Excel keeps a camera's image as EMF, which CellX cannot show:
+            // the live cells replace it, with a blank image until then.
+            if link.is_some() && image_info(&data).is_none() {
+                data = blank_png();
+            }
+            let Some((mime, _, w, h)) = image_info(&data) else { continue };
             let dx = ip.from.col_off as f64 / EMU_PER_PX;
             let dy = ip.from.row_off as f64 / EMU_PER_PX;
             let (width, height) = match (ip.ext, ip.to) {
@@ -268,10 +281,19 @@ impl Workbook {
                 mime: mime.to_string(),
                 anchor: Anchor { row: ip.from.row + 1, col: ip.from.col + 1, dx, dy, width: width.max(4.0), height: height.max(4.0), no_print: ip.no_print },
                 ratio: if w > 0 && h > 0 { w as f64 / h as f64 } else { width / height.max(1.0) },
-                data: Blob(Arc::new(ip.data)),
+                data: Blob(Arc::new(data)),
+                link,
             });
         }
     }
+}
+
+/// A 1 × 1 transparent PNG.
+fn blank_png() -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=")
+        .unwrap_or_default()
 }
 
 /// A 3 × 2 PNG header, for tests elsewhere.

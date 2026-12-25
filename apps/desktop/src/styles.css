@@ -403,6 +403,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-page .slicer-item.empty { color: #777; border-style: dashed; font-style: italic; font-weight: 400; }
 .print-page .slicer-item.empty.on { background: #f0f0f0; }
 .print-picture img { width: 100%; height: 100%; display: block; }
+.linked-face { display: block; user-select: none; }
 .print-shape { position: absolute; }
 .print-shape .shape-svg { position: absolute; left: 0; top: 0; overflow: visible; }
 
