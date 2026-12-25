@@ -141,7 +141,7 @@ import {
 } from "./grid/selection";
 import { addr, colName, normalize, parseAddr, type Pos, type Range, rangeLabel, toTsv } from "./grid/model";
 import { DataSource, SheetSource } from "./grid/sources";
-import { START, tabKey, type Painter, type Session, type Tab } from "./appTypes";
+import { START, tabKey, type Painter, type PrintSheet, type Session, type Tab } from "./appTypes";
 import { editorWidth, formatCount, formatNumber } from "./appUtils";
 import { useAppCommands } from "./hooks/useAppCommands";
 import { QualityPanel } from "./components/QualityPanel";
@@ -155,6 +155,9 @@ import { PowerQueryDialog } from "./components/PowerQueryDialog";
 import { needsAttention } from "./reports";
 import { MeasuresDialog } from "./components/MeasuresDialog";
 import { DashboardView } from "./components/DashboardView";
+import { FillAcrossDialog } from "./components/FillAcrossDialog";
+import { useSheetGroup } from "./hooks/useSheetGroup";
+import { clickTab, refusedMessage, sheetGroup, withGroup } from "./sheetGroup";
 import { CustomListsDialog } from "./components/CustomListsDialog";
 import { DataListSort } from "./components/ListSort";
 import { AiPanel } from "./components/AiPanel";
@@ -219,6 +222,7 @@ export default function App() {
   const [vAlert, setVAlert] = useState<{ failure: ValidationFailure; session: Session } | null>(null);
   const [argAlert, setArgAlert] = useState<{ problem: FormulaProblem; session: Session } | null>(null);
   const [printJob, setPrintJob] = useState<PrintJob | null>(null);
+  const [printGroup, setPrintGroup] = useState<{ job: PrintJob; setup: PageSetup }[] | null>(null);
   const [printState, setPrintState] = useState<{ job: PrintJob; setup: PageSetup; selection: boolean } | null>(null);
   const [outline, setOutline] = useState<{ rows: Map<number, number>; cols: Map<number, number>; maxRow: number; maxCol: number } | null>(null);
   const [tables, setTables] = useState<TableView[]>([]);
@@ -751,6 +755,47 @@ export default function App() {
     focusGrid();
   };
 
+  // ---------------------------------------------------------------- 시트 그룹
+  const group = useSheetGroup(info, tab.kind === "sheet" && dashboardTab === null ? tab.index : null, session !== null, {
+    refused: (m) => say(m, true),
+    // The other grouped sheets changed too: read them again when shown.
+    edited: (sheets) => {
+      for (const index of sheets) {
+        const t = tabRef.current;
+        if (t.kind !== "sheet" || t.index !== index) sources.current.delete(tabKey({ kind: "sheet", index }));
+      }
+    },
+  });
+
+  const visibleSheets = () => info?.sheets.filter((_, i) => !info.tabs?.[i]?.hidden) ?? [];
+
+  const clickSheetTab = async (index: number, mods: { ctrl: boolean; shift: boolean }) => {
+    const s = sessionRef.current;
+    if (s && pointable(s)) return switchTab({ kind: "sheet", index }, true);
+    const t = tabRef.current;
+    const from = t.kind === "sheet" && dashboardTab === null ? info?.sheets[t.index] : undefined;
+    const name = info?.sheets[index];
+    if (!info || name === undefined || from === undefined || (!mods.ctrl && !mods.shift)) {
+      return switchTab({ kind: "sheet", index });
+    }
+    // The entry under way goes to the group it was typed in.
+    if (s) {
+      await commit("none");
+      if (sessionRef.current) return;
+    }
+    const next = clickTab(group.names.current, from, name, visibleSheets(), mods);
+    group.apply(next.group);
+    if (next.active !== from) switchTab({ kind: "sheet", index: info.sheets.indexOf(next.active) });
+  };
+
+  const selectAllSheets = async (index: number) => {
+    if (sessionRef.current) await commit("none");
+    if (sessionRef.current) return;
+    const all = visibleSheets();
+    group.apply(all.length > 1 ? all : []);
+    switchTab({ kind: "sheet", index });
+  };
+
   // ---------------------------------------------------------------- pivot groups and source rows
   const collapsePivot = async (id: number, change: PivotCollapseChange) => {
     const st = await run("피벗 테이블", () => api.setPivotCollapsed(id, change));
@@ -898,6 +943,8 @@ export default function App() {
     let s = sessionRef.current;
     if (!s) return;
     if (accepted(s) !== s.text) s = { ...s, text: accepted(s), complete: undefined };
+    // The tab clicked to commit may end the group while this waits.
+    const grouped = sheetGroup();
     // Excel refuses a formula that does not parse or has a wrong number of
     // arguments and stays in edit mode.
     if (s.tab.kind === "sheet" && s.text.startsWith("=") && s.text !== s.original) {
@@ -908,6 +955,7 @@ export default function App() {
         return;
       }
     }
+    s.group = grouped;
     setSession(null);
     // Back to the sheet being edited if the user pointed into another one.
     if (tabKey(tabRef.current) !== tabKey(s.tab)) switchTab(s.tab, true);
@@ -928,19 +976,22 @@ export default function App() {
     if (s.tab.kind === "sheet") {
       const sheet = s.tab.index;
       const runs = s.runs && !s.text.startsWith("=") ? plainRuns(retype(s.runs, unquoted(s.text, s.runs))) : null;
+      const group = s.group ?? [];
       const st = await run("계산 중", () =>
-        fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : runs?.length ? api.setRichText(sheet, s.pos.r, s.pos.c, runs) : api.setCell(sheet, s.pos.r, s.pos.c, s.text),
+        withGroup(group, () =>
+          fill ? api.fillRanges(sheet, ranges(), s.pos.r, s.pos.c, s.text) : runs?.length ? api.setRichText(sheet, s.pos.r, s.pos.c, runs) : api.setCell(sheet, s.pos.r, s.pos.c, s.text),
+        ),
       );
       if (st) await afterChange(st);
       const options = corrections(typing);
-      if (st && !fill && options && !s.text.startsWith("=")) {
+      if (st && !fill && options && !s.group?.length && !s.text.startsWith("=")) {
         const fixed = await run("계산 중", () => api.autocorrectCell(sheet, s.pos.r, s.pos.c, s.mode === "edit" ? s.original : "", options));
         if (fixed) await afterChange(fixed);
       }
       // A formula typed into a table column that already holds values: offer
       // to make it a 계산된 열 (Excel's AutoCorrect Options).
       if (st && !fill && s.text.startsWith("=")) {
-        const offer = await api.calculatedColumnOffer(sheet, s.pos.r, s.pos.c).catch(() => null);
+        const offer = await withGroup(group, () => api.calculatedColumnOffer(sheet, s.pos.r, s.pos.c)).catch(() => null);
         if (offer) setColumnOffer({ sheet, r: s.pos.r, c: s.pos.c });
       }
     } else {
@@ -1258,6 +1309,13 @@ export default function App() {
     if (st) await afterChange(st);
   };
 
+  const [fillAcrossOpen, setFillAcrossOpen] = useState(false);
+  const fillAcross = async (what: "all" | "contents" | "formats") => {
+    if (refuseMulti()) return;
+    const st = await onSheetOnly("채우기", (s) => api.fillAcross(s, range(), what));
+    if (st) await afterChange(st);
+  };
+
   const setSize = async (rows: boolean) => {
     const t = tabRef.current;
     if (t.kind !== "sheet") return;
@@ -1336,6 +1394,7 @@ export default function App() {
     selections.current.clear();
     setCopyMark(null);
     setPainter(null);
+    group.apply([]);
     setInfo(i);
     switchTab({ kind: "sheet", index: 0 });
     setSelection(START);
@@ -1403,7 +1462,7 @@ export default function App() {
       sources.current.clear();
       selections.current.clear();
       setInfo(i);
-      switchTab({ kind: "sheet", index: Math.max(0, index - 1) });
+      switchTab({ kind: "sheet", index: Math.max(0, Math.min(index - 1, i.sheets.length - 1)) });
     }
   };
 
@@ -1419,8 +1478,12 @@ export default function App() {
     if (want !== undefined) switchTab({ kind: "sheet", index: want });
   };
 
-  const moveSheet = (from: number, to: number) =>
-    void sheetOp("시트 이동", () => api.moveSheet(from, to), () => to);
+  const moveSheet = (from: number, to: number) => {
+    // A group moves together; the sheet on screen stays on screen.
+    const t = tabRef.current;
+    const shown = group.indices.includes(from) && t.kind === "sheet" ? info?.sheets[t.index] : undefined;
+    void sheetOp("시트 이동", () => api.moveSheet(from, to), (i) => (shown === undefined ? to : i.sheets.indexOf(shown)));
+  };
 
   const copySheet = (sheet: number, to: number) =>
     void sheetOp("시트 복사", () => api.copySheet(sheet, to), () => to);
@@ -1439,7 +1502,11 @@ export default function App() {
     const name = await ask("시트 이름 바꾸기", "새 이름", info?.sheets[index] ?? "");
     if (!name) return;
     const i = await run("이름 바꾸기", () => api.renameSheet(index, name));
-    if (i) setInfo(i);
+    if (i) {
+      const old = info?.sheets[index];
+      group.apply(group.names.current.map((n) => (n === old ? i.sheets[index] : n)));
+      setInfo(i);
+    }
   };
 
   const undo = async () => {
@@ -1659,15 +1726,23 @@ export default function App() {
   };
 
   /** Builds what to print: the used range (or the selection), sizes, merges and charts. */
-  const buildPrintJob = async (selectionOnly: boolean, setup = pageSetupState): Promise<PrintJob | null> => {
-    const src = sourceRef.current;
-    const t = tabRef.current;
+  const buildPrintJob = async (selectionOnly: boolean, setup = pageSetupState, other?: PrintSheet): Promise<PrintJob | null> => {
+    // The sheet on screen, or another one of its 시트 그룹.
+    const { src, t, charts: onCharts, pictures: onPictures, shapes: onShapes, slicers: onSlicers, sparklines: onSparklines } = other ?? {
+      src: sourceRef.current,
+      t: tabRef.current,
+      charts,
+      pictures,
+      shapes,
+      slicers,
+      sparklines,
+    };
     if (!(src instanceof SheetSource) || t.kind !== "sheet") {
       say("일반 시트만 인쇄할 수 있습니다", true);
       return null;
     }
     // Objects outside the cells widen the printed area, as in Excel.
-    const anchors = [...charts, ...pictures, ...shapes, ...slicers.map((v) => v.slicer)].map((o) => o.anchor);
+    const anchors = [...onCharts, ...onPictures, ...onShapes, ...onSlicers.map((v) => v.slicer)].map((o) => o.anchor);
     const selected = range();
     const rg = selectionOnly
       ? { ...selected, r1: Math.min(selected.r1, selected.r0 + 20000) }
@@ -1676,12 +1751,12 @@ export default function App() {
     const [vp, layout, chartData] = await Promise.all([
       api.viewport(t.index, rg.r0, rg.c0, r1, rg.c1),
       api.layout(t.index),
-      Promise.all(charts.map((c) => api.chartData(c.id).then((data) => ({ chart: c, data })).catch(() => null))),
+      Promise.all(onCharts.map((c) => api.chartData(c.id).then((data) => ({ chart: c, data })).catch(() => null))),
     ]);
     // 인쇄 제목 outside the range prints too.
     const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
     const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
-    const pics = selectionOnly ? [] : await Promise.all(pictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
+    const pics = selectionOnly ? [] : await Promise.all(onPictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
     return {
       title: sheetName(t.index),
       file: infoRef.current?.path?.split(/[\\/]/).pop() ?? "통합 문서1",
@@ -1696,9 +1771,9 @@ export default function App() {
       font: src.font,
       charts: selectionOnly ? [] : chartData.filter((x): x is NonNullable<typeof x> => !!x),
       pictures: pics.filter((x): x is NonNullable<typeof x> => !!x),
-      shapes: selectionOnly ? [] : shapes,
-      slicers: selectionOnly ? [] : slicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
-      sparklines,
+      shapes: selectionOnly ? [] : onShapes,
+      slicers: selectionOnly ? [] : onSlicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
+      sparklines: onSparklines,
     };
   };
 
@@ -1711,9 +1786,47 @@ export default function App() {
     setPrintState({ job, setup, selection: selectionOnly });
   };
 
-  const doPrint = () => {
+  /** Every sheet of the 시트 그룹 with its own page setup, in tab order. */
+  const buildPrintGroup = async (selectionOnly: boolean, active: { job: PrintJob; setup: PageSetup }) => {
+    const t = tabRef.current;
+    const font = sourceRef.current instanceof SheetSource ? sourceRef.current.font : undefined;
+    const out: { job: PrintJob; setup: PageSetup }[] = [];
+    for (const index of [...group.indices].sort((a, b) => a - b)) {
+      if (t.kind === "sheet" && index === t.index) {
+        out.push(active);
+        continue;
+      }
+      if (!font) return null;
+      const [layout, setup, onCharts, onPictures, onShapes, onSlicers, onSparklines] = await Promise.all([
+        api.layout(index),
+        api.pageSetup(index),
+        api.charts(index),
+        api.pictures(index),
+        api.shapes(index),
+        api.slicers(index),
+        api.sparklines(index),
+      ]);
+      const job = await buildPrintJob(selectionOnly, setup, {
+        src: new SheetSource(index, layout, font),
+        t: { kind: "sheet", index },
+        charts: onCharts,
+        pictures: onPictures,
+        shapes: onShapes,
+        slicers: onSlicers,
+        sparklines: onSparklines,
+      });
+      if (!job) return null;
+      out.push({ job, setup });
+    }
+    return out;
+  };
+
+  const doPrint = async () => {
     const ps = printState;
     if (!ps) return;
+    const sheets = group.indices.length ? await buildPrintGroup(ps.selection, ps).catch(fail) : undefined;
+    if (group.indices.length && !sheets) return;
+    setPrintGroup(sheets || null);
     setPrintJob(ps.job);
     setPrintState(null);
     setShowPageBreaks(true);
@@ -2814,6 +2927,7 @@ export default function App() {
     hide: (rows, hidden) => void hide(rows, hidden),
     autosum: (fn) => void autosum(fn),
     fill: (d) => void fillDir(d),
+    fillAcross: () => (group.indices.length ? setFillAcrossOpen(true) : say("먼저 시트 탭을 Ctrl+클릭해 시트를 두 개 이상 선택하세요.", true)),
     clear: (w) => void clearRange(w),
     find: () => setFindOpen(true),
     insertFunction: (name) => {
@@ -3088,6 +3202,7 @@ export default function App() {
     recentFiles: () => setDialog({ kind: "recentFiles" }),
     auditFormulas: () => setAuditOpen(true),
     spelling: () => {
+      if (group.indices.length) return say(refusedMessage(), true);
       if (sheetOrSay() !== null) setSpellOpen(true);
     },
     autoCorrect: () => setTypingOpen(true),
@@ -3183,9 +3298,10 @@ export default function App() {
   const scrollTarget = session?.point && tabKey(session.tab) === tabKey(tab) ? session.point.focus : selection.focus;
   const mode = !session ? "준비" : session.point ? "참조" : session.mode === "edit" ? "편집" : "입력";
   const fileName = info?.path?.split(/[\\/]/).pop() ?? "통합 문서1";
+  const grouped = group.indices.length > 0;
   useEffect(() => {
-    document.title = `${info?.dirty ? "● " : ""}${fileName} - CellX`;
-  }, [fileName, info?.dirty]);
+    document.title = `${info?.dirty ? "● " : ""}${fileName}${grouped ? ` ${tr("[그룹]")}` : ""} - CellX`;
+  }, [fileName, info?.dirty, grouped]);
 
   if (!isTauri()) {
     return (
@@ -3822,7 +3938,8 @@ export default function App() {
             return (
             <button
               key={`s${i}`}
-              className={`tab ${on ? "on" : ""} ${dragOver === i ? "dragover" : ""}`}
+              className={`tab ${on ? "on" : ""} ${group.indices.includes(i) ? "grouped" : ""} ${dragOver === i ? "dragover" : ""}`}
+              aria-selected={on || group.indices.includes(i)}
               style={meta?.color ? (on ? { boxShadow: `inset 0 -3px 0 ${meta.color}` } : { background: meta.color, color: "#fff" }) : undefined}
               draggable
               onDragStart={(e) => {
@@ -3850,14 +3967,13 @@ export default function App() {
                 setDragOver(null);
               }}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                const s = sessionRef.current;
-                switchTab({ kind: "sheet", index: i }, !!s && pointable(s));
-              }}
+              onClick={(e) => void clickSheetTab(i, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
               onDoubleClick={() => renameSheet(i)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                const at = { x: e.clientX, y: e.clientY - 240 };
+                // A tab outside the group is selected alone first, as in Excel.
+                if (group.indices.length && !group.indices.includes(i)) switchTab({ kind: "sheet", index: i });
+                const at = { x: e.clientX, y: e.clientY - 280 };
                 setMenu({
                   x: at.x,
                   y: at.y,
@@ -3871,6 +3987,9 @@ export default function App() {
                     { separator: true },
                     { label: "숨기기", disabled: visible <= 1, onClick: () => hideSheet(i) },
                     { label: "숨기기 취소...", disabled: !anyHidden, onClick: () => setSheetDialog({ kind: "unhide" }) },
+                    { separator: true },
+                    { label: "모든 시트 선택", disabled: visible <= 1, onClick: () => void selectAllSheets(i) },
+                    { label: "시트 그룹 해제", disabled: !group.indices.includes(i), onClick: () => group.apply([]) },
                   ],
                 });
               }}
@@ -3944,6 +4063,12 @@ export default function App() {
 
       <footer className="statusbar">
         <span className="mode">{mode}</span>
+        {grouped && (
+          <span className="sheet-group" role="status">
+            <b>{tr("[그룹]")}</b> {tr("선택한 시트")} {group.indices.length} · {tr("편집이 모든 선택한 시트에 적용됩니다")}
+            <button onClick={() => group.apply([])}>{tr("시트 그룹 해제")}</button>
+          </span>
+        )}
         {message && (
           <span className={message.error ? "msg err" : "msg"} onClick={() => setMessage(null)} title={message.text}>
             {message.text}
@@ -4400,7 +4525,7 @@ export default function App() {
         />
       )}
       {dialog?.kind === "compare" && <CompareDialog bookPath={info?.path ?? null} onClose={() => setDialog(null)} />}
-      {spellOpen && tabRef.current.kind === "sheet" && (
+      {spellOpen && !group.indices.length && tabRef.current.kind === "sheet" && (
         <SpellDialog
           sheet={tabRef.current.index}
           row={selectionRef.current.focus.r}
@@ -4733,6 +4858,7 @@ export default function App() {
         <PrintPreviewDialog
           job={printState.job}
           setup={printState.setup}
+          groupCount={group.indices.length}
           selectionOnly={printState.selection}
           hasSelection={(() => {
             const rg = range();
@@ -4759,9 +4885,18 @@ export default function App() {
           }}
         />
       )}
-      {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} />}
+      {printJob && pageSetupState && <PrintView job={printJob} setup={pageSetupState} sheets={printGroup ?? undefined} />}
       {savePrompt && <SaveChangesDialog name={savePrompt.name} onChoose={savePrompt.resolve} />}
       {xlsxPrompt && <XlsxDataSheetsDialog tables={xlsxPrompt.tables} features={xlsxPrompt.features} onChoose={xlsxPrompt.resolve} />}
+      {fillAcrossOpen && (
+        <FillAcrossDialog
+          onClose={() => setFillAcrossOpen(false)}
+          onOk={(what) => {
+            setFillAcrossOpen(false);
+            void fillAcross(what);
+          }}
+        />
+      )}
       {sheetDialog?.kind === "move" && info && (
         <MoveCopyDialog
           tabs={info.tabs}
