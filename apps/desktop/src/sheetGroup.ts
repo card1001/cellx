@@ -49,7 +49,7 @@ const PASS = new Set(
     "moveDashboard setQualityRules sqlToTable saveQualityFailures applyPowerQueries saveTransformPipeline deleteTransformPipeline executeTransformPipeline " +
     "startTransformJob saveReports runReport cancelReportRun saveReportOsTask enableReportSchedule disableReportSchedule setWebhookAddress " +
     "deleteWebhookAddress sendWebhookTest saveDbConnector saveApiConnector setConnectorRefresh saveDataConnector refreshDataConnector deleteDataConnector " +
-    "updateDataCell dropTable addRelationship deleteRelationship saveMeasure deleteMeasure"
+    "updateDataCell dropTable addRelationship deleteRelationship saveMeasure deleteMeasure columnEntries"
   ).split(" "),
 );
 
@@ -100,6 +100,7 @@ const FAN: Record<string, Fan> = {
   fillSeries: cells(([, range, options]) => ({ op: "fill_series", range, options }), (o) => ({ filled: o.count, stats: o.stats })),
   fillAcross: cells(([, range, what]) => ({ op: "fill_across", range, what })),
   editLines: cells(([, rows, ranges, change]) => ({ op: "lines", rows, ranges, change })),
+  moveCells: cells(([, ranges, insert, how]) => ({ op: "move_cells", ranges, insert, how })),
   insertRows: lines("insert_rows"),
   deleteRows: lines("delete_rows"),
   insertColumns: lines("insert_columns"),

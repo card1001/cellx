@@ -105,7 +105,7 @@ const BRUSH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M5 1v18M1 10h8" stroke="#000" stroke-width="1.5" fill="none"/><path d="M14 4h6v6h-2v4h-2v-4h-2z" fill="#e8b04b" stroke="#000"/></svg>',
 )}") 5 10, copy`;
 
-const ICON_GLYPHS: Record<string, string> = {
+export const ICON_GLYPHS: Record<string, string> = {
   ArrowUp: "⬆",
   ArrowRight: "➡",
   ArrowDown: "⬇",

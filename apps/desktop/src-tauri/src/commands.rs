@@ -1013,6 +1013,24 @@ pub async fn add_picture_data(state: State<'_, AppState>, sheet: u32, row: i32, 
     edit(&state, |wb| wb.add_picture_base64(sheet, row, col, &data))
 }
 
+/// 그림으로 붙여넣기 and 연결된 그림 (`source`: the sheet and cells it shows).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn add_range_picture(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, data: String, width: f64, height: f64, source: Option<(u32, CellRange)>) -> CmdResult<cellx_core::pictures::Picture> {
+    edit(&state, |wb| wb.add_range_picture(sheet, row, col, &data, width, height, source))
+}
+
+#[tauri::command]
+pub async fn linked_pictures(state: State<'_, AppState>) -> CmdResult<Vec<cellx_core::pictures::Picture>> {
+    read(&state, |wb| Ok(wb.linked_pictures()))
+}
+
+#[tauri::command]
+pub async fn set_picture_snapshot(state: State<'_, AppState>, id: u32, data: String) -> CmdResult<()> {
+    // Part of saving, not an edit: the workbook stays unchanged otherwise.
+    read(&state, |wb| wb.set_picture_snapshot(id, &data))
+}
+
 #[tauri::command]
 pub async fn update_picture(state: State<'_, AppState>, id: u32, name: String, anchor: Anchor) -> CmdResult<()> {
     edit(&state, |wb| wb.update_picture(id, name, anchor))
@@ -1292,6 +1310,13 @@ pub async fn clear_validation(state: State<'_, AppState>, sheet: u32, range: Cel
 #[tauri::command]
 pub async fn formula_problem(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, input: String) -> CmdResult<Option<cellx_core::workbook::FormulaProblem>> {
     read(&state, |wb| Ok(wb.formula_problem(sheet, row, col, &input)))
+}
+
+/// 함수 인수 창의 미리 보기: 아무것도 바꾸지 않는다.
+#[tauri::command]
+pub async fn preview_formula(state: State<'_, AppState>, sheet: u32, row: i32, col: i32, expression: String) -> CmdResult<cellx_core::funcargs::FormulaPreview> {
+    let mut book = lock(&state)?;
+    Ok(book.wb.preview_formula(sheet, row, col, &expression))
 }
 
 #[tauri::command]

@@ -4,6 +4,8 @@
 //! rules: relative parts follow copies, everything follows inserted/deleted rows, and a
 //! reference to a deleted cell becomes `#REF!`.
 
+use ironcalc_base::CellShift;
+
 pub const LAST_ROW: i32 = 1_048_576;
 pub const LAST_COL: i32 = 16_384;
 
@@ -11,6 +13,13 @@ pub const LAST_COL: i32 = 16_384;
 pub enum Axis {
     Row,
     Column,
+}
+
+impl Axis {
+    /// The insertion (`count` > 0) or deletion of whole rows or columns.
+    pub(crate) fn shift(self, at: i32, count: i32) -> CellShift {
+        CellShift::lines(self == Axis::Column, at, count)
+    }
 }
 
 /// One end of a reference: `$B$4`, `B4`, a whole column `B` or a whole row `4`.
@@ -400,63 +409,31 @@ pub fn transpose_refs(formula: &str, src: (i32, i32), dst: (i32, i32)) -> String
     out
 }
 
-/// Updates references after rows or columns are inserted (`count > 0`) or deleted
-/// (`count < 0`) at `at` on `target_sheet`. `own_sheet` is the sheet that holds the
-/// formula (references without a sheet prefix point there).
-pub fn shift_refs(formula: &str, own_sheet: &str, target_sheet: &str, axis: Axis, at: i32, count: i32) -> String {
+/// Updates references after cells (or whole rows or columns) are inserted or
+/// deleted on `target_sheet`. `own_sheet` is the sheet that holds the formula
+/// (references without a sheet prefix point there).
+pub fn shift_refs(formula: &str, own_sheet: &str, target_sheet: &str, shift: &CellShift) -> String {
     rewrite(formula, |r| {
         let sheet = r.sheet.as_deref().unwrap_or(own_sheet);
-        if !sheet.eq_ignore_ascii_case(target_sheet) || count == 0 {
+        if !sheet.eq_ignore_ascii_case(target_sheet) {
             return None;
         }
-        let get = |c: &Corner| match axis {
-            Axis::Row => c.row,
-            Axis::Column => c.col,
+        let set = |mut c: Corner, row: i32, col: i32| {
+            c.row = c.row.map(|(_, abs)| (row, abs));
+            c.col = c.col.map(|(_, abs)| (col, abs));
+            c
         };
-        let set = |c: &mut Corner, v: Option<(i32, bool)>| match axis {
-            Axis::Row => c.row = v,
-            Axis::Column => c.col = v,
+        let gone = || Some("#REF!".to_string());
+        let Some(b) = r.b else {
+            let (Some((row, _)), Some((col, _))) = (r.a.row, r.a.col) else { return None };
+            let Some((row, col)) = shift.cell(row, col) else { return gone() };
+            return Some(render(r, set(r.a, row, col), None));
         };
-        let mut a = r.a;
-        let mut b = r.b;
-        if count > 0 {
-            for c in std::iter::once(&mut a).chain(b.iter_mut()) {
-                if let Some((v, abs)) = get(c) {
-                    if v >= at {
-                        set(c, Some((v + count, abs)));
-                    }
-                }
-            }
-            return Some(render(r, a, b));
-        }
-        let n = -count;
-        let del_end = at + n - 1;
-        let shift = |v: i32| if v > del_end { v - n } else { v };
-        match b {
-            None => {
-                if let Some((v, abs)) = get(&a) {
-                    if (at..=del_end).contains(&v) {
-                        return Some("#REF!".to_string());
-                    }
-                    set(&mut a, Some((shift(v), abs)));
-                }
-                Some(render(r, a, None))
-            }
-            Some(mut bb) => {
-                let (Some((v0, abs0)), Some((v1, abs1))) = (get(&a), get(&bb)) else {
-                    return None; // whole rows/columns along the other axis
-                };
-                let (lo, hi) = (v0.min(v1), v0.max(v1));
-                if lo >= at && hi <= del_end {
-                    return Some("#REF!".to_string());
-                }
-                let new_lo = if lo >= at && lo <= del_end { at } else { shift(lo) };
-                let new_hi = if hi >= at && hi <= del_end { at - 1 } else { shift(hi) };
-                set(&mut a, Some((new_lo, abs0)));
-                set(&mut bb, Some((new_hi, abs1)));
-                Some(render(r, a, Some(bb)))
-            }
-        }
+        // `A:C` stands for all rows, `2:4` for all columns.
+        let v = |c: Option<(i32, bool)>, whole: i32| c.map_or(whole, |(v, _)| v);
+        let rect = (v(r.a.row, 1), v(r.a.col, 1), v(b.row, LAST_ROW), v(b.col, LAST_COL));
+        let Some((r0, c0, r1, c1)) = shift.range(rect) else { return gone() };
+        Some(render(r, set(r.a, r0, c0), Some(set(b, r1, c1))))
     })
 }
 
@@ -546,21 +523,21 @@ mod tests {
     fn inserted_rows_push_references_down() {
         let f = "=SUMIFS(t[a], t[b], A5) + A2 + SUM(A3:A9)";
         assert_eq!(
-            shift_refs(f, "Sheet1", "Sheet1", Axis::Row, 4, 2),
+            shift_refs(f, "Sheet1", "Sheet1", &CellShift::lines(false, 4, 2)),
             "=SUMIFS(t[a], t[b], A7) + A2 + SUM(A3:A11)"
         );
         // Other sheets are not affected.
-        assert_eq!(shift_refs(f, "Sheet1", "Sheet2", Axis::Row, 4, 2), f);
-        assert_eq!(shift_refs("=Sheet2!B5", "Sheet1", "Sheet2", Axis::Row, 1, 1), "=Sheet2!B6");
+        assert_eq!(shift_refs(f, "Sheet1", "Sheet2", &CellShift::lines(false, 4, 2)), f);
+        assert_eq!(shift_refs("=Sheet2!B5", "Sheet1", "Sheet2", &CellShift::lines(false, 1, 1)), "=Sheet2!B6");
     }
 
     #[test]
     fn deleted_rows_and_columns() {
-        assert_eq!(shift_refs("=A5+A9", "S", "S", Axis::Row, 5, -2), "=#REF!+A7");
-        assert_eq!(shift_refs("=SUM(A3:A9)", "S", "S", Axis::Row, 5, -2), "=SUM(A3:A7)");
-        assert_eq!(shift_refs("=SUM(A5:A6)", "S", "S", Axis::Row, 5, -2), "=SUM(#REF!)");
-        assert_eq!(shift_refs("=D1", "S", "S", Axis::Column, 2, -1), "=C1");
-        assert_eq!(shift_refs("=$D$1", "S", "S", Axis::Column, 2, 1), "=$E$1");
+        assert_eq!(shift_refs("=A5+A9", "S", "S", &CellShift::lines(false, 5, -2)), "=#REF!+A7");
+        assert_eq!(shift_refs("=SUM(A3:A9)", "S", "S", &CellShift::lines(false, 5, -2)), "=SUM(A3:A7)");
+        assert_eq!(shift_refs("=SUM(A5:A6)", "S", "S", &CellShift::lines(false, 5, -2)), "=SUM(#REF!)");
+        assert_eq!(shift_refs("=D1", "S", "S", &CellShift::lines(true, 2, -1)), "=C1");
+        assert_eq!(shift_refs("=$D$1", "S", "S", &CellShift::lines(true, 2, 1)), "=$E$1");
     }
 
     #[test]

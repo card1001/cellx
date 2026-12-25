@@ -1,6 +1,6 @@
 // Pictures over the sheet (삽입 → 그림): drawn, moved and resized like Excel's.
 // Corner handles keep the picture's proportions, side handles stretch it.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Picture } from "../api";
 import { OverlayGeometry } from "../grid/Grid";
 import { normalizeAnchor } from "./Chart";
@@ -24,6 +24,9 @@ export function PictureLayer(props: {
   onSelect(id: number | null): void;
   onChange(p: Picture): void;
   onContextMenu(p: Picture, x: number, y: number): void;
+  /** What a linked picture shows instead of its stored image. */
+  face?(p: Picture): ReactNode;
+  onOpen?(p: Picture): void;
 }) {
   const [, setLoaded] = useState(0);
   const [live, setLive] = useState<Picture | null>(null);
@@ -119,6 +122,7 @@ export function PictureLayer(props: {
             className={`picture-box ${sel ? "selected" : ""}`}
             style={{ left: x, top: y, width: w, height: h }}
             onMouseDown={(e) => begin(p0, "move", e)}
+            onDoubleClick={() => props.onOpen?.(p0)}
             onWheel={(e) => {
               document.querySelector(".grid-scroll")?.dispatchEvent(new WheelEvent("wheel", e.nativeEvent));
             }}
@@ -129,7 +133,7 @@ export function PictureLayer(props: {
               props.onContextMenu(p0, e.clientX, e.clientY);
             }}
           >
-            {url && <img src={url} alt={p0.name} draggable={false} />}
+            {(p0.link && props.face?.(p0)) || (url && <img src={url} alt={p0.name} draggable={false} />)}
             {sel &&
               ["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((m) => (
                 <span key={m} className={`chart-handle h-${m}`} onMouseDown={(e) => begin(p0, m, e)} />

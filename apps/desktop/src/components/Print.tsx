@@ -2,10 +2,11 @@
 // (automatic and manual, down then over), print titles, page numbers and charts.
 // The system print dialog also saves PDF.
 import { tr, formatLocaleDate, formatLocaleTime, getActiveLocale } from "../i18n";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SlicerView, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
+import { CfMarks, hidesValue } from "../cfMarks";
 import { specialFillCss } from "../grid/cellFill";
 import { needsLayout } from "../grid/cellText";
 import { hasCellDrawing, PrintCellDrawing } from "./PrintCell";
@@ -31,7 +32,7 @@ export interface PrintJob {
   font: [string, number];
   charts: { chart: Chart; data: ChartData }[];
   /** Pictures with their image data. */
-  pictures: { picture: Picture; url: string }[];
+  pictures: { picture: Picture; url: string; /** A linked picture's live contents. */ face?: React.ReactNode }[];
   shapes?: Shape[];
   /** Slicers and timelines; `firstRow`/`timelineAt` are how far they are scrolled. */
   slicers?: (SlicerView & { firstRow?: number; timelineAt?: number })[];
@@ -265,6 +266,17 @@ function CellText(props: { style?: CellStyle; children: string }) {
   );
 }
 
+/** A cell's data bar and icons, behind its text. */
+function CellMarks(props: { style: CellStyle; w: number; h: number; family: string }) {
+  // Several sheets can be in one print: a cell's address is not unique.
+  const id = useId();
+  return (
+    <svg className="print-marks" width={props.w} height={props.h}>
+      <CfMarks style={props.style} x={0} y={0} w={props.w} h={props.h} id={id} family={props.family} />
+    </svg>
+  );
+}
+
 /**
  * The merged cells as one page shows them: only the rows and columns it draws,
  * keyed by the first of those (`r`/`c` stay the merge's own top left).
@@ -397,7 +409,8 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     const h = m ? cellSpan(m.rows, rowsToDraw, job.rowHeight, r) : job.rowHeight(r);
                     const span = m ? undefined : centerSpan(job, r, c, colsToDraw);
                     const over = overflow.anchors.get(c);
-                    const spilled = overflow.sources.has(c);
+                    // A bar or icon can stand in place of the value.
+                    const spilled = overflow.sources.has(c) || hidesValue(st);
                     const shownText = cell && !m ? fittedText(job, cell, w) : (cell?.text ?? "");
                     const css = cellCss(cell?.checkbox === undefined ? cell?.style : { align: "center", ...cell.style }, !!cell?.numeric, job.font, setup.gridlines, [w, h]);
                     // Gridlines stay out of a text that runs over them, as on screen.
@@ -405,6 +418,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
                     if (setup.gridlines && overflow.noRight.has(c) && !st?.border_right) css.borderRight = "1px solid transparent";
                     return (
                       <td key={c} rowSpan={m?.rows} colSpan={m?.cols} style={{ ...css, ...(over || (span && span > w) ? { overflow: "visible" } : {}) }}>
+                        {own && (st?.bar || st?.icon) && <CellMarks style={st} w={w} h={h} family={job.font[0]} />}
                         {(cell?.runs || hasCellDrawing(st)) && (
                           <PrintCellDrawing style={st ?? {}} runs={cell?.runs} text={own && !spilled && cell?.checkbox === undefined ? (cell?.text ?? "") : ""} general={m ? undefined : cell?.general} numeric={cell?.numeric} error={cell?.error} merged={!!m} base={job.font} w={w} h={h} span={span} />
                         )}

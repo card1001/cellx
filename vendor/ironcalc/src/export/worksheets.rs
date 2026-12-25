@@ -21,6 +21,7 @@
 //! ```
 //! Formula in F6 would then be 'A6+C6'
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use itertools::Itertools;
 
@@ -48,12 +49,20 @@ fn get_range_str(row: i32, column: i32, width: i32, height: i32) -> Option<Strin
     Some(format!("{}{}:{}{}", column1, row, column2, row2))
 }
 
-fn get_cell_style_attribute(s: i32) -> String {
-    if s == 0 {
-        "".to_string()
-    } else {
-        format!(" s=\"{s}\"")
+/// CellX: written in place, without a string of its own.
+struct StyleAttribute(i32);
+
+impl std::fmt::Display for StyleAttribute {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.0 {
+            0 => Ok(()),
+            s => write!(f, " s=\"{s}\""),
+        }
     }
+}
+
+fn get_cell_style_attribute(s: i32) -> StyleAttribute {
+    StyleAttribute(s)
 }
 
 /// The links of the worksheet sorted by (row, column) so that both the
@@ -171,14 +180,14 @@ const MAX_FORMULA_LENGTH: usize = 8192;
 /// array of their results. The cells it spills into are saved as values anyway.
 fn value_of_long_array(
     cell: &Cell,
-    sheet: String,
+    worksheet: &Worksheet,
     row: i32,
     column: i32,
     parsed_formulas: &[(std::sync::Arc<Node>, StaticResult)],
 ) -> Option<Cell> {
     let Cell::ArrayFormula { f, s, v, .. } = cell else { return None };
     let (node, _) = parsed_formulas.get(*f as usize)?;
-    let text = to_excel_array_formula_string(node, &CellReferenceRC { sheet, row, column });
+    let text = to_excel_array_formula_string(node, &CellReferenceRC { sheet: worksheet.get_name(), row, column });
     if text.encode_utf16().count() <= MAX_FORMULA_LENGTH {
         return None;
     }
@@ -217,7 +226,6 @@ pub(crate) fn get_worksheet_xml(
     // CellX: see `shared_strings::used_strings`.
     used_strings: &[Option<usize>],
 ) -> String {
-    let mut sheet_data_str: Vec<String> = vec![];
     let mut cols_str: Vec<String> = vec![];
     let mut merged_cells_str: Vec<String> = vec![];
 
@@ -251,23 +259,49 @@ pub(crate) fn get_worksheet_xml(
         row_style_dict.insert(row.r, row.clone());
     }
 
+    let mut sheet_data = String::new();
+    let mut column_names: Vec<String> = vec![];
     // A row with no cells is still written when it has a height or is hidden.
     let mut row_indices = worksheet.sheet_data.rows();
     row_indices.extend(row_style_dict.keys());
     row_indices.sort_unstable();
     row_indices.dedup();
     for row_index in row_indices {
-        let mut row_data_str: Vec<String> = vec![];
+        let row_style_str = match row_style_dict.get(&row_index) {
+            Some(row_style) => {
+                let hidden_str = if row_style.hidden {
+                    r#" hidden="1""#
+                } else {
+                    ""
+                };
+                format!(
+                    r#" s="{}" ht="{}" customHeight="{}" customFormat="{}"{}"#,
+                    row_style.s,
+                    row_style.height,
+                    i32::from(row_style.custom_height),
+                    i32::from(row_style.custom_format),
+                    hidden_str,
+                )
+            }
+            None => "".to_string(),
+        };
+        let _ = write!(sheet_data, "<row r=\"{row_index}\"{row_style_str}>");
         for (column_index, cell) in worksheet.sheet_data.cells_in_row(row_index) {
-            let column_name = number_to_column(column_index).unwrap();
-            let cell_name = format!("{column_name}{row_index}");
+            // CellX: the cells are written straight into the text of the sheet;
+            // a million of them made several million short-lived strings.
+            if column_names.len() < column_index as usize {
+                for c in column_names.len() as i32 + 1..=column_index {
+                    column_names.push(number_to_column(c).unwrap());
+                }
+            }
+            let cell_name = format_args!("{}{row_index}", column_names[column_index as usize - 1]);
             // CellX: Excel does not open a file with a longer formula.
-            let as_value = value_of_long_array(&cell, worksheet.get_name(), row_index, column_index, parsed_formulas);
+            let as_value = value_of_long_array(&cell, worksheet, row_index, column_index, parsed_formulas);
             match as_value.as_ref().unwrap_or(&*cell) {
                 Cell::EmptyCell { s } => {
                     // they only hold the style
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!("<c r=\"{cell_name}\"{style}/>"));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\"{style}/>");
                 }
                 Cell::BooleanCell { v, s }
                 | Cell::SpillCell {
@@ -280,9 +314,7 @@ pub(crate) fn get_worksheet_xml(
                     // </c>
                     let b = i32::from(*v);
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"b\"{style}><v>{b}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"b\"{style}><v>{b}</v></c>");
                 }
                 Cell::NumberCell { v, s }
                 | Cell::SpillCell {
@@ -295,7 +327,7 @@ pub(crate) fn get_worksheet_xml(
                     //     <v>3</v>
                     // </c>
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!("<c r=\"{cell_name}\"{style}><v>{v}</v></c>"));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\"{style}><v>{v}</v></c>");
                 }
                 Cell::ErrorCell { ei, s }
                 | Cell::SpillCell {
@@ -304,9 +336,7 @@ pub(crate) fn get_worksheet_xml(
                     ..
                 } => {
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><v>{ei}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"e\"{style}><v>{ei}</v></c>");
                 }
                 Cell::SharedString { si, s } => {
                     // Example:
@@ -320,9 +350,7 @@ pub(crate) fn get_worksheet_xml(
                         .copied()
                         .flatten()
                         .unwrap_or_default();
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"s\"{style}><v>{si}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"s\"{style}><v>{si}</v></c>");
                 }
                 Cell::CellFormula {
                     v: FormulaValue::Unevaluated,
@@ -353,9 +381,7 @@ pub(crate) fn get_worksheet_xml(
                         &parsed_formulas[*f as usize].0,
                     );
                     let b = i32::from(*v);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"b\"{style}><f>{formula}</f><v>{b}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"b\"{style}><f>{formula}</f><v>{b}</v></c>");
                 }
                 Cell::CellFormula {
                     f,
@@ -374,9 +400,7 @@ pub(crate) fn get_worksheet_xml(
                         &parsed_formulas[*f as usize].0,
                     );
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\"{style}><f>{formula}</f><v>{v}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\"{style}><f>{formula}</f><v>{v}</v></c>");
                 }
                 Cell::CellFormula {
                     f,
@@ -395,9 +419,7 @@ pub(crate) fn get_worksheet_xml(
                     );
                     let style = get_cell_style_attribute(*s);
                     let escaped_v = escape_xml(v);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"str\"{style}><f>{formula}</f><v>{escaped_v}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"str\"{style}><f>{formula}</f><v>{escaped_v}</v></c>");
                 }
                 Cell::CellFormula {
                     f,
@@ -415,9 +437,7 @@ pub(crate) fn get_worksheet_xml(
                         &parsed_formulas[*f as usize].0,
                     );
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><f>{formula}</f><v>{ei}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"e\"{style}><f>{formula}</f><v>{ei}</v></c>");
                 }
                 Cell::SpillCell {
                     v: SpillValue::Text(v),
@@ -430,9 +450,7 @@ pub(crate) fn get_worksheet_xml(
                     // </c>
                     let style = get_cell_style_attribute(*s);
                     let escaped_v = escape_xml(v);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"str\"{style}><v>{escaped_v}</v></c>"
-                    ));
+                    let _ = write!(sheet_data, "<c r=\"{cell_name}\" t=\"str\"{style}><v>{escaped_v}</v></c>");
                 }
                 // The difference between dynamic and array formulas is that dynamic formulas have cm="1"
                 Cell::ArrayFormula {
@@ -471,9 +489,7 @@ pub(crate) fn get_worksheet_xml(
                     } else {
                         ""
                     };
-                    row_data_str.push(format!(
-                        r#"<c r="{cell_name}"{style} t="b"{cm}><f t="array" ref="{range}">{formula}</f><v>{b}</v></c>"#
-                    ));
+                    let _ = write!(sheet_data, r#"<c r="{cell_name}"{style} t="b"{cm}><f t="array" ref="{range}">{formula}</f><v>{b}</v></c>"#);
                 }
                 Cell::ArrayFormula {
                     f,
@@ -510,9 +526,7 @@ pub(crate) fn get_worksheet_xml(
                     } else {
                         ""
                     };
-                    row_data_str.push(format!(
-                        r#"<c r="{cell_name}"{style}{cm}><f t="array" ref="{range}">{formula}</f><v>{v}</v></c>"#
-                    ));
+                    let _ = write!(sheet_data, r#"<c r="{cell_name}"{style}{cm}><f t="array" ref="{range}">{formula}</f><v>{v}</v></c>"#);
                 }
                 Cell::ArrayFormula {
                     f,
@@ -550,9 +564,7 @@ pub(crate) fn get_worksheet_xml(
                     } else {
                         ""
                     };
-                    row_data_str.push(format!(
-                        r#"<c r="{cell_name}"{style} t="str"{cm}><f t="array" ref="{range}">{formula}</f><v>{escaped_v}</v></c>"#
-                    ));
+                    let _ = write!(sheet_data, r#"<c r="{cell_name}"{style} t="str"{cm}><f t="array" ref="{range}">{formula}</f><v>{escaped_v}</v></c>"#);
                 }
                 Cell::ArrayFormula {
                     f,
@@ -589,36 +601,12 @@ pub(crate) fn get_worksheet_xml(
                     } else {
                         ""
                     };
-                    row_data_str.push(format!(
-                        r#"<c r="{cell_name}"{style} t="e"{cm}><f t="array" ref="{range}">{formula}</f><v>{ei}</v></c>"#
-                    ));
+                    let _ = write!(sheet_data, r#"<c r="{cell_name}"{style} t="e"{cm}><f t="array" ref="{range}">{formula}</f><v>{ei}</v></c>"#);
                 }
             }
         }
-        let row_style_str = match row_style_dict.get(&row_index) {
-            Some(row_style) => {
-                let hidden_str = if row_style.hidden {
-                    r#" hidden="1""#
-                } else {
-                    ""
-                };
-                format!(
-                    r#" s="{}" ht="{}" customHeight="{}" customFormat="{}"{}"#,
-                    row_style.s,
-                    row_style.height,
-                    i32::from(row_style.custom_height),
-                    i32::from(row_style.custom_format),
-                    hidden_str,
-                )
-            }
-            None => "".to_string(),
-        };
-        sheet_data_str.push(format!(
-            "<row r=\"{row_index}\"{row_style_str}>{}</row>",
-            row_data_str.join("")
-        ))
+        sheet_data.push_str("</row>");
     }
-    let sheet_data = sheet_data_str.join("");
 
     for merged_cell in &worksheet.merged_cells {
         let first_column = number_to_column(merged_cell.column).unwrap_or("A".to_string());

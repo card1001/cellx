@@ -1,3 +1,4 @@
+use crate::cell_shift::CellShift;
 use crate::cf_types::{CfRule, Cfvo};
 use crate::constants::{LAST_COLUMN, LAST_ROW};
 use crate::cut_paste::cf_sqref_anchor;
@@ -10,12 +11,13 @@ use crate::expressions::utils;
 use crate::language::get_default_language;
 use crate::locale::get_default_locale;
 use crate::model::{CellStructure, Model};
+use crate::row_insert::FormulaBefore;
 use crate::types::{ArrayKind, Cell, Link, MergedCell, Worksheet};
 
 /// Applies `map` to the (row, column) key of every link in the worksheet, so
 /// that links follow their cells when rows or columns are inserted, deleted or
 /// moved: `Some((row, column))` moves the link there, `None` removes it.
-fn displace_links<F>(worksheet: &mut Worksheet, map: F)
+pub(crate) fn displace_links<F>(worksheet: &mut Worksheet, map: F)
 where
     F: Fn(i32, i32) -> Option<(i32, i32)>,
 {
@@ -30,7 +32,7 @@ where
 /// of every merged cell of the worksheet, so that merged ranges follow their
 /// cells when rows or columns are inserted, deleted or moved. `None` removes
 /// the merged cell; ranges reduced to a single cell are removed as well.
-fn displace_merged_cells<F>(worksheet: &mut Worksheet, map: F)
+pub(crate) fn displace_merged_cells<F>(worksheet: &mut Worksheet, map: F)
 where
     F: Fn(i32, i32, i32, i32) -> Option<(i32, i32, i32, i32)>,
 {
@@ -254,33 +256,23 @@ fn displace_cf_formula_str(
     }
 }
 
-fn displace_cfvo(
-    parser: &mut ExprParser<'_>,
-    cfvo: Cfvo,
-    context: &CellReferenceRC,
-    data: &DisplaceData,
-) -> Cfvo {
+fn map_cfvo(cfvo: Cfvo, map: &mut dyn FnMut(String) -> String) -> Cfvo {
     if let Cfvo::Formula(f) = cfvo {
-        Cfvo::Formula(displace_cf_formula_str(parser, &f, context, data))
+        Cfvo::Formula(map(f))
     } else {
         cfvo
     }
 }
 
-/// Displaces all formula fields inside a `CfRule`.
-fn displace_cf_rule_formulas(
-    parser: &mut ExprParser<'_>,
-    rule: CfRule,
-    context: &CellReferenceRC,
-    data: &DisplaceData,
-) -> CfRule {
+/// Applies `map` to all formula fields inside a `CfRule`.
+pub(crate) fn map_cf_rule_formulas(rule: CfRule, map: &mut dyn FnMut(String) -> String) -> CfRule {
     match rule {
         CfRule::Formula {
             formula,
             dxf_id,
             stop_if_true,
         } => CfRule::Formula {
-            formula: displace_cf_formula_str(parser, &formula, context, data),
+            formula: map(formula),
             dxf_id,
             stop_if_true,
         },
@@ -292,8 +284,8 @@ fn displace_cf_rule_formulas(
             stop_if_true,
         } => CfRule::CellIs {
             operator,
-            formula: displace_cf_formula_str(parser, &formula, context, data),
-            formula2: formula2.map(|f| displace_cf_formula_str(parser, &f, context, data)),
+            formula: map(formula),
+            formula2: formula2.map(|f| map(f)),
             dxf_id,
             stop_if_true,
         },
@@ -301,7 +293,7 @@ fn displace_cf_rule_formulas(
             thresholds: thresholds
                 .into_iter()
                 .map(|mut t| {
-                    t.cfvo = displace_cfvo(parser, t.cfvo, context, data);
+                    t.cfvo = map_cfvo(t.cfvo, map);
                     t
                 })
                 .collect(),
@@ -314,8 +306,8 @@ fn displace_cf_rule_formulas(
             is_gradient,
             show_value,
         } => CfRule::DataBar {
-            min: min.map(|c| displace_cfvo(parser, c, context, data)),
-            max: max.map(|c| displace_cfvo(parser, c, context, data)),
+            min: min.map(|c| map_cfvo(c, map)),
+            max: max.map(|c| map_cfvo(c, map)),
             positive_color,
             negative_color,
             is_gradient,
@@ -328,7 +320,7 @@ fn displace_cf_rule_formulas(
             thresholds: thresholds
                 .into_iter()
                 .map(|mut t| {
-                    t.cfvo = displace_cfvo(parser, t.cfvo, context, data);
+                    t.cfvo = map_cfvo(t.cfvo, map);
                     t
                 })
                 .collect(),
@@ -344,7 +336,7 @@ fn displace_cf_rule_formulas(
             color,
             thresholds: thresholds
                 .into_iter()
-                .map(|(cfvo, strict)| (displace_cfvo(parser, cfvo, context, data), strict))
+                .map(|(cfvo, strict)| (map_cfvo(cfvo, map), strict))
                 .collect(),
             show_value,
         },
@@ -354,7 +346,7 @@ fn displace_cf_rule_formulas(
 }
 
 impl<'a> Model<'a> {
-    pub(crate) fn shift_cell_formula(
+    fn shift_cell_formula(
         &mut self,
         sheet: u32,
         row: i32,
@@ -437,8 +429,9 @@ impl<'a> Model<'a> {
                 row: anchor_row,
                 column: anchor_col,
             };
-            let new_rule =
-                displace_cf_rule_formulas(&mut self.parser, rule, &context, displace_data);
+            let new_rule = map_cf_rule_formulas(rule, &mut |f| {
+                displace_cf_formula_str(&mut self.parser, &f, &context, displace_data)
+            });
             self.workbook.worksheets[sheet as usize].conditional_formatting[idx].range = new_range;
             self.workbook.worksheets[sheet as usize].conditional_formatting[idx].cf_rule = new_rule;
         }
@@ -614,12 +607,18 @@ impl<'a> Model<'a> {
     /// * `sheet` - The sheet number to retrieve columns from.
     /// * `column` - The index at which the new columns should be inserted.
     /// * `column_count` - The number of columns to insert.
-    pub fn insert_columns(
+    pub fn insert_columns(&mut self, sheet: u32, column: i32, column_count: i32) -> Result<(), String> {
+        self.insert_columns_logged(sheet, column, column_count).map(drop)
+    }
+
+    /// CellX: like [`Model::insert_columns`]; returns the formulas that taking it back
+    /// would not turn into what they were (see `displace_references`).
+    pub(crate) fn insert_columns_logged(
         &mut self,
         sheet: u32,
         column: i32,
         column_count: i32,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FormulaBefore>, String> {
         if column_count <= 0 {
             return Err("Cannot add a negative number of cells :)".to_string());
         }
@@ -637,12 +636,13 @@ impl<'a> Model<'a> {
                     .to_string(),
             );
         }
+        let shift = CellShift::lines(true, column, column_count);
         self.reset_dynamic_array_spills(sheet)?;
         // Merged ranges are remapped at the end; take them out so the cell moves
         // (which go through `set_user_input`) do not trip the covered-cell guard.
         let merged_cells = std::mem::take(&mut self.workbook.worksheet_mut(sheet)?.merged_cells);
         // Move cells (CellX: as they are, see `row_insert`)
-        self.move_columns_right(sheet, column, column_count)?;
+        self.move_band(sheet, &shift)?;
 
         // Links move with their cells
         displace_links(self.workbook.worksheet_mut(sheet)?, |r, c| {
@@ -676,18 +676,7 @@ impl<'a> Model<'a> {
         );
 
         // Update all formulas in the workbook
-        let disp = DisplaceData::Column {
-            sheet,
-            column,
-            delta: column_count,
-        };
-        self.displace_for_row_shift(crate::row_insert::RowShift {
-            sheet,
-            row: column,
-            count: column_count,
-            columns: true,
-        })?;
-        self.displace_cf_ranges(sheet, &disp);
+        let lost = self.displace_references(sheet, &shift)?;
 
         // In the list of columns:
         // * Keep all the columns to the left
@@ -716,7 +705,7 @@ impl<'a> Model<'a> {
 
         worksheet.cols = new_columns;
 
-        Ok(())
+        Ok(lost)
     }
 
     /// Deletes one or more columns from the model starting at the specified index.
@@ -726,12 +715,18 @@ impl<'a> Model<'a> {
     /// * `sheet` - The sheet number to retrieve columns from.
     /// * `column` - The index of the first column to delete.
     /// * `count` - The number of columns to delete.
-    pub fn delete_columns(
+    pub fn delete_columns(&mut self, sheet: u32, column: i32, column_count: i32) -> Result<(), String> {
+        self.delete_columns_logged(sheet, column, column_count).map(drop)
+    }
+
+    /// CellX: like [`Model::delete_columns`]; returns the formulas that taking it back
+    /// would not turn into what they were (see `displace_references`).
+    pub(crate) fn delete_columns_logged(
         &mut self,
         sheet: u32,
         column: i32,
         column_count: i32,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<FormulaBefore>, String> {
         if column_count <= 0 {
             return Err("Please use insert columns instead".to_string());
         }
@@ -747,6 +742,7 @@ impl<'a> Model<'a> {
             );
         }
 
+        let shift = CellShift::lines(true, column, -column_count);
         self.reset_dynamic_array_spills(sheet)?;
         // Merged ranges are remapped at the end; take them out so the cell moves
         // (which go through `set_user_input`) do not trip the covered-cell guard.
@@ -757,7 +753,7 @@ impl<'a> Model<'a> {
         let column_end = column + column_count - 1;
 
         // Move cells (CellX: as they are, see `row_insert`)
-        self.move_columns_left(sheet, column_start, column_count)?;
+        self.move_band(sheet, &shift)?;
         // Links move with their cells; the links of the deleted columns are removed
         displace_links(self.workbook.worksheet_mut(sheet)?, |r, c| {
             if c < column_start {
@@ -796,18 +792,7 @@ impl<'a> Model<'a> {
         );
 
         // Update all formulas in the workbook
-        let disp = DisplaceData::Column {
-            sheet,
-            column,
-            delta: -column_count,
-        };
-        self.displace_for_row_shift(crate::row_insert::RowShift {
-            sheet,
-            row: column_start,
-            count: -column_count,
-            columns: true,
-        })?;
-        self.displace_cf_ranges(sheet, &disp);
+        let lost = self.displace_references(sheet, &shift)?;
         let worksheet = &mut self.workbook.worksheet_mut(sheet)?;
 
         // deletes all the column styles
@@ -867,7 +852,7 @@ impl<'a> Model<'a> {
         }
         worksheet.cols = new_columns;
 
-        Ok(())
+        Ok(lost)
     }
 
     // Returns true if inserting rows at `row` would not split any array formula.
@@ -993,6 +978,12 @@ impl<'a> Model<'a> {
     /// * `row` - The index at which the new rows should be inserted.
     /// * `row_count` - The number of rows to insert.
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
+        self.insert_rows_logged(sheet, row, row_count).map(drop)
+    }
+
+    /// CellX: like [`Model::insert_rows`]; returns the formulas that taking it back
+    /// would not turn into what they were (see `displace_references`).
+    pub(crate) fn insert_rows_logged(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<Vec<FormulaBefore>, String> {
         if row_count <= 0 {
             return Err("Cannot add a negative number of cells :)".to_string());
         }
@@ -1009,12 +1000,13 @@ impl<'a> Model<'a> {
             );
         }
 
+        let shift = CellShift::lines(false, row, row_count);
         self.reset_dynamic_array_spills(sheet)?;
         // Merged ranges are remapped at the end; take them out so the cell moves
         // (which go through `set_user_input`) do not trip the covered-cell guard.
         let merged_cells = std::mem::take(&mut self.workbook.worksheet_mut(sheet)?.merged_cells);
         // Move cells (CellX: as they are, see `row_insert`)
-        self.move_rows_down(sheet, row, row_count)?;
+        self.move_band(sheet, &shift)?;
         // In the list of rows styles:
         // * Add all rows above the rows we are inserting unchanged
         // * Shift the ones below
@@ -1063,20 +1055,9 @@ impl<'a> Model<'a> {
         );
 
         // Update all formulas in the workbook
-        let disp = DisplaceData::Row {
-            sheet,
-            row,
-            delta: row_count,
-        };
-        self.displace_for_row_shift(crate::row_insert::RowShift {
-            sheet,
-            row,
-            count: row_count,
-            columns: false,
-        })?;
-        self.displace_cf_ranges(sheet, &disp);
+        let lost = self.displace_references(sheet, &shift)?;
 
-        Ok(())
+        Ok(lost)
     }
 
     /// Deletes one or more rows from the model starting at the specified index.
@@ -1087,6 +1068,12 @@ impl<'a> Model<'a> {
     /// * `row` - The index of the first row to delete.
     /// * `row_count` - The number of rows to delete.
     pub fn delete_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
+        self.delete_rows_logged(sheet, row, row_count).map(drop)
+    }
+
+    /// CellX: like [`Model::delete_rows`]; returns the formulas that taking it back
+    /// would not turn into what they were (see `displace_references`).
+    pub(crate) fn delete_rows_logged(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<Vec<FormulaBefore>, String> {
         if row_count <= 0 {
             return Err("Please use insert rows instead".to_string());
         }
@@ -1100,12 +1087,13 @@ impl<'a> Model<'a> {
             return Err("Cannot delete rows because that would break an array formula".to_string());
         }
 
+        let shift = CellShift::lines(false, row, -row_count);
         self.reset_dynamic_array_spills(sheet)?;
         // Merged ranges are remapped at the end; take them out so the cell moves
         // (which go through `set_user_input`) do not trip the covered-cell guard.
         let merged_cells = std::mem::take(&mut self.workbook.worksheet_mut(sheet)?.merged_cells);
         // Move cells (CellX: as they are, see `row_insert`)
-        self.move_rows_up(sheet, row, row_count)?;
+        self.move_band(sheet, &shift)?;
         // In the list of rows styles:
         // * Add all rows above the rows we are deleting unchanged
         // * Skip all those we are deleting
@@ -1160,19 +1148,9 @@ impl<'a> Model<'a> {
             },
         );
 
-        let disp = DisplaceData::Row {
-            sheet,
-            row,
-            delta: -row_count,
-        };
-        self.displace_for_row_shift(crate::row_insert::RowShift {
-            sheet,
-            row,
-            count: -row_count,
-            columns: false,
-        })?;
-        self.displace_cf_ranges(sheet, &disp);
-        Ok(())
+        // Update all formulas in the workbook
+        let lost = self.displace_references(sheet, &shift)?;
+        Ok(lost)
     }
 
     // Inner column move: no boundary/can check, no spill reset.
