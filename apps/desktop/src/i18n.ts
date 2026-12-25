@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 export const LOCALES = ["ko-KR", "en-US", "ja-JP", "zh-CN", "zh-TW"] as const;
@@ -4581,6 +4581,24 @@ const dictionary: Record<Locale, Record<string, string>> = {
   "zh-TW": traditionalChinese,
 };
 
+/** In a build the dictionaries are files of their own (`splitTranslations.ts`):
+ * these read them. Empty in tests and on the dev server, where they are above. */
+const dictionaryFiles: Partial<Record<Locale, () => Promise<{ default: Record<string, string> }>>> = {};
+
+/** Reads what a language needs: its dictionary, and the English one behind it. */
+export async function loadLocale(locale: Locale): Promise<void> {
+  if (locale === "ko-KR") return;
+  const needed: Locale[] = locale === "en-US" ? ["en-US"] : [locale, "en-US"];
+  await Promise.all(
+    needed.map(async (l) => {
+      const file = dictionaryFiles[l];
+      if (!file) return;
+      Object.assign(dictionary[l], (await file()).default);
+      delete dictionaryFiles[l];
+    }),
+  );
+}
+
 export function translate(locale: Locale, key: MessageKey): string {
   return messages[locale][key] ?? messages["en-US"][key];
 }
@@ -4644,22 +4662,30 @@ export function formatLocaleTime(value: Date | number, locale: Locale, options?:
   return new Intl.DateTimeFormat(locale, options ?? { hour: "2-digit", minute: "2-digit" }).format(value);
 }
 
+/** The language picked before, or the first one. */
+export function savedLocale(): Locale {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved && LOCALES.includes(saved as Locale) ? (saved as Locale) : DEFAULT_LOCALE;
+  } catch {
+    return DEFAULT_LOCALE;
+  }
+}
+
 export function useI18n() {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      const initial = saved && LOCALES.includes(saved as Locale) ? (saved as Locale) : DEFAULT_LOCALE;
-      activeLocale = initial;
-      return initial;
-    } catch {
-      activeLocale = DEFAULT_LOCALE;
-      return DEFAULT_LOCALE;
-    }
-  });
+  const [locale, setLocaleState] = useState<Locale>(() => (activeLocale = savedLocale()));
+  const wanted = useRef(locale);
 
   const setLocale = (next: Locale) => {
-    activeLocale = next;
-    setLocaleState(next);
+    wanted.current = next;
+    const show = () => {
+      // Another language may have been picked while this one was read.
+      if (wanted.current !== next) return;
+      activeLocale = next;
+      setLocaleState(next);
+    };
+    // A file that cannot be read leaves the labels in Korean.
+    loadLocale(next).then(show, show);
   };
 
   useEffect(() => {
