@@ -2,7 +2,7 @@
 // (automatic and manual, down then over), print titles, page numbers and charts.
 // The system print dialog also saves PDF.
 import { tr, formatLocaleDate, formatLocaleTime, getActiveLocale } from "../i18n";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CellStyle, CellView, Chart, ChartData, PageMargins, PageSetup, Picture, Shape, SlicerView, SparklineView } from "../api";
 import { fontCss } from "../grid/Grid";
@@ -281,7 +281,7 @@ function pageMerges(merges: Merge[], rows: number[], cols: number[]) {
 }
 
 /** One printed page. */
-export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Pagination; index: number }) {
+export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Pagination; index: number; pages?: number; pageName?: string }) {
   const { job, setup, pag } = props;
   const [rp, cp] = pag.order[props.index];
   const [ra, rb] = pag.rowPages[rp];
@@ -324,11 +324,11 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
   const rows = bands(y, titleR, ra, rb, headH, titleH, open ? job.r1 : null);
   const cols = bands(x, titleC, ca, cb, headW, titleW, open ? job.c1 : null);
   return (
-    <div className="print-page" style={{ width: paper.w, height: paper.h }}>
+    <div className="print-page" style={{ width: paper.w, height: paper.h, page: props.pageName }}>
       {header.some((x) => x) && (
         <div className="print-hf print-header" style={{ top: hf.header, left: px(m.left), right: px(m.right) }}>
           {header.map((x, i) => (
-            <span key={i}>{renderHeaderFooter(x, number, pag.order.length, job.file, job.title)}</span>
+            <span key={i}>{renderHeaderFooter(x, number, props.pages ?? pag.order.length, job.file, job.title)}</span>
           ))}
         </div>
       )}
@@ -382,7 +382,7 @@ export function PageView(props: { job: PrintJob; setup: PageSetup; pag: Paginati
       {footer.some((x) => x) && (
         <div className="print-hf print-footer" style={{ bottom: hf.footer, left: px(m.left), right: px(m.right) }}>
           {footer.map((x, i) => (
-            <span key={i}>{renderHeaderFooter(x, number, pag.order.length, job.file, job.title)}</span>
+            <span key={i}>{renderHeaderFooter(x, number, props.pages ?? pag.order.length, job.file, job.title)}</span>
           ))}
         </div>
       )}
@@ -407,15 +407,44 @@ export function pageCss(setup: PageSetup): string {
   return `@page { size: ${n(p.w)}in ${n(p.h)}in; margin: 0; }`;
 }
 
-/** Every page, for the print dialog; hidden on screen. */
-export function PrintView(props: { job: PrintJob; setup: PageSetup }) {
-  const pag = useMemo(() => paginate(props.job, props.setup), [props.job, props.setup]);
+/**
+ * Page numbers run on from one sheet of a 시트 그룹 to the next, and &N counts
+ * them all, unless a sheet sets its own first page number.
+ */
+export function numberSheets(sheets: { job: PrintJob; setup: PageSetup }[]) {
+  let next = 1;
+  const out = sheets.map((s) => {
+    const pag = paginate(s.job, s.setup);
+    const first = s.setup.first_page_number ?? next;
+    next = first + pag.order.length;
+    return { job: s.job, setup: { ...s.setup, first_page_number: first }, pag };
+  });
+  return { sheets: out, pages: out.reduce((n, s) => n + s.pag.order.length, 0) };
+}
+
+/** Every page, for the print dialog; hidden on screen. `sheets`: a 시트 그룹, each with its own paper. */
+export function PrintView(props: { job: PrintJob; setup: PageSetup; sheets?: { job: PrintJob; setup: PageSetup }[] }) {
+  const one = useMemo(() => paginate(props.job, props.setup), [props.job, props.setup]);
+  const all = useMemo(() => (props.sheets ? numberSheets(props.sheets) : null), [props.sheets]);
   return createPortal(
     <div id="print-root">
-      <style>{pageCss(props.setup)}</style>
-      {pag.order.map((_, i) => (
-        <PageView key={i} job={props.job} setup={props.setup} pag={pag} index={i} />
-      ))}
+      {all ? (
+        all.sheets.map((s, n) => (
+          <Fragment key={n}>
+            <style>{pageCss(s.setup).replace("@page", `@page cellx-sheet-${n}`)}</style>
+            {s.pag.order.map((_, i) => (
+              <PageView key={i} job={s.job} setup={s.setup} pag={s.pag} index={i} pages={all.pages} pageName={`cellx-sheet-${n}`} />
+            ))}
+          </Fragment>
+        ))
+      ) : (
+        <>
+          <style>{pageCss(props.setup)}</style>
+          {one.order.map((_, i) => (
+            <PageView key={i} job={props.job} setup={props.setup} pag={one} index={i} />
+          ))}
+        </>
+      )}
     </div>,
     document.body,
   );
@@ -427,6 +456,8 @@ export function PrintPreviewDialog(props: {
   setup: PageSetup;
   hasSelection: boolean;
   selectionOnly: boolean;
+  /** Sheets of the 시트 그룹 that print together (0 without one). */
+  groupCount?: number;
   onScope(selection: boolean): void;
   onChange(s: PageSetup): void;
   onPrint(): void;
@@ -450,6 +481,11 @@ export function PrintPreviewDialog(props: {
           <button className="primary big-print" onClick={props.onPrint}>
             🖨 {tr("인쇄")}
           </button>
+          {!!props.groupCount && (
+            <div className="hint">
+              {tr("선택한 시트를 모두 인쇄합니다. 미리 보기는 활성 시트만 보여 줍니다.")} ({props.groupCount})
+            </div>
+          )}
           <label>
             {tr("인쇄 대상")}
             <select value={props.selectionOnly ? "s" : "a"} onChange={(e) => props.onScope(e.target.value === "s")}>

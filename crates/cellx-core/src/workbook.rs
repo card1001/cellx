@@ -768,6 +768,11 @@ impl Workbook {
 
     /// Takes back what was written since `begin`, for an action that failed part way.
     pub(crate) fn roll_back(&mut self, start: (usize, Side)) {
+        // Inside [`Self::as_one_step`] the whole step is taken back there
+        // (`begin` returned no side state to restore here).
+        if self.in_step {
+            return;
+        }
         let steps = self.um.undo_depth().saturating_sub(start.0);
         for _ in 0..steps {
             let _ = self.um.undo();
