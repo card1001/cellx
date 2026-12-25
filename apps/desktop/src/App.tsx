@@ -1,3 +1,4 @@
+import { extendToText } from "./components/printSpill";
 import { ThemePicker } from "./components/ThemePicker";
 import { getActiveLocale, tr } from "./i18n";
 import { DataJobProgress } from "./components/DataJobProgress";
@@ -1734,7 +1735,7 @@ export default function App() {
     const strips = titleStrips(rg, setup?.title_rows, setup?.title_cols);
     const titleCells = (await Promise.all(strips.map((s) => api.viewport(t.index, s.r0, s.c0, s.r1, s.c1)))).flatMap((v) => v.cells);
     const pics = selectionOnly ? [] : await Promise.all(onPictures.map((p) => pictureUrl(p.id).then((url) => ({ picture: p, url })).catch(() => null)));
-    return {
+    const job: PrintJob = {
       title: sheetName(t.index),
       file: infoRef.current?.path?.split(/[\\/]/).pop() ?? "통합 문서1",
       r0: rg.r0,
@@ -1752,6 +1753,8 @@ export default function App() {
       slicers: selectionOnly ? [] : onSlicers.map((v) => ({ ...v, firstRow: slicerFirstRow(v.slicer), timelineAt: timelineScroll(v.slicer) })),
       sparklines: onSparklines,
     };
+    // Without a print area the range also takes in where text runs on.
+    return selectionOnly || setup?.print_area ? job : extendToText(job, job);
   };
 
   const openPrint = async (selectionOnly = false) => {
