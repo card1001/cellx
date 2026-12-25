@@ -142,7 +142,7 @@ export function specialFillCss(st: CellStyle, w: number, h: number): string | un
     if (!rows) return undefined;
     [tw, th] = [rows[0].length, rows.length];
     const dots = rows.flatMap((row, y) => [...row].flatMap((dot, x) => (dot === "#" ? [`M${x} ${y}h1v1h-1z`] : [])));
-    body = `<path d="${dots.join("")}" fill="${st.pattern.color}"/>`;
+    body = `<path shape-rendering="crispEdges" d="${dots.join("")}" fill="${st.pattern.color}"/>`;
   } else return undefined;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${tw}" height="${th}" viewBox="0 0 ${tw} ${th}" preserveAspectRatio="none">${body}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0${size}${st.fill ? ` ${st.fill}` : ""}`;

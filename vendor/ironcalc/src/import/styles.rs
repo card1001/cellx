@@ -804,3 +804,63 @@ mod indexed_color_tests {
         );
     }
 }
+
+/// CellX: the formats the original reader dropped or misread.
+#[cfg(test)]
+mod format_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::export::format_xml_for_tests as xml;
+    use ironcalc_base::types::{Underline, VertAlign};
+
+    fn dxf(s: &str) -> Dxf {
+        parse_dxf(&XmlNode::parse_str(s).unwrap(), &Theme::default(), None).unwrap()
+    }
+
+    #[test]
+    fn a_dxf_is_written_in_schema_order_with_everything_it_had() {
+        let source = concat!(
+            r#"<dxf><font><b val="0"/><i/><u val="double"/><vertAlign val="superscript"/>"#,
+            r#"<sz val="10.5"/><color rgb="FF112233"/><name val="Arial"/><charset val="129"/></font>"#,
+            r#"<numFmt numFmtId="170" formatCode="0.0"/>"#,
+            r#"<fill><patternFill patternType="lightUp"><fgColor rgb="FFFF0000"/><bgColor theme="4"/></patternFill></fill>"#,
+            r#"<alignment textRotation="90" indent="1"/>"#,
+            r#"<border diagonalUp="1"><left style="dashDot"><color rgb="FF00FF00"/></left><right/><top/><bottom/>"#,
+            r#"<diagonal style="hair"><color rgb="FF00FF00"/></diagonal></border>"#,
+            r#"<protection locked="0"/></dxf>"#,
+        );
+        let read = dxf(source);
+        let font = read.font.as_ref().unwrap();
+        assert_eq!((font.b, font.i, font.u), (Some(false), Some(true), Some(true)));
+        assert_eq!(font.u_kind, Underline::Double);
+        assert_eq!(font.vert_align, Some(VertAlign::Superscript));
+        assert_eq!(xml::dxf(&read), source);
+    }
+
+    #[test]
+    fn border_styles_keep_their_names() {
+        for style in [
+            "hair", "dashDotDot", "dashDot", "dashed", "thin", "medium", "thick", "double",
+            "dotted", "slantDashDot", "mediumDashed", "mediumDashDotDot", "mediumDashDot",
+        ] {
+            let node = XmlNode::parse_str(&format!(r#"<border><left style="{style}"/></border>"#));
+            let item = get_border(&node.unwrap(), "left", &Theme::default(), None).unwrap();
+            assert_eq!(item.unwrap().style.to_string(), style);
+        }
+        let none = XmlNode::parse_str(r#"<border><left style="none"/></border>"#).unwrap();
+        assert_eq!(get_border(&none, "left", &Theme::default(), None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_cell_fill_without_a_type_has_no_color() {
+        let fill = |s: &str, dxf| {
+            parse_fill(&XmlNode::parse_str(s).unwrap(), dxf, &Theme::default(), None).unwrap().unwrap()
+        };
+        let untyped = r#"<fill><patternFill><fgColor rgb="FFFF0000"/></patternFill></fill>"#;
+        assert_eq!(fill(untyped, false), Fill::default());
+        assert_eq!(fill(untyped, true), Fill::solid(Color::Rgb("#FF0000".into())));
+        let none = r#"<fill><patternFill patternType="none"/></fill>"#;
+        assert_eq!(fill(none, false), Fill::default());
+        assert_eq!(fill(none, true).pattern, FillPattern::None);
+    }
+}

@@ -194,3 +194,11 @@ pub fn save_to_icalc(model: &Model, file_name: &str) -> Result<(), XlsxError> {
 
     Ok(())
 }
+
+/// CellX: lets the reader's tests compare with what is written.
+#[cfg(test)]
+pub(crate) mod format_xml_for_tests {
+    pub(crate) fn dxf(d: &ironcalc_base::types::Dxf) -> String {
+        super::dxfs_styles::get_dxf_xml(d)
+    }
+}
