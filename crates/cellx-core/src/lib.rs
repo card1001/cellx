@@ -52,6 +52,7 @@ pub mod chartkeep;
 pub mod chartkinds;
 pub mod checkbox;
 pub mod page_view;
+pub mod linked_picture;
 pub mod pictures;
 pub mod pivot_drill;
 pub mod pivot_subtotals;

@@ -181,6 +181,11 @@ impl Workbook {
                 c.range = c.range.replacen(old_prefix, new_prefix, 1);
             }
         }
+        for p in &mut self.pictures {
+            if let Some(link) = p.link.as_mut().filter(|l| l.starts_with(old_prefix)) {
+                *link = link.replacen(old_prefix, new_prefix, 1);
+            }
+        }
         for g in &mut self.sparklines {
             for s in &mut g.items {
                 if s.range.starts_with(old_prefix) {
@@ -286,6 +291,11 @@ impl Workbook {
                 .to_string()
         };
         for p in &mut self.pictures {
+            if let Some(link) = p.link.as_mut().filter(|l| l.as_str() != crate::linked_picture::BROKEN_LINK) {
+                // Links name their sheet, so any sheet works as "own".
+                let moved = shift_range(link, p.sheet);
+                *link = if moved.contains("#REF!") { crate::linked_picture::BROKEN_LINK.into() } else { moved };
+            }
             if p.sheet == sheet {
                 let v = if axis == Axis::Row { &mut p.anchor.row } else { &mut p.anchor.col };
                 *v = shift_index(*v, at, count).unwrap_or(at).max(1);

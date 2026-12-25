@@ -85,6 +85,8 @@ pub struct PictureXml {
     /// Size in EMU.
     pub cx: i64,
     pub cy: i64,
+    /// `cellRange` of the camera tool (a linked picture).
+    pub camera: Option<String>,
 }
 
 /// A shape or text box for the drawing part of a sheet.
@@ -1694,14 +1696,26 @@ fn picture_anchor_xml(pic: &PictureXml, id: u32, rid: &str) -> String {
             k.col, k.col_off, k.row, k.row_off
         )
     };
-    format!(
-        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>{}</xdr:twoCellAnchor>"#,
+    let anchor = |ext: &str| format!(
+        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/>{ext}</xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>{}</xdr:twoCellAnchor>"#,
         m("from", &pic.from),
         m("to", &pic.to),
         esc(&pic.name),
         pic.cx,
         pic.cy,
         client_data(pic.no_print)
+    );
+    let Some(range) = &pic.camera else { return anchor("") };
+    // [MS-ODRAWXML] 2.2.6.1 Camera Tool. Without `spid` there is no legacy
+    // VML shape; readers without the extension show the image.
+    let ext = format!(
+        r#"<a:extLst><a:ext uri="{{84589F7E-364E-4c9e-8A38-B11213B215E9}}"><a14:cameraTool cellRange="{}"/></a:ext></a:extLst>"#,
+        esc(range)
+    );
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+        anchor(&ext),
+        anchor("")
     )
 }
 
@@ -2240,6 +2254,8 @@ pub struct ImportedPicture {
     pub to: Option<Marker>,
     /// Size in EMU, when the file gives it.
     pub ext: Option<(i64, i64)>,
+    /// `cellRange` of a linked picture.
+    pub camera: Option<String>,
 }
 
 fn read_part_bytes<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
@@ -2456,12 +2472,21 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
             let Some(dxml) = read_part(&mut zip, drawing_part) else { continue };
             let drels = rels_of(&mut zip, drawing_part);
             let Ok(ddoc) = roxmltree::Document::parse(&dxml) else { continue };
-            for anchor in ddoc
-                .root_element()
-                .children()
-                .filter(|n| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor"))
-            {
-                let Some(pic) = anchor.children().find(|n| n.has_tag_name("pic")) else { continue };
+            let is_anchor = |n: &roxmltree::Node| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor");
+            let camera_of = |pic: roxmltree::Node| pic.descendants().find(|n| n.has_tag_name("cameraTool")).and_then(|n| n.attribute("cellRange")).map(str::to_string);
+            // A linked picture's anchor is wrapped in mc:AlternateContent.
+            let anchors = ddoc.root_element().children().filter_map(|n| {
+                if n.has_tag_name("AlternateContent") {
+                    let choice = n.children().find(|c| c.has_tag_name("Choice"))?;
+                    choice.children().find(|a| is_anchor(a) && a.descendants().any(|d| d.has_tag_name("cameraTool")))
+                } else {
+                    is_anchor(&n).then_some(n)
+                }
+            });
+            for anchor in anchors {
+                // [MS-ODRAWXML] also allows the wrapper inside the anchor.
+                let inner = anchor.children().find(|n| n.has_tag_name("AlternateContent")).and_then(|a| a.children().find(|c| c.has_tag_name("Choice")));
+                let Some(pic) = anchor.children().chain(inner.into_iter().flat_map(|c| c.children())).find(|n| n.has_tag_name("pic")) else { continue };
                 let Some(rid) = pic.descendants().find(|n| n.has_tag_name("blip")).and_then(|b| b.attribute((R_NS, "embed"))) else {
                     continue;
                 };
@@ -2480,7 +2505,7 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
                     .map(size)
                     .or_else(|| pic.descendants().find(|n| n.has_tag_name("xfrm")).and_then(|x| x.children().find(|n| n.has_tag_name("ext"))).map(size));
                 let name = pic.descendants().find(|n| n.has_tag_name("cNvPr")).and_then(|n| n.attribute("name")).unwrap_or("").to_string();
-                out.push(ImportedPicture { no_print: no_print(anchor), sheet: si, name, data, from, to, ext });
+                out.push(ImportedPicture { no_print: no_print(anchor), sheet: si, name, data, from, to, ext, camera: camera_of(pic) });
             }
         }
     }

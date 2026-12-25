@@ -19,6 +19,7 @@ type FileOptions = Pick<ReturnType<typeof useAppCommands>, "run" | "runDataJob" 
   /** A file was opened (for the recent files; also when it is the one already open). */
   opened: (path: string) => void;
 };
+import { refreshPictureSnapshots } from "../linkedPicture";
 
 export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, opened, run, runDataJob, say, fail }: FileOptions) {
   const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
@@ -176,8 +177,14 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
   }, [fail]);
 
   /** The book as the backend has it now: the UI copy can predate an import or a data job. */
+  /** Linked pictures of deleted cells, to tell about after saving as xlsx. */
+  const brokenPictures = useRef(0);
   const latest = async (): Promise<BookInfo | null> => {
     const book = await run("저장 중", api.bookInfo);
+    if (book) {
+      // Saving goes on with the older image if one cannot be drawn.
+      brokenPictures.current = await refreshPictureSnapshots(book.sheets, sourceRef.current?.font ?? ["Calibri", 11]).catch(() => 0);
+    }
     if (book) setInfo(book);
     return book ?? null;
   };
@@ -253,6 +260,7 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
       return false; // An export must never authorize closing/replacing the current book.
     }
     say(`저장했습니다: ${path}`);
+    if (brokenPictures.current && /\.xlsx$/i.test(path)) say(tr("원본이 삭제된 연결된 그림은 마지막 모습의 그림으로 저장했습니다"), true);
     return !result.dirty;
   };
 
