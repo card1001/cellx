@@ -211,7 +211,7 @@ fn writeln_mark(out: &mut dyn std::io::Write) -> std::io::Result<()> {
     writeln!(out, "name\n{MARK}")
 }
 
-/// `CELLX_ROWS=5000000 cargo test --release … measure_protection -- --ignored --nocapture`
+/// Run with `CARGO_PROFILE_TEST_OPT_LEVEL=2 CELLX_ROWS=…` and `measure_protection -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement"]
 fn measure_protection() {
