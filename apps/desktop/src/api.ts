@@ -1,5 +1,7 @@
 // Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
 import { invoke } from "@tauri-apps/api/core";
+import { withSheetGroup } from "./sheetGroup";
+import { tr } from "./i18n";
 
 export type Scalar =
   | { t: "Empty" }
@@ -175,6 +177,16 @@ export interface TraceArea {
 export interface EvalStep {
   text: string;
   value: string;
+  /** The cell the marked part refers to (들어가기). */
+  target?: StepTarget | null;
+}
+
+export interface StepTarget {
+  sheet: number;
+  row: number;
+  col: number;
+  /** What the cell holds, when that is not a formula. */
+  constant: string | null;
 }
 
 export interface FormulaNode {
@@ -1585,7 +1597,7 @@ export interface InspectCategory {
   warnings: { code: string; count: number }[];
 }
 
-export const api = {
+const commands = {
   inspectDocument: () => invoke<InspectCategory[]>("inspect_document"),
   removeInspected: (category: string) => invoke<BookInfo>("remove_inspected", { category }),
   bookInfo: () => invoke<BookInfo>("book_info"),
@@ -1830,6 +1842,8 @@ export const api = {
   setLocked: (sheet: number, range: Range, locked: boolean) => invoke<RecalcStats>("set_locked", { sheet, range, locked }),
   pageSetup: (sheet: number) => invoke<PageSetup>("page_setup", { sheet }),
   setPageSetup: (setup: PageSetup) => invoke<void>("set_page_setup", { setup }),
+  pageView: (sheet: number) => invoke<{ preview: boolean; zoom: number | null }>("page_view", { sheet }),
+  setPageView: (sheet: number, view: { preview: boolean; zoom: number | null }) => invoke<void>("set_page_view", { sheet, view }),
   insertPageBreak: (sheet: number, row: number, col: number) => invoke<void>("insert_page_break", { sheet, row, col }),
   removePageBreak: (sheet: number, row: number, col: number) => invoke<void>("remove_page_break", { sheet, row, col }),
   resetPageBreaks: (sheet: number) => invoke<void>("reset_page_breaks", { sheet }),
@@ -1971,7 +1985,13 @@ export const api = {
   measurePreview: (expression: string, decimals: number | null) => invoke<string>("measure_preview", { expression, decimals }),
   dataJobProgress: () => invoke<DataJobStatus | null>("data_job_progress"),
   cancelDataJob: () => invoke<boolean>("cancel_data_job"),
+  /** 채우기 → 시트 그룹: from `sheet` to the other grouped sheets. */
+  fillAcross: (_sheet: number, _range: Range, _what: "all" | "contents" | "formats"): Promise<RecalcStats> =>
+    Promise.reject(tr("먼저 시트 탭을 Ctrl+클릭해 시트를 두 개 이상 선택하세요.")),
 };
+
+/** The commands, with 시트 그룹 applied (see `sheetGroup.ts`). */
+export const api = withSheetGroup(commands, (command, args) => invoke(command, args));
 
 /** A long data-sheet command (import, export, query) while it runs. */
 export interface DataJobStatus {

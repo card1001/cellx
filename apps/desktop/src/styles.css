@@ -179,6 +179,9 @@ button.primary:hover { background: #4338ca !important; }
 .tab { border: 0; border-right: 1px solid var(--border); background: transparent; padding: 0 16px; white-space: nowrap; color: #3f3f46; }
 .tab:hover { background: #e9e9ec; }
 .tab.on { background: var(--panel); color: var(--accent); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.tab.grouped { background: var(--panel); box-shadow: inset 0 -3px 0 #b45309; font-weight: 600; }
+.statusbar .sheet-group { color: #b45309; display: inline-flex; align-items: center; gap: 4px; }
+.statusbar .sheet-group button { font-size: 12px; padding: 0 6px; height: 20px; }
 .tab.add { padding: 0 10px; color: var(--muted); font-size: 14px; }
 .tab.data .db, .tab.dash .db { font-size: 9px; font-weight: 700; background: #0f766e; color: #fff; border-radius: 2px; padding: 0 3px; margin-right: 5px; }
 .tab.dash .db { background: #7c3aed; }
@@ -191,6 +194,9 @@ button.primary:hover { background: #4338ca !important; }
 .statusbar .msg.err { color: var(--danger); }
 .statusbar .offer { display: inline-flex; gap: 2px; }
 .statusbar .offer button { font-size: 12px; padding: 0 6px; height: 20px; }
+.page-views { display: flex; gap: 2px; }
+.page-views button { border: 0; background: transparent; width: 22px; height: 18px; padding: 0; }
+.page-views button:hover, .page-views button.on { background: #e4e4e7; }
 .zoom { display: flex; align-items: center; gap: 4px; }
 .zoom button { border: 0; background: transparent; width: 18px; height: 18px; padding: 0; }
 .zoom button:hover { background: #e4e4e7; }
@@ -356,7 +362,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-nav { justify-content: center; }
 .print-page { position: relative; overflow: hidden; background: #fff; }
 .print-chart { position: absolute; }
-.print-objects { position: absolute; overflow: hidden; }
+.print-objects { position: absolute; overflow: hidden; z-index: 2; }
 .print-hf { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 0 4px; font: 11px "맑은 고딕", sans-serif; color: #333; white-space: pre-wrap; }
 .print-hf span:nth-child(2) { text-align: center; }
 .print-hf span:nth-child(3) { text-align: right; }
@@ -367,6 +373,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .print-cell { position: absolute; inset: 0; padding: 0 3px; display: flex; overflow: hidden; }
 .print-cell > span { flex: 1; min-width: 0; }
 .print-drawing { position: absolute; left: 0; top: 0; z-index: 1; overflow: hidden; }
+.print-spill { position: absolute; left: 0; top: 0; height: 100%; overflow: hidden; z-index: 1; }
 .print-page .print-table th { background: #f3f3f3; border: 1px solid #c8c8c8; font: 11px "맑은 고딕", sans-serif; color: #444; }
 @media print {
   .print-page { page-break-after: always; }
@@ -520,6 +527,7 @@ input.tiny { width: 28px !important; min-width: 0 !important; height: 20px; marg
 .rgroup-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .rb.big { min-width: 58px; max-width: 92px; overflow-wrap: anywhere; word-break: normal; }
 .dropdown-panel { max-width: min(90vw, 560px); }
+.dropdown-panel:has(> .cell-styles) { max-width: 90vw; }
 .menu { min-width: min(180px, 82vw); max-width: 82vw; }
 .menu-item { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .menu-label { min-width: 0; }

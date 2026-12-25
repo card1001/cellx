@@ -55,6 +55,7 @@ export interface RibbonActions {
   hide(rows: boolean, hidden: boolean): void;
   autosum(fn: string): void;
   fill(dir: "down" | "right"): void;
+  fillAcross(): void;
   clear(what: "all" | "formats" | "contents"): void;
   find(): void;
   insertFunction(name: string): void;
@@ -164,6 +165,7 @@ export interface RibbonActions {
   cellStyles: CellStyleActions;
   pageBreak(kind: "insert" | "remove" | "reset"): void;
   togglePageBreaks(): void;
+  pageBreakPreview(on: boolean): void;
 }
 
 interface Props {
@@ -184,6 +186,7 @@ interface Props {
   protectedSheet: boolean;
   pageSetup: PageSetup | null;
   showPageBreaks: boolean;
+  pagePreview?: boolean;
   showFormulas: boolean;
   protectedBook: boolean;
   hasArrows: boolean;
@@ -710,6 +713,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                     { label: tr("오른쪽"), shortcut: "Ctrl+R", onClick: () => a.fill("right") },
                     { separator: true },
                     { label: tr("계열..."), onClick: a.fillSeries },
+                    { label: tr("시트 그룹..."), onClick: a.fillAcross },
                   ]}
                 />
                 <Dropdown
@@ -807,12 +811,19 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
             </Group>
             <Group label={tr("차트")}>
-              {CHART_KINDS.map((k) => (
+              {CHART_KINDS.filter((k) => !k.kind.startsWith("Stock")).map((k) => (
                 <Btn big key={k.kind} title={`${tr(k.label)} ${tr("차트 삽입")}`} onClick={() => a.insertChart(k.kind)}>
                   <span className="ic">{k.icon}</span>
                   {tr(k.label)}
                 </Btn>
               ))}
+              {/* Their names are too long for buttons, so they share one, as in Excel. */}
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">┼┼</span>{tr("주식형")}</span>}
+                title={tr("주식형")}
+                className="big-dd"
+                items={CHART_KINDS.filter((k) => k.kind.startsWith("Stock")).map((k) => ({ label: tr(k.label), icon: k.icon, onClick: () => a.insertChart(k.kind) }))}
+              />
               <Btn big title={tr("피벗 차트: 선택한 셀의 피벗 테이블로 차트를 만듭니다")} onClick={a.insertPivotChart}>
                 <span className="ic">⊞</span>{tr("피벗 차트")}
               </Btn>
@@ -1209,6 +1220,14 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
             <Group label={tr("통합 문서 보기")}>
               <Btn big title={tr("사용자 지정 보기: 숨긴 행·열과 필터를 이름으로 저장하고 다시 표시합니다")} onClick={a.customViews}>
                 <span className="ic">▣</span>{tr("사용자 지정 보기")}
+              </Btn>
+            </Group>
+            <Group label={tr("통합 문서 보기")}>
+              <Btn big title={tr("기본")} on={!props.pagePreview} onClick={() => a.pageBreakPreview(false)}>
+                <span className="ic">▦</span>{tr("기본")}
+              </Btn>
+              <Btn big title={tr("페이지 나누기 미리 보기")} on={props.pagePreview} onClick={() => a.pageBreakPreview(true)}>
+                <span className="ic">⿴</span>{tr("페이지 나누기 미리 보기")}
               </Btn>
             </Group>
             <Group label={tr("표시")}>

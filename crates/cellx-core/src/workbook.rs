@@ -470,6 +470,8 @@ pub struct Workbook {
     pub(crate) outline_cols: BTreeMap<(u32, i32), u8>,
     pub(crate) protections: Vec<SheetProtection>,
     pub(crate) unlocked: Vec<(u32, CellRange)>,
+    /// 페이지 나누기 미리 보기 of each sheet, by sheet id.
+    pub(crate) page_views: std::collections::BTreeMap<u32, crate::page_view::SheetPageView>,
     pub(crate) page_setups: Vec<PageSetup>,
     pub(crate) next_object_id: u32,
     pub last_recalc: RecalcStats,
@@ -579,6 +581,7 @@ impl Workbook {
             protections: Vec::new(),
             unlocked: Vec::new(),
             page_setups: Vec::new(),
+            page_views: Default::default(),
             next_object_id: 1,
             last_recalc: RecalcStats::default(),
             untracked: true,
@@ -815,6 +818,11 @@ impl Workbook {
 
     /// Takes back what was written since `begin`, for an action that failed part way.
     pub(crate) fn roll_back(&mut self, start: (usize, Side)) {
+        // Inside [`Self::as_one_step`] the whole step is taken back there
+        // (`begin` returned no side state to restore here).
+        if self.in_step {
+            return;
+        }
         let steps = self.um.undo_depth().saturating_sub(start.0);
         for _ in 0..steps {
             let _ = self.um.undo();
@@ -973,6 +981,9 @@ impl Workbook {
         }
         self.objects_after_sheet_delete(sheet);
         self.outline_after_sheet_delete(sheet);
+        if let Some(id) = self.sheet_id(sheet) {
+            self.page_views.remove(&id);
+        }
         self.sheet_options_after_delete(sheet);
         self.commit(start)?;
         Ok(())

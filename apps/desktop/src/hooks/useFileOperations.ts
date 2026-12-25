@@ -54,12 +54,24 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
   const waitForSave = () => sayRef.current(tr("저장이 끝난 뒤 다시 시도하세요."), true);
 
   /**
+   * Whether there are unsaved changes. The UI's copy lags an edit by a moment, and a book closed
+   * in it would lose that edit, so a clean copy is checked with the core. A core too busy to
+   * answer soon is working on the book: ask rather than lose it.
+   */
+  const isDirty = async (): Promise<boolean> => {
+    if (infoRef.current?.dirty || !isTauri()) return !!infoRef.current?.dirty;
+    const late = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(true), 3000));
+    return Promise.race([api.bookInfo().then((b) => b.dirty, () => true), late]);
+  };
+
+  /**
    * 「변경 내용을 저장하시겠습니까?」 before the open workbook goes away. False: stay.
    * New, open and recover also stay while a save or export is still writing.
    */
   const confirmLeave = async (): Promise<boolean> => {
     const cur = infoRef.current;
-    const action = leaveAction({ closing: false, saving: saving.current, dirty: !!cur?.dirty });
+    const dirty = saving.current || (await isDirty());
+    const action = leaveAction({ closing: false, saving: saving.current, dirty });
     if (action === "wait") {
       waitForSave();
       return false;
@@ -76,13 +88,17 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
   // The window listener lives for the window lifetime, but must use the latest tab and commands.
   const leaveRef = useRef(confirmLeave);
   leaveRef.current = confirmLeave;
+  const dirtyRef = useRef(isDirty);
+  dirtyRef.current = isDirty;
   // Closing the window asks too.
   useEffect(() => {
     if (!isTauri()) return;
     const w = getCurrentWindow();
     let closing = false;
     const off = w.onCloseRequested(async (event) => {
-      const action = leaveAction({ closing, saving: saving.current, dirty: !!infoRef.current?.dirty });
+      if (closing) return;
+      const dirty = saving.current || (await dirtyRef.current());
+      const action = leaveAction({ closing, saving: saving.current, dirty });
       if (action === "close") return;
       // Checked before dirty: a clean project's Save As or an export is still writing.
       event.preventDefault();
