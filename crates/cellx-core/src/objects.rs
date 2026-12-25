@@ -668,9 +668,9 @@ impl Workbook {
     pub(crate) fn to_marker(&self, sheet: u32, a: &Anchor) -> (Marker, Marker) {
         let from = Marker {
             col: a.col - 1,
-            col_off: (a.dx * EMU_PER_PX) as i64,
+            col_off: (a.dx * EMU_PER_PX).round() as i64,
             row: a.row - 1,
-            row_off: (a.dy * EMU_PER_PX) as i64,
+            row_off: (a.dy * EMU_PER_PX).round() as i64,
         };
         let mut rest = a.dx + a.width;
         let mut c = a.col;
@@ -686,9 +686,9 @@ impl Workbook {
         }
         let to = Marker {
             col: c - 1,
-            col_off: (rest * EMU_PER_PX) as i64,
+            col_off: (rest * EMU_PER_PX).round() as i64,
             row: r - 1,
-            row_off: (rest_y * EMU_PER_PX) as i64,
+            row_off: (rest_y * EMU_PER_PX).round() as i64,
         };
         (from, to)
     }
@@ -906,7 +906,7 @@ impl Workbook {
                 self.filters.retain(|x| x.sheet != f.sheet);
                 self.filters.push(f);
             }
-            self.validations.extend(validations.into_iter().filter(|v| v.kind != crate::datatools::ValidationKind::Any));
+            self.validations.extend(validations.into_iter().filter(|v| v.has_effect()));
         }
         self.resolve_color_filters(xlsx);
     }
