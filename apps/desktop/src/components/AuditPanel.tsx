@@ -3,7 +3,7 @@
 // A floating window rather than a modal, so the grid stays usable while
 // going through the list.
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { errorText, api } from "../api";
 import type { AuditFinding, AuditReport, FindingKind } from "../api";
 import { FINDING_LABELS, groupFindings, sheetRef } from "../compare";
 import { tr } from "../i18n";
@@ -25,7 +25,7 @@ export function AuditPanel(props: { onGoTo(ref: string): void; onClose(): void }
       const groups = groupFindings(r.findings);
       setOpen(new Set(groups.slice(0, 1).map((g) => g.kind)));
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

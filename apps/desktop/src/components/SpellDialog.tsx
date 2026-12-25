@@ -1,7 +1,7 @@
 // 검토 → 맞춤법 검사 (F7). The check runs in Rust; this steps through it.
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { type Range, type RecalcStats, spellApi, type SpellInfo, type SpellOptions, type SpellScript, type SpellStep } from "../api";
+import { errorText, type Range, type RecalcStats, spellApi, type SpellInfo, type SpellOptions, type SpellScript, type SpellStep } from "../api";
 import { formatCount } from "../appUtils";
 import { colName } from "../grid/model";
 import { tr } from "../i18n";
@@ -80,7 +80,7 @@ export function SpellDialog(props: {
       setBusy(false);
     } catch (e) {
       if (stale()) return;
-      setError(tr(String(e)));
+      setError(tr(errorText(e)));
       setBusy(false);
     }
   };
@@ -122,7 +122,7 @@ export function SpellDialog(props: {
       setInfo(next);
       void start(options);
     } catch (e) {
-      setError(tr(String(e)));
+      setError(tr(errorText(e)));
     }
   };
   const load = () =>
@@ -224,7 +224,7 @@ export function SpellDialog(props: {
           <button
             type="button"
             className="link"
-            onClick={() => (license === null ? void spellApi.license().then(setLicense, (e) => setError(String(e))) : setLicense(null))}
+            onClick={() => (license === null ? void spellApi.license().then(setLicense, (e) => setError(errorText(e))) : setLicense(null))}
           >
             {tr("사전 라이선스")}
           </button>

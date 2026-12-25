@@ -2,7 +2,7 @@
 // that steps through every error of a sheet, and the rule options.
 
 import { useEffect, useRef, useState } from "react";
-import { api, type CellError, type ErrorRule } from "../api";
+import { errorText, api, type CellError, type ErrorRule } from "../api";
 import { ERROR_RULES, errorFixes, type ErrorPrefs } from "../errorCheck";
 import type { OverlayGeometry } from "../grid/Grid";
 import { colName, type Range } from "../grid/model";
@@ -139,7 +139,7 @@ export function ErrorCheckDialog(props: {
         if (live) setNext(null);
       } catch (e) {
         if (live) {
-          setFailed(String(e));
+          setFailed(errorText(e));
           setNext(null);
         }
       }

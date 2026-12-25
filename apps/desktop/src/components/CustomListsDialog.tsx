@@ -1,3 +1,4 @@
+import { errorText } from "../api";
 import { useEffect, useState } from "react";
 import type { Range } from "../api";
 import { applyLists, customLists, listFromRange, listLabel, loadLists, parseEntries, saveLists } from "../customLists";
@@ -14,7 +15,7 @@ export function CustomListsDialog(props: { source: { sheet: number; range: Range
   const builtIn = at < -1;
 
   useEffect(() => {
-    loadLists().then(setLists, (e) => setError(String(e)));
+    loadLists().then(setLists, (e) => setError(errorText(e)));
   }, []);
 
   const show = (i: number, all = lists) => {
@@ -29,7 +30,7 @@ export function CustomListsDialog(props: { source: { sheet: number; range: Range
       setLists(next);
       show(Math.min(select, next.user.length - 1), next);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
       await applyLists(lists.user).catch(() => {});
     }
   };
@@ -51,7 +52,7 @@ export function CustomListsDialog(props: { source: { sheet: number; range: Range
       if (entries.length < 2) setError(tr("선택한 범위에 텍스트 항목이 두 개 이상 있어야 합니다."));
       else void store([...lists.user, entries], lists.user.length);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 

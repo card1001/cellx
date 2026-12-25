@@ -16,3 +16,9 @@ it("translates the core's Korean details after the kind of error", () => {
   expect(withLocale("ja-JP", () => errorText("PASSWORD_REQUIRED"))).toBe("PASSWORD_REQUIRED");
   expect(withLocale("en-US", () => errorText("Error: 모르는 말"))).toBe("Error: 모르는 말");
 });
+
+it("every dialog shows the core's errors through errorText", () => {
+  const raw = Object.entries(import.meta.glob("./components/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>)
+    .flatMap(([file, code]) => code.split("\n").filter((l) => /set(Error|Failed)\(.*\bString\((e|err|error|cause)\)/.test(l)).map((l) => `${file}: ${l.trim()}`));
+  expect(raw).toEqual([]);
+});
