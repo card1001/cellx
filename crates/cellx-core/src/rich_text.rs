@@ -67,7 +67,77 @@ fn restyle(f: &mut DxfFont, path: &str, value: &str, size: f64) {
     }
 }
 
+/// Bytes of a text and what takes their place; in order, not overlapping.
+pub(crate) type TextEdit = (std::ops::Range<usize>, String);
+
+pub(crate) fn splice_text(text: &str, edits: &[TextEdit]) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for (range, to) in edits {
+        out.push_str(&text[at..range.start]);
+        out.push_str(to);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// The runs after `edits`: what takes the place of some letters has the font
+/// of the first of them, and the other letters keep theirs.
+fn splice_runs(runs: &[TextRun], edits: &[TextEdit]) -> Vec<TextRun> {
+    fn push(out: &mut Vec<TextRun>, text: &str, font: &Option<DxfFont>) {
+        match out.last_mut() {
+            _ if text.is_empty() => {}
+            Some(last) if last.font == *font => last.text.push_str(text),
+            _ => out.push(TextRun { text: text.into(), font: font.clone() }),
+        }
+    }
+    /// The parts of the runs between two bytes of the whole text.
+    fn keep(out: &mut Vec<TextRun>, runs: &[TextRun], from: usize, to: usize) {
+        let mut start = 0;
+        for r in runs {
+            let end = start + r.text.len();
+            let (a, b) = (from.max(start), to.min(end));
+            if a < b {
+                push(out, &r.text[a - start..b - start], &r.font);
+            }
+            start = end;
+        }
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (range, to) in edits {
+        keep(&mut out, runs, at, range.start);
+        let mut end = 0;
+        let font = runs.iter().find(|r| {
+            end += r.text.len();
+            range.start < end
+        });
+        push(&mut out, to, &font.or(runs.last()).and_then(|r| r.font.clone()));
+        at = range.end;
+    }
+    keep(&mut out, runs, at, runs.iter().map(|r| r.text.len()).sum());
+    out
+}
+
 impl Workbook {
+    /// The runs of a cell, to be given to [`Self::splice_cell_runs`] after its
+    /// text is changed.
+    pub(crate) fn runs_before(&self, sheet: u32, row: i32, col: i32) -> Option<Vec<TextRun>> {
+        self.model().rich_text(sheet, row, col).map(<[TextRun]>::to_vec)
+    }
+
+    /// Gives a cell whose text was changed by `edits` the fonts it had. Nothing
+    /// happens if it no longer holds that text. Part of the caller's undo step.
+    pub(crate) fn splice_cell_runs(&mut self, sheet: u32, row: i32, col: i32, before: &[TextRun], edits: &[TextEdit]) -> Result<()> {
+        let runs = splice_runs(before, edits);
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        if matches!(self.value(sheet, row, col)?, crate::value::Scalar::Text(t) if t == text) && !self.input(sheet, row, col)?.starts_with('=') {
+            self.um.set_rich_text(sheet, row, col, runs)?;
+        }
+        Ok(())
+    }
+
     fn has_rich_text(&self) -> bool {
         !self.model().workbook.rich_strings.is_empty()
     }

@@ -538,6 +538,8 @@ impl Workbook {
         um.set_send_queue_enabled(false);
         // Full recalculations share independent formulas out over the cores.
         um.get_model_mut().set_evaluation_threads(calc_threads());
+        // Only 자동 고침 links what was typed (see `entry_assist`).
+        um.get_model_mut().auto_link = false;
         Ok(Workbook {
             um,
             data,

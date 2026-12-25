@@ -302,6 +302,7 @@ button.primary:hover { background: #4338ca !important; }
 .list-dropdown { position: fixed; z-index: 120; min-width: 120px; max-height: 240px; overflow-y: auto; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 1px 2px 6px rgba(0,0,0,.2); }
 .list-dropdown div { padding: 2px 8px; white-space: nowrap; cursor: default; }
 .list-dropdown div.on { background: var(--accent); color: #fff; }
+.entry-hint { position: absolute; left: 0; top: 100%; z-index: 7; pointer-events: none; white-space: nowrap; background: var(--panel); border: 1px solid #a1a1aa; box-shadow: 2px 2px 4px rgba(0,0,0,.18); padding: 1px 6px; }
 .input-tip { position: absolute; z-index: 7; pointer-events: none; max-width: 240px; background: #ffffe1; border: 1px solid #a1a1aa; box-shadow: 2px 2px 4px rgba(0,0,0,.18); padding: 4px 6px; white-space: pre-wrap; }
 .input-tip b { display: block; margin-bottom: 2px; }
 .alert-row { display: flex; gap: 12px; align-items: flex-start; max-width: 420px; white-space: pre-wrap; }

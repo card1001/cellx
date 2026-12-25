@@ -49,7 +49,7 @@ const PASS = new Set(
     "moveDashboard setQualityRules sqlToTable saveQualityFailures applyPowerQueries saveTransformPipeline deleteTransformPipeline executeTransformPipeline " +
     "startTransformJob saveReports runReport cancelReportRun saveReportOsTask enableReportSchedule disableReportSchedule setWebhookAddress " +
     "deleteWebhookAddress sendWebhookTest saveDbConnector saveApiConnector setConnectorRefresh saveDataConnector refreshDataConnector deleteDataConnector " +
-    "updateDataCell dropTable addRelationship deleteRelationship saveMeasure deleteMeasure"
+    "updateDataCell dropTable addRelationship deleteRelationship saveMeasure deleteMeasure columnEntries"
   ).split(" "),
 );
 

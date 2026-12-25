@@ -194,6 +194,9 @@ fn formula_value_to_spill_value(v: &FormulaValue) -> SpillValue {
 /// * A dictionary with the shared strings and their indices.
 ///   This is an optimization for large files (~1 million rows)
 pub struct Model<'a> {
+    /// CellX: whether entering an address links it in the same step. CellX
+    /// turns it off and links typed addresses as a step of its own.
+    pub auto_link: bool,
     /// A Rust internal representation of an Excel workbook
     pub workbook: Workbook,
     /// A list of parsed formulas. They are shared, not owned, so that the
@@ -2237,6 +2240,7 @@ impl<'a> Model<'a> {
         }
 
         let mut model = Model {
+            auto_link: true,
             workbook,
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
@@ -3003,7 +3007,9 @@ impl<'a> Model<'a> {
                         // If the input looks like an URL or an email address a link is
                         // attached to the cell, the same way other inputs change the
                         // number format. Note that a quote prefix prevents this.
-                        self.auto_link_cell(sheet, row, column, &value)?;
+                        if self.auto_link {
+                            self.auto_link_cell(sheet, row, column, &value)?;
+                        }
                     }
                 }
             }

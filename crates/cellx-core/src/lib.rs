@@ -23,6 +23,7 @@ pub mod compare;
 pub mod compare_export;
 pub mod crypt;
 pub mod custom_lists;
+pub mod entry_assist;
 pub mod error;
 pub mod error_check;
 pub mod errorbars;

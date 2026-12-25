@@ -155,6 +155,7 @@ export interface RibbonActions {
   recentFiles(): void;
   auditFormulas(): void;
   spelling(): void;
+  autoCorrect(): void;
   orientation(landscape: boolean): void;
   fitWidth(fit: FitMode): void;
   printGrid(v: boolean): void;
@@ -1209,6 +1210,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
             <Group label={tr("검사")}>
               <Btn big title={tr("맞춤법 검사 (F7)")} onClick={a.spelling}>
                 <span className="ic">✓</span>{tr("맞춤법 검사")}
+              </Btn>
+              <Btn big title={tr("자동 고침 옵션: 셀 내용 자동 완성, 바꿀 목록, 두 대문자, 주소의 하이퍼링크")} onClick={a.autoCorrect}>
+                <span className="ic">✎</span>{tr("자동 고침 옵션")}
               </Btn>
               <Btn big title={tr("통합 문서 비교: 두 xlsx 파일(또는 파일과 열린 통합 문서)의 값·수식·서식 차이를 나란히 봅니다")} onClick={a.compareBooks}>
                 <span className="ic">⇆</span>{tr("통합 문서 비교")}
