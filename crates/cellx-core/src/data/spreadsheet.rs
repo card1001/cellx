@@ -13,6 +13,15 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Data sheets are not imported from an encrypted workbook: its rows would be
+/// written to temporary files unencrypted.
+fn refuse_encrypted(path: &Path) -> Result<()> {
+    if crate::crypt::file_is_compound(path) && std::fs::read(path).is_ok_and(|b| crate::crypt::is_encrypted(&b)) {
+        return Err(CellxError::Encryption("암호로 보호된 파일은 데이터 시트로 가져올 수 없습니다. 파일 → 열기로 여세요".into()));
+    }
+    Ok(())
+}
+
 use calamine::{open_workbook_auto, Data, Range, Reader, SheetType};
 
 use super::{is_valid_table_name, DataStore, TableInfo};
@@ -35,6 +44,7 @@ fn xlsx_error(e: impl std::fmt::Display) -> CellxError {
 /// The worksheets of a spreadsheet file, in workbook order (chart sheets and
 /// macro sheets are left out).
 pub fn spreadsheet_sheets(path: &Path) -> Result<Vec<String>> {
+    refuse_encrypted(path)?;
     let book = open_workbook_auto(path).map_err(xlsx_error)?;
     Ok(book
         .sheets_metadata()
@@ -265,6 +275,7 @@ fn column_names(header: Option<&[Data]>, width: usize, first_col: u32) -> Vec<St
 
 /// The cells of one worksheet (`None`: the first).
 fn read_sheet(path: &Path, sheet: Option<&str>) -> Result<Range<Data>> {
+    refuse_encrypted(path)?;
     let mut book = open_workbook_auto(path).map_err(xlsx_error)?;
     let name = match sheet.map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => book

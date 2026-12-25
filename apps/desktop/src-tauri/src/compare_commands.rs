@@ -16,6 +16,7 @@ use tauri::State;
 use crate::commands::{err, lock, AppState, CmdResult};
 
 struct Session {
+    password: Option<cellx_core::crypt::Password>,
     old: Workbook,
     /// None: the workbook open in the app.
     new: Option<Workbook>,
@@ -52,16 +53,19 @@ pub async fn compare_workbooks(
         None => None,
     };
     let opts = CompareOptions { formats, align_rows, align_cols: align_rows, ..CompareOptions::default() };
+    // Reports and copies of a protected workbook are protected too.
+    let mut password = None;
     let (report, new_label) = match &new {
         Some(n) => (old.compare_with(n, &opts).map_err(err)?, new_path.as_deref().map(|p| file_label(Path::new(p))).unwrap_or_default()),
         None => {
             let book = lock(&state)?;
             let label = book.path.as_deref().map(file_label).unwrap_or_else(|| "열린 통합 문서".into());
+            password = book.wb.password().cloned();
             (old.compare_with(&book.wb, &opts).map_err(err)?, label)
         }
     };
     let old_label = file_label(Path::new(&old_path));
-    *compare.0.lock() = Some(Session { old, new, new_path, report: report.clone(), old_label, new_label });
+    *compare.0.lock() = Some(Session { old, new, new_path, report: report.clone(), old_label, new_label, password });
     Ok(report)
 }
 
@@ -126,7 +130,8 @@ pub async fn compare_cells(
 /// Writes the 차이 보고서 (summary, a list sheet per changed sheet, rules)
 /// to `path`, as `cellx compare --report` does.
 fn write_report(s: &Session, path: &Path) -> CmdResult<()> {
-    let (wb, _) = report_workbook(&s.report, &s.old_label, &s.new_label).map_err(err)?;
+    let (mut wb, _) = report_workbook(&s.report, &s.old_label, &s.new_label).map_err(err)?;
+    wb.keep_password_of(s.password.as_ref());
     wb.save_xlsx(path).map_err(err)
 }
 
@@ -136,12 +141,11 @@ fn write_report(s: &Session, path: &Path) -> CmdResult<()> {
 fn write_marked(s: &Session, open: Option<&Workbook>, path: &Path) -> CmdResult<()> {
     let mut copy = match (&s.new_path, open) {
         (Some(p), _) => Workbook::open_xlsx(Path::new(p)).map_err(err)?,
-        (None, Some(wb)) => {
-            std::fs::write(path, wb.xlsx_bytes().map_err(err)?).map_err(err)?;
-            Workbook::open_xlsx(path).map_err(err)?
-        }
+        // Copied in memory: a protected workbook is not written out plain.
+        (None, Some(wb)) => Workbook::from_xlsx_package(&wb.xlsx_bytes().map_err(err)?, "Copy").map_err(err)?,
         (None, None) => return Err("열린 통합 문서가 없습니다".into()),
     };
+    copy.keep_password_of(open.and_then(Workbook::password).or(s.password.as_ref()));
     copy.mark_differences(&s.report, true).map_err(err)?;
     copy.save_xlsx(path).map_err(err)
 }
@@ -204,6 +208,7 @@ mod tests {
         let new = Workbook::open_xlsx(&new_path).unwrap();
         let report = old.compare_with(&new, &CompareOptions::default()).unwrap();
         let mut s = Session {
+            password: None,
             old,
             new: Some(new),
             new_path: Some(new_path.to_string_lossy().to_string()),
