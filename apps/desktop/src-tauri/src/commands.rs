@@ -1589,6 +1589,34 @@ pub async fn formula_steps(state: State<'_, AppState>, sheet: u32, row: i32, col
     read(&state, |wb| wb.formula_steps(sheet, row, col))
 }
 
+use cellx_core::error_check::{CellError, ErrorRule, ErrorScan};
+
+#[tauri::command]
+pub async fn check_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rules: Vec<ErrorRule>) -> CmdResult<Vec<CellError>> {
+    read(&state, |wb| wb.check_errors(sheet, range, &rules))
+}
+
+/// One slice of 오류 검사; the window asks for the next one, or stops.
+#[tauri::command]
+pub async fn scan_errors(state: State<'_, AppState>, sheet: u32, from_row: i32, rules: Vec<ErrorRule>) -> CmdResult<ErrorScan> {
+    read(&state, |wb| wb.scan_errors(sheet, from_row, 20_000, &rules))
+}
+
+#[tauri::command]
+pub async fn fix_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rule: ErrorRule, century: u8) -> CmdResult<()> {
+    edit(&state, |wb| wb.fix_errors(sheet, range, rule, century).map(|_| ()))
+}
+
+#[tauri::command]
+pub async fn ignore_errors(state: State<'_, AppState>, sheet: u32, range: CellRange, rules: Vec<ErrorRule>) -> CmdResult<()> {
+    edit(&state, |wb| wb.ignore_errors(sheet, range, &rules))
+}
+
+#[tauri::command]
+pub async fn reset_ignored_errors(state: State<'_, AppState>, sheet: u32) -> CmdResult<()> {
+    edit(&state, |wb| wb.reset_ignored_errors(sheet))
+}
+
 use cellx_core::shapes::{Shape, ShapeKind};
 
 #[tauri::command]

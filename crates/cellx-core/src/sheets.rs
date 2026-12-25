@@ -73,6 +73,9 @@ impl Workbook {
         for x in &mut self.scenarios {
             x.sheet = map(x.sheet);
         }
+        for x in &mut self.ignored_errors {
+            x.sheet = map(x.sheet);
+        }
         for x in &mut self.watches {
             x.sheet = map(x.sheet);
         }

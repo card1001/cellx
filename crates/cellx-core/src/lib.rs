@@ -24,6 +24,7 @@ pub mod compare_export;
 pub mod crypt;
 pub mod custom_lists;
 pub mod error;
+pub mod error_check;
 pub mod errorbars;
 pub mod extras;
 pub mod fill_series;

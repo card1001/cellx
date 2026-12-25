@@ -74,6 +74,8 @@ import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
 import { SparklineCreateDialog, SparklineLayer, SparklineStyleDialog } from "./components/Sparkline";
 import { arrowKey, EvaluateDialog, FormulaGraphDialog, TraceLayer, type TraceArrow } from "./components/Trace";
+import { ErrorCheckDialog, ErrorLayer, ErrorOptionsDialog, errorMenu, type ErrorActions } from "./components/ErrorChecking";
+import { loadErrorPrefs, saveErrorPrefs, type ErrorPrefs } from "./errorCheck";
 import { RecoveryDialog, SaveChangesDialog, XlsxDataSheetsDialog } from "./components/FileDialogs";
 import { useI18n, type Locale } from "./i18n";
 import { HeaderFooterDialog, IterationDialog, MoveCopyDialog, UnhideDialog } from "./components/SheetDialogs";
@@ -244,6 +246,7 @@ export default function App() {
   protectionRef.current = protection;
   const linkClick = useRef<{ r: number; c: number; t: number } | null>(null);
   const [findMsg, setFindMsg] = useState<string | null>(null);
+  const [errorPrefs, setErrorPrefs] = useState<ErrorPrefs>(loadErrorPrefs);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [copyMark, setCopyMark] = useState<{ tab: string; range: Range | Range[]; cut: boolean } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
@@ -731,6 +734,21 @@ export default function App() {
     void loadDetail();
     void refreshInfo();
   };
+
+  const errorActions = (sheet: number): ErrorActions => ({
+    fix: async (range, rule, century) => {
+      if ((await run("오류 수정", () => api.fixErrors(sheet, range, rule, century))) !== undefined) await afterChange();
+    },
+    ignore: async (range, rule) => {
+      if ((await run("오류 무시", () => api.ignoreErrors(sheet, range, [rule]))) !== undefined) await afterChange();
+    },
+    evaluate: (row, col) => setDialog({ kind: "evaluate", sheet, row, col }),
+    edit: () => {
+      const input = detailRef.current?.input ?? "";
+      startEdit(input, "edit", "cell", input);
+    },
+    options: () => setDialog({ kind: "errorOptions" }),
+  });
 
   const switchTab = (t: Tab, keepSession = false) => {
     if (!keepSession && sessionRef.current) void commit("none");
@@ -3191,6 +3209,10 @@ export default function App() {
       if (!d?.input.startsWith("=")) return say("수식이 있는 셀을 선택하세요", true);
       setDialog({ kind: "evaluate", sheet: t.index, row: f.r, col: f.c });
     },
+    errorCheck: () => {
+      const t = tabRef.current;
+      if (t.kind === "sheet") setDialog({ kind: "errorCheck", sheet: t.index });
+    },
     formulaGraph: () => setDialog({ kind: "formulaGraph" }),
     nameManager: async () => setDialog({ kind: "names", list: await api.names().catch(() => []), startNew: false }),
     relationships: () => setDialog({ kind: "relationships" }),
@@ -3751,6 +3773,16 @@ export default function App() {
                       }
                     />
                     {source instanceof SheetSource && <TraceLayer arrows={arrows} sheet={source.sheet} geo={geo} />}
+                    {source instanceof SheetSource && (
+                      <ErrorLayer
+                        sheet={source.sheet}
+                        version={source.version}
+                        geo={geo}
+                        prefs={errorPrefs}
+                        focus={selection.focus}
+                        onMenu={(x, y, error) => setMenu({ x, y, items: errorMenu(error, range(), errorActions(source.sheet)) })}
+                      />
+                    )}
                     <ShapeLayer
                       shapes={shapes}
                       geo={geo}
@@ -4809,6 +4841,35 @@ export default function App() {
           sheetName={sheetName}
           row={dialog.row}
           col={dialog.col}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "errorCheck" && (
+        <ErrorCheckDialog
+          sheet={dialog.sheet}
+          rules={errorPrefs.rules}
+          actions={errorActions(dialog.sheet)}
+          onSelect={(r, c) => moveTo({ r, c })}
+          onClose={() => {
+            setDialog(null);
+            focusGrid();
+          }}
+        />
+      )}
+      {dialog?.kind === "errorOptions" && (
+        <ErrorOptionsDialog
+          prefs={errorPrefs}
+          onChange={(p) => {
+            saveErrorPrefs(p);
+            setErrorPrefs(p);
+          }}
+          onReset={async () => {
+            const t = tabRef.current;
+            if (t.kind === "sheet" && (await run("무시한 오류 다시 설정", () => api.resetIgnoredErrors(t.index))) !== undefined) await afterChange();
+          }}
           onClose={() => {
             setDialog(null);
             focusGrid();

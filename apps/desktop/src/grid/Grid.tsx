@@ -97,6 +97,8 @@ export interface OverlayGeometry {
   zoom: number;
   width: number;
   height: number;
+  /** The cells on screen: the scrolled area and the frozen rows and columns. */
+  panes?: { r0: number; c0: number; r1: number; c1: number }[];
 }
 
 const BRUSH_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -1420,6 +1422,12 @@ export function Grid(props: Props) {
             zoom: z,
             width: size.w - rowHeaderW,
             height: size.h - HEADER_H,
+            panes: [
+              { r0: firstRow, c0: firstCol, r1: lastRow, c1: lastCol },
+              ...(fr ? [{ r0: 1, c0: firstCol, r1: fr, c1: lastCol }] : []),
+              ...(fc ? [{ r0: firstRow, c0: 1, r1: lastRow, c1: fc }] : []),
+              ...(fr && fc ? [{ r0: 1, c0: 1, r1: fr, c1: fc }] : []),
+            ],
           })}
         </div>
       )}
