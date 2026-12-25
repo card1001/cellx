@@ -322,9 +322,10 @@ mod tests {
 
     use super::*;
 
-    const FILES: [(&str, &[u8]); 2] = [
-        ("xlsxwriter", include_bytes!("../tests/fixtures/formats_xlsxwriter.xlsx")),
-        ("openpyxl", include_bytes!("../tests/fixtures/formats_openpyxl.xlsx")),
+    /// Each file with the number of cells it has.
+    const FILES: [(&str, &[u8], usize); 2] = [
+        ("xlsxwriter", include_bytes!("../tests/fixtures/formats_xlsxwriter.xlsx"), 85),
+        ("openpyxl", include_bytes!("../tests/fixtures/formats_openpyxl.xlsx"), 79),
     ];
 
     fn open(bytes: &[u8]) -> Workbook {
@@ -426,12 +427,12 @@ mod tests {
 
     #[test]
     fn saving_keeps_every_cell_format_of_other_programs() {
-        for (name, bytes) in FILES {
+        for (name, bytes, cells) in FILES {
             let wb = open(bytes);
             let saved = wb.xlsx_bytes().unwrap();
             let (before, rules) = formats(bytes);
             let (after, rules_after) = formats(&saved);
-            assert!(before.len() > 80, "{name}: {}", before.len());
+            assert_eq!(before.len(), cells, "{name}");
             let lost: Vec<String> = before.iter().filter(|(cell, f)| after.get(*cell) != Some(f)).map(|(cell, f)| format!("{cell}\n  {f}\n  {}", after.get(cell).map_or("-", |s| s))).collect();
             assert!(lost.is_empty(), "{name}: {} cells\n{}", lost.len(), lost.join("\n"));
             assert_eq!(rules, rules_after, "{name}");
@@ -524,7 +525,9 @@ mod tests {
         assert!(height(&wb, 3) > 8.0 * plain);
         // The file gives rotated rows no height: opening it does.
         let opened = open(FILES[0].1);
-        assert!(height(&opened, 2) > 3.0 * plain, "{}", height(&opened, 2));
+        // Row 2 has "글자 Abc" at 90 degrees: it is as high as that text is long.
+        assert_eq!(height(&opened, 2), text_height("글자 Abc", 11.0, false, 90, false, 0.0).round());
+        assert!(height(&opened, 2) > 2.0 * plain);
         assert!(!opened.model().is_row_custom_height(0, 2).unwrap());
     }
 
