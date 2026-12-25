@@ -92,8 +92,10 @@ impl Workbook {
                 text = now;
             }
         }
-        if options.links && self.link_at(sheet, row, col)?.is_none() && self.guard(sheet, one, Guard::FormatCells).is_ok() {
-            if let Some(target) = link_target(&text) {
+        if options.links && self.guard(sheet, one, Guard::FormatCells).is_ok() {
+            // A cell that has a link follows the new address typed into it.
+            let old = self.link_at(sheet, row, col)?.map(|l| l.target);
+            if let Some(target) = link_target(&text).filter(|t| old.as_ref() != Some(t)) {
                 stats = Some(self.set_link(sheet, row, col, &target, false, None)?);
             }
         }
@@ -213,7 +215,7 @@ fn link_target(text: &str) -> Option<String> {
         return None;
     }
     let lower = t.to_lowercase();
-    if ["http://", "https://", "mailto:"].iter().any(|p| lower.len() > p.len() && lower.starts_with(p)) {
+    if ["http://", "https://", "ftp://", "ftps://", "mailto:"].iter().any(|p| lower.len() > p.len() && lower.starts_with(p)) {
         return Some(t.to_string());
     }
     if lower.strip_prefix("www.").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('.')) {
@@ -278,6 +280,9 @@ mod tests {
             assert!(wb.link_at(0, row, 1).unwrap().is_none());
             assert_eq!(wb.input(0, row, 1).unwrap(), text);
         }
+        // Without 자동 고침 (imports, pasting, the switch off) nothing links.
+        wb.set_input(0, 9, 1, "www.example.com").unwrap();
+        assert!(wb.link_at(0, 9, 1).unwrap().is_none());
         for text in ["see www.example.com", "a@b", "@home", "http://"] {
             assert!(link_target(text).is_none(), "{text}");
         }

@@ -2404,7 +2404,7 @@ export default function App() {
       return;
     }
     // A suggestion shown beside the text goes with the first Delete or Backspace.
-    if ((e.key === "Delete" || e.key === "Backspace") && s.complete && s.text === s.complete.typed && s.complete.shown === s.text) {
+    if ((e.key === "Delete" || e.key === "Backspace") && s.complete && s.complete.entry.length > s.text.length && s.text === s.complete.typed && s.complete.shown === s.text) {
       e.preventDefault();
       setSession({ ...s, complete: undefined });
       return;
@@ -3435,7 +3435,7 @@ export default function App() {
                     }}
                   />
                   {session?.origin === "cell" && editingHere && acList}
-                  {editingHere && session?.complete && session.complete.shown === session.complete.typed && session.text === session.complete.typed && (
+                  {editingHere && session?.complete && session.complete.entry.length > session.text.length && session.complete.shown === session.complete.typed && session.text === session.complete.typed && (
                     <div className="entry-hint">{session.complete.entry}</div>
                   )}
                 </div>
