@@ -62,6 +62,7 @@ import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
 import { DocumentInspector } from "./components/DocumentInspector";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
+import { FilePasswordDialog, OpenPasswordDialog } from "./components/FilePassword";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
 import { SlicerInsertDialog, slicerFirstRow, timelineScroll, SlicerLayer, SlicerSettingsDialog } from "./components/Slicer";
@@ -1276,7 +1277,7 @@ export default function App() {
     setPqNotice(i.power_queries ?? 0);
   };
 
-  const { save, saveAs, newBook, openFile, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt } =
+  const { save, saveAs, newBook, openFile, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt } =
     useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, run, runDataJob, say, fail });
 
   const importData = () => importDataFiles({
@@ -2958,6 +2959,7 @@ export default function App() {
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
     inspectDocument: () => setDialog({ kind: "inspect" }),
+    filePassword: () => setDialog({ kind: "filePassword" }),
     auditFormulas: () => setAuditOpen(true),
     spelling: () => {
       if (sheetOrSay() !== null) setSpellOpen(true);
@@ -4146,6 +4148,19 @@ export default function App() {
                 ? await onSheetOnly("링크 제거", (s) => api.deleteLink(s, f.r, f.c))
                 : await onSheetOnly("링크", (s) => api.setLink(s, f.r, f.c, r.target, r.internal, r.text || null));
             if (st) await afterChange(st);
+          }}
+        />
+      )}
+      {passwordPrompt && <OpenPasswordDialog key={String(passwordPrompt.wrong)} name={passwordPrompt.name} wrong={passwordPrompt.wrong} onDone={passwordPrompt.resolve} />}
+      {dialog?.kind === "filePassword" && (
+        <FilePasswordDialog
+          encrypted={!!info?.encrypted}
+          onDone={async (password) => {
+            setDialog(null);
+            focusGrid();
+            if (password === undefined) return;
+            const next = await run("암호 설정", () => api.setFilePassword(password));
+            if (next) setInfo(next);
           }}
         />
       )}

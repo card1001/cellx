@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -289,23 +289,62 @@ fn unchanged_database(path: &Path, data: &Path) -> Result<Option<zip::ZipArchive
     Ok(Some(old))
 }
 
+/// Where a project's zip is written: the file, or memory when it is encrypted.
+enum ProjectOut {
+    File(File),
+    Memory(Cursor<Vec<u8>>),
+}
+
+impl Write for ProjectOut {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::File(f) => f.write(buf),
+            Self::Memory(m) => m.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::File(f) => f.flush(),
+            Self::Memory(m) => m.flush(),
+        }
+    }
+}
+
+impl Seek for ProjectOut {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::File(f) => f.seek(pos),
+            Self::Memory(m) => m.seek(pos),
+        }
+    }
+}
+
 pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAssets) -> Result<()> {
     let ProjectAssets { pipelines, connectors, transform_runs, reports, power_query } = assets;
-    if wb.data_path().is_none() {
+    // A protected project is built in memory and has no data file: nothing
+    // of it reaches the disk unencrypted.
+    let protected = wb.password().is_some();
+    if protected && !wb.data().table_names()?.is_empty() {
+        return Err(crate::crypt::data_sheets_refused());
+    }
+    if !protected && wb.data_path().is_none() {
         let dir = new_work_dir()?;
         wb.persist_data_to(&dir.join("data.duckdb"))?;
     }
     wb.recalc()?;
-    wb.data().checkpoint()?;
-    let data_path = wb
-        .data_path()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| CellxError::Project("데이터 파일 위치가 없습니다".into()))?;
+    let data_path = if protected {
+        None
+    } else {
+        wb.data().checkpoint()?;
+        let path = wb.data_path().map(Path::to_path_buf);
+        Some(path.ok_or_else(|| CellxError::Project("데이터 파일 위치가 없습니다".into()))?)
+    };
 
     let tmp = path.with_extension("cellx-tmp");
     {
-        let file = File::create(&tmp)?;
-        let mut zip = zip::ZipWriter::new(file);
+        let out = if protected { ProjectOut::Memory(Cursor::new(Vec::new())) } else { ProjectOut::File(File::create(&tmp)?) };
+        let mut zip = zip::ZipWriter::new(out);
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
         let manifest = Manifest {
@@ -389,14 +428,24 @@ pub fn save_project_assets(wb: &mut Workbook, path: &Path, assets: &ProjectAsset
         zip_err(zip.start_file("bridges.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&bridges).map_err(json_err)?)?;
 
-        if let Ok(Some(mut old)) = unchanged_database(path, &data_path) {
-            zip_err(zip.raw_copy_file(zip_err(old.by_name("data.duckdb"))?))?;
-        } else {
-            zip_err(zip.start_file("data.duckdb", opts.large_file(true)))?;
-            let mut f = File::open(&data_path)?;
-            std::io::copy(&mut f, &mut zip)?;
+        if let Some(data_path) = &data_path {
+            if let Ok(Some(mut old)) = unchanged_database(path, data_path) {
+                zip_err(zip.raw_copy_file(zip_err(old.by_name("data.duckdb"))?))?;
+            } else {
+                zip_err(zip.start_file("data.duckdb", opts.large_file(true)))?;
+                let mut f = File::open(data_path)?;
+                std::io::copy(&mut f, &mut zip)?;
+            }
         }
-        zip_err(zip.finish())?.sync_all()?;
+        match zip_err(zip.finish())? {
+            ProjectOut::File(file) => file.sync_all()?,
+            ProjectOut::Memory(bytes) => {
+                let sealed = wb.sealed(bytes.into_inner())?;
+                let mut file = File::create(&tmp)?;
+                file.write_all(&sealed)?;
+                file.sync_all()?;
+            }
+        }
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
@@ -422,8 +471,30 @@ pub fn open_project_with_execution_history(path: &Path) -> Result<(Workbook, Vec
 }
 
 pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
-    let file = File::open(path)?;
-    let mut zip = zip_err(zip::ZipArchive::new(file))?;
+    open_project_with_password(path, None)
+}
+
+/// Opens a project that may be encrypted ([`CellxError::PasswordRequired`]
+/// without the password). The password is kept for saving.
+pub fn open_project_with_password(path: &Path, password: Option<&str>) -> Result<(Workbook, ProjectAssets)> {
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Book1".into());
+    if !crate::crypt::file_is_compound(path) {
+        return read_project(zip_err(zip::ZipArchive::new(File::open(path)?))?, name, false);
+    }
+    let plain = crate::crypt::decrypt(&std::fs::read(path)?, password)?
+        .ok_or_else(|| CellxError::Project("프로젝트 파일이 아닙니다".into()))?;
+    let zip = zip_err(zip::ZipArchive::new(Cursor::new(plain.as_slice())))?;
+    // The reader's own messages could quote the decrypted files.
+    let (mut wb, assets) = read_project(zip, name, true)
+        .map_err(|_| CellxError::Project("복호화한 내용을 프로젝트로 읽지 못했습니다".into()))?;
+    wb.password = password.map(crate::crypt::Password::new);
+    Ok((wb, assets))
+}
+
+fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, protected: bool) -> Result<(Workbook, ProjectAssets)> {
 
     let manifest: Manifest = serde_json::from_slice(&read_entry(&mut zip, "manifest.json")?).map_err(json_err)?;
     if manifest.format != "cellx" || manifest.format_version > FORMAT_VERSION {
@@ -434,18 +505,19 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
     }
 
     let xlsx = read_entry(&mut zip, "workbook.xlsx")?;
-    let name = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Book1".into());
     let model = crate::workbook::model_from_xlsx_bytes(&xlsx, &name)?;
 
-    let dir = new_work_dir()?;
-    let data_path = dir.join("data.duckdb");
-    // The data file goes straight to disk, whatever its size: it is opened
-    // from there anyway, and going through memory only cost RAM.
-    extract_entry(&mut zip, "data.duckdb", &data_path)?;
-    let store = DataStore::open(&data_path)?;
+    let (store, data_path) = if protected {
+        // No data sheets, so nothing to unpack to disk.
+        (DataStore::open_in_memory()?, None)
+    } else {
+        let dir = new_work_dir()?;
+        let data_path = dir.join("data.duckdb");
+        // The data file goes straight to disk, whatever its size: it is opened
+        // from there anyway, and going through memory only cost RAM.
+        extract_entry(&mut zip, "data.duckdb", &data_path)?;
+        (DataStore::open(&data_path)?, Some(data_path))
+    };
 
     let stored: Vec<StoredBridge> = serde_json::from_slice(&read_entry(&mut zip, "bridges.json")?).map_err(json_err)?;
     let mut bridges = BTreeMap::new();
@@ -456,7 +528,7 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
         );
     }
 
-    let mut wb = Workbook::from_model(model, store, Some(data_path))?;
+    let mut wb = Workbook::from_model(model, store, data_path)?;
     wb.set_bridges(bridges);
     wb.import_extras(&xlsx);
     if let Ok(bytes) = read_entry(&mut zip, "treemaps.json") {
@@ -541,6 +613,9 @@ pub fn open_project_assets(path: &Path) -> Result<(Workbook, ProjectAssets)> {
 /// Only the report definitions of a project, without unpacking its data:
 /// for naming a run that could not take the project, and for schedules.
 pub fn read_reports(path: &Path) -> Result<Vec<ReportSpec>> {
+    if crate::crypt::file_is_compound(path) {
+        return Err(CellxError::PasswordRequired);
+    }
     let mut zip = zip_err(zip::ZipArchive::new(File::open(path)?))?;
     if !zip.file_names().any(|name| name.is_ok_and(|entry| entry == "reports.json")) {
         return Ok(Vec::new());
@@ -556,7 +631,7 @@ const MAX_PROJECT_TOTAL_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Unpacks an entry into a file, checking that it is as large as the archive
 /// says. A partial file is removed on failure (a full disk, for one).
-fn extract_entry(zip: &mut zip::ZipArchive<File>, name: &str, to: &Path) -> Result<()> {
+fn extract_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, to: &Path) -> Result<()> {
     let mut entry = zip_err(zip.by_name(name))?;
     let declared = entry.size();
     let result = (|| -> Result<()> {
@@ -576,7 +651,7 @@ fn extract_entry(zip: &mut zip::ZipArchive<File>, name: &str, to: &Path) -> Resu
 
 /// Reads a small entry (manifest, workbook, JSON) into memory. The data file
 /// is not one of them: it is unpacked to disk and not counted here.
-fn read_entry(zip: &mut zip::ZipArchive<File>, name: &str) -> Result<Vec<u8>> {
+fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>> {
     let mut total_size = 0u64;
     for index in 0..zip.len() {
         let e = zip_err(zip.by_index(index))?;

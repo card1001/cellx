@@ -105,8 +105,10 @@ pub struct CompareOutputs<'a> {
 /// Prints the comparison and writes the asked outputs; true when the
 /// workbooks are the same.
 pub fn compare(old: &Path, new: &Path, opts: &CompareOptions, out: &CompareOutputs) -> Result<bool> {
-    let a = Workbook::open_xlsx(old)?;
-    let mut b = Workbook::open_xlsx(new)?;
+    let a = crate::open_workbook(old)?;
+    let mut b = crate::open_workbook(new)?;
+    // Outputs that repeat a protected workbook's contents are protected too.
+    let password = a.password().or(b.password()).cloned();
     let report = a.compare_with(&b, opts)?;
     print_compare(&report, out.quiet);
     if let Some(path) = out.json {
@@ -115,12 +117,14 @@ pub fn compare(old: &Path, new: &Path, opts: &CompareOptions, out: &CompareOutpu
     }
     if let Some(path) = out.report {
         let label = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let (wb, stats) = report_workbook(&report, &label(old), &label(new))?;
+        let (mut wb, stats) = report_workbook(&report, &label(old), &label(new))?;
+        wb.keep_password_of(password.as_ref());
         wb.save_xlsx(path)?;
         println!("차이 보고서 저장: {} (목록 시트 {}개, 차이 {}줄)", path.display(), stats.list_sheets, stats.rows);
     }
     if let Some(path) = out.marked {
         drop(a);
+        b.keep_password_of(password.as_ref());
         let stats = b.mark_differences(&report, true)?;
         b.save_xlsx(path)?;
         println!(
@@ -148,7 +152,7 @@ pub fn print_audit(r: &AuditReport) {
 }
 
 pub fn audit(file: &Path, opts: &AuditOptions, json: Option<&Path>) -> Result<()> {
-    let wb = Workbook::open_xlsx(file)?;
+    let wb = crate::open_workbook(file)?;
     let report = wb.audit_formulas(opts)?;
     print_audit(&report);
     if let Some(path) = json {

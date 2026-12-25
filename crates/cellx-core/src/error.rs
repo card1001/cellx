@@ -28,6 +28,12 @@ pub enum CellxError {
     Bridge(String),
     #[error("작업이 취소되었습니다")]
     Cancelled,
+    #[error("암호로 보호된 파일입니다. 암호가 필요합니다")]
+    PasswordRequired,
+    #[error("암호가 올바르지 않습니다")]
+    PasswordWrong,
+    #[error("{0}")]
+    Encryption(String),
 }
 
 impl CellxError {
@@ -47,6 +53,9 @@ impl CellxError {
             Self::TextEncoding(_) => "TEXT_ENCODING",
             Self::Bridge(_) => "FORMULA_BRIDGE",
             Self::Cancelled => "CANCELLED",
+            Self::PasswordRequired => "PASSWORD_REQUIRED",
+            Self::PasswordWrong => "PASSWORD_WRONG",
+            Self::Encryption(_) => "ENCRYPTION",
         }
     }
 
@@ -75,6 +84,9 @@ impl CellxError {
             Self::TextEncoding(detail) => format!("{}: {detail}", message(locale, "텍스트 인코딩 오류", "Text encoding error", "テキスト エンコーディング エラー", "文本编码错误", "文字編碼錯誤")),
             Self::Bridge(detail) => format!("{}: {detail}", message(locale, "수식 연결 오류", "Formula bridge error", "数式ブリッジ エラー", "公式桥接错误", "公式橋接錯誤")),
             Self::Cancelled => message(locale, "작업이 취소되었습니다", "The operation was cancelled", "操作はキャンセルされました", "操作已取消", "作業已取消").to_string(),
+            Self::PasswordRequired => message(locale, "암호로 보호된 파일입니다. 암호가 필요합니다", "This file is protected with a password", "このファイルはパスワードで保護されています", "此文件受密码保护", "此檔案受密碼保護").to_string(),
+            Self::PasswordWrong => message(locale, "암호가 올바르지 않습니다", "The password is not correct", "パスワードが正しくありません", "密码不正确", "密碼不正確").to_string(),
+            Self::Encryption(detail) => format!("{}: {detail}", message(locale, "암호화 오류", "Encryption error", "暗号化エラー", "加密错误", "加密錯誤")),
         }
     }
 }
