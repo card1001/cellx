@@ -45,7 +45,7 @@ const PASS = new Set(
     "previewTransform getTransformJob listTransformJobs cancelTransformJob dataConnectors listReports previewReportPath reportHistory reportOsTask " +
     "checkReportOsTask reportSchedules hasWebhookAddress dataConnectorStatuses cancelConnectorFetch dataPage dataPageAfterRid dataPageAfterSort " +
     "exportTable compareWorkbooks compareCells compareExport compareClose auditFormulas relationships suggestRelationships measures measurePreview " +
-    "filesExist dataJobProgress cancelDataJob createCellStyle updateCellStyle renameCellStyle deleteCellStyle addWatches deleteWatches saveDashboard deleteDashboard " +
+    "setFilePassword takeLockedFile filesExist dataJobProgress cancelDataJob createCellStyle updateCellStyle renameCellStyle deleteCellStyle addWatches deleteWatches saveDashboard deleteDashboard " +
     "moveDashboard setQualityRules sqlToTable saveQualityFailures applyPowerQueries saveTransformPipeline deleteTransformPipeline executeTransformPipeline " +
     "startTransformJob saveReports runReport cancelReportRun saveReportOsTask enableReportSchedule disableReportSchedule setWebhookAddress " +
     "deleteWebhookAddress sendWebhookTest saveDbConnector saveApiConnector setConnectorRefresh saveDataConnector refreshDataConnector deleteDataConnector " +

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cssColor, readHtmlTable, readValue } from "./htmlTable";
+import { cssColor, readHtmlTable, readValue, textWithoutFormulas } from "./htmlTable";
 
 describe("readValue", () => {
   it("reads numbers, percent and money", () => {
@@ -71,5 +71,11 @@ describe("readHtmlTable", () => {
     expect(cssColor("yellow none repeat")).toBe("#ffff00");
     expect(cssColor("rgba(0, 0, 0, 0)")).toBeUndefined();
     expect(cssColor("windowtext")).toBeUndefined();
+  });
+});
+
+describe("textWithoutFormulas", () => {
+  it("keeps formula-like fields of an HTML clipboard as text", () => {
+    expect(textWithoutFormulas("=1+1\t+A1\r\n-SUM(A1)\t-5\t+3.5%\ta=b")).toBe("'=1+1\t'+A1\r\n'-SUM(A1)\t-5\t+3.5%\ta=b");
   });
 });

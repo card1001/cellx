@@ -148,6 +148,7 @@ export interface RibbonActions {
   customViews(): void;
   compareBooks(): void;
   inspectDocument(): void;
+  filePassword(): void;
   recentFiles(): void;
   auditFormulas(): void;
   spelling(): void;
@@ -327,6 +328,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("문서 검사: 파일에 담겨 받는 사람에게 전달되는 메모, 속성, 숨긴 내용, 연결 정보를 찾아 제거합니다")} onClick={a.inspectDocument}>
                 <span className="ic">🔎</span>{tr("문서 검사")}
+              </Btn>
+              <Btn big title={tr("통합 문서 보호 → 암호 설정: 저장하는 파일을 암호로 암호화합니다")} onClick={a.filePassword}>
+                <span className="ic">🔑</span>{tr("암호 설정")}
               </Btn>
             </Group>
             <Group label={tr("옵션")}>

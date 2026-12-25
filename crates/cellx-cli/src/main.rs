@@ -34,6 +34,21 @@ struct Cli {
     command: Command,
 }
 
+/// Opens a workbook; the password of an encrypted one comes from the
+/// `CELLX_PASSWORD` environment variable (never from an argument).
+pub(crate) fn open_workbook(path: &std::path::Path) -> anyhow::Result<cellx_core::Workbook> {
+    let password = std::env::var("CELLX_PASSWORD").ok().map(cellx_core::crypt::Password::new);
+    cellx_core::Workbook::open_xlsx_with_password(path, password.as_ref().map(|p| p.as_str())).map_err(|e| {
+        match e {
+            cellx_core::CellxError::PasswordRequired => anyhow::anyhow!(
+                "{}: 암호로 보호된 파일입니다. 환경 변수 CELLX_PASSWORD에 암호를 넣고 다시 실행하세요",
+                path.display()
+            ),
+            e => e.into(),
+        }
+    })
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// 프로젝트 이력, 계보, 템플릿과 데이터 시트 비교
@@ -263,7 +278,7 @@ fn main() -> Result<()> {
             inspect::audit(&file, &opts, json.as_deref())?;
         }
         Command::Eval { file, cell } => {
-            let mut wb = cellx_core::Workbook::open_xlsx(&file)?;
+            let mut wb = open_workbook(&file)?;
             wb.recalc()?;
             let (sheet_name, addr) = match cell.split_once('!') {
                 Some((s, a)) => (Some(s.trim_matches('\'').to_string()), a.to_string()),
