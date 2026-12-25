@@ -105,25 +105,63 @@ export function stepParts(step: EvalStep, previous?: EvalStep): { text: string; 
   return parts;
 }
 
-/** 수식 계산: steps through a formula the way Excel's 계산 button does. */
-export function EvaluateDialog(props: { sheet: number; sheetName: string; row: number; col: number; onClose(): void }) {
-  const [steps, setSteps] = useState<EvalStep[] | null>(null);
+/** One cell being worked out; 들어가기 stacks another on top. */
+export interface EvalFrame {
+  sheet: number;
+  row: number;
+  col: number;
+  steps: EvalStep[];
+  i: number;
+}
+
+/** Whether 들어가기 applies: the marked part is one cell not already open. */
+export function canStepIn(frames: EvalFrame[]): boolean {
+  const top = frames[frames.length - 1];
+  if (!top || top.i >= top.steps.length - 1) return false;
+  const t = top.steps[top.i].target;
+  return !!t && !frames.some((f) => f.sheet === t.sheet && f.row === t.row && f.col === t.col);
+}
+
+/** 수식 계산: steps through a formula the way Excel's dialog does. */
+export function EvaluateDialog(props: { sheet: number; sheetName(sheet: number): string; row: number; col: number; onClose(): void }) {
+  const [frames, setFrames] = useState<EvalFrame[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [i, setI] = useState(0);
   const button = useRef<HTMLButtonElement>(null);
+  const open = async (sheet: number, row: number, col: number): Promise<EvalFrame> => ({
+    sheet,
+    row,
+    col,
+    steps: await api.formulaSteps(sheet, row, col),
+    i: 0,
+  });
   const load = () => {
-    setI(0);
-    api
-      .formulaSteps(props.sheet, props.row, props.col)
-      .then((s) => setSteps(s))
+    setError(null);
+    open(props.sheet, props.row, props.col)
+      .then((f) => setFrames([f]))
       .catch((e) => setError(String(e)));
   };
   useEffect(load, [props.sheet, props.row, props.col]);
-  const done = !!steps && i >= steps.length - 1;
-  useEffect(() => button.current?.focus(), [steps, done]);
-  const current = steps?.[i];
-  const parts = current ? stepParts(current, i > 0 ? steps?.[i - 1] : undefined) : [];
-  const part = parts.some((p) => p.under);
+  const top = frames[frames.length - 1];
+  const done = !!top && top.i >= top.steps.length - 1;
+  const nested = frames.length > 1;
+  useEffect(() => button.current?.focus(), [frames, done]);
+  const advance = (list: EvalFrame[]) => list.map((f, k) => (k === list.length - 1 ? { ...f, i: f.i + 1 } : f));
+  const evaluate = () => setFrames(advance);
+  // Leaving a cell puts its value where the reference was, as 계산 does.
+  const stepOut = () => setFrames((list) => advance(list.slice(0, -1)));
+  const stepIn = () => {
+    const t = top?.steps[top.i].target;
+    if (!t) return;
+    if (t.constant !== null) {
+      const only = { text: t.constant, value: t.constant };
+      setFrames((list) => [...list, { sheet: t.sheet, row: t.row, col: t.col, steps: [only], i: 0 }]);
+    } else {
+      open(t.sheet, t.row, t.col)
+        .then((f) => setFrames((list) => [...list, f]))
+        .catch((e) => setError(String(e)));
+    }
+  };
+  const part = !!top && top.steps[top.i].text.includes("\u0002");
   return (
     <Modal title={tr("수식 계산")} onClose={props.onClose}>
       <div className="modal-body eval-dialog">
@@ -131,38 +169,48 @@ export function EvaluateDialog(props: { sheet: number; sheetName: string; row: n
           <span>{tr("참조:")}</span>
           <span>{tr("계산(V):")}</span>
         </div>
-        <div className="eval-row">
-          <span className="eval-ref">
-            {props.sheetName}!${colName(props.col)}${props.row}
-          </span>
-          <div className="eval-box" data-testid="eval-text">
-            {error ??
-              parts.map((p, k) => (
-                <span key={k} className={(p.under ? "eval-next " : "") + (p.italic ? "eval-last" : "")}>
-                  {p.text}
-                </span>
-              ))}
-          </div>
-        </div>
+        {frames.map((frame, level) => {
+          const current = frame.steps[frame.i];
+          const parts = stepParts(current, frame.i > 0 ? frame.steps[frame.i - 1] : undefined);
+          return (
+            <div className="eval-row" key={level}>
+              <span className="eval-ref">
+                {props.sheetName(frame.sheet)}!${colName(frame.col)}${frame.row}
+              </span>
+              <div className="eval-box" data-testid={level === frames.length - 1 ? "eval-text" : undefined}>
+                {parts.map((p, k) => (
+                  <span key={k} className={(p.under ? "eval-next " : "") + (p.italic ? "eval-last" : "")}>
+                    {p.text}
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        {error && <div role="alert" className="eval-box">{error}</div>}
         <div className="hint eval-hint">
           {error
             ? ""
             : done
-              ? tr("계산이 끝났습니다.")
+              ? nested
+                ? tr("[나가기]를 클릭하면 이전 수식으로 돌아갑니다.")
+                : tr("계산이 끝났습니다.")
               : part
                 ? tr("밑줄 친 식을 계산하려면 [계산]을 클릭하십시오. 가장 최근 결과는 기울임꼴로 표시됩니다.")
                 : ""}
         </div>
         <div className="actions">
-          {done ? (
+          {done && !nested ? (
             <button ref={button} className="primary" onClick={load}>
               {tr("다시 시작")}
             </button>
           ) : (
-            <button ref={button} className="primary" disabled={!steps || !!error} onClick={() => setI((x) => x + 1)}>
+            <button ref={button} className="primary" disabled={!top || done} onClick={evaluate}>
               {tr("계산")}
             </button>
           )}
+          <button disabled={!canStepIn(frames)} onClick={stepIn}>{tr("들어가기")}</button>
+          <button disabled={!nested} onClick={stepOut}>{tr("나가기")}</button>
           <button onClick={props.onClose}>{tr("닫기")}</button>
         </div>
       </div>
