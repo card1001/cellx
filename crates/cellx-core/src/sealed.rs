@@ -79,7 +79,8 @@ impl Sealed<File> {
         let (true, Some(index)) = (self.dirty, self.at) else { return Ok(()) };
         let start = index * BLOCK as u64;
         let mut out = std::mem::replace(&mut self.block, Zeroizing::new(Vec::new()));
-        out.resize(out.len().div_ceil(16) * 16, 0);
+        let whole = out.len().div_ceil(16) * 16;
+        out.resize(whole, 0);
         self.cipher.apply(start / SEGMENT as u64, &mut out, true).map_err(Error::other)?;
         self.inner.seek(SeekFrom::Start(self.base + start))?;
         self.inner.write_all(&out)?;
