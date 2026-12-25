@@ -24,7 +24,7 @@ test("앱이 뜨고 값과 수식을 입력하면 계산된다", () =>
     await app.key("Ctrl+z");
     await app.shows("A3", "84");
     await app.go("A3");
-    assert.equal(await app.js(() => document.querySelector(".fb-input-wrap textarea").value), "=SUM(A1:A2)*2");
+    await app.until("수식 입력줄에 수식", () => app.js(() => document.querySelector(".fb-input-wrap textarea").value === "=SUM(A1:A2)*2"));
     await app.shot("calculated");
   }));
 

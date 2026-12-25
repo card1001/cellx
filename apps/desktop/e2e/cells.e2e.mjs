@@ -105,13 +105,7 @@ test("해 찾기가 제한 조건 안에서 최대값을 찾는다", () =>
       await app.fill(`${row} input[placeholder="$E$2:$E$4"]`, left);
       await app.fill(`${row} input[placeholder="$G$2:$G$4"]`, right);
     }
-    await app.choose(".solver-dialog select:not(.solver-constraint select)", "lp").catch(async () => {
-      await app.js(() => {
-        const e = [...document.querySelectorAll(".solver-dialog select")].find((s) => [...s.options].some((o) => o.value === "lp"));
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, "lp");
-        e.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-    });
+    await app.choose(".solver-dialog select", "lp");
     await app.shot("model");
     await app.click(".solver-dialog button.primary");
     await app.see(".modal-title", "해 찾기 결과");

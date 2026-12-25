@@ -98,13 +98,13 @@ test("슬라이서와 시간 표시 막대가 피벗을 거른다", () =>
     await app.click(".modal button.primary", "확인");
     await app.see(".timeline-tile");
     await app.shot("timeline");
-    await app.js(() => ["mousedown", "mouseup", "click"].forEach((k) => window.addEventListener(k, (e) => (window.__mouse ??= []).push([k, e.clientX, e.clientY, e.target.outerHTML?.slice(0, 120)]), true)));
     await app.see(".timeline-tile", "4월");
     await sleep(300);
     const tile = await app.until("4월 칸", () => app.find(".timeline-tile", "4월"));
-    await app.clickAt(tile.x, tile.y);
+    // 리눅스 WebKit은 가로 스크롤 막대를 칸 아래쪽에 겹쳐 그린다. 칸 위쪽을 누른다.
+    await app.clickAt(tile.x, tile.top + 5);
     await app.until("4월만", async () => (await texts(app, 1)).some((r) => r.includes("40")) && !(await texts(app, 1)).some((r) => r.includes("120"))).catch(async (e) => {
-      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), tile, await app.js(() => window.__mouse), await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
+      throw new Error(`${e.message} ${JSON.stringify([await texts(app, 1), tile, await app.js(() => [...document.querySelectorAll(".timeline-tile")].map((t) => `${t.title} ${t.className}`))])}`);
     });
     await app.shot("april");
   }));

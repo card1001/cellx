@@ -273,12 +273,13 @@ export class App {
     else await this.type(value);
   }
 
-  /** Native select lists open outside the page, so the choice is made as an event. */
+  /** Native select lists open outside the page, so the choice is made as an event, in the first list that has it. */
   async choose(selector, value) {
     await this.js(
       (sel, v) => {
-        const e = document.querySelector(sel);
-        if (![...e.options].some((o) => o.value === v)) throw new Error(`${sel}: ${v} 없음 (${[...e.options].map((o) => o.value)})`);
+        const all = [...document.querySelectorAll(sel)];
+        const e = all.find((x) => [...x.options].some((o) => o.value === v));
+        if (!e) throw new Error(`${sel}: ${v} 없음 (${all.map((x) => [...x.options].map((o) => o.value).join())})`);
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(e, v);
         e.dispatchEvent(new Event("change", { bubbles: true }));
       },
