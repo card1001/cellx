@@ -137,12 +137,24 @@ fn the_last_step_is_the_cell_value() {
     let mut wb = book();
     wb.add_name("Rate", None, "Sheet1!$A$2").unwrap();
     wb.add_name("Block", None, "Sheet1!$A$1:$A$3").unwrap();
+    // Side by side on one row, so that no spill is in another's way.
+    let col = |i: usize| 8 + 4 * i as i32;
     for (i, formula) in FORMULAS.iter().enumerate() {
-        wb.set_input(0, i as i32 + 1, 8, formula).unwrap();
+        wb.set_input(0, 2, col(i), formula).unwrap();
     }
     for i in 0..FORMULAS.len() {
-        check(&mut wb, 0, i as i32 + 1, 8);
+        check(&mut wb, 0, 2, col(i));
     }
+}
+
+#[test]
+fn a_blocked_spill_and_a_circle_end_in_the_cells_error() {
+    let mut wb = book();
+    wb.set_input(0, 2, 8, "x").unwrap();
+    wb.set_input(0, 1, 8, "=A1:A3*2").unwrap();
+    assert_eq!(check(&mut wb, 0, 1, 8).last().unwrap().1, "#SPILL!");
+    wb.set_input(0, 1, 9, "=I1+1").unwrap();
+    check(&mut wb, 0, 1, 9);
 }
 
 #[test]

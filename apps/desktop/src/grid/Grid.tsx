@@ -15,7 +15,8 @@ import { fitGeneral } from "./general";
 import { checkboxRect, drawCheckbox } from "./checkbox";
 import { borderDash, borderWidth, drawDiagonals, drawSpecialFill, hasSpecialFill } from "./cellFill";
 import { drawRichLayout, layoutRichText } from "./richLayout";
-import { degreesOf, drawLayout, layoutCellText, needsLayout, wrapLines } from "./cellText";
+import { layoutOverflow, spillColumns } from "./spill";
+import { drawLayout, layoutCellText, needsLayout, wrapLines } from "./cellText";
 
 /** Fitted General texts, by value, font and room. */
 const generalCache = new Map<string, string | null>();
@@ -479,21 +480,19 @@ export function Grid(props: Props) {
       // hides the grid lines. Returns where it may be drawn.
       const spill = (it: (typeof items)[number], align: string, needed: number): [number, number] => {
         const { rect } = it;
+        const { from, to } = spillColumns({
+          c: it.c,
+          align: align === "right" || align === "center" ? align : "left",
+          needed,
+          width: (c) => cols.size(c) * z,
+          isEmpty: (c) => isEmpty(it.r, c),
+          count: cols.count,
+        });
         let [clipX, clipW] = [rect.x, rect.w];
-        if (align === "left" || align === "center") {
-          let c = it.c + 1;
-          while (clipW < needed && c <= cols.count && isEmpty(it.r, c) && c - it.c < 40) {
-            clipW += cols.size(c) * z;
-            c++;
-          }
-        }
-        if (align === "right" || align === "center") {
-          let c = it.c - 1;
-          while (clipW < needed && c >= 1 && isEmpty(it.r, c) && it.c - c < 40) {
-            clipX -= cols.size(c) * z;
-            clipW += cols.size(c) * z;
-            c--;
-          }
+        for (let c = from; c <= to; c++) {
+          if (c === it.c) continue;
+          if (c < it.c) clipX -= cols.size(c) * z;
+          clipW += cols.size(c) * z;
         }
         if (clipW > rect.w) {
           ctx.fillStyle = bg;
@@ -579,8 +578,8 @@ export function Grid(props: Props) {
         const l = (rich ?? plain)!;
         let [clipX, clipW] = [rect.x, w];
         // Text at an angle and long text go on over empty neighbours.
-        const over = l.spills ?? (l.angle && Math.abs(degreesOf(st.rotation ?? 0)) !== 90 && (l.x0 < 0 || l.x1 > w) ? (l.x0 < 0 && l.x1 > w ? "center" : l.x0 < 0 ? "right" : "left") : null);
-        if (over && !it.merge && w === rect.w) [clipX, clipW] = spill(it, over, over === "left" ? l.x1 + 3 * z : over === "right" ? w - l.x0 + 3 * z : l.x1 - l.x0 + 6 * z);
+        const over = layoutOverflow(l, st, w, 3 * z);
+        if (over && !it.merge && w === rect.w) [clipX, clipW] = spill(it, over.side, over.needed);
         ctx.save();
         ctx.beginPath();
         ctx.rect(clipX, rect.y, clipW, rect.h);

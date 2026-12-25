@@ -3,6 +3,7 @@
  * layout as the grid. */
 import type { CellStyle, TextRun } from "../api";
 import { fontCss } from "../grid/Grid";
+import { fitGeneral } from "../grid/general";
 import { borderDash, borderWidth, diagonals } from "../grid/cellFill";
 import { layoutCellText, needsLayout, type Measure } from "../grid/cellText";
 import { layoutRichText } from "../grid/richLayout";
@@ -10,7 +11,7 @@ import { layoutRichText } from "../grid/richLayout";
 let canvas: CanvasRenderingContext2D | null | undefined;
 
 /** The width of a text; an estimate where there is no canvas. */
-function measureIn(font: string, px: number): Measure {
+export function measureIn(font: string, px: number): Measure {
   if (canvas === undefined) canvas = typeof document === "undefined" ? null : (document.createElement("canvas").getContext?.("2d") ?? null);
   const ctx = canvas;
   if (!ctx) return (t) => [...t].reduce((w, c) => w + (c === " " ? 0.33 : c > "\u1100" ? 0.95 : 0.56) * px, 0);
@@ -24,37 +25,47 @@ export function hasCellDrawing(st: CellStyle | undefined): boolean {
   return needsLayout(st) || !!st?.diagonal;
 }
 
-export function PrintCellDrawing(props: { style: CellStyle; text: string; runs?: TextRun[]; numeric?: boolean; error?: boolean; merged?: boolean; base: [string, number]; w: number; h: number; /** Room of the cells it is centered over. */ span?: number }) {
-  const { style: st, base, w, h } = props;
+/** The layout of a cell's text on paper, at 100%. */
+export function printLayout(p: { style: CellStyle; text: string; runs?: TextRun[]; numeric?: boolean; error?: boolean; merged?: boolean; general?: number; base: [string, number]; w: number; h: number }) {
+  const { style: st, base, w, h } = p;
   const px = ((st.size ?? base[1]) * 4) / 3;
   const font = fontCss(st, base, 1);
   const [normal, normalPx] = [fontCss(undefined, base, 1), (base[1] * 4) / 3];
-  const width = props.span ?? w;
   const step = st.indent ? 3 * measureIn(normal, normalPx)(" ") : 0;
   const at = (style: CellStyle, height: number) => fontCss({ ...style, size: (height * 3) / 4 }, base, 1);
   const rich =
-    props.text && props.runs
-      ? layoutRichText({ runs: props.runs, style: st, w: width, h, z: 1, indent: step, merged: props.merged, baseSize: base[1], measure: (t, style, height) => measureIn(at(style, height), height)(t) })
+    p.text && p.runs
+      ? layoutRichText({ runs: p.runs, style: st, w, h, z: 1, indent: step, merged: p.merged, baseSize: base[1], measure: (t, style, height) => measureIn(at(style, height), height)(t) })
       : null;
+  const general = p.general;
   const l =
-    props.text && !rich && needsLayout(st)
+    p.text && !rich && needsLayout(st)
       ? layoutCellText({
-          text: props.text,
+          text: p.text,
           style: st,
-          w: width,
+          w,
           h,
           px,
           z: 1,
           indent: step,
-          numeric: props.numeric,
-          error: props.error,
-          merged: props.merged,
+          numeric: p.numeric,
+          error: p.error,
+          merged: p.merged,
           measure: measureIn(font, px),
+          fit: general === undefined || st.shrink ? undefined : (room, measure) => fitGeneral(general, (t) => measure(t) <= room),
         })
       : null;
+  return { rich, l, at };
+}
+
+export function PrintCellDrawing(props: { style: CellStyle; text: string; runs?: TextRun[]; numeric?: boolean; error?: boolean; merged?: boolean; general?: number; base: [string, number]; w: number; h: number; /** Room of the cells it is centered over. */ span?: number; /** Draws over neighbours: the drawing is `width` wide and the cell starts `offset` into it. */ over?: { offset: number; width: number } }) {
+  const { style: st, base, w, h } = props;
+  const width = props.span ?? w;
+  const { rich, l, at } = printLayout({ ...props, w: width });
+  const out = props.over?.width ?? width;
   const color = st.color ?? "#000000";
   return (
-    <svg className="print-drawing" width={width} height={h} viewBox={`0 0 ${width} ${h}`}>
+    <svg className="print-drawing" width={out} height={h} viewBox={`${0 - (props.over?.offset ?? 0)} 0 ${out} ${h}`}>
       {rich && (
         <g transform={`translate(${rich.cx} ${rich.cy}) rotate(${(rich.angle * 180) / Math.PI})`}>
           {rich.pieces.map((p, i) => (
