@@ -98,7 +98,8 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
 ) -> Result<Workbook, XlsxError> {
     let mut archive = zip::ZipArchive::new(reader)?;
 
-    let mut shared_strings = SharedStringTable::new(read_shared_strings(&mut archive)?);
+    let (strings, rich) = read_shared_strings(&mut archive)?;
+    let mut shared_strings = SharedStringTable::with_rich(strings, rich);
     // CellX: the 1904 date system flag.
     let (date1904, iteration) = {
         let mut xml = String::new();
@@ -183,6 +184,7 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
         }
     };
     Ok(Workbook {
+        rich_strings: shared_strings.take_rich(),
         shared_strings: shared_strings.into_strings(),
         defined_names: workbook.defined_names,
         worksheets,

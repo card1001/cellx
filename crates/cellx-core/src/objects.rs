@@ -1137,6 +1137,7 @@ impl Workbook {
             text: String,
             value: Scalar,
             style: Option<Style>,
+            rich: Option<i32>,
         }
         let mut cells = Vec::new();
         for r in sr0..=sr1 {
@@ -1155,6 +1156,7 @@ impl Workbook {
                     dc,
                     value: self.value(src_sheet, r, c).unwrap_or(Scalar::Empty),
                     style: cell.map(|c| c.style().clone()),
+                    rich: cell.and_then(|c| c.rich()),
                     text,
                 });
             }
@@ -1226,6 +1228,9 @@ impl Workbook {
                     };
                 }
                 self.write_input(sheet, tr, tc, &input, true)?;
+                if let Some(si) = s.rich.filter(|_| formats && opts.op == PasteOp::None) {
+                    self.um.keep_rich_text(sheet, tr, tc, si);
+                }
             }
         }
         if formats {
