@@ -180,6 +180,16 @@ export interface TraceArea {
 export interface EvalStep {
   text: string;
   value: string;
+  /** The cell the marked part refers to (들어가기). */
+  target?: StepTarget | null;
+}
+
+export interface StepTarget {
+  sheet: number;
+  row: number;
+  col: number;
+  /** What the cell holds, when that is not a formula. */
+  constant: string | null;
 }
 
 export interface FormulaNode {
