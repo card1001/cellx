@@ -7,6 +7,7 @@ import type { ChartKind, CurrentStyle, FitMode, PageSetup, TableView } from "../
 import { TABLE_STYLES, TableStyleSwatch } from "./DataDialogs";
 import { COLOR_SCALES, DATA_BARS, HIGHLIGHT, type HighlightKind, ICON_SETS } from "../cf";
 import { CHART_KINDS } from "./Chart";
+import { bigLabel } from "./ribbonLabel";
 import { FORMAT_CHOICES, formatLabel } from "../formats";
 import { ColorPicker } from "./ColorPicker";
 import { CellStyleMenu, type CellStyleActions } from "./CellStyles";
@@ -237,7 +238,7 @@ export function Btn(props: {
       onMouseDown={(e) => e.preventDefault()}
       onClick={props.onClick}
     >
-      {props.children}
+      {props.big ? bigLabel(props.children) : props.children}
     </button>
   );
 }
