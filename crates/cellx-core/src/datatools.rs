@@ -1069,7 +1069,7 @@ impl Workbook {
             .cloned()
     }
 
-    fn cut_validations(&mut self, sheet: u32, range: CellRange) {
+    pub(crate) fn cut_validations(&mut self, sheet: u32, range: CellRange) {
         for v in self.validations.iter_mut().filter(|v| v.sheet == sheet) {
             let parts: Vec<String> =
                 sqref_parts(&v.range).into_iter().flat_map(|p| subtract_range(p, range)).map(range_a1).collect();

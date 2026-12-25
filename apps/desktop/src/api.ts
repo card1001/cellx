@@ -663,8 +663,35 @@ export type DashboardItemView =
   | { type: "pivot"; title: string; cells: string[][] }
   | { type: "missing"; message: string };
 
-export type PasteWhat = "All" | "Formulas" | "Values" | "Formats" | "ColumnWidths";
+export type PasteWhat =
+  | "All" | "Formulas" | "Values" | "Formats" | "ColumnWidths" | "AllExceptBorders"
+  | "FormulasAndNumberFormats" | "ValuesAndNumberFormats" | "Comments" | "Validation" | "Link";
 export type PasteOp = "None" | "Add" | "Subtract" | "Multiply" | "Divide";
+/** A table read from the HTML on the clipboard (values only, never formulas). */
+export interface PasteCell {
+  r: number;
+  c: number;
+  text: string;
+  number?: number;
+  date?: boolean;
+  boolean?: boolean;
+  num_fmt?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  wrap?: boolean;
+  color?: string;
+  fill?: string;
+  align?: string;
+  link?: string;
+}
+export interface PasteTable {
+  rows: number;
+  cols: number;
+  cells: PasteCell[];
+  merges: { r: number; c: number; h: number; w: number }[];
+}
 export interface PasteSpecial {
   what: PasteWhat;
   op: PasteOp;
@@ -1663,6 +1690,9 @@ export const api = {
   deleteConditionalFormat: (sheet: number, index: number) => invoke<RecalcStats>("delete_conditional_format", { sheet, index }),
   clearConditionalFormats: (sheet: number, range: Range | null) =>
     invoke<RecalcStats>("clear_conditional_formats", { sheet, range }),
+  filesExist: (paths: string[]) => invoke<boolean[]>("files_exist", { paths }),
+  pasteTable: (sheet: number, row: number, col: number, table: PasteTable) =>
+    invoke<RecalcStats>("paste_table", { sheet, row, col, table }),
   pasteSpecial: (sheet: number, row: number, col: number, options: PasteSpecial) =>
     invoke<RecalcStats>("paste_special", { sheet, row, col, options }),
   paintFormat: (sourceSheet: number, source: Range, sheet: number, target: Range) =>

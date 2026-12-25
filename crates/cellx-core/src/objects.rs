@@ -35,6 +35,15 @@ pub enum PasteWhat {
     Values,
     Formats,
     ColumnWidths,
+    AllExceptBorders,
+    FormulasAndNumberFormats,
+    ValuesAndNumberFormats,
+    /// Notes and threaded comments.
+    Comments,
+    /// Data validation rules.
+    Validation,
+    /// 연결하여 붙여넣기: formulas that refer to the copied cells.
+    Link,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -1113,6 +1122,10 @@ impl Workbook {
         let (sr0, sc0, sr1, sc1) = stored.clip.range();
         let src_sheet = stored.clip.sheet();
         let data = stored.clip.data();
+        if matches!(opts.what, PasteWhat::Link | PasteWhat::Comments | PasteWhat::Validation) {
+            let src = CellRange { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
+            return self.paste_part(src_sheet, src, stored.cut, sheet, (at_row, at_col), opts);
+        }
         let (h, w) = (sr1 - sr0 + 1, sc1 - sc0 + 1);
         let place = |dr: i32, dc: i32| if opts.transpose { (at_row + dc, at_col + dr) } else { (at_row + dr, at_col + dc) };
         let (th, tw) = if opts.transpose { (w, h) } else { (h, w) };
@@ -1156,8 +1169,10 @@ impl Workbook {
             }
             return self.commit(start);
         }
-        let contents = matches!(opts.what, PasteWhat::All | PasteWhat::Formulas | PasteWhat::Values);
-        let formats = matches!(opts.what, PasteWhat::All | PasteWhat::Formats);
+        let values = matches!(opts.what, PasteWhat::Values | PasteWhat::ValuesAndNumberFormats);
+        let number_formats = matches!(opts.what, PasteWhat::FormulasAndNumberFormats | PasteWhat::ValuesAndNumberFormats);
+        let contents = values || matches!(opts.what, PasteWhat::All | PasteWhat::AllExceptBorders | PasteWhat::Formulas | PasteWhat::FormulasAndNumberFormats);
+        let formats = number_formats || matches!(opts.what, PasteWhat::All | PasteWhat::AllExceptBorders | PasteWhat::Formats);
         if contents {
             for s in &cells {
                 let blank = s.text.is_empty();
@@ -1167,7 +1182,7 @@ impl Workbook {
                 let (tr, tc) = place(s.dr, s.dc);
                 let src_r = sr0 + s.dr;
                 let src_c = sc0 + s.dc;
-                let mut input = if opts.what == PasteWhat::Values {
+                let mut input = if values {
                     value_input(&s.value)
                 } else if s.text.starts_with('=') && opts.transpose {
                     refs::transpose_refs(&s.text, (src_r, src_c), (tr, tc))
@@ -1218,10 +1233,17 @@ impl Workbook {
             let mut any_blank_skip = false;
             for s in &cells {
                 let (tr, tc) = place(s.dr, s.dc);
-                let style = match &s.style {
+                let mut style = match &s.style {
                     Some(st) => st.clone(),
                     None => self.um.get_cell_style(src_sheet, sr0 + s.dr, sc0 + s.dc)?,
                 };
+                if number_formats {
+                    let num_fmt = style.num_fmt;
+                    style = self.um.get_cell_style(sheet, tr, tc)?;
+                    style.num_fmt = num_fmt;
+                } else if opts.what == PasteWhat::AllExceptBorders {
+                    style.border = self.um.get_cell_style(sheet, tr, tc)?.border;
+                }
                 if opts.skip_blanks && s.text.is_empty() {
                     any_blank_skip = true;
                 }

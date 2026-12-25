@@ -16,9 +16,11 @@ type FileOptions = Pick<ReturnType<typeof useAppCommands>, "run" | "runDataJob" 
   dashboardTab: number | null;
   resetBook: (info: BookInfo) => void;
   setInfo: (info: BookInfo) => void;
+  /** A file was opened (for the recent files; also when it is the one already open). */
+  opened: (path: string) => void;
 };
 
-export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, run, runDataJob, say, fail }: FileOptions) {
+export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, opened, run, runDataJob, say, fail }: FileOptions) {
   const [savePrompt, setSavePrompt] = useState<{ name: string; resolve(c: SaveChoice): void } | null>(null);
   const [xlsxPrompt, setXlsxPrompt] = useState<{ tables: string[]; features: string[]; resolve(c: boolean | null): void } | null>(null);
   const [recovered, setRecovered] = useState<RecoveredFile[]>([]);
@@ -146,20 +148,28 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
       ],
     });
     if (!path || Array.isArray(path)) return;
-    await openPath(path);
+    await load(path);
   };
 
-  const openPath = async (path: string) => {
+  /** A file of the recent list: the same way in as 열기, after the same question. */
+  const openRecent = async (path: string) => {
+    const [found] = (await run("여는 중", () => api.filesExist([path]))) ?? [];
+    if (found === false) return say(`${tr("파일 없음")}: ${path}`, true);
+    if (found && (await confirmLeave())) await load(path);
+  };
+
+  const load = async (path: string) => {
     const t = performance.now();
     const i = await unlock("여는 중", path.split(/[\\/]/).pop() ?? path, (password) => api.openFile(path, password));
     if (!i) return;
     resetBook(i);
+    opened(path);
     say(`${path} (${Math.round(performance.now() - t)} ms)`);
   };
 
   // A protected file given at start waits for its password.
-  const openRef = useRef(openPath);
-  openRef.current = openPath;
+  const openRef = useRef(load);
+  openRef.current = load;
   useEffect(() => {
     if (!isTauri()) return;
     void api.takeLockedFile().then((path) => (path ? openRef.current(path) : undefined)).catch(fail);
@@ -259,5 +269,5 @@ export function useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, re
     return target ? saveTo(current, target) : askAndSave(current);
   });
 
-  return { save, saveAs, newBook, openFile, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt };
+  return { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt, passwordPrompt };
 }
