@@ -1524,6 +1524,22 @@ pub async fn set_page_setup(state: State<'_, AppState>, setup: PageSetup) -> Cmd
 }
 
 #[tauri::command]
+pub async fn page_view(state: State<'_, AppState>, sheet: u32) -> CmdResult<cellx_core::page_view::SheetPageView> {
+    read(&state, |wb| Ok(wb.page_view(sheet)))
+}
+
+/// 페이지 나누기 미리 보기 is a view: saved with the file, outside undo.
+#[tauri::command]
+pub async fn set_page_view(state: State<'_, AppState>, sheet: u32, view: cellx_core::page_view::SheetPageView) -> CmdResult<()> {
+    let mut book = lock(&state)?;
+    if book.wb.set_page_view(sheet, view) {
+        book.dirty = true;
+        book.edits += 1;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn insert_page_break(state: State<'_, AppState>, sheet: u32, row: i32, col: i32) -> CmdResult<()> {
     edit(&state, |wb| wb.insert_page_break(sheet, row, col))
 }
