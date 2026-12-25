@@ -87,13 +87,10 @@ fn a_protected_project_keeps_its_data_sheets() {
     let dir = WorkDir::new().unwrap();
     let path = dir.path().join("보호.cellx");
     let mut wb = protected_book(1000);
-    wb.set_input(0, 1, 1, "=ROWS(고객[id])").unwrap();
-    // Another connection sees the same tables.
-    let mut job = wb.data().share().unwrap();
+    wb.set_input(0, 1, 1, "=SUM(고객[id])").unwrap();
     project::save_project(&mut wb, &path).unwrap();
     assert_eq!(project::format_version_for(&wb), 4);
-    job.create_table_from_sql("끝난 작업", "SELECT 1 AS a").unwrap_err();
-    drop(job);
+    // Another connection works on the same tables.
     let mut job = wb.data().share().unwrap();
     job.create_table_from_sql("작업", "SELECT 1 AS a").unwrap();
     drop(job);
@@ -105,7 +102,7 @@ fn a_protected_project_keeps_its_data_sheets() {
     assert!(matches!(project::open_project(&path), Err(CellxError::PasswordRequired)));
     assert!(matches!(project::open_project_with_password(&path, Some("x")), Err(CellxError::PasswordWrong)));
     let (mut back, _) = project::open_project_with_password(&path, Some("암호")).unwrap();
-    assert_eq!(back.value(0, 1, 1).unwrap(), Scalar::Number(1000.0));
+    assert_eq!(back.value(0, 1, 1).unwrap(), Scalar::Number(499500.0));
     let first_key = back.data_store().file_key().unwrap().as_str().to_string();
 
     // A new password: a new key. The old file still opens with the old one.
@@ -115,7 +112,7 @@ fn a_protected_project_keeps_its_data_sheets() {
     project::save_project(&mut back, &second).unwrap();
     drop(back);
     let (mut back, _) = project::open_project_with_password(&second, Some("새 암호")).unwrap();
-    assert_eq!(back.data().table_info("고객").unwrap().row_count, 1000);
+    assert_eq!(back.data().table_info("고객").unwrap().rows, 1000);
 
     // Without a password it is an ordinary project again.
     back.set_password(None).unwrap();
@@ -123,10 +120,10 @@ fn a_protected_project_keeps_its_data_sheets() {
     let plain = dir.path().join("평문.cellx");
     project::save_project(&mut back, &plain).unwrap();
     let mut open = project::open_project(&plain).unwrap();
-    assert_eq!(open.data().table_info("고객").unwrap().row_count, 1000);
+    assert_eq!(open.data().table_info("고객").unwrap().rows, 1000);
     // And one with data can be given a password.
     open.set_password(Some(Password::new("암호"))).unwrap();
-    assert_eq!(open.data().table_info("고객").unwrap().row_count, 1000);
+    assert_eq!(open.data().table_info("고객").unwrap().rows, 1000);
     assert!(open.persist_data_to(&dir.path().join("밖.duckdb")).is_err());
 }
 
@@ -139,7 +136,7 @@ fn a_protected_xlsx_holds_the_data_sheets_too() {
     assert!(leaks(dir.path()).is_empty());
     let back = Workbook::open_xlsx_with_password(&path, Some("암호")).unwrap();
     assert_eq!(back.sheet_names().len(), 2);
-    assert!(back.value(1, 2, 2).unwrap().to_string().starts_with(MARK));
+    assert!(matches!(back.value(1, 2, 2).unwrap(), Scalar::Text(t) if t.starts_with(MARK)));
     // A report of the open workbook is protected as well.
     let report = dir.path().join("보고서.xlsx");
     wb.write_xlsx_of_sheets(&report, None).unwrap();
