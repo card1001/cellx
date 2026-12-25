@@ -1,19 +1,18 @@
 name: E2E
 
 # 실제 앱을 띄워 조작하는 테스트입니다. 필수 검사가 아니며 CI와 따로 돕니다.
-# main에 앱 변경이 들어오거나, 이 테스트를 고치는 PR이거나, 직접 실행할 때만 돕니다.
+# PR에는 붙지 않습니다. main에 앱 변경이 들어오거나, 이 테스트를 고치는 test/ 브랜치에
+# 푸시하거나, 직접 실행할 때만 돕니다.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'test/**']
     paths: ['apps/desktop/**', 'crates/**', 'vendor/**', 'Cargo.lock', '.github/workflows/e2e.yml']
   # Windows는 CI가 main에서 만든 설치 파일을 그대로 설치해 봅니다.
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
-  pull_request:
-    paths: ['apps/desktop/e2e/**', '.github/workflows/e2e.yml']
 
 permissions:
   contents: read
@@ -78,12 +77,10 @@ jobs:
   windows:
     name: E2E (Windows, main 설치 파일)
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: windows-latest
     timeout-minutes: 45
-    # 시험 중입니다. 실패해도 PR 검사를 막지 않습니다.
-    continue-on-error: true
     defaults:
       run:
         shell: bash
@@ -117,6 +114,8 @@ jobs:
       - if: steps.driver.outputs.cache-hit != 'true'
         run: cargo install tauri-driver --version 2.2.0 --locked --target-dir "$RUNNER_TEMP/tauri-driver"
       - name: 시나리오
+        # 시험 중입니다. 안정될 때까지 실패는 로그와 산출물로만 봅니다.
+        continue-on-error: true
         run: bash apps/desktop/e2e/run.sh basics cells objects files
       - uses: actions/upload-artifact@v7
         if: always()

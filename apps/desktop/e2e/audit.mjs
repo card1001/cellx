@@ -62,6 +62,8 @@ export function audit() {
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const e = n.parentElement;
+      // The built-in custom lists (일, 월, 화, …) are data.
+      if (/^(★ )?[^,]+(, [^,]+){3,}/.test(n.data) && e?.tagName === "OPTION") continue;
       if (/[가-힣]/.test(n.data) && e && e.getClientRects().length && shown(e) && !e.closest(".language-picker, .grid-host, .tabs, .doc-title")) out.push(`번역 안 됨 ${name(e)}`);
     }
     for (const e of document.querySelectorAll("[title], [aria-label], [placeholder]"))

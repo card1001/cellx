@@ -13,6 +13,7 @@ test("최근 파일은 다시 켜도 남고, 없어진 파일을 알려 준다",
   try {
     await withApp("recent-1", { home, file: one }, async (app) => {
       await app.shot("one");
+      await app.quit();
     });
     await withApp("recent-2", { home, file: two }, async (app) => {
       rmSync(two);

@@ -42,9 +42,9 @@ export class App {
   /**
    * Starts the app with settings and temporary folders of its own.
    * A copy of `fixture` or the file `file` opens at start; `home` (from `newHome`) keeps settings
-   * between runs of the app; `locale` is the screen language.
+   * between runs of the app.
    */
-  static async start(name, { file, fixture, home, locale = "ko-KR" } = {}) {
+  static async start(name, { file, fixture, home } = {}) {
     const app = new App();
     app.name = name;
     app.shots = 0;
@@ -66,7 +66,7 @@ export class App {
       env: {
         ...process.env,
         ...(WINDOWS
-          ? { TEMP: app.temp, TMP: app.temp, LOCALAPPDATA: join(app.home, "local"), APPDATA: join(app.home, "roaming"), WEBVIEW2_USER_DATA_FOLDER: join(app.home, "webview") }
+          ? { TEMP: app.temp, TMP: app.temp, LOCALAPPDATA: join(app.home, "local"), APPDATA: join(app.home, "roaming") }
           : { TMPDIR: app.temp, HOME: app.home, XDG_DATA_HOME: join(app.home, "data"), XDG_CONFIG_HOME: join(app.home, "config"), XDG_CACHE_HOME: join(app.home, "cache"), LANG: "ko_KR.UTF-8" }),
       },
     });
@@ -78,15 +78,11 @@ export class App {
         return fetch(`${app.base}/status`).then(() => true, () => false);
       });
       // msedgedriver turns every argument into a `--switch`, so on Windows the file opens below.
-      const options = { application: BINARY, args: file && !WINDOWS ? [file] : [] };
+      const options = { application: BINARY, args: file && !WINDOWS ? [file] : [], ...(WINDOWS && { webviewOptions: { userDataFolder: join(app.home, "webview") } }) };
       const { sessionId } = await app.request("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": options } } });
       app.base += `/session/${sessionId}`;
       await app.request("POST", "/timeouts", { script: 60_000, pageLoad: 60_000, implicit: 0 });
       await app.ready();
-      const saved = await app.js(() => localStorage.getItem("cellx.locale"));
-      if (saved !== locale) {
-        await app.choose(".language-picker select", locale);
-      }
       if (file && WINDOWS) {
         const failed = await app.invoke("open_file", { path: file, password: null }).then(() => null, (e) => e);
         if (failed && !/PASSWORD_REQUIRED/.test(failed.message)) throw failed;
@@ -395,6 +391,13 @@ export class App {
     if (WINDOWS)
       execFileSync("powershell", ["-NoProfile", "-Command", `Get-Process -Name "${basename(BINARY, ".exe")}" | ForEach-Object { $_.CloseMainWindow() }`]);
     else execFileSync("wmctrl", ["-c", "CellX"]);
+  }
+
+  /** Ends the app as a person does, so that the web view writes its settings; nothing may be unsaved. */
+  async quit() {
+    await this.keepErrors();
+    this.closeWindow();
+    await this.until("앱 종료", () => !this.running());
   }
 
   async stop() {
