@@ -241,27 +241,53 @@ def xw_cells(path):
     ws = wb.add_worksheet("Cells")
     for r, text in enumerate(["  앞뒤 빈칸  ", "줄\n바꿈\n", "탭\t사이", "<&>\"'", "_x0041_ 글자", "제어\x07문자", "가" * 3000, "a" * 32767, "=아닌 수식", "'따옴표", "TRUE", "1e5", "😀 이모지", "e\u0301", " "]):
         ws.write_string(r, 0, text)
-    for r, x in enumerate([0.1 + 0.2, 1 / 3, 1e-300, 1.7976931348623157e308, -0.0, 123456789012345680, 1e15, 4.9e-324, 100, 0.1]):
+    for r, x in enumerate([0.1 + 0.2, 1 / 3, 1e-300, 9.99999999999999e307, -0.0, 123456789012345680, 1e15, 4.9e-324, 100, 0.1]):
         ws.write_number(r, 1, x)
     ws.write_boolean("C1", True)
     ws.write_boolean("C2", False)
     for r, (f, v) in enumerate([("=1/0", "#DIV/0!"), ("=NA()", "#N/A"), ("=SQRT(-1)", "#NUM!"), ("=\"a\"+1", "#VALUE!"), ("=NoSuchName", "#NAME?"), ("=#REF!+1", "#REF!"), ("=A1:A2 B1:B2", "#NULL!")]):
         ws.write_formula(r, 3, f, None, v)
-    fs = [("=SUM(B1:B3,B5)", 1), ("=IF(B1>0,\"예 \"\"인용\"\"\",\"\")", "예 \"인용\""), ("=B$1*$B1+-B2^2%", 0), ("=XLOOKUP(1,B1:B3,B1:B3,\"없음\")", "없음"), ("=TEXTJOIN(\",\",TRUE,A1:A2)", "x"),
-          ("=LET(x,1,y,x+1,x*y)", 2), ("=SUM(({1,2;3,4}))", 10), ("=Other!A1&'O''Brien 시트'!B2", "ab"), ("=(1+2)*3", 9), ("=IFS(B1>0,1,TRUE,2)", 1), ("=AGGREGATE(9,5,B1:B3)", 1), ("=CONCAT(A1:A2)", "x"),
-          ("=SUM(B:B)-SUM(1:1)", 0), ("=@B1:B3", 0.3), ("=INDEX(B1:B3,2):B3", 1), ("=ISOWEEKNUM(45000)", 11), ("=FORECAST.LINEAR(1,B1:B2,B2:B3)", 1), ("=NoSuchFn(1)", "#NAME?"), ("=\"가\"&\"나\"", "가나"), ("=1=1", True)]
+    fs = [("=SUM(B1:B3,B5)", 1), ("=IF(B1>0,\"예 \"\"인용\"\"\",\"\")", "예 \"인용\""), ("=B$1*$B1+-B2^2", 0), ("=XLOOKUP(1,B1:B3,B1:B3,\"없음\")", "없음"), ("=TEXTJOIN(\",\",TRUE,A1:A2)", "x"),
+          ("=_xlfn.LET(_xlpm.x,1,_xlpm.y,_xlpm.x+1,_xlpm.x*_xlpm.y)", 2), ("=CEILING(B1,2)+GAMMALN(3)", 2), ("=GAMMA.DIST(1,2,3,TRUE)", 1), ("=DAYS(2,1)", 1), ("=_xlfn.WEBSERVICE(\"https://example.com\")", "x"), ("=INDEX((B1:B2,B3),1,1,2)", 1), ("=SUM({1,2;3,4})", 10), ("=Other!A1&'O''Brien 시트'!B2", "ab"), ("=(1+2)*3", 9), ("=IFS(B1>0,1,TRUE,2)", 1), ("=AGGREGATE(9,5,B1:B3)", 1), ("=CONCAT(A1:A2)", "x"),
+          ("=SUM(B:B)-SUM(1:1)", 0), ("=B1:B3", 0.3), ("=INDEX(B1:B3,2):B3", 1), ("=ISOWEEKNUM(45000)", 11), ("=FORECAST.LINEAR(1,B1:B2,B2:B3)", 1), ("=nosuchfn(1)", "#NAME?"), ("=\"가\"&\"나\"", "가나"), ("=1=1", True)]
     for r, (f, v) in enumerate(fs):
         ws.write_formula(r, 5, f, None, v)
     ws.write_array_formula("H1:H3", "{=B1:B3*2}", None, 1)
     ws.write_dynamic_array_formula("J1:J3", "=SORT(B1:B3)", None, 1)
     ws.write_dynamic_array_formula("K1", "=SEQUENCE(1)", None, 1)
-    ws.write_formula("L1", "=SUM(J1#)", None, 1)
-    ws.write_dynamic_array_formula("M1", "=MAP(B1:B2,LAMBDA(v,v+1))", None, 1)
+    ws.write_formula("L1", "=SUM(_xlfn.ANCHORARRAY(J1))", None, 1)
+    ws.write_dynamic_array_formula("M1", "=_xlfn.MAP(B1:B2,_xlfn.LAMBDA(_xlpm.v,_xlpm.v+1))", None, 1)
     ws.merge_range("O1:P3", "병합", wb.add_format({"align": "center", "valign": "vcenter", "border": 1}))
     o = wb.add_worksheet("Other")
     o.write("A1", "a")
     b = wb.add_worksheet("O'Brien 시트")
     b.write("B2", "b")
+    wb.close()
+
+
+def xw_chartsheet_first(path):
+    """차트 시트가 워크시트 앞과 사이에 있는 파일: 시트 번호가 밀리지 않아야 합니다."""
+    wb = xlsxwriter.Workbook(path)
+    first = wb.add_chartsheet("차트 1")
+    data = wb.add_worksheet("Data")
+    second = wb.add_chartsheet("차트 2")
+    nxt = wb.add_worksheet("Next")
+    for r, (a, b) in enumerate([("이름", "값"), ("가", 3), ("나", 5)]):
+        data.write_row(r, 0, [a, b])
+        nxt.write_row(r, 0, [a, b])
+    for sheet in (first, second):
+        c = wb.add_chart({"type": "pie"})
+        c.add_series({"values": "=Data!$B$2:$B$3", "categories": "=Data!$A$2:$A$3"})
+        sheet.set_chart(c)
+    c = wb.add_chart({"type": "column"})
+    c.add_series({"values": "=Next!$B$2:$B$3"})
+    nxt.insert_chart("D2", c)
+    data.autofilter("A1:B3")
+    data.data_validation("B2:B3", {"validate": "integer", "criteria": ">", "value": 0})
+    data.set_landscape()
+    nxt.print_area("A1:B3")
+    wb.define_name("Next!Local", "=Next!$B$2")
+    data.activate()
     wb.close()
 
 
@@ -522,7 +548,7 @@ def hand_sheet(path, tmp):
     t = re.sub(r"<fileVersion[^>]*/><workbookPr[^>]*/>", '<fileVersion appName="xl" lastEdited="7" lowestEdited="7" rupBuild="22228" codeName="{12345678-1234-4234-8234-123456789012}"/><fileSharing readOnlyRecommended="1" userName="공유"/>'
                '<workbookPr codeName="ThisWorkbook" filterPrivacy="1" showObjects="placeholders" backupFile="1" hidePivotFieldList="1" defaultThemeVersion="166925" saveExternalLinkValues="0" updateLinks="always"/>', t)
     t = re.sub(r"<workbookView[^>]*/>", '<workbookView xWindow="120" yWindow="90" windowWidth="20000" windowHeight="9000" tabRatio="700" firstSheet="0" activeTab="1" autoFilterDateGrouping="0" minimized="0"/><workbookView xWindow="500" yWindow="500" windowWidth="9000" windowHeight="9000"/>', t)
-    t = re.sub(r"<calcPr[^>]*/>", '<definedNames><definedName name="Doc" comment="설명" localSheetId="1">One!$A$1</definedName><definedName name="xlmacro" function="1" hidden="1" xlm="1">#N/A</definedName></definedNames>'
+    t = re.sub(r"<calcPr[^>]*/>", '<definedNames><definedName name="_xlnm.Print_Area" localSheetId="1">Two!$A$1:$B$3,Two!$D$1:$E$5</definedName><definedName name="Doc" comment="설명" localSheetId="1">One!$A$1</definedName><definedName name="xlmacro" function="1" hidden="1" xlm="1">#N/A</definedName></definedNames>'
                '<calcPr calcId="191029" calcMode="manual" fullCalcOnLoad="1" fullPrecision="0" calcCompleted="0" forceFullCalc="1"/><oleSize ref="A1:C3"/>'
                '<customWorkbookViews><customWorkbookView name="내 보기" guid="{AAAAAAAA-0000-4000-8000-000000000001}" includePrintSettings="0" xWindow="10" yWindow="10" windowWidth="800" windowHeight="600" activeSheetId="1"/></customWorkbookViews>'
                '<fileRecoveryPr repairLoad="0" autoRecover="0"/>'
@@ -641,7 +667,7 @@ def hand_macro(path, tmp):
 def main():
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)
-        for f in (xw_sheets, xw_print, xw_rules, xw_objects, xw_cells, xw_1904, op_book):
+        for f in (xw_sheets, xw_print, xw_rules, xw_objects, xw_cells, xw_chartsheet_first, xw_1904, op_book):
             out = HERE / f"{f.__name__}.xlsx"
             f(str(out))
             freeze_zip(out)

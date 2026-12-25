@@ -516,6 +516,7 @@ impl Workbook {
     pub fn from_xlsx_package(bytes: &[u8], name: &str) -> Result<Self> {
         // A Strict Open XML file is read as the transitional file it maps to.
         let bytes = crate::strict::to_transitional(bytes);
+        let bytes = crate::sheet_kinds::only_worksheets(&bytes);
         let model = model_from_xlsx_bytes(&bytes, name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
         wb.import_extras(&bytes);
@@ -2358,6 +2359,7 @@ pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
         return Err(CellxError::PasswordRequired);
     }
     let bytes = crate::strict::to_transitional(&bytes);
+    let bytes = crate::sheet_kinds::only_worksheets(&bytes);
     let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
     let mut model = Model::from_workbook(workbook, LANGUAGE)?;
     model.pivot_tables = std::sync::Arc::new(crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names()));

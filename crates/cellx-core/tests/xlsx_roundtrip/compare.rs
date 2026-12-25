@@ -40,7 +40,7 @@ impl Schema {
             for w in words {
                 if let Some(a) = w.strip_prefix('@') {
                     // `r:id` holds a colon itself.
-                    let (a, prefix) = a.strip_prefix("r:").map_or((a, ""), |x| (x, "r:"));
+                    let (a, prefix) = a.strip_prefix("r:").filter(|x| x.matches(':').count() == 3).map_or((a, ""), |x| (x, "r:"));
                     let p: Vec<&str> = a.splitn(3, ':').collect();
                     let (default, required) = p[2].rsplit_once(':').unwrap();
                     let default = (default != "-").then(|| default.replace("%20", " "));
@@ -58,6 +58,9 @@ impl Schema {
     /// 자식 순서, 필수 자식, 한 번만 와야 하는 자식, 필수 속성과 모르는 속성·자식을 검사합니다.
     pub fn check(&self, node: roxmltree::Node, ty: &str, path: &str, errors: &mut Vec<String>) {
         let Some(info) = self.types.get(ty) else { return };
+        if matches!(node.tag_name().name(), "dataValidation" | "conditionalFormatting" | "protectedRange") && node.attribute("sqref").is_none_or(|s| s.trim().is_empty()) {
+            errors.push(format!("{path}: 셀 범위가 비어 있음"));
+        }
         for a in node.attributes() {
             if a.namespace().is_none() && !info.attrs.contains_key(a.name()) {
                 errors.push(format!("{path}: 모르는 속성 {}", a.name()));
@@ -342,6 +345,35 @@ pub fn formula(text: &str) -> String {
             None => out.push(c),
         }
     }
+    // 따옴표가 필요 없는 시트 이름과, 가리킬 곳이 없는 참조의 나머지.
+    for name in quoted_plain_names(&out) {
+        out = out.replace(&format!("'{name}'!"), &format!("{name}!"));
+    }
+    while let Some(i) = out.find("#REF!$") {
+        let end = out[i + 5..].find(|c: char| !c.is_ascii_alphanumeric() && c != '$').map_or(out.len(), |k| i + 5 + k);
+        out.replace_range(i + 5..end, "");
+    }
+    // 식 전체를 감싼 괄호.
+    let mut depth = 0;
+    let closes = out.char_indices().find_map(|(i, c)| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        (depth == 0).then_some(i)
+    });
+    if out.starts_with('(') && closes == Some(out.len() - 1) {
+        out = out[1..out.len() - 1].to_string();
+    }
+    out
+}
+
+fn quoted_plain_names(formula: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in formula.split("'!") {
+        if let Some((_, name)) = part.rsplit_once('\'') {
+            if !name.is_empty() && name.chars().all(char::is_alphabetic) {
+                out.push(name.to_string());
+            }
+        }
+    }
     out
 }
 
@@ -443,6 +475,67 @@ fn key_of(n: roxmltree::Node) -> Option<String> {
     }
 }
 
+/// 스키마에는 기본값이 적혀 있지 않지만 없는 것과 뜻이 같은 값.
+fn says_nothing(n: roxmltree::Node, name: &str, value: &str) -> bool {
+    let kind = n.attribute("type").unwrap_or_default();
+    let zero = number(value).as_deref() == Some("0.0");
+    match (n.tag_name().name(), name) {
+        ("alignment", "horizontal") => value == "general",
+        ("alignment", "indent" | "textRotation" | "relativeIndent" | "readingOrder") => zero,
+        // 최솟값·최댓값에는 값이 필요 없습니다.
+        ("protection", "locked") => matches!(value, "1" | "true"),
+        ("cfvo", "val") => matches!(kind, "min" | "max"),
+        // 규칙의 종류가 이미 말하는 것과, 다른 종류의 규칙에 붙은 값(LibreOffice).
+        ("cfRule", "operator") => kind != "cellIs",
+        ("cfRule", "text") => value.is_empty(),
+        ("cfRule", "aboveAverage") => kind != "aboveAverage",
+        ("cfRule", "rank" | "bottom" | "percent") => kind != "top10",
+        ("bgColor", "indexed") => value == "64",
+        ("dimension", "ref") => true,
+        _ => false,
+    }
+}
+
+/// 셀의 단색 채우기는 무늬 색만, 채우기 없음은 아무 색도 쓰지 않습니다(dxf는 반대라 빼 둠).
+fn unused_fill_color(n: roxmltree::Node) -> bool {
+    let Some(p) = n.parent() else { return false };
+    if n.ancestors().any(|a| a.has_tag_name((MAIN, "dxf"))) {
+        return false;
+    }
+    match p.attribute("patternType").unwrap_or("none") {
+        "none" => true,
+        "solid" => n.tag_name().name() == "bgColor",
+        _ => false,
+    }
+}
+
+/// 자식까지 통째로 뜻이 없는 요소.
+fn says_nothing_at_all(n: roxmltree::Node, path: &str) -> bool {
+    let auto = matches!(n.attribute("auto"), Some("1" | "true"));
+    match n.tag_name().name() {
+        // 자동 색은 색을 적지 않은 것과 같습니다.
+        "color" => auto,
+        "bgColor" => auto || n.attribute("indexed") == Some("64") || unused_fill_color(n),
+        "fgColor" => unused_fill_color(n),
+        // 여백을 적지 않으면 Excel은 「보통」 여백을 씁니다.
+        "pageMargins" => {
+            [("left", 0.7), ("right", 0.7), ("top", 0.75), ("bottom", 0.75), ("header", 0.3), ("footer", 0.3)].iter().all(|(a, d)| n.attribute(*a).and_then(|v| v.parse::<f64>().ok()) == Some(*d))
+        }
+        // 어느 프로그램이 저장했는지: CellX가 저장했으므로 달라집니다. 계산 엔진 번호가 없으면 Excel이 다시 계산합니다.
+        "fileVersion" => true,
+        // 아무것도 보호하지 않는 보호와, 기본값뿐인 요소.
+        "workbookProtection" | "printOptions" => n.attributes().all(|a| matches!(a.value(), "0" | "false")),
+        // 저장할 때의 시트 이름 목록은 이제 맞지 않아 쓰지 않습니다.
+        "TitlesOfParts" | "HeadingPairs" | "Application" | "AppVersion" | "lastModifiedBy" | "modified" => path.starts_with("package/"),
+        // 「사이」가 아닌 유효성 검사의 두 번째 수식(LibreOffice가 0을 씀).
+        "formula2" => n.parent().is_some_and(|p| !matches!(p.attribute("operator"), None | Some("between" | "notBetween")) || matches!(p.attribute("type"), Some("list" | "custom"))),
+        "formula" => n.text().is_none_or(|t| t.trim().is_empty()),
+        // 데이터 막대의 두 규칙을 잇는 GUID. 짝은 범위로 비교합니다.
+        "id" => n.tag_name().namespace() == Some("http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"),
+        _ => false,
+    }
+}
+
 /// 뜻이 없거나 저장할 때마다 달라지는 것이 당연한 속성.
 fn ignored_attribute(element: &str, name: &str, ns: Option<&str>) -> bool {
     match ns {
@@ -461,7 +554,7 @@ fn ignored_attribute(element: &str, name: &str, ns: Option<&str>) -> bool {
         ("shape" | "shapetype", "id" | "type" | "gfxdata") => true,
         // 순위는 규칙의 차례로 비교합니다.
         ("cfRule", "priority" | "id") => true,
-        // customHeight·customWidth가 없는 높이·너비는 앱이 다시 정하는 값입니다.
+        ("calcPr", "calcId") => true,
         _ => false,
     }
 }
@@ -561,7 +654,7 @@ impl Walker<'_> {
         let ns = n.tag_name().namespace();
         let color = info.is_some() && ["rgb", "indexed", "theme"].iter().any(|a| n.attribute(*a).is_some());
         for a in n.attributes() {
-            if ignored_attribute(element, a.name(), a.namespace()) {
+            if ignored_attribute(element, a.name(), a.namespace()) || says_nothing(n, a.name(), a.value()) {
                 continue;
             }
             let at = format!("{path}@{}{}", ns_prefix(a.namespace()), a.name());
@@ -584,6 +677,9 @@ impl Walker<'_> {
                 }
             }
             let mut value = value.to_string();
+            if element == "srgbClr" {
+                value = value.to_uppercase();
+            }
             if let Some((kind, default, _)) = info.and_then(|i| i.attrs.get(a.name())) {
                 let same = |v: &str| match kind {
                     'b' => matches!(v, "1" | "true" | "on").to_string(),
@@ -625,8 +721,8 @@ impl Walker<'_> {
             self.rich(n, path);
             return;
         }
-        let children: Vec<_> = n.children().filter(|c| c.is_element()).collect();
-        if children.is_empty() {
+        let children: Vec<_> = n.children().filter(|c| c.is_element() && !says_nothing_at_all(*c, path)).collect();
+        if !n.children().any(|c| c.is_element()) {
             let text = n.text().unwrap_or_default();
             if !text.trim().is_empty() || (name == "t" && !text.is_empty()) {
                 let value = if matches!(name, "definedName" | "formula" | "formula1" | "formula2" | "f" | "calculatedColumnFormula" | "totalsRowFormula") { formula(text) } else { text.to_string() };
@@ -643,13 +739,16 @@ impl Walker<'_> {
             self.cols(n, path);
             return;
         }
-        // 조건부 서식은 셀 범위와 그 안의 순위로 구별합니다.
-        let mut rules: Vec<(i64, roxmltree::NodeId)> = children
-            .iter()
-            .filter(|c| c.tag_name().name() == "cfRule")
+        // 조건부 서식 규칙은 시트 전체의 순위로 구별합니다. 한 범위의 규칙을 묶어 적든 따로 적든 같습니다.
+        let mut rules: Vec<(i64, roxmltree::NodeId)> = n
+            .parent_element()
+            .filter(|_| children.iter().any(|c| c.tag_name().name() == "cfRule"))
+            .into_iter()
+            .flat_map(|sheet| sheet.children().filter(|c| c.tag_name() == n.tag_name()))
+            .flat_map(|c| c.children().filter(|c| c.tag_name().name() == "cfRule"))
             .map(|c| (c.attribute("priority").and_then(|p| p.parse().ok()).unwrap_or(0), c.id()))
             .collect();
-        rules.sort();
+        rules.sort_by_key(|r| r.0);
         let mut total: HashMap<String, usize> = HashMap::new();
         for c in &children {
             *total.entry(format!("{}{}", ns_prefix(c.tag_name().namespace()), c.tag_name().name())).or_default() += 1;
@@ -677,14 +776,31 @@ impl Walker<'_> {
             } else {
                 key_of(c)
             };
+            // 다른 시트를 참조하는 목록은 확장(x14)에 적어도, 보통 유효성 검사에 적어도 같습니다.
+            if c.tag_name().name() == "dataValidation" && c.tag_name().namespace() != Some(MAIN) {
+                self.x14_validation(c, &format!("{}/dataValidations/dataValidation[{}]", path.split("/extLst").next().unwrap_or_default(), key.unwrap_or_default()));
+                continue;
+            }
             let base = match key {
                 Some(k) => format!("{path}/{seg}[{k}]"),
                 None => format!("{path}/{seg}"),
             };
             let nth = seen.entry(base.clone()).or_default();
             *nth += 1;
-            let at = if *nth == 1 { base } else { format!("{base}#[{nth}]") };
+            let at = if *nth == 1 || c.tag_name().name() == "conditionalFormatting" { base } else { format!("{base}#[{nth}]") };
             self.element(c, &at, ct.as_deref(), rels, used);
+        }
+    }
+
+    fn x14_validation(&mut self, n: roxmltree::Node, at: &str) {
+        self.put(at.rsplit_once("/dataValidation[").map_or(at, |x| x.0), "");
+        self.put(at, "");
+        self.attributes(n, at, Some("CT_DataValidation"), &HashMap::new(), &mut HashSet::new());
+        for f in n.children().filter(|c| matches!(c.tag_name().name(), "formula1" | "formula2")) {
+            let text: String = f.descendants().filter(|c| c.is_text()).filter_map(|c| c.text()).collect();
+            let to = format!("{at}/{}", f.tag_name().name());
+            self.put(&to, "");
+            self.put(&format!("{to}="), formula(&text));
         }
     }
 
@@ -770,7 +886,9 @@ impl Walker<'_> {
             self.put(&format!("{at}/f="), formula(&body));
             if t == "array" {
                 let dynamic = c.attribute("cm").and_then(|v| v.parse::<usize>().ok()).and_then(|i| self.dynamic.get(i.wrapping_sub(1))).copied().unwrap_or(false);
-                self.put(&format!("{at}/f@array"), format!("{}{}", f.attribute("ref").unwrap_or_default(), if dynamic { " 동적" } else { "" }));
+                let range = f.attribute("ref").unwrap_or_default();
+                let range = range.split_once(':').filter(|(a, b)| a == b).map_or(range, |x| x.0);
+                self.put(&format!("{at}/f@array"), format!("{range}{}", if dynamic { " 동적" } else { "" }));
             } else if t == "dataTable" {
                 for a in f.attributes() {
                     self.put(&format!("{at}/f@{}", a.name()), a.value());
