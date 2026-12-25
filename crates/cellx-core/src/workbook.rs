@@ -323,6 +323,7 @@ pub(crate) struct Side {
     outline_cols: BTreeMap<(u32, i32), u8>,
     protections: Vec<SheetProtection>,
     unlocked: Vec<(u32, CellRange)>,
+    ignored_errors: Vec<crate::error_check::IgnoredError>,
     page_setups: Vec<PageSetup>,
     tables: Vec<(String, ironcalc_base::types::Table)>,
 }
@@ -470,6 +471,8 @@ pub struct Workbook {
     pub(crate) outline_cols: BTreeMap<(u32, i32), u8>,
     pub(crate) protections: Vec<SheetProtection>,
     pub(crate) unlocked: Vec<(u32, CellRange)>,
+    /// 오류 무시 (xlsx `ignoredErrors`).
+    pub(crate) ignored_errors: Vec<crate::error_check::IgnoredError>,
     pub(crate) page_setups: Vec<PageSetup>,
     pub(crate) next_object_id: u32,
     pub last_recalc: RecalcStats,
@@ -555,6 +558,7 @@ impl Workbook {
             scenarios: Vec::new(),
             solver_models: Vec::new(),
             watches: Vec::new(),
+            ignored_errors: Vec::new(),
             book_protection: None,
             password: None,
             hidden_names: Vec::new(),
@@ -686,6 +690,7 @@ impl Workbook {
             outline_cols: self.outline_cols.clone(),
             protections: self.protections.clone(),
             unlocked: self.unlocked.clone(),
+            ignored_errors: self.ignored_errors.clone(),
             page_setups: self.page_setups.clone(),
             tables: {
                 let mut t: Vec<(String, ironcalc_base::types::Table)> =
@@ -712,6 +717,7 @@ impl Workbook {
         self.scenarios = side.scenarios.clone();
         self.solver_models = side.solver_models.clone();
         self.watches = side.watches.clone();
+        self.ignored_errors = side.ignored_errors.clone();
         self.book_protection = side.book_protection.clone();
         self.custom_views = side.custom_views.clone();
         self.pivots = side.pivots.clone();
