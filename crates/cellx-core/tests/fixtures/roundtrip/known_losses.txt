@@ -34,7 +34,6 @@ sheet/colBreaks/brk@max	페이지 나누기의 끝 번호 표기
 sheet/cols/col@bestFit	열의 표시 속성 일부는 읽지 않음
 sheet/cols/col@collapsed	열의 표시 속성 일부는 읽지 않음
 sheet/cols/col@phonetic	열의 표시 속성 일부는 읽지 않음
-sheet/conditionalFormatting/cfRule	조건부 서식의 드문 설정
 sheet/conditionalFormatting/cfRule/formula	조건부 서식의 드문 설정
 sheet/conditionalFormatting/cfRule/formula=	조건부 서식의 드문 설정
 sheet/conditionalFormatting/cfRule/iconSet@reverse	조건부 서식의 드문 설정
@@ -147,7 +146,6 @@ sheet/headerFooter/oddHeader=	머리글·바닥글의 글꼴과 그림은 읽지
 sheet/headerFooter@alignWithMargins	머리글·바닥글의 글꼴과 그림은 읽지 않음
 sheet/headerFooter@scaleWithDoc	머리글·바닥글의 글꼴과 그림은 읽지 않음
 sheet/hyperlinks/hyperlink@display	링크의 표시 글자 속성은 읽지 않음
-sheet/ignoredErrors	시트의 모르는 요소는 읽지 않음
 sheet/legacyDrawing@r:id/v:shape	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
 sheet/legacyDrawing@r:id/v:shape/v:fill@color2	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
 sheet/legacyDrawing@r:id/v:shape/v:fill@o:detectmouseclick	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
@@ -210,10 +208,7 @@ sheet/sheetCalcPr	시트의 모르는 요소는 읽지 않음
 sheet/sheetData/c/f@ca	항상 다시 계산 표시는 저장하지 않음(CellX는 함수로 판단)
 sheet/sheetData/c/phoneticPr	후리가나는 읽지 않음
 sheet/sheetData/c/rPh	후리가나는 읽지 않음
-sheet/sheetData/c/style/fill/patternFill/bgColor	셀 서식의 표기 일부
-sheet/sheetData/c/style/fill/patternFill/fgColor	셀 서식의 표기 일부
 sheet/sheetData/c/style/font/vertAlign	셀 서식의 표기 일부
-sheet/sheetData/c/style/protection@locked	셀 서식의 표기 일부
 sheet/sheetData/c=	ISO 날짜는 일련 번호로 저장(값은 같음)
 sheet/sheetData/c@ph	후리가나는 읽지 않음
 sheet/sheetData/row@collapsed	행의 표시 속성 일부는 읽지 않음
@@ -261,7 +256,6 @@ sheet/sheetViews/sheetView@view	시트 보기는 눈금선과 틀 고정만 읽�
 sheet/sheetViews/sheetView@zoomScale	시트 보기는 눈금선과 틀 고정만 읽음
 sheet/sheetViews/sheetView@zoomScaleNormal	시트 보기는 눈금선과 틀 고정만 읽음
 sheet/sheetViews/sheetView@zoomScalePageLayoutView	시트 보기는 눈금선과 틀 고정만 읽음
-sheet/sheetViews/sheetView@zoomScaleSheetLayoutView	시트 보기는 눈금선과 틀 고정만 읽음
 sheet/smartTags	시트의 모르는 요소는 읽지 않음
 sheet/tableParts/tablePart@r:id@headerRowCount	표의 드문 설정
 sheet/tableParts/tablePart@r:id@totalsRowShown	표의 드문 설정

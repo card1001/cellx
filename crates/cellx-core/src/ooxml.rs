@@ -1288,7 +1288,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         }
         let page_tags = p.page.as_ref().map(page_xml).unwrap_or_default();
         let tags = format!(
-            "{page_tags}{tags}{}",
+            // After pageSetup and the breaks, before the drawing and table parts.
+            "{page_tags}{}{tags}{}",
+            p.ignored_errors,
             if table_tags.is_empty() { String::new() } else { format!(r#"<tableParts count="{}">{table_tags}</tableParts>"#, p.tables.len()) }
         );
         // autoFilter comes right after sheetData (and its protection), dataValidations before hyperlinks.
@@ -1324,17 +1326,6 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                 .or_else(|| sheet_xml.rfind("</worksheet>"))
                 .unwrap_or(sheet_xml.len());
             sheet_xml.insert_str(at, &xml);
-        }
-        if !p.ignored_errors.is_empty() {
-            // After pageSetup and the breaks, before the drawing and table parts.
-            let at = ["<smartTags", "<drawing", "<legacyDrawing", "<picture", "<oleObjects", "<controls", "<tableParts"]
-                .iter()
-                .filter_map(|t| sheet_xml.find(t))
-                .min()
-                .or_else(|| top_ext_start(&sheet_xml))
-                .or_else(|| sheet_xml.rfind("</worksheet>"))
-                .unwrap_or(sheet_xml.len());
-            sheet_xml.insert_str(at, &p.ignored_errors);
         }
         // drawing and legacyDrawing come before extLst in a worksheet.
         let at = top_ext_start(&sheet_xml)
