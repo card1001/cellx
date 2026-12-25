@@ -147,6 +147,7 @@ export interface RibbonActions {
   customViews(): void;
   compareBooks(): void;
   inspectDocument(): void;
+  recentFiles(): void;
   auditFormulas(): void;
   spelling(): void;
   orientation(landscape: boolean): void;
@@ -310,6 +311,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
               <Btn big title={tr("열기 (Ctrl+O)")} onClick={a.open}>
                 <span className="ic">📂</span>{tr("열기")}
+              </Btn>
+              <Btn big title={tr("최근 파일: 최근에 열거나 저장한 파일 목록")} onClick={a.recentFiles}>
+                <span className="ic">🕘</span>{tr("최근 파일")}
               </Btn>
               <Btn big title={tr("저장 (Ctrl+S)")} onClick={a.save}>
                 <span className="ic">💾</span>{tr("저장")}

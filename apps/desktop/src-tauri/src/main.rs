@@ -88,6 +88,7 @@ fn main() {
             recovery::recovery_discard,
             commands::new_book,
             commands::open_file,
+            commands::files_exist,
             commands::save_file,
             commands::save_xlsx_with_data_sheets,
             commands::function_names,

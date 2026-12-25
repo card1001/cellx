@@ -61,6 +61,8 @@ import { PictureLayer, pictureUrl } from "./components/Picture";
 import { ShapeFormatDialog, ShapeLayer } from "./components/Shape";
 import { AnalysisDialog } from "./components/AnalysisDialog";
 import { DocumentInspector } from "./components/DocumentInspector";
+import { RecentFilesDialog } from "./components/RecentFilesDialog";
+import { loadRecent, type Recent, remember, storeRecent } from "./recentFiles";
 import { ConsolidateDialog, consolidateMessage, SeriesDialog } from "./components/RangeTools";
 import { BookProtectDialog, CustomViewsDialog, DataTableDialog, ScenarioDialog } from "./components/WhatIf";
 import { SolverDialog } from "./components/SolverDialog";
@@ -1280,8 +1282,22 @@ export default function App() {
     setPqNotice(i.power_queries ?? 0);
   };
 
-  const { save, saveAs, newBook, openFile, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt } =
-    useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, run, runDataJob, say, fail });
+  const [recent, setRecent] = useState(loadRecent);
+  const changeRecent = useCallback((change: (r: Recent) => Recent) => {
+    setRecent((r) => {
+      const next = change(r);
+      storeRecent(next);
+      return next;
+    });
+  }, []);
+  const noteRecent = useCallback((path: string) => changeRecent((r) => remember(r, path)), [changeRecent]);
+  // Also a first Save As, a recovered file and the file the app was started with.
+  useEffect(() => {
+    if (info?.path) noteRecent(info.path);
+  }, [info?.path, noteRecent]);
+
+  const { save, saveAs, newBook, openFile, openRecent, openRecovered, recovered, setRecovered, savePrompt, xlsxPrompt } =
+    useFileOperations({ infoRef, tabRef, sourceRef, dashboardTab, resetBook, setInfo, opened: noteRecent, run, runDataJob, say, fail });
 
   const importData = () => importDataFiles({
     locale, setDialog, say, runDataJob, refreshInfo, switchTab, invalidateSheets,
@@ -2972,6 +2988,7 @@ export default function App() {
     customViews: () => setDialog({ kind: "customViews" }),
     compareBooks: () => setDialog({ kind: "compare" }),
     inspectDocument: () => setDialog({ kind: "inspect" }),
+    recentFiles: () => setDialog({ kind: "recentFiles" }),
     auditFormulas: () => setAuditOpen(true),
     spelling: () => {
       if (sheetOrSay() !== null) setSpellOpen(true);
@@ -4208,6 +4225,17 @@ export default function App() {
             setDialog(null);
             focusGrid();
           }}
+        />
+      )}
+      {dialog?.kind === "recentFiles" && (
+        <RecentFilesDialog
+          recent={recent}
+          onChange={(next) => changeRecent(() => next)}
+          onOpen={(path) => {
+            setDialog(null);
+            void openRecent(path);
+          }}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog?.kind === "inspect" && (

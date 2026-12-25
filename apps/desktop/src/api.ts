@@ -1686,6 +1686,7 @@ export const api = {
   deleteConditionalFormat: (sheet: number, index: number) => invoke<RecalcStats>("delete_conditional_format", { sheet, index }),
   clearConditionalFormats: (sheet: number, range: Range | null) =>
     invoke<RecalcStats>("clear_conditional_formats", { sheet, range }),
+  filesExist: (paths: string[]) => invoke<boolean[]>("files_exist", { paths }),
   pasteTable: (sheet: number, row: number, col: number, table: PasteTable) =>
     invoke<RecalcStats>("paste_table", { sheet, row, col, table }),
   pasteSpecial: (sheet: number, row: number, col: number, options: PasteSpecial) =>

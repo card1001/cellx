@@ -277,6 +277,12 @@ pub async fn open_file(state: State<'_, AppState>, recovery: State<'_, RecoveryS
     info(&mut book)
 }
 
+/// Which of the recent files are still there.
+#[tauri::command]
+pub async fn files_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| Path::new(p).is_file()).collect()
+}
+
 #[tauri::command]
 pub async fn save_file(
     state: State<'_, AppState>, recovery: State<'_, RecoveryState>, path: String, export_only: bool,

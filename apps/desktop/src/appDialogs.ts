@@ -14,6 +14,7 @@ export type Dialog =
   | { kind: "prompt"; title: string; label: string; value: string; resolve(v: string | null): void }
   | { kind: "format" }
   | { kind: "pasteSpecial" }
+  | { kind: "recentFiles" }
   | { kind: "highlight"; cf: import("./cf").HighlightKind }
   | { kind: "cfManager" }
   | { kind: "pivot"; def: PivotDef }
