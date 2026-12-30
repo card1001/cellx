@@ -121,6 +121,7 @@ import { SpellDialog } from "./components/SpellDialog";
 import { AutoCorrectDialog } from "./components/AutoCorrectDialog";
 import { corrections, loadTyping, saveTyping } from "./autocorrect";
 import { accepted } from "./autocomplete";
+import { dueConnectors } from "./autoRefresh";
 import { useEntryCompletion } from "./hooks/useEntryCompletion";
 import { type FormatResult, FormatCellsDialog, PromptDialog } from "./components/Dialogs";
 import { type PrintJob, paginate, PrintPreviewDialog, PrintView, togglePrint } from "./components/Print";
@@ -492,14 +493,15 @@ export default function App() {
       if (autoRefreshing.current) return;
       autoRefreshing.current = true;
       try {
-        const connectors = (await api.dataConnectors()).filter((c) => (c.refresh_minutes ?? 0) > 0);
-        if (connectors.length === 0) return;
-        const statuses = await api.dataConnectorStatuses();
-        for (const connector of connectors) {
-          const last = lastAutoRefresh.current.get(connector.id) ?? opened;
-          if (Date.now() - last < (connector.refresh_minutes ?? 0) * 60_000) continue;
+        // Checking a local source reads the whole file, so only due ones are asked about.
+        const due = dueConnectors(await api.dataConnectors(), lastAutoRefresh.current, opened, Date.now());
+        if (due.length === 0) return;
+        const isLocal = (c: SavedConnector) => ["local_file", "local_folder"].includes(c.source_type ?? "local_file");
+        const localIds = due.filter(isLocal).map((c) => c.id);
+        const statuses = localIds.length > 0 ? await api.dataConnectorStatuses(localIds) : [];
+        for (const connector of due) {
           lastAutoRefresh.current.set(connector.id, Date.now());
-          const local = ["local_file", "local_folder"].includes(connector.source_type ?? "local_file");
+          const local = isLocal(connector);
           const status = statuses.find((item) => item.id === connector.id);
           if (local && (!status?.available || !status.changed)) continue;
           try {
