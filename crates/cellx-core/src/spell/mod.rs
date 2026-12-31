@@ -3,6 +3,7 @@
 
 pub mod hunspell;
 mod session;
+pub(crate) use session::rewrite_text;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -331,8 +331,9 @@ impl Workbook {
             .collect()
     }
 
-    pub(crate) fn import_whatif(&mut self, xlsx: &[u8]) {
-        for (sheet, xml) in crate::ooxml::raw_sheet_xmls(xlsx, &["t=\"dataTable\"", "<scenarios"]) {
+    pub(crate) fn import_whatif(&mut self, sheets: &[crate::ooxml::SheetXml]) {
+        for s in sheets {
+            let (sheet, xml) = (s.sheet as u32, s.with_tables.as_ref().unwrap_or(&s.rest));
             // Data tables: <c r="B2" …><f t="dataTable" ref="B2:D5" dt2D="1" dtr="1" r1="B1" r2="A1"/>
             let mut at = 0;
             while let Some(i) = xml[at..].find("t=\"dataTable\"") {

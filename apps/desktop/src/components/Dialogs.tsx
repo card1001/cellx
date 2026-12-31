@@ -2,7 +2,7 @@
 import { tr } from "../i18n";
 import { useState, type ReactNode } from "react";
 import type { CurrentStyle } from "../api";
-import { FORMAT_CHOICES } from "../formats";
+import { formatChoices } from "../formats";
 import { ColorPicker } from "./ColorPicker";
 import { AlignmentTab, BorderTab, type ExtraFormat, FillTab, FontExtras } from "./FormatExtras";
 
@@ -96,20 +96,20 @@ export const FONTS = [
 ];
 export const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
-const TABS = ["표시 형식", "맞춤", "글꼴", "테두리", "채우기", "보호"] as const;
+export const FORMAT_TABS = ["표시 형식", "맞춤", "글꼴", "테두리", "채우기", "보호"] as const;
 
 export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean; onDone(r: FormatResult | null): void }) {
   const s = props.style;
-  const [tab, setTab] = useState<(typeof TABS)[number]>("표시 형식");
+  const [tab, setTab] = useState<(typeof FORMAT_TABS)[number]>("표시 형식");
   const [r, setR] = useState<FormatResult>({});
   const cur = <K extends keyof FormatResult>(k: K, fallback: FormatResult[K]) => (k in r ? r[k] : fallback);
   const numFmt = (cur("numFmt", s.num_fmt) as string) || "general";
   return (
     <Modal title={tr("셀 서식")} onClose={() => props.onDone(null)} wide>
       <div className="tabs-head">
-        {TABS.map((t) => (
+        {FORMAT_TABS.map((t) => (
           <button key={t} className={t === tab ? "on" : ""} onClick={() => setTab(t)}>
-            {t}
+            {tr(t)}
           </button>
         ))}
       </div>
@@ -117,9 +117,9 @@ export function FormatCellsDialog(props: { style: CurrentStyle; locked?: boolean
         {tab === "표시 형식" && (
           <div className="fmt-grid">
             <div className="list">
-              {FORMAT_CHOICES.map((f) => (
+              {formatChoices().map((f) => (
                 <button key={f.code} className={numFmt === f.code ? "on" : ""} onClick={() => setR({ ...r, numFmt: f.code })}>
-                  {f.label}
+                  {tr(f.label)}
                   <span className="muted">{f.sample}</span>
                 </button>
               ))}

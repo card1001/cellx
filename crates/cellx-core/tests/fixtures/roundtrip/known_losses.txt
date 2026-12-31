@@ -1,0 +1,162 @@
+# xlsx를 열어 그대로 저장하면 없어지거나 달라지는 것(tests/xlsx_roundtrip.rs).
+# 이 목록은 줄어들기만 해야 합니다. 고친 뒤에는 그 줄을 지우고, 새 줄을 더해서 시험을 통과시키지 마세요.
+# 경로에서 [ ] 안의 셀·이름은 뺐습니다. 탭 뒤는 이유입니다.
+package/core-properties/ext:creator	비어 있는 만든 이는 적지 않음
+package/thumbnail	미리 보기 그림은 저장한 내용과 달라져 버림
+sheet/autoFilter/filterColumn	상위 10·평균 조건과 숨긴 단추는 읽지 않음(저장 전에 알림)
+sheet/autoFilter/filterColumn@hiddenButton	상위 10·평균 조건과 숨긴 단추는 읽지 않음(저장 전에 알림)
+sheet/colBreaks/brk@max	페이지 나누기의 끝 번호 표기
+sheet/conditionalFormatting/cfRule@dxfId/dxf/border/horizontal	표에만 쓰는 안쪽 테두리
+sheet/conditionalFormatting/cfRule@dxfId/dxf/border/vertical	표에만 쓰는 안쪽 테두리
+sheet/customSheetViews/customSheetView/selection@activeCell	사용자 지정 보기의 일부만 읽음
+sheet/customSheetViews/customSheetView/selection@sqref	사용자 지정 보기의 일부만 읽음
+sheet/customSheetViews/customSheetView@hiddenColumns	사용자 지정 보기의 일부만 읽음
+sheet/customSheetViews/customSheetView@showGridLines	사용자 지정 보기의 일부만 읽음
+sheet/dataValidations/dataValidation/formula2	유효성 검사의 드문 설정
+sheet/dataValidations/dataValidation@imeMode	유효성 검사의 드문 설정
+sheet/drawing@r:id/mc:AlternateContent	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:absoluteAnchor	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:oneCellAnchor	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:clientData@fLocksWithSheet	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:graphicFrame/xdr:xfrm/a:ext@cx	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:graphicFrame/xdr:xfrm/a:ext@cy	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:graphicFrame/xdr:xfrm/a:off@x	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:graphicFrame/xdr:xfrm/a:off@y	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:blipFill/a:blip/a:lum	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:blipFill/a:blip@cstate	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:blipFill/a:srcRect	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:nvPicPr/xdr:cNvPr/a:extLst	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:nvPicPr/xdr:cNvPr/a:hlinkClick	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:nvPicPr/xdr:cNvPr@descr	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:nvPicPr/xdr:cNvPr@title	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:effectLst	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:ln	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:prstGeom@prst	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:xfrm/a:off@x	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:xfrm/a:off@y	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:xfrm@flipH	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:pic/xdr:spPr/a:xfrm@rot	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:nvSpPr/xdr:cNvPr/a:hlinkClick	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:nvSpPr/xdr:cNvPr@descr	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:gradFill	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:ln/a:prstDash	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:ln/a:round	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:ln/a:solidFill/a:schemeClr	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:ln/a:solidFill/a:srgbClr/a:shade	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:ln@cmpd	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:xfrm/a:off@x	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:spPr/a:xfrm/a:off@y	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:style	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr/a:noAutofit	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr@anchorCtr	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr@bIns	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr@lIns	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr@rIns	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr@tIns	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:bodyPr@vert	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:endParaRPr	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:endParaRPr@lang	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:fld	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:pPr/a:lnSpc	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:r/a:rPr/a:latin	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:r/a:rPr@lang	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:r/a:rPr@spc	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp/xdr:txBody/a:p/a:r/a:rPr@strike	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:sp@textlink	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:col=	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:colOff=	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:row=	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor/xdr:to/xdr:rowOff=	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/drawing@r:id/xdr:twoCellAnchor@editAs	그림·도형은 CellX가 그리는 만큼만 읽음
+sheet/extLst/ext	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting	확장의 수식 규칙은 보통 규칙으로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:axisColor@rgb	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:borderColor	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar/x14:negativeBorderColor	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@axisPosition	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@border	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@direction	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@gradient	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@maxLength	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@minLength	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@negativeBarBorderColorSameAsPositive	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:dataBar@negativeBarColorSameAsPositive	데이터 막대의 테두리·축·방향은 읽지 않음
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet/x14:cfIcon@iconId	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet/x14:cfIcon@iconSet	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet/x14:cfvo@type	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:conditionalFormattings/x14:conditionalFormatting/x14:cfRule/x14:iconSet@iconSet	섞어 쓴 아이콘은 같은 모양의 다른 표기로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorFirst@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorFirst@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorHigh@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorHigh@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLast@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLast@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLow@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorLow@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorMarkers@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorMarkers@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorNegative@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorSeries@theme	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup/x14:colorSeries@tint	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@displayHidden	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@displayXAxis	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@lineWeight	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@manualMin	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@maxAxisType	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/extLst/ext/x14:sparklineGroups/x14:sparklineGroup@minAxisType	확장의 유효성 검사는 보통 유효성 검사로 저장
+sheet/hyperlinks/hyperlink@display	링크의 표시 글자 속성은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/v:fill@color2	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/v:fill@o:detectmouseclick	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/v:fill@type	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/v:stroke	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/x:ClientData/x:Anchor=	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/x:ClientData/x:TextHAlign	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/x:ClientData/x:TextVAlign	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape/x:ClientData/x:Visible	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@fillcolor	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@o:allowincell	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@stroked	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.height	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.margin-left	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.margin-top	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.mso-wrap-style	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.v-text-anchor	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.visibility	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shape@style.width	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shapetype	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/legacyDrawing@r:id/v:shapetype@path	메모 상자의 크기·모양과 양식 컨트롤은 읽지 않음
+sheet/mc:AlternateContent	양식 컨트롤은 읽지 않음(저장 전에 알림)
+sheet/oleObjects	OLE 개체는 읽지 않음(저장 전에 알림)
+sheet/rel:comments/commentList/comment/text/run	메모의 글자 서식은 읽지 않음
+sheet/rel:comments/commentList/comment/text/run/color	메모의 글자 서식은 읽지 않음
+sheet/rel:comments/commentList/comment/text/run/family	메모의 글자 서식은 읽지 않음
+sheet/rel:comments/commentList/comment/text/run/rFont@val	메모의 글자 서식은 읽지 않음
+sheet/rel:comments/commentList/comment/text/run/sz@val	메모의 글자 서식은 읽지 않음
+sheet/rel:comments/commentList/comment/text=	메모의 글자 서식은 읽지 않음
+sheet/rel:comments/commentList/comment@shapeId	메모의 글자 서식은 읽지 않음
+sheet/rowBreaks/brk@max	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/rowBreaks/brk@min	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/rowBreaks/brk@pt	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/rowBreaks@manualBreakCount	페이지 나누기의 범위와 자동 여부는 저장하지 않음
+sheet/scenarios/scenario@locked	시나리오의 만든 이 등은 읽지 않음
+sheet/scenarios/scenario@user	시나리오의 만든 이 등은 읽지 않음
+sheet/sheetData/c/f@ca	항상 다시 계산 표시는 저장하지 않음(CellX는 함수로 판단)
+sheet/sheetData/c/phoneticPr	후리가나는 읽지 않음
+sheet/sheetData/c/rPh	후리가나는 읽지 않음
+sheet/sheetData/c/style/font/vertAlign	보통 높이(baseline) 표시는 적지 않은 것과 같음
+sheet/sheetData/c=	ISO 날짜는 일련 번호로 저장(값은 같음)
+sheet/sheetData/c@ph	후리가나는 읽지 않음
+sheet/tableParts/tablePart@r:id@totalsRowShown	요약 행을 껐다 켠 적이 있는지
+styles/cellStyle/style/alignment	셀 스타일의 일부 속성은 읽지 않음
+styles/cellStyle/style/font/family	셀 스타일의 일부 속성은 읽지 않음
+styles/cellStyle/style/protection	셀 스타일의 일부 속성은 읽지 않음
+workbook/bookViews/workbookView	두 번째 창은 저장하지 않음
+workbook/customWorkbookViews/customWorkbookView@includePrintSettings	사용자 지정 보기의 일부만 읽음
+workbook/customWorkbookViews/customWorkbookView@windowHeight	사용자 지정 보기의 일부만 읽음
+workbook/customWorkbookViews/customWorkbookView@windowWidth	사용자 지정 보기의 일부만 읽음
+workbook/customWorkbookViews/customWorkbookView@xWindow	사용자 지정 보기의 일부만 읽음
+workbook/customWorkbookViews/customWorkbookView@yWindow	사용자 지정 보기의 일부만 읽음
+workbook/rel:vbaProject	매크로는 지원하지 않아 xlsx로 저장(저장 전에 알림)
+workbook/type	매크로는 지원하지 않아 xlsx로 저장

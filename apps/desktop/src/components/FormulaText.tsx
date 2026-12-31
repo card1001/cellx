@@ -5,7 +5,8 @@ import { colourPieces } from "../formula";
 
 interface Props {
   value: string;
-  onChange(text: string, caret: number): void;
+  /** `composing`: an IME is composing the text. */
+  onChange(text: string, caret: number, composing: boolean, inputType?: string): void;
   onCaret?(caret: number): void;
   onKeyDown?(e: React.KeyboardEvent<HTMLTextAreaElement>): void;
   onFocus?(): void;
@@ -25,6 +26,7 @@ interface Props {
 export const FormulaText = forwardRef<HTMLTextAreaElement, Props>(function FormulaText(props, ref) {
   const hlRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composing = useRef(false);
   const coloured = props.value.startsWith("=");
   const visible = props.visible !== false;
 
@@ -67,7 +69,10 @@ export const FormulaText = forwardRef<HTMLTextAreaElement, Props>(function Formu
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="off"
-        onChange={(e) => props.onChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+        onChange={(e) => {
+          const native = e.nativeEvent as InputEvent;
+          props.onChange(e.target.value, e.target.selectionStart ?? e.target.value.length, composing.current || !!native.isComposing, native.inputType);
+        }}
         onSelect={(e) => props.onCaret?.(e.currentTarget.selectionStart ?? 0)}
         onKeyUp={(e) => props.onCaret?.(e.currentTarget.selectionStart ?? 0)}
         onClick={(e) => props.onCaret?.(e.currentTarget.selectionStart ?? 0)}
@@ -77,7 +82,11 @@ export const FormulaText = forwardRef<HTMLTextAreaElement, Props>(function Formu
         onCopy={props.onCopy}
         onCut={props.onCut}
         onPaste={props.onPaste}
-        onCompositionStart={props.onCompositionStart}
+        onCompositionStart={() => {
+          composing.current = true;
+          props.onCompositionStart?.();
+        }}
+        onCompositionEnd={() => (composing.current = false)}
         onScroll={(e) => {
           if (hlRef.current) {
             hlRef.current.scrollTop = e.currentTarget.scrollTop;

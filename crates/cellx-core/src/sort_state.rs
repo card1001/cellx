@@ -201,7 +201,7 @@ mod tests {
         wb.toggle_auto_filter(0, rg(1, 1, 4, 1)).unwrap();
         wb.sort_range(0, rg(1, 1, 4, 1), &[by_rank()], true).unwrap();
         let bytes = wb.xlsx_bytes().unwrap();
-        let again = crate::ooxml::read_sheet_rules(&bytes).into_iter().find_map(|r| r.1).unwrap();
+        let again = crate::ooxml::read_sheet_rules(&crate::ooxml::read_sheets(&bytes)).into_iter().find_map(|r| r.1).unwrap();
         assert_eq!(again.sort.unwrap().keys, [by_rank()]);
     }
 

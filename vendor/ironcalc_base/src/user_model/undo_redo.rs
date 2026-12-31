@@ -255,6 +255,14 @@ impl<'a> UserModel<'a> {
                         }
                     }
                 }
+                Diff::ShiftCells { sheet, shift, gone, .. } => {
+                    self.model.shift_cells(*sheet, &shift.inverse())?;
+                    self.model.put_cells(*sheet, gone.iter().map(|(r, c, cell)| (*r, *c, Some(cell.clone()))))?;
+                    needs_evaluation = true;
+                }
+                Diff::KeepStructure { before, formulas } => {
+                    self.model.restore_structure(before, formulas)?;
+                }
                 Diff::InsertRows { sheet, row, count } => {
                     self.model.delete_rows(*sheet, *row, *count)?;
                     needs_evaluation = true;
@@ -279,9 +287,7 @@ impl<'a> UserModel<'a> {
                         }
                         worksheet.sheet_data.set_row(r, row_data.data.clone());
                     }
-                    for (s, r, c, formula) in refs {
-                        self.model.set_user_input(*s, *r, *c, formula.clone())?;
-                    }
+                    self.model.restore_formulas(refs)?;
                 }
                 Diff::InsertColumns {
                     sheet,
@@ -314,9 +320,7 @@ impl<'a> UserModel<'a> {
                             worksheet.set_column_width_and_style(c, width, hidden, style)?;
                         }
                     }
-                    for (s, r, c, formula) in refs {
-                        self.model.set_user_input(*s, *r, *c, formula.clone())?;
-                    }
+                    self.model.restore_formulas(refs)?;
                 }
                 Diff::SetFrozenRowsCount {
                     sheet,
@@ -826,6 +830,12 @@ impl<'a> UserModel<'a> {
                         style_index,
                     )?;
                 }
+                Diff::ShiftCells { sheet, shift, styled, .. } => {
+                    self.model.shift_cells(*sheet, shift)?;
+                    self.model.put_cells(*sheet, styled.iter().map(|(r, c, cell)| (*r, *c, Some(cell.clone()))))?;
+                    needs_evaluation = true;
+                }
+                Diff::KeepStructure { .. } => {}
                 Diff::InsertRows { sheet, row, count } => {
                     self.model.insert_rows(*sheet, *row, *count)?;
                     needs_evaluation = true;

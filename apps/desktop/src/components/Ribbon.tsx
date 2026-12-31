@@ -7,7 +7,8 @@ import type { ChartKind, CurrentStyle, FitMode, PageSetup, TableView } from "../
 import { TABLE_STYLES, TableStyleSwatch } from "./DataDialogs";
 import { COLOR_SCALES, DATA_BARS, HIGHLIGHT, type HighlightKind, ICON_SETS } from "../cf";
 import { CHART_KINDS } from "./Chart";
-import { FORMAT_CHOICES, formatLabel } from "../formats";
+import { bigLabel } from "./ribbonLabel";
+import { formatChoices, formatLabel } from "../formats";
 import { ColorPicker } from "./ColorPicker";
 import { CellStyleMenu, type CellStyleActions } from "./CellStyles";
 import { CommandSearch } from "./CommandSearch";
@@ -42,6 +43,10 @@ export interface RibbonActions {
   incDec(delta: number): void;
   formatCells(): void;
   formatLetters(): void;
+  insertCells(): void;
+  insertCopiedCells(): void;
+  deleteCells(): void;
+  tableLines(rows: boolean, change: "insert_before" | "insert_after" | "delete"): void;
   insertRows(): void;
   insertColumns(): void;
   deleteRows(): void;
@@ -59,6 +64,8 @@ export interface RibbonActions {
   clear(what: "all" | "formats" | "contents"): void;
   find(): void;
   insertFunction(name: string): void;
+  functionDialog(): void;
+  toggleFunctionTip(): void;
   importData(): void;
   toggleSql(): void;
   exportTable(): void;
@@ -67,6 +74,7 @@ export interface RibbonActions {
   zoom(z: number): void;
   zoomToSelection(): void;
   pasteAs(kind: "Values" | "Formulas" | "Formats" | "Transpose" | "Link"): void;
+  pictureOfRange(kind: "copy" | "paste" | "link"): void;
   pasteSpecial(): void;
   /** 서식 복사: `lock` keeps the brush on until Esc (double click). */
   formatPainter(lock: boolean): void;
@@ -127,6 +135,7 @@ export interface RibbonActions {
   removeArrows(): void;
   toggleShowFormulas(): void;
   evaluateFormula(): void;
+  errorCheck(): void;
   watchWindow(): void;
   formulaGraph(): void;
   defineName(): void;
@@ -154,6 +163,7 @@ export interface RibbonActions {
   recentFiles(): void;
   auditFormulas(): void;
   spelling(): void;
+  autoCorrect(): void;
   orientation(landscape: boolean): void;
   fitWidth(fit: FitMode): void;
   printGrid(v: boolean): void;
@@ -165,6 +175,7 @@ export interface RibbonActions {
   cellStyles: CellStyleActions;
   pageBreak(kind: "insert" | "remove" | "reset"): void;
   togglePageBreaks(): void;
+  pageBreakPreview(on: boolean): void;
 }
 
 interface Props {
@@ -176,6 +187,7 @@ interface Props {
   sqlOpen: boolean;
   onDataSheet: boolean;
   functions: string[];
+  functionTip?: boolean;
   showMemos: boolean;
   hasMemo: boolean;
   hasComment: boolean;
@@ -185,6 +197,7 @@ interface Props {
   protectedSheet: boolean;
   pageSetup: PageSetup | null;
   showPageBreaks: boolean;
+  pagePreview?: boolean;
   showFormulas: boolean;
   protectedBook: boolean;
   hasArrows: boolean;
@@ -225,7 +238,7 @@ export function Btn(props: {
       onMouseDown={(e) => e.preventDefault()}
       onClick={props.onClick}
     >
-      {props.children}
+      {props.big ? bigLabel(props.children) : props.children}
     </button>
   );
 }
@@ -336,6 +349,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
             </Group>
             <Group label={tr("옵션")}>
+              <Btn big title={tr("수식을 입력할 때 함수의 인수 도움말을 보여 줍니다")} on={props.functionTip} onClick={a.toggleFunctionTip}>
+                <span className="ic">ƒ(x)</span>{tr("함수 도움말")}
+              </Btn>
               <Btn
                 big
                 title={tr("1904 날짜 체계: 일련번호 0을 1904-01-01로 셉니다(Mac용 옛 Excel 파일). 바꾸면 날짜 셀이 1462일(4년 1일)씩 다르게 표시됩니다")}
@@ -394,6 +410,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                     { label: tr("서식"), onClick: () => a.pasteAs("Formats") },
                     { label: tr("행/열 바꿈"), onClick: () => a.pasteAs("Transpose") },
                     { label: tr("연결하여 붙여넣기"), onClick: () => a.pasteAs("Link") },
+                    { label: tr("그림으로 붙여넣기"), onClick: () => a.pictureOfRange("paste") },
+                    { label: tr("연결된 그림"), onClick: () => a.pictureOfRange("link") },
+                    { label: tr("그림으로 복사"), onClick: () => a.pictureOfRange("copy") },
                     { separator: true },
                     { label: tr("선택하여 붙여넣기..."), shortcut: "Ctrl+Alt+V", onClick: a.pasteSpecial },
                   ]}
@@ -555,13 +574,13 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   className="num-fmt"
                   value={formatLabel(s?.num_fmt ?? "general")}
                   onChange={(e) => {
-                    const f = FORMAT_CHOICES.find((x) => x.label === e.target.value);
+                    const f = formatChoices().find((x) => x.label === e.target.value);
                     if (f) a.style("num_fmt", f.code);
                     else a.formatCells();
                   }}
                   title={tr("표시 형식")}
                 >
-                  {FORMAT_CHOICES.map((f) => (
+                  {formatChoices().map((f) => (
                     <option key={f.code} value={f.label}>{tr(f.label)}</option>
                   ))}
                   <option value="사용자 지정">{tr("사용자 지정")}</option>
@@ -593,26 +612,26 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                 items={[
                   { label: tr("셀 강조 규칙"), disabled: true },
                   ...(["GreaterThan", "LessThan", "Between", "Equal", "TextContains", "Duplicate"] as HighlightKind[]).map((k) => ({
-                    label: `   ${HIGHLIGHT[k].title}...`,
+                    label: `   ${tr(HIGHLIGHT[k].title)}...`,
                     onClick: () => a.highlight(k),
                   })),
                   { separator: true },
                   { label: tr("상위/하위 규칙"), disabled: true },
                   ...(["Top10", "Bottom10", "AboveAverage", "BelowAverage"] as HighlightKind[]).map((k) => ({
-                    label: `   ${HIGHLIGHT[k].title}...`,
+                    label: `   ${tr(HIGHLIGHT[k].title)}...`,
                     onClick: () => a.highlight(k),
                   })),
                   { separator: true },
                   { label: tr("데이터 막대"), disabled: true },
                   ...DATA_BARS.map((d) => ({
-                    label: `   ${d.label}`,
+                    label: `   ${tr(d.label)}`,
                     icon: <span className="swatch" style={{ background: d.color }} />,
                     onClick: () => a.dataBar(d.color, d.gradient),
                   })),
                   { separator: true },
                   { label: tr("색조"), disabled: true },
                   ...COLOR_SCALES.map((c) => ({
-                    label: `   ${c.label}`,
+                    label: `   ${tr(c.label)}`,
                     icon: <span className="swatch" style={{ background: `linear-gradient(90deg, ${[...c.colors].reverse().join(",")})` }} />,
                     onClick: () => a.colorScale(c.colors),
                   })),
@@ -655,16 +674,25 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               <Dropdown
                 label={tr("삽입")}
                 items={[
+                  { label: tr("셀 삽입..."), shortcut: "Ctrl+Shift++", onClick: a.insertCells },
+                  { label: tr("복사한 셀 삽입..."), onClick: a.insertCopiedCells },
                   { label: tr("시트 행 삽입"), onClick: a.insertRows },
                   { label: tr("시트 열 삽입"), onClick: a.insertColumns },
+                  { label: tr("위쪽에 표 행 삽입"), onClick: () => a.tableLines(true, "insert_before") },
+                  { label: tr("아래쪽에 표 행 삽입"), onClick: () => a.tableLines(true, "insert_after") },
+                  { label: tr("왼쪽에 표 열 삽입"), onClick: () => a.tableLines(false, "insert_before") },
+                  { label: tr("오른쪽에 표 열 삽입"), onClick: () => a.tableLines(false, "insert_after") },
                   { label: tr("시트 삽입"), shortcut: "Shift+F11", onClick: a.insertSheet },
                 ]}
               />
               <Dropdown
                 label={tr("삭제")}
                 items={[
+                  { label: tr("셀 삭제..."), shortcut: "Ctrl+-", onClick: a.deleteCells },
                   { label: tr("시트 행 삭제"), onClick: a.deleteRows },
                   { label: tr("시트 열 삭제"), onClick: a.deleteColumns },
+                  { label: tr("표 행 삭제"), onClick: () => a.tableLines(true, "delete") },
+                  { label: tr("표 열 삭제"), onClick: () => a.tableLines(false, "delete") },
                   { label: tr("시트 삭제"), onClick: a.deleteSheet },
                 ]}
               />
@@ -809,12 +837,19 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </Btn>
             </Group>
             <Group label={tr("차트")}>
-              {CHART_KINDS.map((k) => (
+              {CHART_KINDS.filter((k) => !k.kind.startsWith("Stock")).map((k) => (
                 <Btn big key={k.kind} title={`${tr(k.label)} ${tr("차트 삽입")}`} onClick={() => a.insertChart(k.kind)}>
                   <span className="ic">{k.icon}</span>
                   {tr(k.label)}
                 </Btn>
               ))}
+              {/* Their names are too long for buttons, so they share one, as in Excel. */}
+              <Dropdown
+                label={<span className="dd-big"><span className="ic">┼┼</span>{tr("주식형")}</span>}
+                title={tr("주식형")}
+                className="big-dd"
+                items={CHART_KINDS.filter((k) => k.kind.startsWith("Stock")).map((k) => ({ label: tr(k.label), icon: k.icon, onClick: () => a.insertChart(k.kind) }))}
+              />
               <Btn big title={tr("피벗 차트: 선택한 셀의 피벗 테이블로 차트를 만듭니다")} onClick={a.insertPivotChart}>
                 <span className="ic">⊞</span>{tr("피벗 차트")}
               </Btn>
@@ -823,7 +858,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               {SPARK_KINDS.map((k) => (
                 <Btn big key={k.kind} title={`${tr(k.label)} ${tr("스파크라인 삽입")}`} onClick={() => a.insertSparklines(k.kind)}>
                   <span className="ic">{k.icon}</span>
-                  {k.label}
+                  {tr(k.label)}
                 </Btn>
               ))}
             </Group>
@@ -969,7 +1004,7 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
                   <button
                     key={t.name}
                     className={props.table?.style === t.name ? "on" : ""}
-                    title={t.label}
+                    title={tr(t.label)}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => a.formatAsTable(t.name)}
                   >
@@ -983,6 +1018,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
         {tab === "수식" && (
           <>
             <Group label={tr("함수 라이브러리")}>
+              <Btn big title={tr("함수 삽입 (Shift+F3)")} onClick={a.functionDialog}>
+                <span className="ic">ƒx</span>{tr("함수 삽입")}
+              </Btn>
               <Btn big title={tr("자동 합계 (Alt+=)")} onClick={() => a.autosum("SUM")}>
                 <span className="ic">Σ</span>{tr("자동 합계")}
               </Btn>
@@ -1017,6 +1055,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               </div>
               <Btn big title={tr("수식을 단계별로 계산합니다")} onClick={a.evaluateFormula}>
                 <span className="ic">ⓕ</span>{tr("수식 계산")}
+              </Btn>
+              <Btn big title={tr("시트의 수식 오류를 하나씩 검토합니다")} onClick={a.errorCheck}>
+                <span className="ic">⚠</span>{tr("오류 검사")}
               </Btn>
               <Btn big title={tr("고른 셀의 값과 수식을 시트를 옮겨도 계속 보여 줍니다")} onClick={a.watchWindow}>
                 <span className="ic">👁</span>{tr("조사식 창")}
@@ -1197,6 +1238,9 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
               <Btn big title={tr("맞춤법 검사 (F7)")} onClick={a.spelling}>
                 <span className="ic">✓</span>{tr("맞춤법 검사")}
               </Btn>
+              <Btn big title={tr("자동 고침 옵션: 셀 내용 자동 완성, 바꿀 목록, 두 대문자, 주소의 하이퍼링크")} onClick={a.autoCorrect}>
+                <span className="ic">✎</span>{tr("자동 고침 옵션")}
+              </Btn>
               <Btn big title={tr("통합 문서 비교: 두 xlsx 파일(또는 파일과 열린 통합 문서)의 값·수식·서식 차이를 나란히 봅니다")} onClick={a.compareBooks}>
                 <span className="ic">⇆</span>{tr("통합 문서 비교")}
               </Btn>
@@ -1211,6 +1255,14 @@ export function ribbonView(props: Props, tab: Tab, setTab: (t: Tab) => void = ()
             <Group label={tr("통합 문서 보기")}>
               <Btn big title={tr("사용자 지정 보기: 숨긴 행·열과 필터를 이름으로 저장하고 다시 표시합니다")} onClick={a.customViews}>
                 <span className="ic">▣</span>{tr("사용자 지정 보기")}
+              </Btn>
+            </Group>
+            <Group label={tr("통합 문서 보기")}>
+              <Btn big title={tr("기본")} on={!props.pagePreview} onClick={() => a.pageBreakPreview(false)}>
+                <span className="ic">▦</span>{tr("기본")}
+              </Btn>
+              <Btn big title={tr("페이지 나누기 미리 보기")} on={props.pagePreview} onClick={() => a.pageBreakPreview(true)}>
+                <span className="ic">⿴</span>{tr("페이지 나누기 미리 보기")}
               </Btn>
             </Group>
             <Group label={tr("표시")}>

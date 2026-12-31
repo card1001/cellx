@@ -1,6 +1,6 @@
 use crate::{
     model::Model,
-    number_format::{get_default_num_fmt_id, get_new_num_fmt_index, get_num_fmt},
+    number_format::{get_default_num_fmt_id, get_new_num_fmt_index, get_num_fmt, num_fmt_code},
     types::{
         Border, CellStyleXfs, CellStyles, CellXfs, Dxf, Fill, FillPattern, Font, NumFmt, Style, StyleIncludes,
         Styles,
@@ -224,6 +224,32 @@ impl Styles {
                     .then_some(index as i32)
             });
         }
+        if style.named != 0 {
+            return None;
+        }
+        // CellX: nothing is copied to compare it, and with many formats each
+        // font, fill and border is compared once, not for every format using it.
+        if self.cell_xfs.len() <= 64 {
+            return self.find_plain_xf(
+                style,
+                |i| self.fonts[i] == style.font,
+                |i| self.fills[i] == style.fill,
+                |i| self.borders[i] == style.border,
+            );
+        }
+        let fonts: Vec<bool> = self.fonts.iter().map(|f| *f == style.font).collect();
+        let fills: Vec<bool> = self.fills.iter().map(|f| *f == style.fill).collect();
+        let borders: Vec<bool> = self.borders.iter().map(|b| *b == style.border).collect();
+        self.find_plain_xf(style, |i| fonts[i], |i| fills[i], |i| borders[i])
+    }
+
+    fn find_plain_xf(
+        &self,
+        style: &Style,
+        font: impl Fn(usize) -> bool,
+        fill: impl Fn(usize) -> bool,
+        border: impl Fn(usize) -> bool,
+    ) -> Option<i32> {
         for (index, cell_xf) in self.cell_xfs.iter().enumerate() {
             // Only anonymous formats qualify: an xf parented to a named style
             // (xf_id != 0) changes when the style is updated, so visually equal
@@ -231,23 +257,14 @@ impl Styles {
             if cell_xf.xf_id != 0 {
                 continue;
             }
-            let border_id = cell_xf.border_id as usize;
-            let fill_id = cell_xf.fill_id as usize;
-            let font_id = cell_xf.font_id as usize;
-            let num_fmt_id = cell_xf.num_fmt_id;
-            let quote_prefix = cell_xf.quote_prefix;
-            if style
-                == &(Style {
-                    alignment: cell_xf.alignment.clone(),
-                    num_fmt: get_num_fmt(num_fmt_id, &self.num_fmts),
-                    fill: self.fills[fill_id].clone(),
-                    font: self.fonts[font_id].clone(),
-                    border: self.borders[border_id].clone(),
-                    quote_prefix,
-                    named: 0,
-                    checkbox: cell_xf.checkbox,
-                    protection: cell_xf.protection,
-                })
+            if font(cell_xf.font_id as usize)
+                && fill(cell_xf.fill_id as usize)
+                && border(cell_xf.border_id as usize)
+                && cell_xf.quote_prefix == style.quote_prefix
+                && cell_xf.checkbox == style.checkbox
+                && cell_xf.protection == style.protection
+                && cell_xf.alignment == style.alignment
+                && num_fmt_code(cell_xf.num_fmt_id, &self.num_fmts) == style.num_fmt
             {
                 return Some(index as i32);
             }

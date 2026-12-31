@@ -389,6 +389,11 @@ impl DataStore {
         Ok(store)
     }
 
+    /// Where DuckDB writes what does not fit in memory.
+    pub fn spill_dir(&self) -> &Path {
+        self._spill.path()
+    }
+
     /// Identifies the database: a store and its `share`s have the same id.
     pub fn database_id(&self) -> u64 {
         self.db_id
@@ -2180,6 +2185,17 @@ pub fn replace_export_file(temp: &Path, destination: &Path) -> Result<()> {
     }
 
     /// Runs SQL written by CellX itself (never user input).
+    /// Adds rows to a table, one value for each column. Writing them out as
+    /// SQL took seconds for a hundred thousand rows, all of it parsing.
+    pub(crate) fn append_rows(&self, table: &str, rows: impl Iterator<Item = Vec<duckdb::types::Value>>) -> Result<()> {
+        let mut to = self.conn.appender(table)?;
+        for row in rows {
+            to.append_row(duckdb::appender_params_from_iter(row.iter()))?;
+        }
+        to.flush()?;
+        Ok(())
+    }
+
     pub(crate) fn execute_internal(&self, sql: &str) -> Result<()> {
         self.conn.execute_batch(sql)?;
         Ok(())

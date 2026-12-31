@@ -3,7 +3,7 @@
 // and reason of the step where it stopped (docs/design/power-query.md 5단계).
 import { useEffect, useMemo, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { errorText, api } from "../api";
 import type { PqAppliedView, PqDbLogin, PqQueryView, PqSourceView, PqStepView, PqStoppedView } from "../api";
 import { tr } from "../i18n";
 import { appliedStatus, databaseLogins, defaultSelection, neededDatabases, neededFiles, queryStatus, withDependencies } from "../powerQuery";
@@ -92,7 +92,7 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
         const drafts = list.flatMap((q) => (q.source.database ? [[q.name, q.source.database] as const] : []));
         setLogins(Object.fromEntries(drafts.map(([name, d]) => [name, { id: crypto.randomUUID(), server: d.server, database: d.database, user: "", password: "", tls_off: false }])));
       },
-      (e) => setError(String(e)),
+      (e) => setError(errorText(e)),
     );
   }, []);
 
@@ -122,7 +122,7 @@ export function PowerQueryDialog(props: { onApplied(firstSheet: string | null): 
       setResults(out);
       props.onApplied(out.find((r) => r.sheet && !r.dependency)?.sheet ?? out.find((r) => r.sheet)?.sheet ?? null);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

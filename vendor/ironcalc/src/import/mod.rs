@@ -1,4 +1,4 @@
-mod conditional_formatting;
+pub(crate) mod conditional_formatting;
 mod font_props;
 mod metadata;
 mod rich_errors;

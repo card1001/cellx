@@ -11,6 +11,7 @@
 pub use ironcalc_base::types::Iteration;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use ironcalc_base::expressions::types::Area;
@@ -39,6 +40,7 @@ use crate::sheetopts::{Guard, PageSetup, SheetProtection};
 use crate::extras::{Chart, PivotDef};
 use crate::objects::{PasteOp, PasteSpecial, PasteWhat};
 use crate::refs::{self, Axis};
+use ironcalc_base::CellShift;
 use crate::value::{from_ironcalc, Scalar};
 
 pub const LOCALE: &str = "en";
@@ -323,6 +325,8 @@ pub(crate) struct Side {
     outline_cols: BTreeMap<(u32, i32), u8>,
     protections: Vec<SheetProtection>,
     unlocked: Vec<(u32, CellRange)>,
+    ignored_errors: Vec<crate::error_check::IgnoredError>,
+    kept: Arc<crate::keep::Kept>,
     page_setups: Vec<PageSetup>,
     tables: Vec<(String, ironcalc_base::types::Table)>,
 }
@@ -470,6 +474,14 @@ pub struct Workbook {
     pub(crate) outline_cols: BTreeMap<(u32, i32), u8>,
     pub(crate) protections: Vec<SheetProtection>,
     pub(crate) unlocked: Vec<(u32, CellRange)>,
+    /// 오류 무시 (xlsx `ignoredErrors`).
+    pub(crate) ignored_errors: Vec<crate::error_check::IgnoredError>,
+    /// What the opened file said that CellX has no place for, put back on save.
+    pub(crate) kept: Arc<crate::keep::Kept>,
+    /// What the opened file has that saving it will lose, by name.
+    pub(crate) lost: Vec<&'static str>,
+    /// 페이지 나누기 미리 보기 of each sheet, by sheet id.
+    pub(crate) page_views: std::collections::BTreeMap<u32, crate::page_view::SheetPageView>,
     pub(crate) page_setups: Vec<PageSetup>,
     pub(crate) next_object_id: u32,
     pub last_recalc: RecalcStats,
@@ -516,9 +528,9 @@ impl Workbook {
     pub fn from_xlsx_package(bytes: &[u8], name: &str) -> Result<Self> {
         // A Strict Open XML file is read as the transitional file it maps to.
         let bytes = crate::strict::to_transitional(bytes);
-        let model = model_from_xlsx_bytes(&bytes, name)?;
+        let (model, sheets) = model_and_sheets(&bytes, name)?;
         let mut wb = Self::from_model(model, DataStore::open_in_memory()?, None)?;
-        wb.import_extras(&bytes);
+        wb.import_extras_with(&bytes, &sheets);
         Ok(wb)
     }
 
@@ -533,6 +545,8 @@ impl Workbook {
         um.set_send_queue_enabled(false);
         // Full recalculations share independent formulas out over the cores.
         um.get_model_mut().set_evaluation_threads(calc_threads());
+        // Only 자동 고침 links what was typed (see `entry_assist`).
+        um.get_model_mut().auto_link = false;
         Ok(Workbook {
             um,
             data,
@@ -555,6 +569,9 @@ impl Workbook {
             scenarios: Vec::new(),
             solver_models: Vec::new(),
             watches: Vec::new(),
+            ignored_errors: Vec::new(),
+            kept: Default::default(),
+            lost: Vec::new(),
             book_protection: None,
             password: None,
             hidden_names: Vec::new(),
@@ -579,6 +596,7 @@ impl Workbook {
             protections: Vec::new(),
             unlocked: Vec::new(),
             page_setups: Vec::new(),
+            page_views: Default::default(),
             next_object_id: 1,
             last_recalc: RecalcStats::default(),
             untracked: true,
@@ -700,6 +718,8 @@ impl Workbook {
             outline_cols: self.outline_cols.clone(),
             protections: self.protections.clone(),
             unlocked: self.unlocked.clone(),
+            ignored_errors: self.ignored_errors.clone(),
+            kept: self.kept.clone(),
             page_setups: self.page_setups.clone(),
             tables: {
                 let mut t: Vec<(String, ironcalc_base::types::Table)> =
@@ -726,6 +746,8 @@ impl Workbook {
         self.scenarios = side.scenarios.clone();
         self.solver_models = side.solver_models.clone();
         self.watches = side.watches.clone();
+        self.ignored_errors = side.ignored_errors.clone();
+        self.kept = side.kept.clone();
         self.book_protection = side.book_protection.clone();
         self.custom_views = side.custom_views.clone();
         self.pivots = side.pivots.clone();
@@ -961,6 +983,7 @@ impl Workbook {
                 }
             }
             self.rename_in_objects(&format!("{quoted_old}!"), &format!("{quoted_new}!"));
+            Arc::make_mut(&mut self.kept).rename_sheet(&old, name);
             for t in self.model_mut().workbook.tables.values_mut() {
                 if t.sheet_name == old {
                     t.sheet_name = name.to_string();
@@ -990,8 +1013,13 @@ impl Workbook {
                 self.bridges.insert((s - 1, r, c), b);
             }
         }
+        self.break_picture_links(&gone);
         self.objects_after_sheet_delete(sheet);
+        Arc::make_mut(&mut self.kept).delete_sheet(sheet, &gone);
         self.outline_after_sheet_delete(sheet);
+        if let Some(id) = self.sheet_id(sheet) {
+            self.page_views.remove(&id);
+        }
         self.sheet_options_after_delete(sheet);
         self.commit(start)?;
         Ok(())
@@ -1328,42 +1356,26 @@ impl Workbook {
 
     // ------------------------------------------------------------ rows and columns
 
-    fn shift_all(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        self.shift_bridges(sheet, axis, at, count);
-        self.shift_objects(sheet, axis, at, count);
-        self.shift_outline(sheet, axis, at, count);
-        self.shift_tables(sheet, axis, at, count);
-        self.shift_sheet_options(sheet, axis, at, count);
+    /// Everything outside the engine follows cells that moved.
+    pub(crate) fn shift_all(&mut self, sheet: u32, shift: &CellShift) {
+        self.shift_bridges(sheet, shift);
+        self.shift_objects(sheet, shift);
+        self.shift_outline(sheet, shift);
+        self.shift_sheet_options(sheet, shift);
     }
 
-    /// For helpers that insert rows inside a larger action (subtotals, tables).
-    pub(crate) fn shift_all_pub(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        self.shift_all(sheet, axis, at, count);
-    }
-
-    fn shift_bridges(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
+    fn shift_bridges(&mut self, sheet: u32, shift: &CellShift) {
         let names = self.sheet_names();
         let target = names.get(sheet as usize).cloned().unwrap_or_default();
         let old = std::mem::take(&mut self.bridges);
         for ((s, r, c), mut b) in old {
             let own = names.get(s as usize).cloned().unwrap_or_default();
-            b.formula = refs::shift_refs(&b.formula, &own, &target, axis, at, count);
+            b.formula = refs::shift_refs(&b.formula, &own, &target, shift);
             b.rewritten = None;
-            let mut key = (s, r, c);
-            if s == sheet {
-                let v = if axis == Axis::Row { r } else { c };
-                let nv = if count > 0 {
-                    if v >= at { v + count } else { v }
-                } else if v >= at && v < at - count {
-                    continue; // the cell was deleted
-                } else if v >= at - count {
-                    v + count
-                } else {
-                    v
-                };
-                key = if axis == Axis::Row { (s, nv, c) } else { (s, r, nv) };
+            let to = if s == sheet { shift.cell(r, c) } else { Some((r, c)) };
+            if let Some((r, c)) = to {
+                self.bridges.insert((s, r, c), b);
             }
-            self.bridges.insert(key, b);
         }
     }
 
@@ -1371,15 +1383,17 @@ impl Workbook {
         self.guard(sheet, CellRange { r0: row, c0: 1, r1: row, c1: 1 }, Guard::InsertRows)?;
         let start = self.begin();
         self.um.insert_rows(sheet, row, count)?;
-        self.shift_all(sheet, Axis::Row, row, count);
+        self.shift_all(sheet, &Axis::Row.shift(row, count));
         self.commit(start)
     }
 
     pub fn delete_rows(&mut self, sheet: u32, row: i32, count: i32) -> Result<RecalcStats> {
         self.guard(sheet, CellRange { r0: row, c0: 1, r1: row, c1: 1 }, Guard::DeleteRows)?;
         let start = self.begin();
+        let shift = Axis::Row.shift(row, -count);
+        self.drop_slicers_of_deleted_tables(sheet, &shift);
         self.um.delete_rows(sheet, row, count)?;
-        self.shift_all(sheet, Axis::Row, row, -count);
+        self.shift_all(sheet, &shift);
         self.commit(start)
     }
 
@@ -1387,15 +1401,17 @@ impl Workbook {
         self.guard(sheet, CellRange { r0: 1, c0: col, r1: 1, c1: col }, Guard::InsertColumns)?;
         let start = self.begin();
         self.um.insert_columns(sheet, col, count)?;
-        self.shift_all(sheet, Axis::Column, col, count);
+        self.shift_all(sheet, &Axis::Column.shift(col, count));
         self.commit(start)
     }
 
     pub fn delete_columns(&mut self, sheet: u32, col: i32, count: i32) -> Result<RecalcStats> {
         self.guard(sheet, CellRange { r0: 1, c0: col, r1: 1, c1: col }, Guard::DeleteColumns)?;
         let start = self.begin();
+        let shift = Axis::Column.shift(col, -count);
+        self.drop_slicers_of_deleted_tables(sheet, &shift);
         self.um.delete_columns(sheet, col, count)?;
-        self.shift_all(sheet, Axis::Column, col, -count);
+        self.shift_all(sheet, &shift);
         self.commit(start)
     }
 
@@ -2019,8 +2035,8 @@ impl Workbook {
                     Scalar::Number(n)
                         if self
                             .model()
-                            .get_style_for_cell(sheet, row, col)
-                            .is_ok_and(|s| s.num_fmt.is_empty() || s.num_fmt.eq_ignore_ascii_case("general")) =>
+                            .num_fmt_of_cell(sheet, row, col)
+                            .is_ok_and(|f| f.is_empty() || f.eq_ignore_ascii_case("general")) =>
                     {
                         Some(n)
                     }
@@ -2266,10 +2282,31 @@ impl Workbook {
         Ok(())
     }
 
+    /// What the opened file has that neither an xlsx nor a project CellX saves
+    /// holds: `macros`, `controls`, `shapes` and so on (see `keep`).
+    pub fn lost_on_save(&self) -> &[&'static str] {
+        &self.lost
+    }
+
+    /// The workbook was saved: what the file had beyond CellX is gone now.
+    pub fn saved_without_the_rest(&mut self) {
+        self.lost.clear();
+    }
+
     /// The workbook as xlsx bytes, with memos and charts.
     pub fn xlsx_bytes(&self) -> Result<Vec<u8>> {
+        let sheets = &self.model().workbook.worksheets;
+        let visible: Vec<bool> = sheets.iter().map(|w| w.state == ironcalc_base::types::SheetState::Visible).collect();
+        let active = self.kept.active_sheet(&visible);
+        let parts = self.sheet_parts();
+        // A sheet that gets nothing more gets its kept pieces before it is
+        // compressed; the others when the rest is added.
+        let finish_sheet = |i: usize, xml: String| match self.kept.sheet(i as u32) {
+            Some(kept) if parts.get(i).is_some_and(|p| p.is_empty()) => kept.patch(xml, self.kept.selected(i as u32, active)),
+            _ => xml,
+        };
         let mut xlsx = std::io::Cursor::new(Vec::new());
-        ironcalc::export::save_xlsx_to_writer(self.model(), &mut xlsx).map_err(|e| CellxError::Xlsx(e.to_string()))?;
+        ironcalc::export::save_xlsx_to_writer_with(self.model(), &mut xlsx, Some(active), &finish_sheet).map_err(|e| CellxError::Xlsx(e.to_string()))?;
         let book = crate::ooxml::BookParts {
             protection: self.book_protection_xml(),
             views: self.custom_workbook_views_xml(),
@@ -2280,8 +2317,15 @@ impl Workbook {
             persons: self.person_part(),
             color_dxfs: self.color_dxfs(),
             hidden_names: self.hidden_name_parts(),
+            kept: self.kept.clone(),
+            active,
         };
-        crate::ooxml::add_extras_with(xlsx.get_ref(), &self.sheet_parts(), &self.sheet_names(), &book)
+        let bytes = crate::ooxml::add_extras_with(xlsx.get_ref(), &parts, &self.sheet_names(), &book)?;
+        if *self.kept == crate::keep::Kept::default() {
+            return Ok(bytes);
+        }
+        let saved = crate::keep::Saved { theme: &self.model().workbook.theme, visible, used_dxfs: crate::cell_format::dxfs_of_rules(&self.model().workbook) };
+        self.kept.finish(bytes, &saved)
     }
 
     /// Writes the workbook (only `sheets`, when given) as an xlsx file,
@@ -2356,6 +2400,17 @@ pub(crate) fn quote_sheet(name: &str) -> String {
     }
 }
 
+/// The model of a package and, read on another core meanwhile, its worksheets
+/// for [`Workbook::import_extras_with`].
+pub(crate) fn model_and_sheets(bytes: &[u8], name: &str) -> Result<(Model<'static>, Vec<crate::ooxml::SheetXml>)> {
+    std::thread::scope(|s| {
+        let sheets = s.spawn(|| crate::ooxml::read_sheets(bytes));
+        let model = model_from_xlsx_bytes(bytes, name);
+        let sheets = sheets.join().map_err(|_| CellxError::Xlsx("시트 설정을 해석하지 못했습니다".into()));
+        Ok((model?, sheets?))
+    })
+}
+
 pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'static>> {
     // A malformed file can trip an assumption deep in the xlsx reader. Report
     // that as a file error instead of letting the panic take the app down.
@@ -2363,7 +2418,7 @@ pub(crate) fn model_from_xlsx_bytes(bytes: &[u8], name: &str) -> Result<Model<'s
         return Err(CellxError::PasswordRequired);
     }
     let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ironcalc::import::load_from_xlsx_bytes(bytes, name, LOCALE, TIMEZONE)
+        ironcalc::import::load_from_xlsx_bytes(&crate::sheet_kinds::only_worksheets(bytes), name, LOCALE, TIMEZONE)
             .map_err(|e| CellxError::Xlsx(e.to_string()))
             .and_then(|workbook| Ok(Model::from_workbook(workbook, LANGUAGE)?))
             .map(|mut model| {
@@ -2388,6 +2443,7 @@ pub fn load_xlsx(path: &Path) -> Result<Model<'static>> {
         return Err(CellxError::PasswordRequired);
     }
     let bytes = crate::strict::to_transitional(&bytes);
+    let bytes = crate::sheet_kinds::only_worksheets(&bytes);
     let workbook = ironcalc::import::load_from_xlsx_bytes(&bytes, &name, LOCALE, TIMEZONE).map_err(|e| CellxError::Xlsx(e.to_string()))?;
     let mut model = Model::from_workbook(workbook, LANGUAGE)?;
     model.pivot_tables = std::sync::Arc::new(crate::pivotxml::pivot_lookups_from_xlsx(&bytes, &model.workbook.get_worksheet_names()));

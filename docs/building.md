@@ -25,6 +25,16 @@ Xcode Command Line Tools(`xcode-select --install`), Rust, Node.js 22, pnpm을 �
 
 GitHub Actions(`.github/workflows/ci.yml`)가 push마다 엔진 테스트, 화면 테스트, 호환성 측정을 돌리고, `main`에서는 Windows(msi, exe)와 macOS(dmg) 설치 파일을 만들어 아티팩트로 올립니다.
 
+### 실제 앱 E2E 테스트
+
+`apps/desktop/e2e`의 시나리오는 디버그로 빌드한 앱을 tauri-driver와 WebKitWebDriver로 띄워 키보드와 마우스로 조작합니다(Linux만). `.github/workflows/e2e.yml`이 main에 앱 변경이 들어올 때, `test/` 브랜치에 푸시할 때, 직접 실행할 때 돌립니다. PR의 필수 검사가 아닙니다. 스크린샷과 로그는 산출물 `e2e-linux`에 14일 동안 남고, 화면 배치·번역에서 어긋난 곳은 로그의 `FINDING` 줄에 나옵니다(테스트를 실패시키지는 않음).
+
+```bash
+cargo install tauri-driver --locked        # webkit2gtk-driver, xvfb, openbox, wmctrl도 필요
+(cd apps/desktop && pnpm build) && cargo build -p cellx-desktop --features tauri/custom-protocol
+bash apps/desktop/e2e/run.sh               # 일부만: run.sh basics cells
+```
+
 ## 릴리스
 
 ```bash

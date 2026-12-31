@@ -375,7 +375,7 @@ impl Workbook {
         out
     }
 
-    pub(crate) fn import_book(&mut self, xlsx: &[u8]) {
+    pub(crate) fn import_book(&mut self, xlsx: &[u8], sheets: &[crate::ooxml::SheetXml]) {
         let Some(wb) = crate::ooxml::workbook_xml(xlsx) else { return };
         let Ok(doc) = roxmltree::Document::parse(&wb) else { return };
         if let Some(p) = doc.descendants().find(|n| n.has_tag_name("workbookProtection")) {
@@ -414,7 +414,7 @@ impl Workbook {
         }
         let print: Vec<bool> = views.iter().map(|v| v.3).collect();
         let mut list: Vec<CustomView> = views.into_iter().map(|(name, guid, active_sheet, _)| CustomView { zoom: None, name, guid, active_sheet, sheets: Vec::new() }).collect();
-        for (sheet, xml) in crate::ooxml::sheet_xmls(xlsx, "customSheetView") {
+        for (sheet, xml) in crate::ooxml::sheet_xmls(sheets, "customSheetView") {
             let Ok(d) = roxmltree::Document::parse(&xml) else { continue };
             for csv in d.descendants().filter(|n| n.has_tag_name("customSheetView")) {
                 let Some(g) = csv.attribute("guid") else { continue };
@@ -599,7 +599,8 @@ mod tests {
         assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.PrintTitles" localSheetId="0" hidden="1">Sheet1!$A:$A,Sheet1!$1:$2<"#)));
         assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.Rows" localSheetId="0" hidden="1">Sheet1!$3:$5<"#)));
         assert!(wbxml.contains(&format!(r#"name="Z_{g}_.wvu.Cols" localSheetId="0" hidden="1">Sheet1!$B:$C<"#)));
-        let sheet = crate::ooxml::sheet_xmls(&bytes, "customSheetView").remove(0).1;
+        let sheets = crate::ooxml::read_sheets(&bytes);
+        let sheet = crate::ooxml::sheet_xmls(&sheets, "customSheetView").next().unwrap().1;
         let sheet = &sheet[sheet.find(&wb.custom_views()[1].guid).unwrap()..];
         let sheet = &sheet[..sheet.find("</customSheetView>").unwrap()];
         // CT_CustomSheetView's order: selection, rowBreaks, colBreaks, pageMargins, printOptions, pageSetup, headerFooter.

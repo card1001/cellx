@@ -1,7 +1,7 @@
 // 수식 → 조사식 창: values and formulas of chosen cells of any sheet. A
 // floating window like 수식 감사, so the grid stays usable beside it.
 import { useEffect, useState } from "react";
-import { api, type WatchView } from "../api";
+import { errorText, api, type WatchView } from "../api";
 import { sheetRef } from "../compare";
 import { tr } from "../i18n";
 
@@ -87,7 +87,7 @@ export function WatchPanel(props: {
         const keys = new Set(l.map(watchKey));
         setPicked((p) => new Set([...p].filter((k) => keys.has(k))));
       })
-      .catch((e) => live && setError(String(e)));
+      .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
@@ -106,7 +106,7 @@ export function WatchPanel(props: {
       setLoaded((n) => n + 1);
       props.onChanged();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 

@@ -1,0 +1,68 @@
+name: E2E
+
+# 실제 앱을 띄워 조작하는 테스트입니다. 필수 검사가 아니며 CI와 따로 돕니다.
+# PR에는 붙지 않습니다. main에 앱 변경이 들어오거나, 이 테스트를 고치는 test/ 브랜치에
+# 푸시하거나, 직접 실행할 때만 돕니다.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'test/**']
+    paths: ['apps/desktop/**', 'crates/**', 'vendor/**', 'Cargo.lock', '.github/workflows/e2e.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: E2E (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # CI의 desktop-check 작업이 만든 디버그 캐시를 읽기만 합니다(DuckDB를 다시 컴파일하지 않음).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-check
+          save-if: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: 시스템 의존성
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config build-essential libssl-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            webkit2gtk-driver xvfb openbox wmctrl dbus-x11 fonts-noto-cjk fonts-noto-color-emoji
+      - name: tauri-driver 캐시
+        id: driver
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-2.2.0-${{ runner.os }}
+      - if: steps.driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --version 2.2.0 --locked --target-dir /tmp/tauri-driver
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - name: 앱 빌드 (디버그)
+        run: |
+          (cd apps/desktop && pnpm build)
+          cargo build -p cellx-desktop --features tauri/custom-protocol --locked
+      - name: 시나리오
+        run: bash apps/desktop/e2e/run.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-linux
+          path: target/e2e
+          if-no-files-found: warn
+          retention-days: 14

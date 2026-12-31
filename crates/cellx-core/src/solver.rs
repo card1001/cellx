@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CellxError, Result};
 use crate::job::JobPhase;
-use crate::refs::{column_name, Axis};
+use crate::refs::column_name;
+use ironcalc_base::CellShift;
 use crate::solver_math::{
     random_point, solve_mip, solve_nlp, Control, Halt, Lp, MipEnd, NlpEnd, NlpSpec, Rel, Rng, Row, Sample, Stop, INT_TOL,
 };
@@ -349,12 +350,12 @@ impl Workbook {
     }
 
     /// Rows or columns were inserted or deleted: addresses follow.
-    pub(crate) fn shift_solver_models(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
+    pub(crate) fn shift_solver_models(&mut self, sheet: u32, shift_by: &CellShift) {
         let own = self.sheet_names().get(sheet as usize).cloned().unwrap_or_default();
         let shift = |text: &mut String| {
             if !text.is_empty() {
                 let bare = text.trim_start_matches('=');
-                *text = crate::refs::shift_refs(&format!("={bare}"), &own, &own, axis, at, count).trim_start_matches('=').to_string();
+                *text = crate::refs::shift_refs(&format!("={bare}"), &own, &own, shift_by).trim_start_matches('=').to_string();
             }
         };
         for m in self.solver_models.iter_mut().filter(|m| m.sheet == sheet) {

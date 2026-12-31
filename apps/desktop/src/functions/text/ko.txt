@@ -1,0 +1,318 @@
+SUM|인수를 모두 더합니다
+SUMIF|조건에 맞는 셀의 합을 구합니다
+SUMIFS|여러 조건을 모두 만족하는 값의 합을 구합니다
+SUMPRODUCT|배열의 같은 위치 값끼리 곱한 뒤 모두 더합니다
+SUBTOTAL|지정한 방식(합계, 평균 등)으로 부분합을 구합니다
+AGGREGATE|오류나 숨긴 행을 건너뛸 수 있는 집계를 합니다
+AVERAGE|인수의 산술 평균을 구합니다
+AVERAGEA|텍스트와 논리값도 포함해 평균을 구합니다
+AVERAGEIF|조건에 맞는 셀의 평균을 구합니다
+AVERAGEIFS|여러 조건을 모두 만족하는 값의 평균을 구합니다
+COUNT|숫자가 들어 있는 항목의 개수를 셉니다
+COUNTA|비어 있지 않은 항목의 개수를 셉니다
+COUNTBLANK|빈 셀의 개수를 셉니다
+COUNTIF|조건에 맞는 셀의 개수를 셉니다
+COUNTIFS|여러 조건을 모두 만족하는 개수를 셉니다
+MAX|가장 큰 값을 구합니다
+MIN|가장 작은 값을 구합니다
+MAXIFS|조건을 만족하는 값 중 가장 큰 값을 구합니다
+MINIFS|조건을 만족하는 값 중 가장 작은 값을 구합니다
+MEDIAN|중앙값을 구합니다
+MODE|가장 자주 나오는 값을 구합니다
+MODE.SNGL|가장 자주 나오는 값 하나를 구합니다
+LARGE|k번째로 큰 값을 구합니다
+SMALL|k번째로 작은 값을 구합니다
+RANK|목록 안에서 숫자의 순위를 구합니다
+RANK.EQ|순위를 구합니다(같은 값은 같은 순위)
+RANK.AVG|순위를 구합니다(같은 값은 평균 순위)
+PERCENTILE|k번째 백분위수를 구합니다
+PERCENTILE.INC|0과 1을 포함한 백분위수를 구합니다
+QUARTILE|사분위수를 구합니다
+STDEV|표본의 표준 편차를 구합니다
+STDEV.S|표본의 표준 편차를 구합니다
+STDEV.P|모집단의 표준 편차를 구합니다
+VAR|표본의 분산을 구합니다
+VAR.S|표본의 분산을 구합니다
+VAR.P|모집단의 분산을 구합니다
+CORREL|두 데이터의 상관 계수를 구합니다
+FORECAST|선형 추세로 값을 예측합니다
+FORECAST.LINEAR|선형 추세로 값을 예측합니다
+FORECAST.ETS|계절성을 반영한 지수 평활법으로 값을 예측합니다
+TREND|선형 추세선의 값을 구합니다
+SLOPE|회귀 직선의 기울기를 구합니다
+INTERCEPT|회귀 직선의 y절편을 구합니다
+FREQUENCY|구간별 빈도수를 배열로 구합니다
+IF|조건이 참인지에 따라 다른 값을 돌려줍니다
+IFS|처음으로 참이 되는 조건의 값을 돌려줍니다
+IFERROR|오류이면 대신할 값을 돌려줍니다
+IFNA|#N/A이면 대신할 값을 돌려줍니다
+AND|모든 조건이 참이면 TRUE입니다
+OR|하나라도 참이면 TRUE입니다
+NOT|논리값을 뒤집습니다
+XOR|참인 조건이 홀수 개이면 TRUE입니다
+SWITCH|식의 값과 일치하는 경우의 결과를 돌려줍니다
+TRUE|논리값 TRUE를 돌려줍니다
+FALSE|논리값 FALSE를 돌려줍니다
+LET|이름에 값을 붙여 수식 안에서 다시 씁니다
+LAMBDA|매개 변수를 받는 사용자 함수를 만듭니다
+MAP|각 값에 LAMBDA를 적용한 배열을 만듭니다
+REDUCE|LAMBDA로 값을 하나씩 누적해 결과 하나를 만듭니다
+BYROW|행마다 LAMBDA를 적용합니다
+BYCOL|열마다 LAMBDA를 적용합니다
+XLOOKUP|범위에서 값을 찾아 같은 위치의 결과를 돌려줍니다
+VLOOKUP|표의 첫 열에서 값을 찾아 같은 행의 다른 열 값을 돌려줍니다
+HLOOKUP|표의 첫 행에서 값을 찾아 같은 열의 다른 행 값을 돌려줍니다
+LOOKUP|정렬된 범위에서 값을 찾아 대응하는 값을 돌려줍니다
+INDEX|범위에서 지정한 행·열의 값을 돌려줍니다
+MATCH|범위에서 값의 위치를 찾습니다
+XMATCH|값의 위치를 찾습니다(검색 방식 선택 가능)
+OFFSET|기준에서 떨어진 위치의 참조를 돌려줍니다
+INDIRECT|텍스트로 적은 주소를 참조로 바꿉니다
+ADDRESS|행·열 번호로 셀 주소 텍스트를 만듭니다
+CHOOSE|번호에 해당하는 값을 골라 돌려줍니다
+ROW|참조의 행 번호를 돌려줍니다
+ROWS|참조나 배열의 행 수를 구합니다
+COLUMN|참조의 열 번호를 돌려줍니다
+COLUMNS|참조나 배열의 열 수를 구합니다
+TRANSPOSE|행과 열을 바꿉니다
+FILTER|조건에 맞는 행이나 열만 골라냅니다
+SORT|범위를 정렬한 배열을 돌려줍니다
+SORTBY|다른 범위의 값을 기준으로 정렬합니다
+UNIQUE|중복을 없앤 값 목록을 돌려줍니다
+TAKE|배열의 앞이나 뒤에서 일부를 가져옵니다
+DROP|배열의 앞이나 뒤에서 일부를 버립니다
+VSTACK|배열을 위아래로 이어 붙입니다
+HSTACK|배열을 좌우로 이어 붙입니다
+CHOOSECOLS|배열에서 지정한 열만 고릅니다
+CHOOSEROWS|배열에서 지정한 행만 고릅니다
+GROUPBY|행을 묶어 집계한 표를 만듭니다
+PIVOTBY|행과 열로 묶어 집계한 표를 만듭니다
+GETPIVOTDATA|피벗 테이블에서 값을 가져옵니다
+HYPERLINK|클릭하면 이동하는 링크를 만듭니다
+DQUERY|데이터 시트를 SQL로 조회해 결과를 펼칩니다
+ROUND|지정한 자릿수로 반올림합니다
+ROUNDUP|0에서 먼 쪽으로 올림합니다
+ROUNDDOWN|0 쪽으로 내림합니다
+INT|크지 않은 가장 가까운 정수로 내립니다
+TRUNC|소수 부분을 잘라 냅니다
+MROUND|지정한 배수에 가장 가깝게 반올림합니다
+CEILING|지정한 배수로 올림합니다
+FLOOR|지정한 배수로 내림합니다
+ABS|절댓값을 구합니다
+MOD|나눗셈의 나머지를 구합니다
+QUOTIENT|나눗셈 몫의 정수 부분을 구합니다
+POWER|거듭제곱을 구합니다
+SQRT|제곱근을 구합니다
+EXP|e의 거듭제곱을 구합니다
+LN|자연로그를 구합니다
+LOG|지정한 밑의 로그를 구합니다
+PI|원주율을 돌려줍니다
+PRODUCT|인수를 모두 곱합니다
+RAND|0 이상 1 미만의 난수를 만듭니다
+RANDBETWEEN|두 정수 사이의 난수를 만듭니다
+RANDARRAY|난수 배열을 만듭니다
+SEQUENCE|연속된 숫자 배열을 만듭니다
+CONCAT|텍스트를 이어 붙입니다(범위 가능)
+CONCATENATE|텍스트를 이어 붙입니다
+TEXTJOIN|구분 기호를 넣어 텍스트를 이어 붙입니다
+TEXTSPLIT|구분 기호로 텍스트를 나눕니다
+TEXTBEFORE|구분 기호 앞의 텍스트를 가져옵니다
+TEXTAFTER|구분 기호 뒤의 텍스트를 가져옵니다
+LEFT|왼쪽에서 지정한 수의 글자를 가져옵니다
+RIGHT|오른쪽에서 지정한 수의 글자를 가져옵니다
+MID|중간 위치부터 지정한 수의 글자를 가져옵니다
+LEN|글자 수를 셉니다
+FIND|텍스트 위치를 찾습니다(대소문자 구분)
+SEARCH|텍스트 위치를 찾습니다(대소문자 무시, 와일드카드 가능)
+SUBSTITUTE|지정한 텍스트를 다른 텍스트로 바꿉니다
+REPLACE|지정한 위치의 글자를 바꿉니다
+TRIM|불필요한 공백을 없앱니다
+CLEAN|인쇄할 수 없는 문자를 없앱니다
+UPPER|대문자로 바꿉니다
+LOWER|소문자로 바꿉니다
+PROPER|단어의 첫 글자를 대문자로 바꿉니다
+TEXT|값을 지정한 표시 형식의 텍스트로 바꿉니다
+VALUE|텍스트를 숫자로 바꿉니다
+NUMBERVALUE|구분 기호를 지정해 텍스트를 숫자로 바꿉니다
+EXACT|두 텍스트가 정확히 같은지 확인합니다
+REPT|텍스트를 반복합니다
+CHAR|코드 번호의 문자를 돌려줍니다
+CODE|첫 글자의 코드 번호를 구합니다
+FIXED|소수 자릿수를 고정한 텍스트로 만듭니다
+REGEXTEST|정규식과 일치하는지 확인합니다
+REGEXEXTRACT|정규식과 일치하는 부분을 추출합니다
+REGEXREPLACE|정규식과 일치하는 부분을 바꿉니다
+TODAY|오늘 날짜를 돌려줍니다
+NOW|현재 날짜와 시간을 돌려줍니다
+DATE|연·월·일로 날짜를 만듭니다
+TIME|시·분·초로 시간을 만듭니다
+YEAR|날짜의 연도를 구합니다
+MONTH|날짜의 월을 구합니다
+DAY|날짜의 일을 구합니다
+HOUR|시간의 시를 구합니다
+MINUTE|시간의 분을 구합니다
+SECOND|시간의 초를 구합니다
+WEEKDAY|요일 번호를 구합니다
+WEEKNUM|한 해의 몇 번째 주인지 구합니다
+EDATE|몇 달 전후의 날짜를 구합니다
+EOMONTH|몇 달 전후의 말일을 구합니다
+DATEDIF|두 날짜의 차이를 연·월·일 단위로 구합니다
+DAYS|두 날짜 사이의 일수를 구합니다
+NETWORKDAYS|두 날짜 사이의 근무일 수를 구합니다
+WORKDAY|근무일 기준으로 며칠 뒤의 날짜를 구합니다
+YEARFRAC|두 날짜 사이가 몇 년인지 소수로 구합니다
+DATEVALUE|텍스트 날짜를 일련번호로 바꿉니다
+ISBLANK|빈 셀인지 확인합니다
+ISNUMBER|숫자인지 확인합니다
+ISTEXT|텍스트인지 확인합니다
+ISERROR|오류 값인지 확인합니다
+ISNA|#N/A인지 확인합니다
+ISFORMULA|수식이 있는 셀인지 확인합니다
+NA|#N/A 오류 값을 만듭니다
+CELL|셀의 서식·위치 등 정보를 돌려줍니다
+PMT|일정 이율 대출·저축의 매회 납입액을 구합니다
+IPMT|납입액 중 이자 부분을 구합니다
+PPMT|납입액 중 원금 부분을 구합니다
+PV|현재 가치를 구합니다
+FV|미래 가치를 구합니다
+NPV|할인율을 적용한 순현재가치를 구합니다
+XNPV|날짜가 불규칙한 현금 흐름의 순현재가치를 구합니다
+IRR|내부 수익률을 구합니다
+XIRR|날짜가 불규칙한 현금 흐름의 내부 수익률을 구합니다
+RATE|기간당 이율을 구합니다
+NPER|필요한 납입 횟수를 구합니다
+EFFECT|실효 연이율을 구합니다
+SLN|정액법 감가상각액을 구합니다
+DB|정률법 감가상각액을 구합니다
+@number|숫자 또는 숫자가 있는 셀·범위
+@value|값 또는 셀 참조
+@text|텍스트 또는 텍스트가 있는 셀
+@array|범위 또는 배열
+@range|조건을 확인할 셀 범위
+@criteria|셀을 고르는 조건(예: ">10", "사과")
+@criteria_range|조건을 확인할 범위
+@sum_range|실제로 더할 범위(생략하면 range)
+@SUMIFS.sum_range|더할 범위
+@average_range|평균을 낼 범위
+@max_range|최댓값을 구할 범위
+@min_range|최솟값을 구할 범위
+@k|몇 번째 값인지
+@logical|TRUE 또는 FALSE가 되는 조건
+@logical_test|참·거짓을 판단할 조건
+@value_if_true|조건이 참일 때의 값
+@value_if_false|조건이 거짓일 때의 값
+@value_if_error|오류일 때 대신할 값
+@value_if_na|#N/A일 때 대신할 값
+@expression|비교할 식
+@result|일치할 때 돌려줄 값
+@lookup_value|찾을 값
+@lookup_array|찾을 범위
+@lookup_vector|찾을 한 행 또는 한 열
+@result_vector|결과를 가져올 한 행 또는 한 열
+@return_array|결과를 가져올 범위
+@if_not_found|찾지 못했을 때의 값
+@match_mode|일치 방식(0: 정확히, -1: 작은 값, 1: 큰 값, 2: 와일드카드)
+@TEXTBEFORE.match_mode|대소문자 구분(0: 구분, 1: 무시)
+@TEXTAFTER.match_mode|대소문자 구분(0: 구분, 1: 무시)
+@TEXTSPLIT.match_mode|대소문자 구분(0: 구분, 1: 무시)
+@search_mode|검색 방향(1: 처음부터, -1: 끝부터, 2·-2: 이진 검색)
+@table_array|값을 찾을 표 범위
+@col_index_num|결과를 가져올 열 번호
+@row_index_num|결과를 가져올 행 번호
+@range_lookup|TRUE: 근사 일치(정렬 필요), FALSE: 정확히 일치
+@match_type|1: 이하의 최댓값, 0: 정확히, -1: 이상의 최솟값
+@row_num|행 번호
+@column_num|열 번호
+@col_num|가져올 열 번호
+@area_num|여러 영역 중 몇 번째인지
+@reference|셀 또는 범위 참조
+@ref|참조 범위
+@ref_text|주소를 적은 텍스트
+@a1|TRUE: A1 형식, FALSE: R1C1 형식
+@rows|행 수(음수는 반대 방향)
+@cols|이동할 열 수
+@columns|열 수
+@height|결과의 행 수
+@width|결과의 열 수
+@include|남길 행·열을 정하는 TRUE/FALSE 배열
+@if_empty|결과가 없을 때의 값
+@sort_index|정렬 기준 행·열 번호
+@sort_order|1: 오름차순, -1: 내림차순
+@by_col|TRUE: 열 단위로 처리
+@by_array|정렬 기준 범위
+@exactly_once|TRUE: 한 번만 나온 값만
+@delimiter|구분 기호
+@col_delimiter|열을 나누는 기호
+@row_delimiter|행을 나누는 기호
+@ignore_empty|TRUE: 빈 값 건너뛰기
+@instance_num|몇 번째 것인지
+@pad_with|빈자리를 채울 값
+@format_text|표시 형식(예: "#,##0")
+@find_text|찾을 텍스트
+@within_text|찾을 대상 텍스트
+@start_num|시작 위치
+@num_chars|가져올 글자 수
+@old_text|바꿀 대상 텍스트
+@new_text|새 텍스트
+@pattern|정규식 패턴
+@replacement|바꿀 내용
+@number_times|반복 횟수
+@decimals|소수 자릿수
+@num_digits|반올림할 자릿수(음수는 정수 자리)
+@significance|배수의 기준
+@multiple|기준 배수
+@divisor|나누는 수
+@numerator|나뉘는 수
+@denominator|나누는 수
+@power|지수
+@base|로그의 밑
+@function_num|집계 방식 번호(예: 9는 합계)
+@options|건너뛸 항목을 정하는 번호
+@rate|기간당 이율 또는 할인율
+@nper|총 납입 횟수
+@per|이자·원금을 구할 회차
+@pmt|매회 납입액
+@pv|현재 가치(원금)
+@fv|미래 가치(잔액)
+@type|납입 시점(0: 기말, 1: 기초)
+@values|현금 흐름 값
+@dates|현금 흐름의 날짜
+@guess|예상 값
+@cost|취득 원가
+@salvage|잔존 가치
+@life|내용 연수
+@period|상각을 구할 기간
+@date|날짜
+@start_date|시작 날짜
+@end_date|끝 날짜
+@serial_number|날짜·시간 값
+@year|연도
+@month|월
+@day|일
+@hour|시
+@minute|분
+@second|초
+@months|개월 수(음수는 이전)
+@days|근무일 수(음수는 이전)
+@holidays|제외할 휴일 목록
+@unit|단위("Y", "M", "D" 등)
+@return_type|번호를 매기는 방식
+@known_ys|알려진 y 값
+@known_xs|알려진 x 값
+@x|계산할 값
+@lambda|적용할 LAMBDA 함수
+@initial_value|누적을 시작할 값
+@name|값에 붙일 이름
+@name_value|이름에 넣을 값
+@calculation|이름을 사용하는 계산식
+@row_fields|행으로 묶을 열
+@col_fields|열로 묶을 열
+@function|집계에 쓸 함수
+@sql|실행할 SELECT 문
+@link_location|이동할 주소
+@friendly_name|셀에 보일 텍스트
+@index_num|고를 값의 번호
+@data_field|가져올 값 필드 이름
+@pivot_table|피벗 테이블 안의 셀
+@bottom|가장 작은 정수
+@top|가장 큰 정수

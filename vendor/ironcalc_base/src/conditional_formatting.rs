@@ -198,14 +198,18 @@ impl<'a> Model<'a> {
             CfRule::AboveAverage {
                 dxf_id,
                 stop_if_true,
+                std_dev,
+                equal,
             } => {
-                self.apply_cf_average(sheet, *dxf_id, true, *stop_if_true, ranges);
+                self.apply_cf_average(sheet, *dxf_id, true, *std_dev, *equal, *stop_if_true, ranges);
             }
             CfRule::BelowAverage {
                 dxf_id,
                 stop_if_true,
+                std_dev,
+                equal,
             } => {
-                self.apply_cf_average(sheet, *dxf_id, false, *stop_if_true, ranges);
+                self.apply_cf_average(sheet, *dxf_id, false, *std_dev, *equal, *stop_if_true, ranges);
             }
             CfRule::Top10 {
                 rank,
@@ -292,8 +296,9 @@ impl<'a> Model<'a> {
                 color,
                 show_value,
                 thresholds,
+                reverse,
             } => {
-                self.apply_cf_icon_rating(sheet, icon, color, thresholds, *show_value, ranges);
+                self.apply_cf_icon_rating(sheet, icon, color, thresholds, *show_value, *reverse, ranges);
             }
             CfRule::Blanks {
                 dxf_id,
@@ -527,6 +532,7 @@ impl<'a> Model<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_cf_icon_rating(
         &mut self,
         sheet: u32,
@@ -534,6 +540,7 @@ impl<'a> Model<'a> {
         color: &Color,
         thresholds: &[(Cfvo, bool)],
         show_value: bool,
+        reverse: bool,
         ranges: &[(i32, i32, i32, i32)],
     ) {
         if thresholds.is_empty() {
@@ -567,6 +574,9 @@ impl<'a> Model<'a> {
                             if exceeds {
                                 count += 1;
                             }
+                        }
+                        if reverse {
+                            count = max + 1 - count.clamp(1, max);
                         }
                         self.update_cf_cache(
                             sheet,
@@ -640,11 +650,14 @@ impl<'a> Model<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_cf_average(
         &mut self,
         sheet: u32,
         dxf_id: u32,
         above: bool,
+        std_dev: u32,
+        equal: bool,
         stop_if_true: bool,
         ranges: &[(i32, i32, i32, i32)],
     ) {
@@ -653,13 +666,21 @@ impl<'a> Model<'a> {
             return;
         }
         let avg = values.iter().sum::<f64>() / values.len() as f64;
+        // CellX: so many standard deviations (of the whole population) away.
+        let away = if std_dev == 0 {
+            0.0
+        } else {
+            let squares = values.iter().map(|v| (v - avg) * (v - avg)).sum::<f64>();
+            f64::from(std_dev) * (squares / values.len() as f64).sqrt()
+        };
+        let limit = if above { avg + away } else { avg - away };
 
         for &(r1, c1, r2, c2) in ranges {
             for row in r1..=r2 {
                 for col in c1..=c2 {
                     if let Ok(CellValue::Number(v)) = self.get_cell_value_by_index(sheet, row, col)
                     {
-                        if (above && v > avg) || (!above && v < avg) {
+                        if (above && v > limit) || (!above && v < limit) || (equal && v == limit) {
                             self.update_cf_cache(
                                 sheet,
                                 row,
@@ -1324,6 +1345,8 @@ impl<'a> Model<'a> {
             } => CfRule::AboveAverage {
                 dxf_id: self.create_dxf(format),
                 stop_if_true,
+                std_dev: 0,
+                equal: false,
             },
             CfRuleInput::BelowAverage {
                 format,
@@ -1331,6 +1354,8 @@ impl<'a> Model<'a> {
             } => CfRule::BelowAverage {
                 dxf_id: self.create_dxf(format),
                 stop_if_true,
+                std_dev: 0,
+                equal: false,
             },
             CfRuleInput::Top10 {
                 rank,
@@ -1386,6 +1411,7 @@ impl<'a> Model<'a> {
                 color,
                 thresholds,
                 show_value,
+                reverse: false,
             },
         }
     }

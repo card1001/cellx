@@ -354,9 +354,9 @@ impl<'a> UserModel<'a> {
                 changes.push((
                     target_row,
                     target_column,
-                    old_value.clone(),
-                    old_style.clone(),
-                    Some(new_value.clone()),
+                    old_value,
+                    old_style,
+                    Some(new_value),
                     value.style.clone(),
                     value.rich,
                 ));
@@ -388,8 +388,8 @@ impl<'a> UserModel<'a> {
                 sheet,
                 row: target_row,
                 column: target_column,
-                old_value: Box::new(old_style),
-                new_value: Box::new(style),
+                old_value: std::sync::Arc::new(old_style),
+                new_value: std::sync::Arc::new(style),
             });
         }
         // Paste the links of the copied cells. This runs after the values are
@@ -553,8 +553,8 @@ impl<'a> UserModel<'a> {
                         sheet: source_sheet,
                         row,
                         column,
-                        old_value: Box::new(old_style),
-                        new_value: Box::new(default_style),
+                        old_value: std::sync::Arc::new(old_style),
+                        new_value: std::sync::Arc::new(default_style),
                     });
                 }
             }

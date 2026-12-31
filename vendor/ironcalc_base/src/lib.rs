@@ -55,8 +55,10 @@ pub mod ets;
 pub mod grouping;
 mod structured;
 mod parallel;
+pub mod preview;
 mod arithmetic;
 mod cast;
+mod cell_shift;
 mod conditional_formatting;
 mod dependencies;
 mod constants;
@@ -69,6 +71,7 @@ mod merged_cells;
 mod rich_text;
 mod row_insert;
 mod model;
+mod style_parts;
 mod styles;
 mod tz;
 mod units;
@@ -82,6 +85,7 @@ mod test;
 #[cfg(any(test, feature = "mock_time"))]
 pub mod mock_time;
 
+pub use cell_shift::CellShift;
 pub use locale::get_supported_locales;
 pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;

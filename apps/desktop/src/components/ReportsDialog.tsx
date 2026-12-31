@@ -3,7 +3,7 @@
 // computer, run by the app while it is open) are set here.
 import { useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api } from "../api";
+import { errorText, api } from "../api";
 import type { ReportOutput, ReportSchedule, ReportWebhook, WebhookKind, ReportSpec, ReportsInfo, RunRecord, SavedPipeline, ScheduleStatus, TableInfo } from "../api";
 import { tr } from "../i18n";
 import { WEEKDAYS, addTime, defaultSchedule, defaultWebhook, emptyReport, newOutput, newReportId, normalizeTimes, outputTarget, runSummary, scheduleState, toggleWeekday, togglePickedSheet, togglePipeline, withFormat, withRepeat, withWebhook } from "../reports";
@@ -40,7 +40,7 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
         setPipelines(await api.transformPipelines());
         apply(await api.listReports());
       } catch (e) {
-        setError(String(e));
+        setError(errorText(e));
       }
     })();
   }, []);
@@ -99,7 +99,7 @@ export function ReportsDialog(props: { tables: TableInfo[]; sheets: string[]; on
     try {
       await work();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
   const save = () =>

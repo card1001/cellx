@@ -29,14 +29,16 @@ pub struct ConnectorStatus {
 
 /// Hashing reads every source file in full, so it runs off the UI thread and
 /// without the workbook lock: the lock is held only to copy the connector list.
+/// With `ids`, only those connections are checked and their sources read.
 #[tauri::command]
-pub async fn data_connector_statuses(state: State<'_, AppState>) -> CmdResult<Vec<ConnectorStatus>> {
+pub async fn data_connector_statuses(state: State<'_, AppState>, ids: Option<Vec<String>>) -> CmdResult<Vec<ConnectorStatus>> {
     let connectors: Vec<SavedConnector> = {
         let book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
         book.connectors.clone()
     };
     Ok(connectors
         .into_iter()
+        .filter(|c| ids.as_ref().map_or(true, |ids| ids.contains(&c.id)))
         .map(|c| {
             if !refresh::is_local(&c.source_type) {
                 ConnectorStatus { id: c.id, available: true, changed: false }

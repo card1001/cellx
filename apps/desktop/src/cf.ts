@@ -1,4 +1,5 @@
 // Conditional formatting presets, built like Excel's 홈 → 조건부 서식 menu.
+import { tr } from "./i18n";
 import type { CfRule } from "./api";
 
 export interface CfStyle {
@@ -172,36 +173,38 @@ export function describeRule(rule: unknown): string {
     LessThanOrEqual: "<=",
     Equal: "=",
     NotEqual: "<>",
-    Between: "사이",
-    NotBetween: "사이 아님",
+    Between: tr("사이"),
+    NotBetween: tr("사이 아님"),
   };
+  const unit = tr("개");
+  const items = unit === "개" ? unit : ` ${unit}`;
   switch (kind) {
     case "CellIs":
-      return `셀 값 ${op[String(body.operator)] ?? body.operator} ${body.formula}${body.formula2 ? ` ~ ${body.formula2}` : ""}`;
+      return `${tr("셀 값")} ${op[String(body.operator)] ?? body.operator} ${body.formula}${body.formula2 ? ` ~ ${body.formula2}` : ""}`;
     case "Text":
-      return `텍스트 포함 "${body.value}"`;
+      return `${tr("텍스트 포함")} "${body.value}"`;
     case "DuplicateValues":
-      return "중복 값";
+      return tr("중복 값");
     case "UniqueValues":
-      return "고유 값";
+      return tr("고유 값");
     case "Top10":
-      return `상위 ${body.rank}${body.percent ? "%" : "개"}`;
+      return `${tr("상위")} ${body.rank}${body.percent ? "%" : items}`;
     case "Bottom10":
-      return `하위 ${body.rank}${body.percent ? "%" : "개"}`;
+      return `${tr("하위")} ${body.rank}${body.percent ? "%" : items}`;
     case "AboveAverage":
-      return "평균 초과";
+      return tr("평균 초과");
     case "BelowAverage":
-      return "평균 미만";
+      return tr("평균 미만");
     case "DataBar":
-      return "데이터 막대";
+      return tr("데이터 막대");
     case "ColorScale":
-      return "색조";
+      return tr("색조");
     case "IconSet":
-      return "아이콘 집합";
+      return tr("아이콘 집합");
     case "IconRating":
-      return "별점";
+      return tr("별점");
     case "Formula":
-      return `수식: =${body.formula}`;
+      return `${tr("수식")}: =${body.formula}`;
     default:
       return kind;
   }

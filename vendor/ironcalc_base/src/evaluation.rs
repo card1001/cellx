@@ -1292,14 +1292,20 @@ impl<'a> Model<'a> {
             Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][formula as usize].0);
         // CellX: a union, `=(A1,B1)`, is a list of references, not one value or
         // one range: written alone in a cell Excel gives #VALUE!.
-        if self.is_union_value(&node) {
+        self.compute_formula_node(&node, cell_reference)
+    }
+
+    /// CellX: what [`Self::compute_formula`] makes of a parsed formula (also
+    /// the last step of 수식 계산).
+    pub(crate) fn compute_formula_node(&mut self, node: &crate::expressions::parser::Node, cell_reference: CellReferenceIndex) -> CalcResult {
+        if self.is_union_value(node) {
             return CalcResult::new_error(
                 Error::VALUE,
                 cell_reference,
                 "A union of references is not a value".to_string(),
             );
         }
-        match self.evaluate_node_in_context(&node, cell_reference) {
+        match self.evaluate_node_in_context(node, cell_reference) {
             CalcResult::Range { left, right } => {
                 if left == right {
                     self.evaluate_cell(left)

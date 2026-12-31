@@ -93,7 +93,7 @@ export class SheetSource extends Emitter implements GridSource {
   lastRow = 0;
   lastCol = 0;
   private cells = new Map<number, CellData>();
-  private merges: Merge[] = [];
+  merges: Merge[] = [];
   private mergeIndex = new Map<number, Merge>();
   private loaded = new Set<string>();
   private inflight = new Set<string>();
@@ -239,6 +239,11 @@ export class SheetSource extends Emitter implements GridSource {
     } finally {
       this.inflight.delete(k);
     }
+  }
+
+  /** Changes whenever the cells are read again (after an edit). */
+  get version() {
+    return this.generation;
   }
 
   setShowFormulas(on: boolean) {

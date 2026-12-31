@@ -89,7 +89,7 @@ fn a_protected_project_keeps_its_data_sheets() {
     let mut wb = protected_book(1000);
     wb.set_input(0, 1, 1, "=SUM(고객[id])").unwrap();
     project::save_project(&mut wb, &path).unwrap();
-    assert_eq!(project::format_version_for(&wb), 4);
+    assert_eq!(project::format_version_for(&wb), 5);
     // Another connection works on the same tables.
     let mut job = wb.data().share().unwrap();
     job.create_table_from_sql("작업", "SELECT 1 AS a").unwrap();

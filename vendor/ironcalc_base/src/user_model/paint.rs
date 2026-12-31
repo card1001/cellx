@@ -72,8 +72,8 @@ impl UserModel<'_> {
                 sheet,
                 row,
                 column,
-                old_value: Box::new(old_value),
-                new_value: Box::new(style.clone()),
+                old_value: std::sync::Arc::new(old_value),
+                new_value: std::sync::Arc::new(style.clone()),
             });
         }
         self.push_diff_list(diff_list);

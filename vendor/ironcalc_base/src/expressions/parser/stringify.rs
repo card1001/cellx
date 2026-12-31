@@ -101,6 +101,34 @@ pub fn to_excel_array_formula_string(node: &Node, context: &CellReferenceRC) -> 
     excel_string(node, context, true)
 }
 
+/// Excel functions the engine does not calculate that a file spells with a prefix.
+const PREFIXED_FUNCTIONS: [&str; 10] = [
+    "COPILOT",
+    "DETECTLANGUAGE",
+    "FIELDVALUE",
+    "FILTERXML",
+    "IMAGE",
+    "IMPORTCSV",
+    "IMPORTTEXT",
+    "STOCKHISTORY",
+    "TRANSLATE",
+    "WEBSERVICE",
+];
+
+/// How a file spells a function the engine does not have: a newer Excel function
+/// with `_xlfn.`, any other (a VBA function) as it is.
+fn excel_function_name(name: &str) -> String {
+    let upper = name.to_uppercase();
+    if let Some(function) = upper.strip_prefix("_XLFN.") {
+        return format!("_xlfn.{}", function.replace("_XLWS.", "_xlws."));
+    }
+    if PREFIXED_FUNCTIONS.contains(&upper.as_str()) {
+        format!("_xlfn.{upper}")
+    } else {
+        name.to_string()
+    }
+}
+
 fn excel_string(node: &Node, context: &CellReferenceRC, is_array_formula: bool) -> String {
     #[allow(clippy::expect_used)]
     let locale = get_locale("en").expect("");
@@ -989,7 +1017,9 @@ fn stringify(
             format!("{x}^{y}")
         }
         NamedFunctionKind { name, args, id: _ } => format_function(
-            &name.to_lowercase(),
+            // CellX: a function the engine does not have keeps its spelling in
+            // a file, with the prefix Excel needs for its newer functions.
+            &if export_to_excel { excel_function_name(name) } else { name.to_lowercase() },
             args,
             context,
             displace_data,

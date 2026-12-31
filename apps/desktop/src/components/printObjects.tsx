@@ -95,7 +95,7 @@ export function drawings(job: PrintJob): Drawing[] {
     if (a.no_print) return;
     out.push({ key, className, x: x(a.col) + a.dx, y: y(a.row) + a.dy, w: a.width, h: a.height, fontSize, node: draw() });
   };
-  for (const { picture, url } of job.pictures) add(`p${picture.id}`, "print-picture", picture.anchor, () => <img src={url} alt={picture.name} />);
+  for (const { picture, url, face } of job.pictures) add(`p${picture.id}`, "print-picture", picture.anchor, () => face ?? <img src={url} alt={picture.name} />);
   for (const s of job.sparklines ?? []) {
     const w = job.colWidth(s.col);
     const h = job.rowHeight(s.row);

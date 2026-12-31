@@ -1,0 +1,318 @@
+SUM|引数をすべて合計します
+SUMIF|条件に合うセルを合計します
+SUMIFS|複数の条件をすべて満たす値を合計します
+SUMPRODUCT|配列の対応する要素を掛けて合計します
+SUBTOTAL|指定した方法(合計、平均など)で小計を求めます
+AGGREGATE|エラーや非表示行を除いて集計できます
+AVERAGE|引数の算術平均を求めます
+AVERAGEA|文字列と論理値も含めて平均します
+AVERAGEIF|条件に合うセルの平均を求めます
+AVERAGEIFS|複数の条件をすべて満たす値の平均を求めます
+COUNT|数値の個数を数えます
+COUNTA|空白でない項目を数えます
+COUNTBLANK|空白セルを数えます
+COUNTIF|条件に合うセルを数えます
+COUNTIFS|複数の条件をすべて満たす件数を数えます
+MAX|最大値を求めます
+MIN|最小値を求めます
+MAXIFS|条件を満たす値の最大値を求めます
+MINIFS|条件を満たす値の最小値を求めます
+MEDIAN|中央値を求めます
+MODE|最も頻繁に現れる値を求めます
+MODE.SNGL|最頻値を1つ求めます
+LARGE|k番目に大きい値を求めます
+SMALL|k番目に小さい値を求めます
+RANK|一覧内での順位を求めます
+RANK.EQ|順位を求めます(同じ値は同順位)
+RANK.AVG|順位を求めます(同じ値は平均順位)
+PERCENTILE|k番目の百分位数を求めます
+PERCENTILE.INC|0と1を含む百分位数を求めます
+QUARTILE|四分位数を求めます
+STDEV|標本の標準偏差を求めます
+STDEV.S|標本の標準偏差を求めます
+STDEV.P|母集団の標準偏差を求めます
+VAR|標本の分散を求めます
+VAR.S|標本の分散を求めます
+VAR.P|母集団の分散を求めます
+CORREL|2組のデータの相関係数を求めます
+FORECAST|線形の傾向から値を予測します
+FORECAST.LINEAR|線形の傾向から値を予測します
+FORECAST.ETS|季節性を考慮した指数平滑法で予測します
+TREND|線形近似の値を求めます
+SLOPE|回帰直線の傾きを求めます
+INTERCEPT|回帰直線の切片を求めます
+FREQUENCY|区間ごとの度数を配列で求めます
+IF|条件の真偽で異なる値を返します
+IFS|最初に真になる条件の値を返します
+IFERROR|エラーの場合に代わりの値を返します
+IFNA|#N/A の場合に代わりの値を返します
+AND|すべての条件が真なら TRUE
+OR|いずれかが真なら TRUE
+NOT|論理値を反転します
+XOR|真の条件が奇数個なら TRUE
+SWITCH|式の値に一致する結果を返します
+TRUE|TRUE を返します
+FALSE|FALSE を返します
+LET|値に名前を付けて数式内で再利用します
+LAMBDA|引数を持つ独自の関数を作ります
+MAP|各値に LAMBDA を適用した配列を返します
+REDUCE|LAMBDA で値を累積して1つの結果にします
+BYROW|行ごとに LAMBDA を適用します
+BYCOL|列ごとに LAMBDA を適用します
+XLOOKUP|値を検索し同じ位置の結果を返します
+VLOOKUP|表の先頭列を検索し同じ行の値を返します
+HLOOKUP|表の先頭行を検索し同じ列の値を返します
+LOOKUP|並べ替え済みの範囲を検索し対応する値を返します
+INDEX|範囲内の指定した行・列の値を返します
+MATCH|範囲内での値の位置を求めます
+XMATCH|値の位置を検索方法を指定して求めます
+OFFSET|基準からずらした参照を返します
+INDIRECT|文字列で書いた番地を参照にします
+ADDRESS|行番号と列番号からセル番地の文字列を作ります
+CHOOSE|番号に対応する値を返します
+ROW|参照の行番号を返します
+ROWS|行数を求めます
+COLUMN|参照の列番号を返します
+COLUMNS|列数を求めます
+TRANSPOSE|行と列を入れ替えます
+FILTER|条件に合う行や列だけを抽出します
+SORT|並べ替えた配列を返します
+SORTBY|別の範囲の値を基準に並べ替えます
+UNIQUE|重複を除いた値を返します
+TAKE|配列の先頭や末尾から取り出します
+DROP|配列の先頭や末尾を除きます
+VSTACK|配列を縦につなげます
+HSTACK|配列を横につなげます
+CHOOSECOLS|指定した列を取り出します
+CHOOSEROWS|指定した行を取り出します
+GROUPBY|行でグループ化して集計します
+PIVOTBY|行と列でグループ化して集計します
+GETPIVOTDATA|ピボットテーブルから値を取得します
+HYPERLINK|クリックで移動するリンクを作ります
+DQUERY|データシートを SQL で照会し結果を展開します
+ROUND|指定した桁数に四捨五入します
+ROUNDUP|切り上げます
+ROUNDDOWN|切り捨てます
+INT|小数点以下を切り下げて整数にします
+TRUNC|小数部分を切り捨てます
+MROUND|指定した倍数に丸めます
+CEILING|指定した倍数に切り上げます
+FLOOR|指定した倍数に切り下げます
+ABS|絶対値を求めます
+MOD|除算の余りを求めます
+QUOTIENT|除算の整数部分を求めます
+POWER|べき乗を求めます
+SQRT|平方根を求めます
+EXP|e のべき乗を求めます
+LN|自然対数を求めます
+LOG|指定した底の対数を求めます
+PI|円周率を返します
+PRODUCT|引数をすべて掛けます
+RAND|0以上1未満の乱数を返します
+RANDBETWEEN|2つの整数の間の乱数を返します
+RANDARRAY|乱数の配列を作ります
+SEQUENCE|連続した数値の配列を作ります
+CONCAT|文字列を連結します(範囲も可)
+CONCATENATE|文字列を連結します
+TEXTJOIN|区切り文字を入れて連結します
+TEXTSPLIT|区切り文字で文字列を分割します
+TEXTBEFORE|区切り文字より前の文字列を返します
+TEXTAFTER|区切り文字より後の文字列を返します
+LEFT|左端から指定した文字数を返します
+RIGHT|右端から指定した文字数を返します
+MID|指定位置から文字を取り出します
+LEN|文字数を数えます
+FIND|文字列の位置を検索します(大文字小文字を区別)
+SEARCH|文字列の位置を検索します(大小無視、ワイルドカード可)
+SUBSTITUTE|指定した文字列を置き換えます
+REPLACE|指定位置の文字を置き換えます
+TRIM|余分な空白を削除します
+CLEAN|印刷できない文字を削除します
+UPPER|大文字に変換します
+LOWER|小文字に変換します
+PROPER|各単語の先頭を大文字にします
+TEXT|値を指定の表示形式の文字列にします
+VALUE|文字列を数値に変換します
+NUMBERVALUE|区切り記号を指定して数値に変換します
+EXACT|2つの文字列が完全に一致するか調べます
+REPT|文字列を繰り返します
+CHAR|コードに対応する文字を返します
+CODE|先頭文字のコードを返します
+FIXED|小数桁を固定した文字列にします
+REGEXTEST|正規表現に一致するか調べます
+REGEXEXTRACT|正規表現に一致する部分を抽出します
+REGEXREPLACE|正規表現に一致する部分を置換します
+TODAY|今日の日付を返します
+NOW|現在の日付と時刻を返します
+DATE|年・月・日から日付を作ります
+TIME|時・分・秒から時刻を作ります
+YEAR|年を取り出します
+MONTH|月を取り出します
+DAY|日を取り出します
+HOUR|時を取り出します
+MINUTE|分を取り出します
+SECOND|秒を取り出します
+WEEKDAY|曜日を番号で返します
+WEEKNUM|年の何週目かを返します
+EDATE|指定した月数だけ前後の日付を返します
+EOMONTH|指定月数前後の月末日を返します
+DATEDIF|2つの日付の差を年・月・日で求めます
+DAYS|2つの日付の間の日数を求めます
+NETWORKDAYS|稼働日数を数えます
+WORKDAY|稼働日数だけ前後の日付を返します
+YEARFRAC|期間を年の小数で返します
+DATEVALUE|日付文字列をシリアル値にします
+ISBLANK|空白かどうか調べます
+ISNUMBER|数値かどうか調べます
+ISTEXT|文字列かどうか調べます
+ISERROR|エラー値かどうか調べます
+ISNA|#N/A かどうか調べます
+ISFORMULA|数式があるか調べます
+NA|#N/A を返します
+CELL|セルの情報を返します
+PMT|定率のローンや積立の定期支払額を求めます
+IPMT|支払額のうち利息分を求めます
+PPMT|支払額のうち元金分を求めます
+PV|現在価値を求めます
+FV|将来価値を求めます
+NPV|割引率を使って正味現在価値を求めます
+XNPV|日付指定のキャッシュフローの正味現在価値を求めます
+IRR|内部収益率を求めます
+XIRR|日付指定のキャッシュフローの内部収益率を求めます
+RATE|期間あたりの利率を求めます
+NPER|支払回数を求めます
+EFFECT|実効年利率を求めます
+SLN|定額法の減価償却費を求めます
+DB|定率法の減価償却費を求めます
+@number|数値、または数値のあるセル・範囲
+@value|値またはセル参照
+@text|文字列、または文字列のあるセル
+@array|範囲または配列
+@range|評価するセル範囲
+@criteria|セルを選ぶ条件(例 ">10")
+@criteria_range|条件を判定する範囲
+@sum_range|合計する範囲(省略時は range)
+@SUMIFS.sum_range|合計する範囲
+@average_range|平均する範囲
+@max_range|最大値を求める範囲
+@min_range|最小値を求める範囲
+@k|何番目か
+@logical|TRUE か FALSE になる条件
+@logical_test|判定する条件
+@value_if_true|真の場合の値
+@value_if_false|偽の場合の値
+@value_if_error|エラー時の値
+@value_if_na|#N/A の場合の値
+@expression|比較する式
+@result|一致した場合の値
+@lookup_value|検索する値
+@lookup_array|検索する範囲
+@lookup_vector|検索する1行または1列
+@result_vector|結果の1行または1列
+@return_array|結果を取り出す範囲
+@if_not_found|見つからない場合の値
+@match_mode|一致の方法(0:完全, -1:次に小, 1:次に大, 2:ワイルドカード)
+@TEXTBEFORE.match_mode|大文字小文字(0:区別, 1:無視)
+@TEXTAFTER.match_mode|大文字小文字(0:区別, 1:無視)
+@TEXTSPLIT.match_mode|大文字小文字(0:区別, 1:無視)
+@search_mode|検索方向(1:先頭から, -1:末尾から, ±2:二分検索)
+@table_array|検索する表
+@col_index_num|結果の列番号
+@row_index_num|結果の行番号
+@range_lookup|TRUE:近似(要並べ替え), FALSE:完全一致
+@match_type|1:以下の最大, 0:完全一致, -1:以上の最小
+@row_num|行番号
+@column_num|列番号
+@col_num|取り出す列番号
+@area_num|何番目の領域か
+@reference|セルや範囲の参照
+@ref|参照範囲
+@ref_text|番地を表す文字列
+@a1|TRUE:A1形式, FALSE:R1C1形式
+@rows|行数(負は逆方向)
+@cols|移動する列数
+@columns|列数
+@height|結果の行数
+@width|結果の列数
+@include|残す行・列を示す TRUE/FALSE 配列
+@if_empty|結果がない場合の値
+@sort_index|並べ替えの基準番号
+@sort_order|1:昇順, -1:降順
+@by_col|TRUE:列単位
+@by_array|並べ替えの基準範囲
+@exactly_once|TRUE:1回だけの値
+@delimiter|区切り文字
+@col_delimiter|列の区切り文字
+@row_delimiter|行の区切り文字
+@ignore_empty|TRUE:空白を無視
+@instance_num|何番目か
+@pad_with|不足分を埋める値
+@format_text|表示形式(例 "#,##0")
+@find_text|検索する文字列
+@within_text|検索対象の文字列
+@start_num|開始位置
+@num_chars|文字数
+@old_text|置換対象の文字列
+@new_text|新しい文字列
+@pattern|正規表現パターン
+@replacement|置換後の文字列
+@number_times|繰り返し回数
+@decimals|小数点以下の桁数
+@num_digits|桁数(負は整数部)
+@significance|丸めの基準値
+@multiple|基準の倍数
+@divisor|除数
+@numerator|被除数
+@denominator|除数
+@power|指数
+@base|対数の底
+@function_num|集計方法の番号(例 9 は合計)
+@options|無視する対象の番号
+@rate|期間あたりの利率・割引率
+@nper|支払回数の合計
+@per|対象の期
+@pmt|定期支払額
+@pv|現在価値(元金)
+@fv|将来価値(残高)
+@type|支払期日(0:期末, 1:期首)
+@values|キャッシュフロー
+@dates|キャッシュフローの日付
+@guess|推定値
+@cost|取得価額
+@salvage|残存価額
+@life|耐用年数
+@period|対象の期間
+@date|日付
+@start_date|開始日
+@end_date|終了日
+@serial_number|日付・時刻の値
+@year|年
+@month|月
+@day|日
+@hour|時
+@minute|分
+@second|秒
+@months|月数(負は過去)
+@days|日数(負は過去)
+@holidays|除外する祝日
+@unit|単位("Y","M","D" など)
+@return_type|番号の付け方
+@known_ys|既知の y
+@known_xs|既知の x
+@x|計算する値
+@lambda|適用する LAMBDA
+@initial_value|累積の初期値
+@name|値に付ける名前
+@name_value|名前に割り当てる値
+@calculation|名前を使う計算式
+@row_fields|行にまとめる列
+@col_fields|列にまとめる列
+@function|集計に使う関数
+@sql|実行する SELECT 文
+@link_location|リンク先
+@friendly_name|表示する文字列
+@index_num|選ぶ値の番号
+@data_field|値フィールド名
+@pivot_table|ピボットテーブル内のセル
+@bottom|最小の整数
+@top|最大の整数

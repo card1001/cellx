@@ -271,8 +271,8 @@ impl<'a> UserModel<'a> {
             sheet,
             row,
             column,
-            old_value: Box::new(old_style),
-            new_value: Box::new(new_style),
+            old_value: std::sync::Arc::new(old_style),
+            new_value: std::sync::Arc::new(new_style),
         });
 
         self.fill_cell_link(sheet, source_row, source_column, row, column, diff_list)
@@ -507,8 +507,8 @@ impl<'a> UserModel<'a> {
                     sheet,
                     row,
                     column,
-                    old_value: Box::new(old_style),
-                    new_value: Box::new(new_style),
+                    old_value: std::sync::Arc::new(old_style),
+                    new_value: std::sync::Arc::new(new_style),
                 });
                 diff_list.push(Diff::SetCellValue {
                     sheet,
@@ -693,8 +693,8 @@ impl<'a> UserModel<'a> {
                     sheet,
                     row,
                     column,
-                    old_value: Box::new(old_style),
-                    new_value: Box::new(new_style),
+                    old_value: std::sync::Arc::new(old_style),
+                    new_value: std::sync::Arc::new(new_style),
                 });
 
                 diff_list.push(Diff::SetCellValue {

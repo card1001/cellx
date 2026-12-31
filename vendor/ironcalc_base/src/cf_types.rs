@@ -154,10 +154,18 @@ pub enum CfRule {
     AboveAverage {
         dxf_id: u32,
         stop_if_true: bool,
+        // CellX: `stdDev`, how many standard deviations from the average (0: none).
+        std_dev: u32,
+        // CellX: `equalAverage`: the average itself too.
+        equal: bool,
     },
     BelowAverage {
         dxf_id: u32,
         stop_if_true: bool,
+        // CellX: `stdDev`, how many standard deviations from the average (0: none).
+        std_dev: u32,
+        // CellX: `equalAverage`: the average itself too.
+        equal: bool,
     },
     Top10 {
         rank: u32,
@@ -206,6 +214,8 @@ pub enum CfRule {
         // (threshold, is_strict)
         thresholds: Vec<(Cfvo, bool)>,
         show_value: bool,
+        // CellX: `reverse`: the lowest values get the most icons.
+        reverse: bool,
     },
 }
 

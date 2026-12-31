@@ -85,6 +85,8 @@ pub struct PictureXml {
     /// Size in EMU.
     pub cx: i64,
     pub cy: i64,
+    /// `cellRange` of the camera tool (a linked picture).
+    pub camera: Option<String>,
 }
 
 /// A shape or text box for the drawing part of a sheet.
@@ -137,6 +139,8 @@ pub struct SheetParts {
     pub pictures: Vec<PictureXml>,
     pub shapes: Vec<ShapeXml>,
     pub slicers: Vec<SlicerXml>,
+    /// `<ignoredErrors>` of the sheet.
+    pub ignored_errors: String,
     /// `<scenarios>` of the sheet.
     pub scenarios: String,
     /// (first result cell, `<f t="dataTable" …/>`) of each data table.
@@ -159,6 +163,8 @@ pub struct SheetParts {
     pub protection: Option<SheetProtection>,
     pub unlocked: Vec<CellRange>,
     pub page: Option<PageSetup>,
+    /// 페이지 나누기 미리 보기.
+    pub view: Option<crate::page_view::SheetPageView>,
     /// The sheet tab's color, as IronCalc keeps it.
     pub tab_color: Option<ironcalc_base::types::Color>,
 }
@@ -170,7 +176,7 @@ pub struct TableXml {
 }
 
 impl SheetParts {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.memos.is_empty()
             && self.threads.is_none()
             && self.charts.is_empty()
@@ -179,6 +185,7 @@ impl SheetParts {
             && self.ext.is_empty()
             && self.slicers.is_empty()
             && self.scenarios.is_empty()
+            && self.ignored_errors.is_empty()
             && self.data_tables.is_empty()
             && self.views.is_empty()
             && self.pivots.is_empty()
@@ -190,6 +197,7 @@ impl SheetParts {
             && self.protection.is_none()
             && self.unlocked.is_empty()
             && self.page.is_none()
+            && self.view.is_none()
             && self.tab_color.is_none()
     }
 }
@@ -318,12 +326,23 @@ fn patch_cols(xml: &str, cols: &[ironcalc_base::types::Col], levels: &[(i32, u8)
     }
 }
 
+/// The attributes of `<sheetProtection>` that [`SheetProtection`] has a field for.
+const PROTECTION_READ: [&str; 11] =
+    ["password", "sheet", "formatCells", "formatColumns", "formatRows", "insertColumns", "insertRows", "deleteColumns", "deleteRows", "sort", "autoFilter"];
+
 fn protection_xml(p: &SheetProtection, unlocked: &[CellRange]) -> String {
     let o = &p.options;
+    // Objects and scenarios are protected unless the file said otherwise.
+    let mut other: String = p.other.iter().map(|(n, v)| format!(r#" {n}="{}""#, esc(v))).collect();
+    for name in ["objects", "scenarios"] {
+        if p.other.is_empty() {
+            other.push_str(&format!(r#" {name}="1""#));
+        }
+    }
     // In xlsx a "1" means the action is *protected*.
     let flag = |allowed: bool| if allowed { "0" } else { "1" };
     let mut xml = format!(
-        r#"<sheetProtection{} sheet="1" objects="1" scenarios="1" formatCells="{}" formatColumns="{}" formatRows="{}" insertColumns="{}" insertRows="{}" deleteColumns="{}" deleteRows="{}" sort="{}" autoFilter="{}"/>"#,
+        r#"<sheetProtection{}{other} sheet="1" formatCells="{}" formatColumns="{}" formatRows="{}" insertColumns="{}" insertRows="{}" deleteColumns="{}" deleteRows="{}" sort="{}" autoFilter="{}"/>"#,
         p.password_hash.as_ref().map(|h| format!(r#" password="{h}""#)).unwrap_or_default(),
         flag(o.format_cells),
         flag(o.format_columns),
@@ -507,6 +526,16 @@ pub(crate) fn parse_print_area(text: &str) -> Option<CellRange> {
     crate::extras::parse_range(first.trim()).map(|(_, r0, c0, r1, c1)| CellRange { r0, c0, r1, c1 })
 }
 
+/// The areas of `Sheet1!$A$1:$B$3,'a,b'!$D$1`: at the commas outside quotes.
+fn split_areas(text: &str) -> Vec<&str> {
+    let mut quoted = false;
+    text.split(|c: char| {
+        quoted ^= c == '\'';
+        c == ',' && !quoted
+    })
+    .collect()
+}
+
 /// The row part of `Sheet1!$A:$B,Sheet1!$1:$2` (rows repeated at the top).
 pub(crate) fn parse_title_rows(text: &str) -> Option<(i32, i32)> {
     title_span(text, |s| s.parse().ok())
@@ -583,7 +612,12 @@ fn table_xml(id: usize, t: &TableXml, dxfs: &crate::color_filter::ColorDxfs, qt:
         esc(&tb.display_name),
         esc(&tb.reference),
         qt.map(crate::powerquery::preserve::table_attrs).unwrap_or_default(),
-        if tb.totals_row_count > 0 { format!(r#" totalsRowCount="{}""#, tb.totals_row_count) } else { String::new() },
+        format!(
+            "{}{}",
+            // Without it Excel looks for the column names in the first row of data.
+            if tb.header_row_count == 0 { r#" headerRowCount="0""# } else { "" },
+            if tb.totals_row_count > 0 { format!(r#" totalsRowCount="{}""#, tb.totals_row_count) } else { String::new() }
+        ),
         format!(">{auto}"),
         tb.columns.len(),
         esc(si.name.as_deref().unwrap_or("TableStyleMedium2")),
@@ -733,6 +767,10 @@ pub fn esc(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        // A line break or tab in an attribute is read back as a space otherwise.
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;")
 }
 
 pub(crate) fn sheet_ref(sheet: &str) -> String {
@@ -755,6 +793,10 @@ pub(crate) fn abs_range(sheet: &str, (a, b): ((i32, i32), (i32, i32))) -> String
 /// What the workbook part gets besides its sheets.
 #[derive(Default)]
 pub struct BookParts {
+    /// What the opened file said that CellX has no place for.
+    pub(crate) kept: std::sync::Arc<crate::keep::Kept>,
+    /// The sheet the file opens on.
+    pub active: u32,
     /// The formats the colour filters of the sheets and views name.
     pub color_dxfs: crate::color_filter::ColorDxfs,
     /// `<workbookProtection>`.
@@ -1207,6 +1249,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             sheet_xml.insert_str(at, &p.views);
         }
         sheet_xml = patch_cols(&sheet_xml, &p.cols, &p.outline_cols);
+        if let (Some(view), Some(at)) = (p.view, sheet_xml.find("<sheetView ")) {
+            sheet_xml.insert_str(at + "<sheetView".len(), &crate::page_view::view_attributes(view));
+        }
         if !p.outline_rows.is_empty() || !p.outline_cols.is_empty() {
             let lr = p.outline_rows.iter().map(|x| x.1).max().unwrap_or(0);
             let lc = p.outline_cols.iter().map(|x| x.1).max().unwrap_or(0);
@@ -1273,7 +1318,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
         }
         let page_tags = p.page.as_ref().map(page_xml).unwrap_or_default();
         let tags = format!(
-            "{page_tags}{tags}{}",
+            // After pageSetup and the breaks, before the drawing and table parts.
+            "{page_tags}{}{tags}{}",
+            p.ignored_errors,
             if table_tags.is_empty() { String::new() } else { format!(r#"<tableParts count="{}">{table_tags}</tableParts>"#, p.tables.len()) }
         );
         // autoFilter comes right after sheetData (and its protection), dataValidations before hyperlinks.
@@ -1285,7 +1332,7 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
                     // After sheetProtection/protectedRanges when present.
                     let rest = &sheet_xml[i..];
                     let mut j = i;
-                    for tag in ["</protectedRanges>"] {
+                    for tag in ["</protectedRanges>", "</scenarios>"] {
                         if let Some(k) = rest.find(tag) {
                             j = i + k + tag.len();
                         }
@@ -1324,6 +1371,9 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
             } else {
                 new_sheet.insert_str(end, &format!("<extLst>{ext}</extLst>"));
             }
+        }
+        if let Some(kept) = book.kept.sheet(i as u32) {
+            new_sheet = kept.patch(new_sheet, book.kept.selected(i as u32, book.active));
         }
         put(&mut map, &mut order, sheet_path, new_sheet.into_bytes());
 
@@ -1376,17 +1426,14 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let area_names: String = parts
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| p.page.as_ref().and_then(|pg| pg.print_area).map(|a| (i, a)))
-        .filter_map(|(i, r)| {
-            let n = sheet_names.get(i)?;
-            Some(format!(
-                r#"<definedName name="_xlnm.Print_Area" localSheetId="{i}">{}!${}${}:${}${}</definedName>"#,
-                esc(&sheet_ref(n)),
-                column_name(r.c0),
-                r.r0,
-                column_name(r.c1),
-                r.r1
-            ))
+        .filter_map(|(i, p)| p.page.as_ref().and_then(|pg| Some((i, pg.print_area?, &pg.more_print_areas))))
+        .filter_map(|(i, first, more)| {
+            let n = esc(&sheet_ref(sheet_names.get(i)?));
+            let areas: Vec<String> = std::iter::once(&first)
+                .chain(more)
+                .map(|r| format!("{n}!${}${}:${}${}", column_name(r.c0), r.r0, column_name(r.c1), r.r1))
+                .collect();
+            Some(format!(r#"<definedName name="_xlnm.Print_Area" localSheetId="{i}">{}</definedName>"#, areas.join(",")))
         })
         .collect();
     // Slicer caches: one part each, named in the workbook, listed in its extLst.
@@ -1604,7 +1651,8 @@ pub fn add_extras_with(xlsx: &[u8], parts: &[SheetParts], sheet_names: &[String]
     let mut out = Cursor::new(Vec::new());
     {
         let mut zw = zip::ZipWriter::new(&mut out);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        // The level the engine writes the other parts with.
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(5));
         for name in &order {
             if changed.contains(name) || !loaded.contains(name) && map.contains_key(name) {
                 zerr(zw.start_file(name.as_str(), opts))?;
@@ -1688,14 +1736,26 @@ fn picture_anchor_xml(pic: &PictureXml, id: u32, rid: &str) -> String {
             k.col, k.col_off, k.row, k.row_off
         )
     };
-    format!(
-        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>{}</xdr:twoCellAnchor>"#,
+    let anchor = |ext: &str| format!(
+        r#"<xdr:twoCellAnchor editAs="oneCell">{}{}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{id}" name="{}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/>{ext}</xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>{}</xdr:twoCellAnchor>"#,
         m("from", &pic.from),
         m("to", &pic.to),
         esc(&pic.name),
         pic.cx,
         pic.cy,
         client_data(pic.no_print)
+    );
+    let Some(range) = &pic.camera else { return anchor("") };
+    // [MS-ODRAWXML] 2.2.6.1 Camera Tool. Without `spid` there is no legacy
+    // VML shape; readers without the extension show the image.
+    let ext = format!(
+        r#"<a:extLst><a:ext uri="{{84589F7E-364E-4c9e-8A38-B11213B215E9}}"><a14:cameraTool cellRange="{}"/></a:ext></a:extLst>"#,
+        esc(range)
+    );
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+        anchor(&ext),
+        anchor("")
     )
 }
 
@@ -2130,7 +2190,7 @@ fn related_parts<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, part: &s
 }
 
 /// `[Content_Types].xml`: part name (with its `/`) or extension → content type.
-fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
+pub(crate) fn content_types<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> HashMap<String, String> {
     let Some(xml) = read_part(zip, "[Content_Types].xml") else { return HashMap::new() };
     let Ok(doc) = roxmltree::Document::parse(&xml) else { return HashMap::new() };
     doc.descendants()
@@ -2234,6 +2294,8 @@ pub struct ImportedPicture {
     pub to: Option<Marker>,
     /// Size in EMU, when the file gives it.
     pub ext: Option<(i64, i64)>,
+    /// `cellRange` of a linked picture.
+    pub camera: Option<String>,
 }
 
 fn read_part_bytes<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
@@ -2450,12 +2512,21 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
             let Some(dxml) = read_part(&mut zip, drawing_part) else { continue };
             let drels = rels_of(&mut zip, drawing_part);
             let Ok(ddoc) = roxmltree::Document::parse(&dxml) else { continue };
-            for anchor in ddoc
-                .root_element()
-                .children()
-                .filter(|n| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor"))
-            {
-                let Some(pic) = anchor.children().find(|n| n.has_tag_name("pic")) else { continue };
+            let is_anchor = |n: &roxmltree::Node| n.has_tag_name("twoCellAnchor") || n.has_tag_name("oneCellAnchor");
+            let camera_of = |pic: roxmltree::Node| pic.descendants().find(|n| n.has_tag_name("cameraTool")).and_then(|n| n.attribute("cellRange")).map(str::to_string);
+            // A linked picture's anchor is wrapped in mc:AlternateContent.
+            let anchors = ddoc.root_element().children().filter_map(|n| {
+                if n.has_tag_name("AlternateContent") {
+                    let choice = n.children().find(|c| c.has_tag_name("Choice"))?;
+                    choice.children().find(|a| is_anchor(a) && a.descendants().any(|d| d.has_tag_name("cameraTool")))
+                } else {
+                    is_anchor(&n).then_some(n)
+                }
+            });
+            for anchor in anchors {
+                // [MS-ODRAWXML] also allows the wrapper inside the anchor.
+                let inner = anchor.children().find(|n| n.has_tag_name("AlternateContent")).and_then(|a| a.children().find(|c| c.has_tag_name("Choice")));
+                let Some(pic) = anchor.children().chain(inner.into_iter().flat_map(|c| c.children())).find(|n| n.has_tag_name("pic")) else { continue };
                 let Some(rid) = pic.descendants().find(|n| n.has_tag_name("blip")).and_then(|b| b.attribute((R_NS, "embed"))) else {
                     continue;
                 };
@@ -2474,7 +2545,7 @@ pub fn read_pictures(xlsx: &[u8]) -> Vec<ImportedPicture> {
                     .map(size)
                     .or_else(|| pic.descendants().find(|n| n.has_tag_name("xfrm")).and_then(|x| x.children().find(|n| n.has_tag_name("ext"))).map(size));
                 let name = pic.descendants().find(|n| n.has_tag_name("cNvPr")).and_then(|n| n.attribute("name")).unwrap_or("").to_string();
-                out.push(ImportedPicture { no_print: no_print(anchor), sheet: si, name, data, from, to, ext });
+                out.push(ImportedPicture { no_print: no_print(anchor), sheet: si, name, data, from, to, ext, camera: camera_of(pic) });
             }
         }
     }
@@ -2646,6 +2717,7 @@ pub struct SheetOptionsXml {
     pub protection: Option<SheetProtection>,
     pub unlocked: Vec<CellRange>,
     pub page: Option<PageSetup>,
+    pub view: Option<crate::page_view::SheetPageView>,
 }
 
 /// A worksheet's XML without its cell data (`<sheetData>…</sheetData>`), and
@@ -2731,31 +2803,25 @@ fn scan_sheet_data(data: &str, unlocked_xf: &std::collections::HashSet<usize>) -
     (outline, unlocked)
 }
 
-pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
+/// A worksheet of the package without its cells, with what CellX needs of them.
+pub(crate) struct SheetXml {
+    pub sheet: usize,
+    /// The XML without the cell data.
+    pub rest: String,
+    /// The whole XML, of a sheet whose cells hold data tables.
+    pub with_tables: Option<String>,
+    outline_rows: Vec<(i32, u8)>,
+    unlocked_cells: Vec<(i32, i32)>,
+    /// Row attributes CellX does not know.
+    pub row_flags: crate::keep::Flags,
+}
+
+/// Reads every worksheet once. The XML of a large sheet takes longer to
+/// unpack than all that CellX looks for in it, so the readers of its parts
+/// share this.
+pub(crate) fn read_sheets(xlsx: &[u8]) -> Vec<SheetXml> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
-    let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
-    let parts: Vec<String> = wb_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
-        .collect();
-    // Print titles: _xlnm.Print_Titles = Sheet1!$A:$B,Sheet1!$1:$2.
-    let mut titles = std::collections::HashMap::new();
-    let mut areas: std::collections::HashMap<usize, CellRange> = std::collections::HashMap::new();
-    for dn in wb_doc.descendants().filter(|n| n.has_tag_name("definedName")) {
-        let name = dn.attribute("name");
-        let Some(i) = dn.attribute("localSheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
-        let text = dn.text().unwrap_or("");
-        if name == Some("_xlnm.Print_Area") {
-            if let Some(r) = parse_print_area(text) {
-                areas.insert(i, r);
-            }
-        } else if name == Some("_xlnm.Print_Titles") {
-            titles.insert(i, (parse_title_rows(text), parse_title_cols(text)));
-        }
-    }
+    let parts = sheet_part_names(&mut zip);
     // Styles whose protection is locked="0".
     let unlocked_xf: std::collections::HashSet<usize> = read_part(&mut zip, "xl/styles.xml")
         .and_then(|x| {
@@ -2774,14 +2840,45 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
         })
         .unwrap_or_default();
     let mut out = Vec::new();
-    for (si, part) in parts.iter().enumerate() {
+    for (sheet, part) in parts.iter().enumerate() {
         let Some(xml) = read_part(&mut zip, part) else { continue };
         let (rest, data) = split_sheet_data(&xml);
-        let Ok(doc) = roxmltree::Document::parse(&rest) else { continue };
+        let (outline_rows, unlocked_cells) = scan_sheet_data(data, &unlocked_xf);
+        let row_flags = crate::keep::row_flags(data);
+        let has_tables = data.contains("t=\"dataTable\"");
+        let rest = rest.into_owned();
+        out.push(SheetXml { sheet, rest, with_tables: has_tables.then_some(xml), outline_rows, unlocked_cells, row_flags });
+    }
+    out
+}
+
+pub(crate) fn read_sheet_options(xlsx: &[u8], sheets: &[SheetXml]) -> Vec<SheetOptionsXml> {
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
+    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
+    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
+    // Print titles: _xlnm.Print_Titles = Sheet1!$A:$B,Sheet1!$1:$2.
+    let mut titles = std::collections::HashMap::new();
+    let mut areas: std::collections::HashMap<usize, Vec<CellRange>> = std::collections::HashMap::new();
+    for dn in wb_doc.descendants().filter(|n| n.has_tag_name("definedName")) {
+        let name = dn.attribute("name");
+        let Some(i) = dn.attribute("localSheetId").and_then(|v| v.parse::<usize>().ok()) else { continue };
+        let text = dn.text().unwrap_or("");
+        if name == Some("_xlnm.Print_Area") {
+            let all: Vec<CellRange> = split_areas(text).into_iter().filter_map(parse_print_area).collect();
+            if !all.is_empty() {
+                areas.insert(i, all);
+            }
+        } else if name == Some("_xlnm.Print_Titles") {
+            titles.insert(i, (parse_title_rows(text), parse_title_cols(text)));
+        }
+    }
+    let mut out = Vec::new();
+    for SheetXml { sheet: si, rest, outline_rows, unlocked_cells, .. } in sheets {
+        let si = *si;
+        let Ok(doc) = roxmltree::Document::parse(rest) else { continue };
         let root = doc.root_element();
-        let mut o = SheetOptionsXml { sheet: si, outline_rows: vec![], outline_cols: vec![], protection: None, unlocked: vec![], page: None };
-        let (outline_rows, mut unlocked_cells) = scan_sheet_data(data, &unlocked_xf);
-        o.outline_rows = outline_rows;
+        let mut o = SheetOptionsXml { sheet: si, outline_rows: vec![], outline_cols: vec![], protection: None, unlocked: vec![], page: None, view: None };
+        o.outline_rows = outline_rows.clone();
         if let Some(cols) = root.children().find(|n| n.has_tag_name("cols")) {
             for c in cols.children().filter(|n| n.has_tag_name("col")) {
                 let (Some(a), Some(b)) = (c.attribute("min").and_then(|v| v.parse::<i32>().ok()), c.attribute("max").and_then(|v| v.parse::<i32>().ok())) else { continue };
@@ -2813,6 +2910,11 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
                         sort: allowed("sort", true),
                         auto_filter: allowed("autoFilter", true),
                     },
+                    other: sp
+                        .attributes()
+                        .filter(|a| a.namespace().is_none() && !PROTECTION_READ.contains(&a.name()))
+                        .map(|a| (a.name().to_string(), a.value().to_string()))
+                        .collect(),
                 });
             }
         }
@@ -2824,6 +2926,7 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
             }
         }
         // Unlocked cells become runs down each column.
+        let mut unlocked_cells = unlocked_cells.clone();
         unlocked_cells.sort_by_key(|(r, c)| (*c, *r));
         let mut i = 0;
         while i < unlocked_cells.len() {
@@ -2844,9 +2947,11 @@ pub fn read_sheet_options(xlsx: &[u8]) -> Vec<SheetOptionsXml> {
             .descendants()
             .find(|n| n.has_tag_name("pageSetUpPr"))
             .is_some_and(|n| matches!(n.attribute("fitToPage"), Some("1") | Some("true")));
+        o.view = crate::page_view::parse_view(root);
         let mut page = parse_page(root, si as u32, fit_to_page);
         (page.title_rows, page.title_cols) = titles.get(&si).copied().unwrap_or_default();
-        page.print_area = areas.get(&si).copied();
+        page.print_area = areas.get(&si).map(|a| a[0]);
+        page.more_print_areas = areas.get(&si).map(|a| a[1..].to_vec()).unwrap_or_default();
         if !page.is_default() {
             o.page = Some(page);
         }
@@ -3019,8 +3124,7 @@ pub(crate) fn read_pivot_tables(xlsx: &[u8]) -> Vec<(u32, String, String)> {
     out
 }
 
-/// The whole worksheet XML of the sheets whose XML mentions one of `markers`.
-/// The worksheet parts in sheet order.
+/// The worksheet parts in sheet order, without chart sheets and the like.
 pub(crate) fn sheet_part_names<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Vec<String> {
     let Some(wb_xml) = read_part(zip, "xl/workbook.xml") else { return Vec::new() };
     let wb_rels = rels_of(zip, "xl/workbook.xml");
@@ -3028,75 +3132,27 @@ pub(crate) fn sheet_part_names<R: Read + std::io::Seek>(zip: &mut zip::ZipArchiv
     wb_doc
         .descendants()
         .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
+        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).filter(|(kind, _)| kind == "worksheet").map(|(_, t)| t.clone()))
         .collect()
 }
 
-pub(crate) fn raw_sheet_xmls(xlsx: &[u8], markers: &[&str]) -> Vec<(u32, String)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
-    let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
-    let parts: Vec<String> = wb_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
-        .collect();
-    let mut out = Vec::new();
-    for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else { continue };
-        if markers.iter().any(|m| xml.contains(m)) {
-            out.push((si as u32, xml));
-        }
-    }
-    out
-}
-
 /// The worksheet XML (without its cells) of the sheets whose XML mentions `marker`.
-pub(crate) fn sheet_xmls(xlsx: &[u8], marker: &str) -> Vec<(u32, String)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
-    let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
-    let parts: Vec<String> = wb_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
-        .collect();
-    let mut out = Vec::new();
-    for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else { continue };
-        if !xml.contains(marker) {
-            continue;
-        }
-        let (rest, _) = split_sheet_data(&xml);
-        out.push((si as u32, rest.into_owned()));
-    }
-    out
+pub(crate) fn sheet_xmls<'a>(sheets: &'a [SheetXml], marker: &'a str) -> impl Iterator<Item = (u32, &'a str)> {
+    sheets.iter().filter(move |s| s.rest.contains(marker)).map(|s| (s.sheet as u32, s.rest.as_str()))
 }
 
-pub fn read_sheet_rules(xlsx: &[u8]) -> Vec<(usize, Option<AutoFilter>, Vec<Validation>)> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(xlsx)) else { return Vec::new() };
-    let Some(wb_xml) = read_part(&mut zip, "xl/workbook.xml") else { return Vec::new() };
-    let wb_rels = rels_of(&mut zip, "xl/workbook.xml");
-    let Ok(wb_doc) = roxmltree::Document::parse(&wb_xml) else { return Vec::new() };
-    let parts: Vec<String> = wb_doc
-        .descendants()
-        .filter(|n| n.has_tag_name("sheet"))
-        .filter_map(|n| n.attribute((R_NS, "id")).and_then(|id| wb_rels.get(id)).map(|(_, t)| t.clone()))
-        .collect();
+pub(crate) fn read_sheet_rules(sheets: &[SheetXml]) -> Vec<(usize, Option<AutoFilter>, Vec<Validation>)> {
     let mut out = Vec::new();
-    for (si, part) in parts.iter().enumerate() {
-        let Some(xml) = read_part(&mut zip, part) else { continue };
-        if !xml.contains("<autoFilter") && !xml.contains("<dataValidation") {
+    for SheetXml { sheet: si, rest, .. } in sheets {
+        let si = *si;
+        if !rest.contains("<autoFilter") && !rest.contains("<dataValidation") {
             continue;
         }
-        let (rest, _) = split_sheet_data(&xml);
-        let Ok(doc) = roxmltree::Document::parse(&rest) else { continue };
+        let Ok(doc) = roxmltree::Document::parse(rest) else { continue };
         let root = doc.root_element();
         let filter = root.children().find(|n| n.has_tag_name("autoFilter")).and_then(|af| parse_auto_filter(af, si as u32));
         let mut validations = Vec::new();
-        for dv in root.descendants().filter(|n| n.has_tag_name("dataValidation")) {
+        for dv in root.descendants().filter(|n| n.is_element() && n.tag_name().name() == "dataValidation") {
             let attr = |k: &str| dv.attribute(k).unwrap_or("").to_string();
             let flag = |k: &str, default: bool| dv.attribute(k).map(|v| v == "1" || v == "true").unwrap_or(default);
             let kind = match dv.attribute("type").unwrap_or("none") {
@@ -3119,15 +3175,23 @@ pub fn read_sheet_rules(xlsx: &[u8]) -> Vec<(usize, Option<AutoFilter>, Vec<Vali
                 "lessThanOrEqual" => ValidationOp::LessThanOrEqual,
                 _ => ValidationOp::Between,
             };
-            let formula = |tag: &str| {
-                dv.descendants()
-                    .find(|n| n.has_tag_name(tag))
-                    .map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>())
-                    .unwrap_or_default()
+            // One in the worksheet's extLst (a list on another sheet, from Excel
+            // 2010 on) has its formula in `<xm:f>` and its cells in `<xm:sqref>`.
+            let text = |n: roxmltree::Node| {
+                let n = n.children().find(|c| c.tag_name().name() == "f").unwrap_or(n);
+                n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>()
             };
+            let formula = |tag: &str| dv.children().find(|n| n.tag_name().name() == tag).map(text).unwrap_or_default();
+            let range = match dv.children().find(|n| n.tag_name().name() == "sqref") {
+                Some(n) => text(n).trim().to_string(),
+                None => attr("sqref"),
+            };
+            if range.trim().is_empty() {
+                continue;
+            }
             validations.push(Validation {
                 sheet: si as u32,
-                range: attr("sqref"),
+                range,
                 kind,
                 op,
                 formula1: formula("formula1"),

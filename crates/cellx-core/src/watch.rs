@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CellxError, Result};
 use crate::extras::parse_range;
-use crate::refs::{column_name, Axis};
+use crate::refs::column_name;
+use ironcalc_base::CellShift;
 use crate::workbook::{CellRange, Workbook};
 
 /// More would neither fit a panel nor be read after every recalculation for free.
@@ -126,21 +127,8 @@ impl Workbook {
 
     /// Rows or columns inserted or deleted: watches stay with their cell, and
     /// go with it when it is deleted.
-    pub(crate) fn shift_watches(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        self.watches.retain_mut(|w| {
-            if w.sheet != sheet {
-                return true;
-            }
-            let (v, last) = if axis == Axis::Row { (&mut w.row, crate::refs::LAST_ROW) } else { (&mut w.col, crate::refs::LAST_COL) };
-            if *v < at {
-                return true;
-            }
-            if count < 0 && *v < at - count {
-                return false;
-            }
-            *v += count;
-            *v <= last
-        });
+    pub(crate) fn shift_watches(&mut self, sheet: u32, shift: &CellShift) {
+        self.watches.retain_mut(|w| w.sheet != sheet || shift.cell(w.row, w.col).map(|to| (w.row, w.col) = to).is_some());
     }
 
     pub(crate) fn watches_after_sheet_delete(&mut self, sheet: u32) {

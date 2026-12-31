@@ -1,10 +1,13 @@
 use crate::types::{CellStyleXfs, CellStyles, CellXfs};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bitcode::{Decode, Encode};
 
 use crate::{
+    cell_shift::CellShift,
     cf_types::CfRule,
+    row_insert::{FormulaBefore, Structure},
     types::{
         Cell, Col, Color, Link, MergedCell, Row, SheetState, Style, StyleIncludes, Theme, Worksheet,
     },
@@ -93,8 +96,9 @@ pub(crate) enum Diff {
         sheet: u32,
         row: i32,
         column: i32,
-        old_value: Box<Option<Style>>,
-        new_value: Box<Style>,
+        // CellX: cells that had the same style share one copy of it.
+        old_value: Arc<Option<Style>>,
+        new_value: Arc<Style>,
     },
     // Unlike `SetCellStyle`, applying a named style is recorded by name so that
     // redo re-links the cell to the style instead of copying its formatting.
@@ -102,7 +106,7 @@ pub(crate) enum Diff {
         sheet: u32,
         row: i32,
         column: i32,
-        old_value: Box<Option<Style>>,
+        old_value: Arc<Option<Style>>,
         name: String,
     },
     // Column and Row diffs
@@ -155,6 +159,22 @@ pub(crate) enum Diff {
         row: i32,
         old_value: Box<Option<Style>>,
     },
+    /// CellX: cells inserted or deleted, the others of their rows or columns
+    /// moved. `gone` were deleted (or, blank ones, pushed off the sheet);
+    /// `styled` are the new cells that took a format from their neighbours.
+    ShiftCells {
+        sheet: u32,
+        shift: CellShift,
+        gone: Vec<(i32, i32, Cell)>,
+        styled: Vec<(i32, i32, Cell)>,
+    },
+    /// CellX: what taking back the structural diff that follows in the list
+    /// does not restore by itself, as it was before. A no-op on apply; undo
+    /// (in reverse) puts it back after the structural diff is undone.
+    KeepStructure {
+        before: Box<Structure>,
+        formulas: Vec<FormulaBefore>,
+    },
     InsertRows {
         sheet: u32,
         row: i32,
@@ -165,9 +185,9 @@ pub(crate) enum Diff {
         row: i32,
         count: i32,
         old_data: Vec<RowData>,
-        /// CellX: formulas elsewhere that read the deleted rows (and so became
-        /// #REF!), as they were written: undo puts them back.
-        refs: Vec<(u32, i32, i32, String)>,
+        /// CellX: formulas that read deleted rows, as they were stored: undo
+        /// puts them back.
+        refs: Vec<FormulaBefore>,
     },
     InsertColumns {
         sheet: u32,
@@ -179,9 +199,8 @@ pub(crate) enum Diff {
         column: i32,
         count: i32,
         old_data: Vec<ColumnData>,
-        /// CellX: formulas elsewhere that read the deleted columns, as written
-        /// (see `DeleteRows::refs`).
-        refs: Vec<(u32, i32, i32, String)>,
+        /// CellX: formulas that read deleted columns (see `DeleteRows::refs`).
+        refs: Vec<FormulaBefore>,
     },
     DeleteSheet {
         sheet: u32,

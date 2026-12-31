@@ -3,7 +3,7 @@
 // command. The app registers nothing itself (docs/design/auto-report.md).
 import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { errorText, api } from "../api";
 import type { OsTaskInfo } from "../api";
 import { tr } from "../i18n";
 import { runSummary } from "../reports";
@@ -25,7 +25,7 @@ export function OsTaskPanel(props: { reportId: string; disabled: boolean; unsave
     let gone = false;
     api.reportOsTask(props.reportId).then(
       (i) => !gone && setInfo(i),
-      (e) => !gone && setError(String(e)),
+      (e) => !gone && setError(errorText(e)),
     );
     return () => {
       gone = true;
@@ -38,7 +38,7 @@ export function OsTaskPanel(props: { reportId: string; disabled: boolean; unsave
     try {
       await work();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
   const copy = (text: string) =>

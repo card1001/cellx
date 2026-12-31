@@ -10,6 +10,7 @@
 //! watches.json    조사식 창: the watched cells
 //! dashboards.json dashboards (cards over data sheets, and references to charts and pivots)
 //! quality.json    data quality rules per data sheet
+//! picture_links.json  linked pictures whose cells were deleted
 //! solver.json     해 찾기 models, one per sheet
 //! lists.json      사용자 지정 목록 the sorts and pivot tables use
 //! model.json      the data model: relationships between data sheets, measures
@@ -168,20 +169,26 @@ pub struct SavedTransformRun {
 /// Version 4 does the same for what came after 0.1.1: timelines, 값 표시 형식,
 /// calculated fields and subtotals of pivots, pivot charts, solver models and watches, and
 /// objects with 개체 인쇄 off.
-pub const FORMAT_VERSION: u32 = 4;
+/// Version 5 keeps older readers from opening a protected project as an
+/// empty data store and silently dropping its data sheets on the next save.
+pub const FORMAT_VERSION: u32 = 5;
 
 /// Write the oldest format that preserves every feature in the workbook.
 pub fn format_version_for(wb: &Workbook) -> u32 {
+    let encrypted_data = wb.password().is_some() && wb.data_store().table_names().map_or(true, |tables| !tables.is_empty());
+    format_version_for_storage(wb, encrypted_data)
+}
+
+fn format_version_for_storage(wb: &Workbook, encrypted_data: bool) -> u32 {
+    if encrypted_data {
+        return 5;
+    }
     // An older CellX would drop these, or fail on a value it does not know.
     let new_in_pivots = wb
         .pivots()
         .iter()
         .any(|p| !p.calculated.is_empty() || !p.subtotals.is_empty() || !p.collapsed.is_empty() || p.values.iter().any(|v| v.show_as.is_some()));
-    // Read as a protected project without data sheets, which it would then be saved as.
-    if wb.password().is_some() && wb.data_path().is_some() {
-        return 4;
-    }
-    if wb.has_title_columns() || !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() {
+    if wb.kept.matters() || wb.has_title_columns() || !wb.saved_lists().is_empty() || wb.has_timelines() || wb.has_unprinted_objects() || !wb.threads.is_empty() || new_in_pivots || !wb.solver_models().is_empty() || !wb.saved_watches().is_empty() || wb.has_pivot_charts() || wb.has_page_views() || !wb.ignored_errors().is_empty() || !wb.linked_pictures().is_empty() {
         return 4;
     }
     if crate::cell_format::needs_new_format(&wb.model().workbook.styles) || !wb.model().workbook.rich_strings.is_empty() {
@@ -332,7 +339,7 @@ fn write_project<W: Write + Seek>(wb: &mut Workbook, path: &Path, assets: &Proje
 
         let manifest = Manifest {
             format: "cellx".into(),
-            format_version: format_version_for(wb),
+            format_version: format_version_for_storage(wb, protected && data_path.is_some()),
             app_version: env!("CARGO_PKG_VERSION").into(),
         };
         zip_err(zip.start_file("manifest.json", opts))?;
@@ -367,6 +374,12 @@ fn write_project<W: Write + Seek>(wb: &mut Workbook, path: &Path, assets: &Proje
 
         zip_err(zip.start_file("quality.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(&wb.all_quality_rules()).map_err(json_err)?)?;
+
+        let broken = wb.broken_picture_links();
+        if !broken.is_empty() {
+            zip_err(zip.start_file("picture_links.json", opts))?;
+            zip.write_all(&serde_json::to_vec_pretty(&broken).map_err(json_err)?)?;
+        }
 
         zip_err(zip.start_file("solver.json", opts))?;
         zip.write_all(&serde_json::to_vec_pretty(wb.solver_models()).map_err(json_err)?)?;
@@ -490,7 +503,7 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
     }
 
     let xlsx = read_entry(&mut zip, "workbook.xlsx")?;
-    let model = crate::workbook::model_from_xlsx_bytes(&xlsx, &name)?;
+    let (model, sheets) = crate::workbook::model_and_sheets(&xlsx, &name)?;
 
     let (store, data_path) = if protected {
         let has = |zip: &zip::ZipArchive<R>, wanted: &str| zip.file_names().any(|name| name.is_ok_and(|n| n == wanted));
@@ -527,7 +540,7 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
 
     let mut wb = Workbook::from_model(model, store, data_path)?;
     wb.set_bridges(bridges);
-    wb.import_extras(&xlsx);
+    wb.import_extras_with(&xlsx, &sheets);
     if let Ok(bytes) = read_entry(&mut zip, "treemaps.json") {
         wb.restore_treemaps(serde_json::from_slice(&bytes).map_err(json_err)?);
     }
@@ -541,6 +554,10 @@ fn read_project<R: Read + Seek>(mut zip: zip::ZipArchive<R>, name: String, prote
     }
     if let Ok(bytes) = read_entry(&mut zip, "quality.json") {
         wb.set_all_quality_rules(serde_json::from_slice(&bytes).map_err(json_err)?);
+    }
+    if let Ok(bytes) = read_entry(&mut zip, "picture_links.json") {
+        let links: Vec<crate::linked_picture::BrokenPictureLink> = serde_json::from_slice(&bytes).map_err(json_err)?;
+        wb.restore_broken_picture_links(&links);
     }
     // Projects before 해 찾기 have no solver.json.
     if let Ok(bytes) = read_entry(&mut zip, "solver.json") {
@@ -841,6 +858,33 @@ mod tests {
         let mut zip = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
         let m: Manifest = serde_json::from_slice(&read_entry(&mut zip, "manifest.json").unwrap()).unwrap();
         m.format_version
+    }
+
+    #[test]
+    fn only_protected_data_sheets_require_format_five() {
+        let dir = WorkDir::new().unwrap();
+        let path = dir.path().join("versions.cellx");
+        let mut wb = Workbook::new().unwrap();
+        wb.data().create_table_from_sql("items", "SELECT 1 AS id").unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(manifest_version(&path), 1);
+
+        let protected_version = || {
+            let package = crate::crypt::open_package(&path, Some("암호")).unwrap().unwrap();
+            let mut zip = zip::ZipArchive::new(package).unwrap();
+            let manifest: Manifest = serde_json::from_slice(&read_entry(&mut zip, "manifest.json").unwrap()).unwrap();
+            manifest.format_version
+        };
+        wb.set_password(Some(crate::crypt::Password::new("암호"))).unwrap();
+        wb.add_watches(0, crate::workbook::CellRange { r0: 1, c0: 1, r1: 1, c1: 1 }).unwrap();
+        save_project(&mut wb, &path).unwrap();
+        assert_eq!(protected_version(), 5);
+        let (mut back, _) = open_project_with_password(&path, Some("암호")).unwrap();
+        assert_eq!(back.data().table_info("items").unwrap().rows, 1);
+        back.drop_table("items").unwrap();
+        assert_eq!(format_version_for(&back), 4);
+        save_project(&mut back, &path).unwrap();
+        assert_eq!(protected_version(), 4);
     }
 
     #[test]

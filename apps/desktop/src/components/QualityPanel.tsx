@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type ColumnInfo, type QualityReport, type QualityRule, type TableInfo } from "../api";
+import { errorText, api, type ColumnInfo, type QualityReport, type QualityRule, type TableInfo } from "../api";
 import { tr } from "../i18n";
 
 type Kind = QualityRule["type"];
@@ -59,7 +59,7 @@ export function QualityPanel(props: { table: string; columns: ColumnInfo[]; onSa
         forgetLegacyRules(props.table);
       }
       if (live) setRules(saved.length ? saved : legacy);
-    }).catch((e) => live && setError(String(e)));
+    }).catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
     };
@@ -69,7 +69,7 @@ export function QualityPanel(props: { table: string; columns: ColumnInfo[]; onSa
   const update = (next: QualityRule[]) => {
     setRules(next);
     setReport(null);
-    api.setQualityRules(props.table, next).catch((e) => setError(String(e)));
+    api.setQualityRules(props.table, next).catch((e) => setError(errorText(e)));
   };
 
   const run = async (job: () => Promise<void>) => {
@@ -78,7 +78,7 @@ export function QualityPanel(props: { table: string; columns: ColumnInfo[]; onSa
     try {
       await job();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

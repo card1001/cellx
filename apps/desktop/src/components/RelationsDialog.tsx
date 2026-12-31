@@ -1,7 +1,7 @@
 // 데이터 탭 → 관계: the relationships of the data model (docs/design/data-model.md),
 // like Excel's "Manage Relationships".
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { errorText, api } from "../api";
 import type { RelationshipKeys, RelationshipStatus, TableInfo } from "../api";
 import { tr } from "../i18n";
 import { keyColumns, relationshipEnd } from "../relationships";
@@ -31,7 +31,7 @@ export function RelationsDialog(props: { tables: TableInfo[]; onChanged(): void;
       await load();
       return true;
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
       return false;
     } finally {
       setBusy(false);

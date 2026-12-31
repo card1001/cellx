@@ -20,7 +20,8 @@ export function defaultSavePath(book: Snapshot): string {
   if (needsProject(book)) {
     return (book?.path ?? "통합 문서1").replace(/\.[^./\\]+$/, "") + ".cellx";
   }
-  return book?.path ?? "통합 문서1.xlsx";
+  // Another spreadsheet format (a workbook with macros, say) is saved as xlsx.
+  return (book?.path ?? "통합 문서1.xlsx").replace(/\.(xlsm|xltx|xltm|xlsb|xls|ods)$/i, ".xlsx");
 }
 
 /**
@@ -49,6 +50,26 @@ const FEATURE_LABELS: Record<string, string> = {
 /** The Korean source text (for `tr`) of a `BookInfo.project_only` entry. */
 export function projectFeatureLabel(id: string): string {
   return FEATURE_LABELS[id] ?? id;
+}
+
+const LOST_LABELS: Record<string, string> = {
+  "macros": "매크로(VBA)",
+  "controls": "단추·확인란 같은 컨트롤",
+  "ole": "포함된 개체(OLE)",
+  "shapes": "묶은 도형, SmartArt 등 CellX가 그리지 못하는 도형",
+  "charts": "CellX가 읽지 못하는 차트",
+  "object_details": "그림·도형의 자르기, 효과, 회전, 링크",
+  "filters": "상위 10·평균·아이콘 필터 조건",
+  "timelines": "시간 표시 막대",
+  "cell_data": "셀 안의 그림과 데이터 형식",
+  "data_model": "Excel 데이터 모델",
+  "change_log": "공유 통합 문서의 변경 기록",
+  "signature": "디지털 서명",
+};
+
+/** The Korean source text (for `tr`) of a `BookInfo.lost` entry. */
+export function lostLabel(id: string): string {
+  return LOST_LABELS[id] ?? id;
 }
 
 export type LeaveAction = "close" | "wait" | "ask";

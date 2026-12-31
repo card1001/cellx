@@ -9,6 +9,7 @@ use crate::error::{CellxError, Result};
 use crate::extras::parse_range;
 use crate::objects::range_a1;
 use crate::refs::{self, column_name, Axis};
+use ironcalc_base::CellShift;
 use crate::value::Scalar;
 use crate::workbook::{BorderView, CellRange, CellStyle, RecalcStats, Workbook};
 
@@ -99,6 +100,35 @@ pub struct SheetProtection {
     /// Excel's legacy 16-bit password hash, hex (xlsx `password`).
     pub password_hash: Option<String>,
     pub options: ProtectOptions,
+    /// What the file's `<sheetProtection>` says beside these, as written there:
+    /// a newer password hash, whether locked cells can be selected and so on.
+    #[serde(default)]
+    pub other: Vec<(String, String)>,
+}
+
+impl SheetProtection {
+    fn other(&self, name: &str) -> Option<&str> {
+        self.other.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    pub(crate) fn has_password(&self) -> bool {
+        self.password_hash.is_some() || self.other("hashValue").is_some()
+    }
+
+    fn check(&self, password: Option<&str>) -> bool {
+        let given = password.unwrap_or("");
+        if let Some(hash) = self.other("hashValue") {
+            use base64::Engine;
+            let salt = base64::engine::general_purpose::STANDARD.decode(self.other("saltValue").unwrap_or_default());
+            let spin = self.other("spinCount").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let known = self.other("algorithmName").is_some_and(|a| a.eq_ignore_ascii_case("SHA-512"));
+            return known && salt.is_ok_and(|s| crate::book::agile_hash(given, &s, spin) == hash);
+        }
+        match &self.password_hash {
+            Some(h) => u32::from_str_radix(&excel_password_hash(given), 16).ok() == u32::from_str_radix(h, 16).ok(),
+            None => true,
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -127,7 +157,7 @@ pub enum Guard {
     Objects,
 }
 
-const PROTECTED: &str = "변경하려는 셀이 보호된 시트에 있습니다. 변경하려면 검토 탭에서 시트 보호를 해제하세요.";
+pub(crate) const PROTECTED: &str = "변경하려는 셀이 보호된 시트에 있습니다. 변경하려면 검토 탭에서 시트 보호를 해제하세요.";
 
 /// Excel's sheet password hash (the one in xlsx `sheetProtection/@password`).
 pub fn excel_password_hash(password: &str) -> String {
@@ -172,6 +202,10 @@ pub struct PageSetup {
     /// 인쇄 영역: only this part of the sheet is printed.
     #[serde(default)]
     pub print_area: Option<CellRange>,
+    /// The other areas of a file whose print area has several. CellX prints the
+    /// first one; they are kept while it stays as it is.
+    #[serde(default)]
+    pub more_print_areas: Vec<CellRange>,
     /// 머리글 and 바닥글: left, center and right parts, with Excel's codes
     /// (&P page, &N pages, &D date, &T time, &F file, &A sheet, && an ampersand).
     #[serde(default)]
@@ -249,6 +283,7 @@ impl PageSetup {
             col_breaks: Vec::new(),
             page_numbers: false,
             print_area: None,
+            more_print_areas: Vec::new(),
             header: Default::default(),
             footer: Default::default(),
             margins: None,
@@ -375,30 +410,6 @@ pub fn render_header_footer(part: &str, page: usize, pages: usize, file: &str, s
     out
 }
 
-fn shift_index(v: i32, at: i32, count: i32) -> Option<i32> {
-    if count > 0 {
-        Some(if v >= at { v + count } else { v })
-    } else if v >= at && v < at - count {
-        None
-    } else if v >= at - count {
-        Some(v + count)
-    } else {
-        Some(v)
-    }
-}
-
-/// Rows or columns `lo..=hi` after an insert or delete, as Excel moves a name:
-/// it grows with lines inserted inside, shrinks with deleted ones and is gone
-/// when all of them are.
-fn shift_span(lo: i32, hi: i32, at: i32, count: i32) -> Option<(i32, i32)> {
-    if count < 0 && lo >= at && hi < at - count {
-        return None;
-    }
-    let lo = shift_index(lo, at, count).unwrap_or(at);
-    let hi = shift_index(hi, at, count).unwrap_or(at - 1).max(lo);
-    Some((lo, hi))
-}
-
 impl Workbook {
     // ------------------------------------------------------------ tables
 
@@ -446,7 +457,7 @@ impl Workbook {
         if !has_header {
             // Excel adds a header row of 열1, 열2 … above the data.
             self.um.insert_rows(sheet, r.r0, 1)?;
-            self.shift_all_pub(sheet, Axis::Row, r.r0, 1);
+            self.shift_all(sheet, &Axis::Row.shift(r.r0, 1));
             for (i, c) in (r.c0..=r.c1).enumerate() {
                 self.write_input(sheet, r.r0, c, &format!("열{}", i + 1), true)?;
             }
@@ -533,7 +544,7 @@ impl Workbook {
             r.r1 += 1;
             if !(r.c0..=r.c1).all(|c| self.input(sheet, r.r1, c).unwrap_or_default().is_empty()) {
                 self.um.insert_rows(sheet, r.r1, 1)?;
-                self.shift_all_pub(sheet, Axis::Row, r.r1, 1);
+                self.shift_all(sheet, &Axis::Row.shift(r.r1, 1));
             }
             self.write_input(sheet, r.r1, r.c0, "요약", true)?;
             let last = t.columns.last().map(|c| c.name.clone()).unwrap_or_default();
@@ -654,25 +665,6 @@ impl Workbook {
         }
     }
 
-    pub(crate) fn shift_tables(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        let name = self.sheet_names().get(sheet as usize).cloned().unwrap_or_default();
-        let mut changed = false;
-        for t in self.model_mut().workbook.tables.values_mut() {
-            if t.sheet_name != name {
-                continue;
-            }
-            let moved = refs::shift_refs(&format!("={}", t.reference), &name, &name, axis, at, count);
-            let moved = moved.trim_start_matches('=').to_string();
-            if moved != t.reference && !moved.contains("#REF!") {
-                t.reference = moved;
-                changed = true;
-            }
-        }
-        if changed {
-            self.model_mut().restructure(None, None);
-        }
-    }
-
     /// Excel's 표 자동 확장: typing in the row right under a table (without a
     /// total row) makes that row part of it, and its calculated columns fill
     /// in; typing in the column right of it adds a column (머리글 「열1」…).
@@ -753,7 +745,7 @@ impl Workbook {
     }
 
     /// Whether rows `r0..=r1` of column `col` all hold one formula (a 계산된 열).
-    fn calculated_column(&self, sheet: u32, r0: i32, r1: i32, col: i32) -> bool {
+    pub(crate) fn calculated_column(&self, sheet: u32, r0: i32, r1: i32, col: i32) -> bool {
         let Ok(ws) = self.model().workbook.worksheet(sheet) else { return false };
         let f = |r: i32| ws.cell(r, col).and_then(|c| c.get_formula());
         r1 >= r0 && f(r0).is_some() && (r0..=r1).all(|r| f(r) == f(r0))
@@ -819,7 +811,7 @@ impl Workbook {
         let p = self.protections.iter().find(|p| p.sheet == sheet);
         ProtectionView {
             protected: p.is_some(),
-            has_password: p.is_some_and(|p| p.password_hash.is_some()),
+            has_password: p.is_some_and(|p| p.has_password()),
             options: p.map(|p| p.options.clone()).unwrap_or_default(),
             unlocked: self.unlocked.iter().filter(|(s, _)| *s == sheet).map(|(_, r)| *r).collect(),
         }
@@ -832,6 +824,7 @@ impl Workbook {
             sheet,
             password_hash: password.filter(|p| !p.is_empty()).map(excel_password_hash),
             options,
+            other: Vec::new(),
         });
         self.commit(start)?;
         Ok(())
@@ -839,12 +832,8 @@ impl Workbook {
 
     pub fn unprotect_sheet(&mut self, sheet: u32, password: Option<&str>) -> Result<()> {
         if let Some(p) = self.protections.iter().find(|p| p.sheet == sheet) {
-            if let Some(h) = &p.password_hash {
-                let given = password.map(excel_password_hash);
-                let same = |a: &str, b: &str| u32::from_str_radix(a, 16).ok() == u32::from_str_radix(b, 16).ok();
-                if given.as_deref().map(|g| same(g, h)) != Some(true) {
-                    return Err(CellxError::Calc("암호가 올바르지 않습니다.".into()));
-                }
+            if !p.check(password) {
+                return Err(CellxError::Calc("암호가 올바르지 않습니다.".into()));
             }
         }
         let start = self.begin();
@@ -915,28 +904,21 @@ impl Workbook {
         }
     }
 
-    pub(crate) fn shift_sheet_options(&mut self, sheet: u32, axis: Axis, at: i32, count: i32) {
-        for (s, r) in &mut self.unlocked {
-            if *s != sheet {
-                continue;
-            }
-            let (a, b) = if axis == Axis::Row { (&mut r.r0, &mut r.r1) } else { (&mut r.c0, &mut r.c1) };
-            let na = shift_index(*a, at, count).unwrap_or(at);
-            let nb = shift_index(*b, at, count).unwrap_or(at + count.min(0) + 0).max(na.min(*b));
-            *a = na;
-            *b = nb.max(na);
-        }
+    pub(crate) fn shift_sheet_options(&mut self, sheet: u32, shift: &CellShift) {
+        // Being unlocked belongs to the cells, like a format.
+        let unlocked = std::mem::take(&mut self.unlocked);
+        self.unlocked = unlocked
+            .into_iter()
+            .flat_map(|(s, r)| if s == sheet { r.carried(shift) } else { vec![r] }.into_iter().map(move |r| (s, r)))
+            .collect();
         for p in self.page_setups.iter_mut().filter(|p| p.sheet == sheet) {
-            if let Some(a) = p.print_area {
-                p.print_area = if axis == Axis::Row {
-                    shift_span(a.r0, a.r1, at, count).map(|(r0, r1)| CellRange { r0, r1, ..a })
-                } else {
-                    shift_span(a.c0, a.c1, at, count).map(|(c0, c1)| CellRange { c0, c1, ..a })
-                };
+            p.print_area = p.print_area.and_then(|a| a.shifted(shift));
+            p.more_print_areas = p.more_print_areas.iter().filter_map(|a| a.shifted(shift)).collect();
+            if shift.whole() {
+                let (breaks, titles) = if shift.columns { (&mut p.col_breaks, &mut p.title_cols) } else { (&mut p.row_breaks, &mut p.title_rows) };
+                *breaks = breaks.iter().filter_map(|b| shift.index(*b)).collect();
+                *titles = titles.and_then(|(a, b)| shift.span(a, b));
             }
-            let (breaks, titles) = if axis == Axis::Row { (&mut p.row_breaks, &mut p.title_rows) } else { (&mut p.col_breaks, &mut p.title_cols) };
-            *breaks = breaks.iter().filter_map(|b| shift_index(*b, at, count)).collect();
-            *titles = titles.and_then(|(a, b)| shift_span(a, b, at, count));
         }
     }
 
@@ -970,8 +952,12 @@ impl Workbook {
     pub fn set_page_setup(&mut self, setup: PageSetup) -> Result<()> {
         let start = self.begin();
         let sheet = setup.sheet;
-        self.page_setups.retain(|p| p.sheet != sheet);
         let mut s = setup;
+        if self.page_setups.iter().find(|p| p.sheet == sheet).and_then(|p| p.print_area) != s.print_area {
+            // One area was chosen in place of all of them.
+            s.more_print_areas.clear();
+        }
+        self.page_setups.retain(|p| p.sheet != sheet);
         s.row_breaks.sort_unstable();
         s.row_breaks.dedup();
         s.col_breaks.sort_unstable();
@@ -1339,10 +1325,10 @@ mod tests {
 
     #[test]
     fn print_spans_shift_like_names() {
-        assert_eq!(shift_span(1, 6, 5, -2), Some((1, 4)));
-        assert_eq!(shift_span(5, 8, 3, -3), Some((3, 5)));
-        assert_eq!(shift_span(2, 3, 2, -2), None);
-        assert_eq!(shift_span(2, 3, 3, 1), Some((2, 4)));
+        assert_eq!(Axis::Row.shift(5, -2).span(1, 6), Some((1, 4)));
+        assert_eq!(Axis::Row.shift(3, -3).span(5, 8), Some((3, 5)));
+        assert_eq!(Axis::Row.shift(2, -2).span(2, 3), None);
+        assert_eq!(Axis::Row.shift(3, 1).span(2, 3), Some((2, 4)));
     }
 
     #[test]

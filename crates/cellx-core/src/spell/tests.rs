@@ -163,3 +163,19 @@ fn protected_cells_are_skipped_and_counted() {
     let mut s = SpellSession::new(&wb, 0, SpellScope::Sheet { row: 1, col: 1 }, SpellOptions::default()).unwrap();
     assert_eq!(next(&mut s, &wb, &sp), SpellStep::Done { protected: 2, unchecked: vec![] });
 }
+
+#[test]
+fn corrections_keep_the_fonts_of_the_other_letters() {
+    use crate::rich_text::TextRun;
+    use ironcalc_base::types::DxfFont;
+    let bold = Some(DxfFont { b: Some(true), ..Default::default() });
+    let run = |text: &str, font: &Option<DxfFont>| TextRun { text: text.into(), font: font.clone() };
+    let mut wb = book(&[(1, 1, "say helo helo")]);
+    wb.set_rich_text(0, 1, 1, vec![run("say ", &None), run("he", &bold), run("lo helo", &None)]).unwrap();
+    let sp = english();
+    let mut s = SpellSession::new(&wb, 0, SpellScope::Sheet { row: 1, col: 1 }, SpellOptions::default()).unwrap();
+    next(&mut s, &wb, &sp);
+    s.change_all(&mut wb, "hello").unwrap();
+    let got = wb.model().rich_text(0, 1, 1).unwrap();
+    assert_eq!(got, [run("say ", &None), run("hello", &bold), run(" hello", &None)]);
+}
