@@ -1989,7 +1989,7 @@ const commands = {
   cancelConnectorFetch: (id: string) => invoke<boolean>("cancel_connector_fetch", { id }),
   setConnectorRefresh: (id: string, minutes: number | null) =>
     invoke<SavedConnector[]>("set_connector_refresh", { id, minutes }),
-  dataConnectorStatuses: () => invoke<ConnectorStatus[]>("data_connector_statuses"),
+  dataConnectorStatuses: (ids?: string[]) => invoke<ConnectorStatus[]>("data_connector_statuses", { ids }),
   saveDataConnector: (connector: SavedConnector) => invoke<TableInfo>("save_data_connector", { connector }),
   refreshDataConnector: (id: string, acceptSchemaChange = false) =>
     invoke<TableInfo>("refresh_data_connector", { id, acceptSchemaChange }),
