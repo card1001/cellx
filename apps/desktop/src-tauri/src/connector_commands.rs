@@ -109,7 +109,6 @@ pub async fn refresh_data_connector(state: State<'_, AppState>, id: String, acce
         let temp = fetch_remote_to_temp(&saved_connector).await?;
         let mut book = state.0.lock().map_err(|_| "내부 상태를 잠글 수 없습니다".to_string())?;
         let Some(mut connector) = book.connectors.iter().find(|item| item.id == id).cloned() else {
-            let _ = std::fs::remove_file(&temp);
             return Err("저장된 데이터 연결을 찾을 수 없습니다".to_string());
         };
         let table = refresh::apply_remote(&mut book.wb, &mut connector, &temp, accept_schema_change).map_err(run_err)?;
@@ -223,7 +222,7 @@ pub async fn cancel_connector_fetch(id: String) -> CmdResult<bool> {
 /// Fetches a remote connector's data into a temporary CSV for import, with
 /// the app's credentials (the OS store only). A database fetch can be
 /// cancelled from the dialog while it runs.
-pub(crate) async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<std::path::PathBuf> {
+pub(crate) async fn fetch_remote_to_temp(connector: &SavedConnector) -> CmdResult<cellx_core::sealed::TempText> {
     let cancel = cellx_connect::Cancel::new();
     let database = refresh::is_database(&connector.source_type);
     if database {

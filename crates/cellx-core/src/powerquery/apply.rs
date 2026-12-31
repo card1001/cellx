@@ -398,10 +398,6 @@ impl Workbook {
                 return Ok((table, columns, Vec::new(), false));
             }
             QuerySource::WorkbookTable { name, promote_headers } => {
-                // Copying it goes through a temporary CSV file.
-                if self.password().is_some() {
-                    return Err("암호로 보호한 통합 문서의 표는 데이터 시트로 복사하지 않습니다. 암호를 제거한 뒤 가져오세요".into());
-                }
                 let (range, generated) = self.workbook_source_range(name, *promote_headers)?;
                 let info = self.data.import_range(&range, &target, true).map_err(|e| e.to_string())?;
                 let columns: Vec<String> = info.columns.iter().map(|c| c.name.clone()).collect();

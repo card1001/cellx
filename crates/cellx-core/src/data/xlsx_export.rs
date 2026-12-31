@@ -20,6 +20,7 @@ use zip::{CompressionMethod, ZipWriter};
 use super::{quote_ident, ColumnFilter, ColumnKind, DataStore, Sort};
 use crate::error::{CellxError, Result};
 use crate::job::JobPhase;
+use crate::sealed::Sealed;
 
 /// Rows of one Excel worksheet (1,048,576) less the header row.
 pub const XLSX_DATA_ROWS_PER_SHEET: u64 = 1_048_575;
@@ -290,12 +291,27 @@ impl DataStore {
     ) -> Result<()> {
         let monitor = self.monitor.clone();
         monitor.begin();
-        let result = monitor.map_err(self.append_data_sheets(book, tables, path, rows_per_sheet));
+        let result = File::create(path)
+            .map_err(CellxError::from)
+            .and_then(|file| {
+                let mut out = self.append_data_sheets(book, tables, BufWriter::with_capacity(1 << 20, file), rows_per_sheet)?;
+                Ok(out.flush()?)
+            });
+        let result = monitor.map_err(result);
         monitor.end();
         result
     }
 
-    fn append_data_sheets(&mut self, book: &[u8], tables: &[String], path: &Path, rows_per_sheet: u64) -> Result<()> {
+    /// The same into an encrypted file, for a protected workbook.
+    pub(crate) fn write_sealed_xlsx_with_data_sheets(&mut self, book: &[u8], tables: &[String], out: Sealed<File>) -> Result<Sealed<File>> {
+        let monitor = self.monitor.clone();
+        monitor.begin();
+        let result = monitor.map_err(self.append_data_sheets(book, tables, out, XLSX_DATA_ROWS_PER_SHEET));
+        monitor.end();
+        result
+    }
+
+    fn append_data_sheets<W: Write + Seek>(&mut self, book: &[u8], tables: &[String], out: W, rows_per_sheet: u64) -> Result<W> {
         let mut src = zip::ZipArchive::new(std::io::Cursor::new(book)).map_err(zip_error)?;
         let mut part = |name: &str| -> Result<String> {
             let mut text = String::new();
@@ -315,8 +331,7 @@ impl DataStore {
             .max()
             .unwrap_or(0);
 
-        let file = File::create(path)?;
-        let mut zip = ZipWriter::new(BufWriter::with_capacity(1 << 20, file));
+        let mut zip = ZipWriter::new(out);
         let replaced = [WORKBOOK, WORKBOOK_RELS, CONTENT_TYPES, STYLES_PART];
         for i in 0..src.len() {
             let entry = src.by_index_raw(i).map_err(zip_error)?;
@@ -357,9 +372,7 @@ impl DataStore {
             zip.start_file(name, part_options()).map_err(zip_error)?;
             zip.write_all(body.as_bytes())?;
         }
-        let mut inner = zip.finish().map_err(zip_error)?;
-        inner.flush()?;
-        Ok(())
+        zip.finish().map_err(zip_error)
     }
 }
 

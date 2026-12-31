@@ -1,14 +1,13 @@
 //! PostgreSQL: the result of one query, streamed as CSV by the server itself
 //! (`COPY (query) TO STDOUT`), inside a read-only transaction.
 
-use std::path::Path;
+use std::io::Write;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
 use tokio_postgres::config::SslMode;
 
-use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
+use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Output, Result, SqlSource, TlsMode};
 
 /// Schemes a PostgreSQL address may start with.
 pub const SCHEMES: &[&str] = &["postgres", "postgresql"];
@@ -41,10 +40,11 @@ fn tls_connector() -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
 /// Runs `query` against `source` and writes its result to `out` as CSV with a
 /// header row. Returns the bytes written. `out` is removed if anything fails.
 /// `cancel` stops it: the server is asked to cancel the query, and the file goes.
-pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: impl Into<Output<'_>>, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    let mut out = out.into();
     let token = std::sync::Mutex::new(None);
     let result = tokio::select! {
-        result = run(source, password, query, out, limits, &token) => result,
+        result = run(source, password, query, &mut out, limits, &token) => result,
         _ = cancel.cancelled() => {
             let token = token.lock().ok().and_then(|mut t| t.take());
             if let Some(token) = token {
@@ -63,7 +63,7 @@ pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &st
         }
     };
     if result.is_err() {
-        let _ = tokio::fs::remove_file(out).await;
+        out.discard();
     }
     result
 }
@@ -72,7 +72,7 @@ async fn run(
     source: &SqlSource,
     password: Option<&str>,
     query: &str,
-    out: &Path,
+    out: &mut Output<'_>,
     limits: Limits,
     cancel_token: &std::sync::Mutex<Option<tokio_postgres::CancelToken>>,
 ) -> Result<u64> {
@@ -122,8 +122,7 @@ async fn run(
     let copy = format!("COPY ({query}) TO STDOUT WITH (FORMAT csv, HEADER true)");
     let stream = client.copy_out(copy.as_str()).await.map_err(query_error)?;
     futures_util::pin_mut!(stream);
-    let file = tokio::fs::File::create(out).await.map_err(|e| err(format!("임시 파일을 만들 수 없습니다: {e}")))?;
-    let mut writer = tokio::io::BufWriter::with_capacity(1 << 20, file);
+    let mut writer = out.open()?;
     let mut written: u64 = 0;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(query_error)?;
@@ -134,9 +133,9 @@ async fn run(
                 limits.max_bytes >> 20
             )));
         }
-        writer.write_all(&chunk).await.map_err(|e| err(format!("임시 파일에 쓰지 못했습니다: {e}")))?;
+        writer.write_all(&chunk).map_err(|e| err(format!("임시 파일에 쓰지 못했습니다: {e}")))?;
     }
-    writer.flush().await.map_err(|e| err(format!("임시 파일에 쓰지 못했습니다: {e}")))?;
+    writer.flush().map_err(|e| err(format!("임시 파일에 쓰지 못했습니다: {e}")))?;
     let _ = client.batch_execute("ROLLBACK").await;
     if written == 0 {
         return Err(err("조회 결과가 비어 있습니다"));

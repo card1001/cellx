@@ -131,7 +131,7 @@ pub async fn compare_cells(
 /// to `path`, as `cellx compare --report` does.
 fn write_report(s: &Session, path: &Path) -> CmdResult<()> {
     let (mut wb, _) = report_workbook(&s.report, &s.old_label, &s.new_label).map_err(err)?;
-    wb.keep_password_of(s.password.as_ref());
+    wb.keep_password_of(s.password.as_ref()).map_err(err)?;
     wb.save_xlsx(path).map_err(err)
 }
 
@@ -145,7 +145,7 @@ fn write_marked(s: &Session, open: Option<&Workbook>, path: &Path) -> CmdResult<
         (None, Some(wb)) => Workbook::from_xlsx_package(&wb.xlsx_bytes().map_err(err)?, "Copy").map_err(err)?,
         (None, None) => return Err("열린 통합 문서가 없습니다".into()),
     };
-    copy.keep_password_of(open.and_then(Workbook::password).or(s.password.as_ref()));
+    copy.keep_password_of(open.and_then(Workbook::password).or(s.password.as_ref())).map_err(err)?;
     copy.mark_differences(&s.report, true).map_err(err)?;
     copy.save_xlsx(path).map_err(err)
 }

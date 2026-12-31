@@ -97,7 +97,7 @@ fn api_next_url(
     Ok(Some(next))
 }
 
-pub(crate) async fn fetch_api_to_temp(connector: &SavedConnector, credentials: &Credentials) -> Result<std::path::PathBuf> {
+pub(crate) async fn fetch_api_to_temp(connector: &SavedConnector, credentials: &Credentials) -> Result<cellx_core::sealed::TempText> {
     const MAX_API_PAGES: usize = 100;
     let parsed = reqwest::Url::parse(&connector.path).map_err(|e| format!("API URL이 올바르지 않습니다: {e}"))?;
     if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty() || parsed.password().is_some() {
@@ -181,10 +181,8 @@ pub(crate) async fn fetch_api_to_temp(connector: &SavedConnector, credentials: &
         }
     }
     if columns.is_empty() { return Err("API 응답에 열이 없습니다".into()); }
-    let id = crate::refresh::TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("cellx-api-{}-{id}.csv", std::process::id()));
-    let write_result = (|| -> Result<()> {
-        let mut writer = csv::Writer::from_path(&path).map_err(|e| format!("API 임시 파일을 만들 수 없습니다: {e}"))?;
+    cellx_core::sealed::TempText::write("csv", |out| -> Result<()> {
+        let mut writer = csv::Writer::from_writer(out);
         writer.write_record(&columns).map_err(|e| format!("API 열 이름을 기록하지 못했습니다: {e}"))?;
         for row in &rows {
             let values = columns.iter().map(|column| row.get(column).map(json_cell).unwrap_or_default());
@@ -192,9 +190,7 @@ pub(crate) async fn fetch_api_to_temp(connector: &SavedConnector, credentials: &
         }
         writer.flush().map_err(|e| format!("API 임시 파일을 저장하지 못했습니다: {e}"))?;
         Ok(())
-    })();
-    if let Err(error) = write_result { let _ = std::fs::remove_file(&path); return Err(error); }
-    Ok(path)
+    })
 }
 
 #[cfg(test)]

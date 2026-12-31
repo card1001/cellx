@@ -262,14 +262,16 @@ mod tests {
         assert!(Book::open(&copy).is_err());
         let back = Book::open_with_password(&copy, Some("암호")).unwrap();
         assert!(back.wb.password().is_some());
-        // With a data sheet there is no copy rather than a plain one.
+        // A data sheet is in the copy, encrypted like the rest.
         recovery.clear();
         let csv = dir.join("d.csv");
-        std::fs::write(&csv, "a\n1\n").unwrap();
+        std::fs::write(&csv, "a\n1\n2\n").unwrap();
         book.wb.import_data(&csv, "t").unwrap();
         book.edits += 1;
-        assert!(recovery.save(&mut book).is_err());
-        assert!(!copy.exists());
+        assert!(recovery.save(&mut book).unwrap());
+        assert!(cellx_core::crypt::is_encrypted(&std::fs::read(&copy).unwrap()));
+        let mut back = Book::open_with_password(&copy, Some("암호")).unwrap();
+        assert_eq!(back.wb.data().table_info("t").unwrap().rows, 2);
     }
 
     #[test]

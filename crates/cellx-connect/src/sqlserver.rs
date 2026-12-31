@@ -7,7 +7,6 @@
 //! secondary. A login with read permissions only is still the real guard, as
 //! the documentation says.
 
-use std::path::Path;
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
@@ -15,7 +14,7 @@ use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, FromSql,
 use tokio::net::{TcpStream, UdpSocket};
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
-use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
+use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Output, Result, SqlSource, TlsMode};
 
 pub const SCHEMES: &[&str] = &["sqlserver", "mssql"];
 pub const DEFAULT_PORT: u16 = 1433;
@@ -94,22 +93,23 @@ fn browser_reply_port(reply: &[u8]) -> Option<u16> {
 
 /// `cancel` stops it: the connection is dropped, which ends the request on the
 /// server and rolls the transaction back.
-pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: impl Into<Output<'_>>, limits: Limits, cancel: &Cancel) -> Result<u64> {
     query_via(BROWSER_PORT, source, password, query, out, limits, cancel).await
 }
 
-async fn query_via(browser_port: u16, source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+async fn query_via(browser_port: u16, source: &SqlSource, password: Option<&str>, query: &str, out: impl Into<Output<'_>>, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    let mut out = out.into();
     let result = tokio::select! {
-        result = run(browser_port, source, password, query, out, limits) => result,
+        result = run(browser_port, source, password, query, &mut out, limits) => result,
         _ = cancel.cancelled() => Err(cancelled_error()),
     };
     if result.is_err() {
-        let _ = std::fs::remove_file(out);
+        out.discard();
     }
     result
 }
 
-async fn run(browser_port: u16, source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits) -> Result<u64> {
+async fn run(browser_port: u16, source: &SqlSource, password: Option<&str>, query: &str, out: &mut Output<'_>, limits: Limits) -> Result<u64> {
     let query = check_read_query(query)?;
     if password.is_some() && !source.may_send_password() {
         return Err(err("암호화하지 않은 연결(sslmode=disable)로는 이 PC(localhost) 밖으로 비밀번호를 보내지 않습니다"));
@@ -159,12 +159,11 @@ async fn run(browser_port: u16, source: &SqlSource, password: Option<&str>, quer
 async fn write_rows(
     client: &mut Client<tokio_util::compat::Compat<TcpStream>>,
     query: &str,
-    out: &Path,
+    out: &mut Output<'_>,
     limits: Limits,
 ) -> Result<u64> {
     let mut stream = client.simple_query(query).await.map_err(query_error)?;
-    let file = std::fs::File::create(out).map_err(|e| err(format!("임시 파일을 만들 수 없습니다: {e}")))?;
-    let mut writer = csv::Writer::from_writer(std::io::BufWriter::with_capacity(1 << 20, file));
+    let mut writer = csv::Writer::from_writer(out.open()?);
     let mut written: u64 = 0;
     let mut header_done = false;
     let mut record: Vec<String> = Vec::new();

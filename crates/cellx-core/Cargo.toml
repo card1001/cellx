@@ -26,3 +26,11 @@ hmac.workspace = true
 zeroize.workspace = true
 getrandom.workspace = true
 cfb.workspace = true
+# Only for the C++ of native/ (build.rs) and the database handle it takes.
+libduckdb-sys.workspace = true
+
+[build-dependencies]
+cc = "1"
+flate2 = "1"
+serde_json.workspace = true
+tar = "0.4"

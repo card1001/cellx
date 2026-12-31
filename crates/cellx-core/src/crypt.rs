@@ -5,8 +5,12 @@
 //!
 //! The ciphers and hashes are the RustCrypto crates. Passwords and decrypted
 //! packages stay in memory (wiped when dropped) and never go into an error.
+//!
+//! A project can hold gigabytes of data sheets, so its package is written and
+//! read a block at a time ([`Sealed`]): [`write_package`], [`open_package`].
 
-use std::io::{Cursor, Read, Write};
+use std::fs::File;
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use aes::cipher::{block_padding::NoPadding, BlockDecrypt, BlockDecryptMut, BlockEncryptMut, KeyInit, KeyIvInit};
@@ -18,6 +22,7 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 pub use zeroize::Zeroizing;
 
 use crate::error::{CellxError, Result};
+use crate::sealed::Sealed;
 use crate::workbook::Workbook;
 
 /// The most spins accepted from a file (the limit of the format, and of Excel):
@@ -27,7 +32,9 @@ pub const MAX_SPIN_COUNT: u32 = 10_000_000;
 const SPIN_COUNT: u32 = 100_000;
 /// Excel's longest password.
 pub const MAX_PASSWORD_CHARS: usize = 255;
-const SEGMENT: usize = 4096;
+pub(crate) const SEGMENT: usize = 4096;
+/// The largest stream of a version 3 compound file, the kind Office writes.
+const V3_STREAM: u64 = 0x8000_0000;
 const MAX_INFO: u64 = 64 * 1024;
 
 const OLE_MAGIC: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -83,6 +90,19 @@ struct Container {
     package: Vec<u8>,
 }
 
+/// `EncryptionInfo` of a compound file; `None` when it holds no encrypted package.
+fn read_info<F: Read + Seek>(file: &mut cfb::CompoundFile<F>) -> Result<Option<Vec<u8>>> {
+    if !file.is_stream("/EncryptionInfo") || !file.is_stream("/EncryptedPackage") {
+        return Ok(None);
+    }
+    let mut info = Vec::new();
+    file.open_stream("/EncryptionInfo")?.take(MAX_INFO + 1).read_to_end(&mut info)?;
+    if info.len() as u64 > MAX_INFO {
+        return Err(damaged());
+    }
+    Ok(Some(info))
+}
+
 /// The two streams of an encrypted package; `None` when the bytes are some
 /// other compound file (an .xls, say) or not one at all.
 fn read_container(bytes: &[u8]) -> Result<Option<Container>> {
@@ -92,16 +112,9 @@ fn read_container(bytes: &[u8]) -> Result<Option<Container>> {
     // A malformed compound file must be an error, not a crash.
     std::panic::catch_unwind(|| -> Result<Option<Container>> {
         let Ok(mut file) = cfb::CompoundFile::open(Cursor::new(bytes)) else { return Err(damaged()) };
-        if !file.is_stream("/EncryptionInfo") || !file.is_stream("/EncryptedPackage") {
-            return Ok(None);
-        }
-        let mut info = Vec::new();
-        file.open_stream("/EncryptionInfo")?.take(MAX_INFO + 1).read_to_end(&mut info)?;
+        let Some(info) = read_info(&mut file)? else { return Ok(None) };
         let mut package = Vec::new();
         file.open_stream("/EncryptedPackage")?.take(bytes.len() as u64).read_to_end(&mut package)?;
-        if info.len() as u64 > MAX_INFO {
-            return Err(damaged());
-        }
         Ok(Some(Container { info, package }))
     })
     .unwrap_or_else(|_| Err(damaged()))
@@ -117,19 +130,98 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
 /// [`CellxError::PasswordWrong`] with a wrong one.
 pub fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let Some(container) = read_container(bytes)? else { return Ok(None) };
+    let password = usable(password)?;
+    let info = &container.info;
+    let package = if is_agile(info)? {
+        decrypt_agile(info.get(8..).ok_or_else(damaged)?, &container.package, password)?
+    } else {
+        decrypt_standard(info, &container.package, password)?
+    };
+    Ok(Some(package))
+}
+
+fn usable(password: Option<&str>) -> Result<&str> {
     let password = password.ok_or(CellxError::PasswordRequired)?;
     if password.chars().count() > MAX_PASSWORD_CHARS {
         return Err(CellxError::PasswordWrong);
     }
-    let info = &container.info;
-    let major = le16(info, 0)?;
-    let minor = le16(info, 2)?;
-    let package = match (major, minor) {
-        (4, 4) => decrypt_agile(info.get(8..).ok_or_else(damaged)?, &container.package, password)?,
-        (2..=4, 2) => decrypt_standard(info, &container.package, password)?,
-        _ => return Err(unsupported()),
-    };
-    Ok(Some(package))
+    Ok(password)
+}
+
+/// Agile (true) or Standard (false) encryption.
+fn is_agile(info: &[u8]) -> Result<bool> {
+    match (le16(info, 0)?, le16(info, 2)?) {
+        (4, 4) => Ok(true),
+        (2..=4, 2) => Ok(false),
+        _ => Err(unsupported()),
+    }
+}
+
+/// The package of an encrypted file, decrypted as it is read.
+pub(crate) enum Package {
+    Streamed(Box<Sealed<cfb::Stream<File>>>, #[allow(dead_code)] cfb::CompoundFile<File>),
+    /// Standard encryption, which CellX does not write.
+    Memory(Cursor<Zeroizing<Vec<u8>>>),
+}
+
+impl Read for Package {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Streamed(r, _) => r.read(buf),
+            Self::Memory(r) => r.read(buf),
+        }
+    }
+}
+
+impl Seek for Package {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::Streamed(r, _) => r.seek(to),
+            Self::Memory(r) => r.seek(to),
+        }
+    }
+}
+
+/// [`decrypt`] for a file of any size: it is read through once for the
+/// integrity value, and nothing is decrypted before that agrees.
+pub(crate) fn open_package(path: &Path, password: Option<&str>) -> Result<Option<Package>> {
+    let bytes = File::open(path)?;
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Option<Package>> {
+        let Ok(mut file) = cfb::CompoundFile::open(bytes) else { return Err(damaged()) };
+        let Some(info) = read_info(&mut file)? else { return Ok(None) };
+        let password = usable(password)?;
+        let mut stream = file.open_stream("/EncryptedPackage")?;
+        if !is_agile(&info)? {
+            let mut package = Vec::new();
+            stream.read_to_end(&mut package)?;
+            return Ok(Some(Package::Memory(Cursor::new(decrypt_standard(&info, &package, password)?))));
+        }
+        let agile = open_agile(info.get(8..).ok_or_else(damaged)?, password)?;
+        let total = stream.len();
+        let mut mac = agile.hash.mac(&agile.hmac_key)?;
+        let mut buf = vec![0u8; 1 << 20];
+        let mut head = [0u8; 8];
+        let mut done = 0u64;
+        loop {
+            let n = stream.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            for (i, b) in buf[..n].iter().enumerate().take(8usize.saturating_sub(done as usize)) {
+                head[done as usize + i] = *b;
+            }
+            mac.update(&buf[..n]);
+            done += n as u64;
+        }
+        mac.verify(&agile.hmac_value)?;
+        let size = u64::from_le_bytes(head);
+        // Whole cipher blocks hold the package.
+        if done != total || total < 8 || size.div_ceil(16).checked_mul(16).is_none_or(|n| n > total - 8) {
+            return Err(damaged());
+        }
+        Ok(Some(Package::Streamed(Box::new(Sealed::reader(stream, 8, agile.cipher, size)), file)))
+    }));
+    opened.unwrap_or_else(|_| Err(damaged()))
 }
 
 fn le16(bytes: &[u8], at: usize) -> Result<u16> {
@@ -210,27 +302,73 @@ impl Hash {
         })
     }
 
-    /// Verifies (`expected`) or computes the HMAC of `data`.
-    fn hmac(self, key: &[u8], data: &[u8], expected: Option<&[u8]>) -> Result<Vec<u8>> {
-        macro_rules! run {
-            ($d:ty) => {{
-                let mut mac = <Hmac<$d> as Mac>::new_from_slice(key).map_err(|_| damaged())?;
-                mac.update(data);
-                match expected {
-                    Some(tag) => mac
-                        .verify_slice(tag)
-                        .map(|_| Vec::new())
-                        .map_err(|_| CellxError::Encryption("무결성 검사에 실패했습니다: 파일이 손상되었거나 변조되었습니다".into())),
-                    None => Ok(mac.finalize().into_bytes().to_vec()),
-                }
-            }};
+    fn mac(self, key: &[u8]) -> Result<AnyMac> {
+        Ok(match self {
+            Hash::Sha1 => AnyMac::Sha1(<Hmac<Sha1> as Mac>::new_from_slice(key).map_err(|_| damaged())?),
+            Hash::Sha256 => AnyMac::Sha256(<Hmac<Sha256> as Mac>::new_from_slice(key).map_err(|_| damaged())?),
+            Hash::Sha384 => AnyMac::Sha384(<Hmac<Sha384> as Mac>::new_from_slice(key).map_err(|_| damaged())?),
+            Hash::Sha512 => AnyMac::Sha512(<Hmac<Sha512> as Mac>::new_from_slice(key).map_err(|_| damaged())?),
+        })
+    }
+}
+
+/// An HMAC being computed over a stream.
+enum AnyMac {
+    Sha1(Hmac<Sha1>),
+    Sha256(Hmac<Sha256>),
+    Sha384(Hmac<Sha384>),
+    Sha512(Hmac<Sha512>),
+}
+
+macro_rules! each_mac {
+    ($mac:expr, $m:ident => $body:expr) => {
+        match $mac {
+            AnyMac::Sha1($m) => $body,
+            AnyMac::Sha256($m) => $body,
+            AnyMac::Sha384($m) => $body,
+            AnyMac::Sha512($m) => $body,
         }
-        match self {
-            Hash::Sha1 => run!(Sha1),
-            Hash::Sha256 => run!(Sha256),
-            Hash::Sha384 => run!(Sha384),
-            Hash::Sha512 => run!(Sha512),
+    };
+}
+
+impl AnyMac {
+    fn update(&mut self, data: &[u8]) {
+        each_mac!(self, m => m.update(data))
+    }
+
+    fn finish(self) -> Vec<u8> {
+        each_mac!(self, m => m.finalize().into_bytes().to_vec())
+    }
+
+    fn verify(self, expected: &[u8]) -> Result<()> {
+        each_mac!(self, m => m.verify_slice(expected))
+            .map_err(|_| CellxError::Encryption("무결성 검사에 실패했습니다: 파일이 손상되었거나 변조되었습니다".into()))
+    }
+}
+
+/// The cipher of a package's segments: AES-CBC, with an IV from the salt and
+/// the segment's number.
+pub(crate) struct SegmentCipher {
+    secret: Zeroizing<Vec<u8>>,
+    salt: Vec<u8>,
+    hash: Hash,
+}
+
+impl SegmentCipher {
+    /// AES-256 and SHA-512 with a new key.
+    pub fn random() -> Result<SegmentCipher> {
+        Ok(SegmentCipher { secret: random(32)?, salt: random(16)?.to_vec(), hash: Hash::Sha512 })
+    }
+
+    /// Encrypts or decrypts whole segments (the last may be shorter, but whole
+    /// cipher blocks) that start with number `first`.
+    pub fn apply(&self, first: u64, data: &mut [u8], encrypt: bool) -> Result<()> {
+        for (i, segment) in data.chunks_mut(SEGMENT).enumerate() {
+            let number = u32::try_from(first + i as u64).map_err(|_| damaged())?;
+            let iv = fit(&self.hash.of(&[&self.salt, &number.to_le_bytes()]), 16);
+            cbc(&self.secret, &iv, segment, encrypt)?;
         }
+        Ok(())
     }
 }
 
@@ -341,7 +479,29 @@ fn cipher(node: roxmltree::Node) -> Result<Cipher> {
     Ok(Cipher { salt, key_len: bits / 8, hash })
 }
 
+/// What the password opens of an Agile package.
+struct Agile {
+    cipher: SegmentCipher,
+    hash: Hash,
+    hmac_key: Zeroizing<Vec<u8>>,
+    hmac_value: Zeroizing<Vec<u8>>,
+}
+
 fn decrypt_agile(xml: &[u8], package: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let agile = open_agile(xml, password)?;
+    // Integrity first: nothing is decrypted from a file that was altered.
+    let mut mac = agile.hash.mac(&agile.hmac_key)?;
+    mac.update(package);
+    mac.verify(&agile.hmac_value)?;
+    let size = package_size(package)?;
+    let mut plain = Zeroizing::new(package[8..].to_vec());
+    agile.cipher.apply(0, &mut plain, false)?;
+    plain.truncate(size);
+    Ok(plain)
+}
+
+/// Checks the password and unwraps the keys.
+fn open_agile(xml: &[u8], password: &str) -> Result<Agile> {
     const NS: &str = "http://schemas.microsoft.com/office/2006/encryption";
     const PASSWORD_NS: &str = "http://schemas.microsoft.com/office/2006/keyEncryptor/password";
     let xml = std::str::from_utf8(xml).map_err(|_| damaged())?;
@@ -374,7 +534,6 @@ fn decrypt_agile(xml: &[u8], package: &[u8], password: &str) -> Result<Zeroizing
     let secret = open(&BLOCK_KEY_VALUE, "encryptedKeyValue")?;
     let secret = Zeroizing::new(secret.get(..data.key_len).ok_or_else(damaged)?.to_vec());
 
-    // Integrity first: nothing is decrypted from a file that was altered.
     let unwrap = |block: &[u8], name: &str| -> Result<Zeroizing<Vec<u8>>> {
         let iv = fit(&data.hash.of(&[&data.salt, block]), 16);
         let mut value = Zeroizing::new(blob(integrity, name)?);
@@ -383,16 +542,8 @@ fn decrypt_agile(xml: &[u8], package: &[u8], password: &str) -> Result<Zeroizing
     };
     let hmac_key = unwrap(&BLOCK_HMAC_KEY, "encryptedHmacKey")?;
     let hmac_value = unwrap(&BLOCK_HMAC_VALUE, "encryptedHmacValue")?;
-    data.hash.hmac(&hmac_key, package, Some(&hmac_value))?;
-
-    let size = package_size(package)?;
-    let mut plain = Zeroizing::new(package[8..].to_vec());
-    for (i, segment) in plain.chunks_mut(SEGMENT).enumerate() {
-        let iv = fit(&data.hash.of(&[&data.salt, &(i as u32).to_le_bytes()]), 16);
-        cbc(&secret, &iv, segment, false)?;
-    }
-    plain.truncate(size);
-    Ok(plain)
+    let hash = data.hash;
+    Ok(Agile { cipher: SegmentCipher { secret, salt: data.salt, hash }, hash, hmac_key, hmac_value })
 }
 
 // ---------------------------------------------------------------- standard
@@ -445,7 +596,7 @@ fn decrypt_standard(info: &[u8], package: &[u8], password: &str) -> Result<Zeroi
 
 // ---------------------------------------------------------------- writing
 
-fn random(len: usize) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn random(len: usize) -> Result<Zeroizing<Vec<u8>>> {
     let mut out = Zeroizing::new(vec![0u8; len]);
     getrandom::fill(&mut out).map_err(|_| CellxError::Encryption("난수를 만들 수 없습니다".into()))?;
     Ok(out)
@@ -455,23 +606,56 @@ fn random(len: usize) -> Result<Zeroizing<Vec<u8>>> {
 /// 100,000 spins, everything random made anew.
 pub fn encrypt(package: &[u8], password: &str) -> Result<Vec<u8>> {
     check_password(password)?;
-    let hash = Hash::Sha512;
-    let key_salt = random(16)?;
-    let data_salt = random(16)?;
-    let secret = random(32)?;
-    let verifier = random(16)?;
-    let hmac_key = random(64)?;
+    let cipher = SegmentCipher::random()?;
+    let mut sealed = package.to_vec();
+    sealed.resize(package.len().div_ceil(16) * 16, 0);
+    cipher.apply(0, &mut sealed, true)?;
+    write_container(Cursor::new(Vec::new()), cfb::Version::V3, &mut sealed.as_slice(), package.len() as u64, &cipher, password)
+        .map(Cursor::into_inner)
+}
 
-    // EncryptedPackage: the plain size, then 4096-byte segments.
-    let mut sealed = Vec::with_capacity(8 + package.len() + 16);
-    sealed.extend_from_slice(&(package.len() as u64).to_le_bytes());
-    sealed.extend_from_slice(package);
-    sealed.resize(8 + package.len().div_ceil(16) * 16, 0);
-    for (i, segment) in sealed[8..].chunks_mut(SEGMENT).enumerate() {
-        let iv = fit(&hash.of(&[&data_salt, &(i as u32).to_le_bytes()]), 16);
-        cbc(&secret, &iv, segment, true)?;
+/// Writes the package built in `sealed` to `out` as an encrypted compound
+/// file, a block at a time. `for_excel`: only as Office writes them, whose
+/// packages end at 2 GB.
+pub(crate) fn write_package(sealed: Sealed<File>, password: &str, out: File, for_excel: bool) -> Result<File> {
+    check_password(password)?;
+    let (mut file, cipher, size) = sealed.into_parts()?;
+    let small = size.div_ceil(16) * 16 + 8 <= V3_STREAM;
+    if for_excel && !small {
+        return Err(CellxError::Encryption("암호로 보호한 xlsx는 2GB까지 저장할 수 있습니다. .cellx로 저장하세요".into()));
     }
+    // A gigabyte is two million sectors of version 3, a quarter million of version 4.
+    let version = if for_excel { cfb::Version::V3 } else { cfb::Version::V4 };
+    file.seek(SeekFrom::Start(0))?;
+    write_container(out, version, &mut file, size, &cipher, password)
+}
 
+/// Saves a package that `build` writes as the encrypted file `path`. Beside
+/// it are, until it is done, only encrypted files.
+pub(crate) fn write_sealed_file(
+    path: &Path,
+    password: &Password,
+    for_excel: bool,
+    build: impl FnOnce(Sealed<File>) -> Result<Sealed<File>>,
+) -> Result<()> {
+    let (parts, whole) = (path.with_extension("cellx-parts"), path.with_extension("cellx-tmp"));
+    let written = Sealed::create(&parts).and_then(build).and_then(|sealed| {
+        let out = File::options().read(true).write(true).create(true).truncate(true).open(&whole)?;
+        write_package(sealed, password.as_str(), out, for_excel)?.sync_all()?;
+        Ok(std::fs::rename(&whole, path)?)
+    });
+    let _ = std::fs::remove_file(&parts);
+    if written.is_err() {
+        let _ = std::fs::remove_file(&whole);
+    }
+    written
+}
+
+/// `EncryptionInfo` of a package under `cipher`, whose stream has the HMAC `tag`.
+fn agile_info(cipher: &SegmentCipher, hmac_key: &[u8], tag: &[u8], password: &str) -> Result<Vec<u8>> {
+    let hash = cipher.hash;
+    let key_salt = random(16)?;
+    let verifier = random(16)?;
     let spun = hash.spin(&key_salt, password, SPIN_COUNT);
     let lock = |block: &[u8], value: &[u8]| -> Result<String> {
         let derived = fit(&hash.of(&[&spun, block]), 32);
@@ -481,12 +665,11 @@ pub fn encrypt(package: &[u8], password: &str) -> Result<Vec<u8>> {
         Ok(B64.encode(out))
     };
     let seal = |block: &[u8], value: &[u8]| -> Result<String> {
-        let iv = fit(&hash.of(&[&data_salt, block]), 16);
+        let iv = fit(&hash.of(&[&cipher.salt, block]), 16);
         let mut out = value.to_vec();
-        cbc(&secret, &iv, &mut out, true)?;
+        cbc(&cipher.secret, &iv, &mut out, true)?;
         Ok(B64.encode(out))
     };
-    let tag = hash.hmac(&hmac_key, &sealed, None)?;
     let common = |salt: &[u8]| {
         format!(
             "saltSize=\"16\" blockSize=\"16\" keyBits=\"256\" hashSize=\"64\" cipherAlgorithm=\"AES\" \
@@ -502,17 +685,17 @@ pub fn encrypt(package: &[u8], password: &str) -> Result<Vec<u8>> {
          <keyEncryptors><keyEncryptor uri=\"http://schemas.microsoft.com/office/2006/keyEncryptor/password\">\
          <p:encryptedKey spinCount=\"{SPIN_COUNT}\" {key} encryptedVerifierHashInput=\"{vi}\" \
          encryptedVerifierHashValue=\"{vv}\" encryptedKeyValue=\"{kv}\"/></keyEncryptor></keyEncryptors></encryption>",
-        data = common(&data_salt),
+        data = common(&cipher.salt),
         key = common(&key_salt),
-        hmac_k = seal(&BLOCK_HMAC_KEY, &hmac_key)?,
-        hmac_v = seal(&BLOCK_HMAC_VALUE, &tag)?,
+        hmac_k = seal(&BLOCK_HMAC_KEY, hmac_key)?,
+        hmac_v = seal(&BLOCK_HMAC_VALUE, tag)?,
         vi = lock(&BLOCK_VERIFIER_INPUT, &verifier)?,
         vv = lock(&BLOCK_VERIFIER_VALUE, &hash.of(&[&verifier]))?,
-        kv = lock(&BLOCK_KEY_VALUE, &secret)?,
+        kv = lock(&BLOCK_KEY_VALUE, &cipher.secret)?,
     );
     let mut info = vec![4, 0, 4, 0, 0x40, 0, 0, 0];
     info.extend_from_slice(xml.as_bytes());
-    write_container(&info, &sealed)
+    Ok(info)
 }
 
 /// A UNICODE-LP-P4: byte length, UTF-16LE, padded to four bytes.
@@ -529,9 +712,43 @@ fn words(out: &mut Vec<u8>, values: &[u32]) {
     }
 }
 
-/// The compound file Office writes: the two streams and the `DataSpaces`
-/// description of the transform ([MS-OFFCRYPTO] 2.1–2.3).
-fn write_container(info: &[u8], package: &[u8]) -> Result<Vec<u8>> {
+/// Writes the compound file around `segments` (whole cipher blocks of a
+/// package of `size` bytes), computing its HMAC on the way.
+fn write_container<F: Read + Write + Seek>(
+    out: F,
+    version: cfb::Version,
+    segments: &mut dyn Read,
+    size: u64,
+    cipher: &SegmentCipher,
+    password: &str,
+) -> Result<F> {
+    let hmac_key = random(64)?;
+    let mut mac = cipher.hash.mac(&hmac_key)?;
+    let mut file = cfb::CompoundFile::create_with_version(version, out)?;
+    {
+        let mut package = file.create_stream("/EncryptedPackage")?;
+        // The plain size, then the segments.
+        let mut buf = Vec::with_capacity(1 << 20);
+        buf.extend_from_slice(&size.to_le_bytes());
+        loop {
+            segments.take((1 << 20) - buf.len() as u64).read_to_end(&mut buf)?;
+            if buf.is_empty() {
+                break;
+            }
+            mac.update(&buf);
+            package.write_all(&buf)?;
+            buf.clear();
+        }
+        package.flush()?;
+    }
+    let info = agile_info(cipher, &hmac_key, &mac.finish(), password)?;
+    write_streams(&mut file, &info)?;
+    Ok(file.into_inner())
+}
+
+/// The streams beside `EncryptedPackage`: `EncryptionInfo` and the
+/// `DataSpaces` description of the transform ([MS-OFFCRYPTO] 2.1–2.3).
+fn write_streams<F: Read + Write + Seek>(file: &mut cfb::CompoundFile<F>, info: &[u8]) -> Result<()> {
     // Version 1.0 for reader, updater and writer (two u16 each).
     const V1: [u32; 3] = [1, 1, 1];
     let mut version = Vec::new();
@@ -559,22 +776,20 @@ fn write_container(info: &[u8], package: &[u8]) -> Result<Vec<u8>> {
     words(&mut primary, &V1);
     words(&mut primary, &[0, 0, 0, 4]);
 
-    let mut file = cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))?;
     file.create_storage_all("/\u{6}DataSpaces/DataSpaceInfo")?;
     file.create_storage_all("/\u{6}DataSpaces/TransformInfo/StrongEncryptionTransform")?;
-    let streams: [(&str, &[u8]); 6] = [
+    let streams: [(&str, &[u8]); 5] = [
         ("/\u{6}DataSpaces/Version", &version),
         ("/\u{6}DataSpaces/DataSpaceMap", &map),
         ("/\u{6}DataSpaces/DataSpaceInfo/StrongEncryptionDataSpace", &space),
         ("/\u{6}DataSpaces/TransformInfo/StrongEncryptionTransform/\u{6}Primary", &primary),
         ("/EncryptionInfo", info),
-        ("/EncryptedPackage", package),
     ];
     for (name, bytes) in streams {
         file.create_stream(name)?.write_all(bytes)?;
     }
     file.flush()?;
-    Ok(file.into_inner().into_inner())
+    Ok(())
 }
 
 fn check_password(password: &str) -> Result<()> {
@@ -586,14 +801,6 @@ fn check_password(password: &str) -> Result<()> {
 
 // ---------------------------------------------------------------- workbook
 
-/// A password-protected workbook holds no data sheets: their working database
-/// is a file on disk that CellX cannot encrypt.
-pub(crate) fn data_sheets_refused() -> CellxError {
-    CellxError::Encryption(
-        "데이터 시트가 있는 통합 문서는 암호로 보호할 수 없습니다. 데이터 시트를 삭제하거나 암호를 제거하세요".into(),
-    )
-}
-
 impl Workbook {
     /// The password saved files are encrypted with.
     pub fn password(&self) -> Option<&Password> {
@@ -601,23 +808,30 @@ impl Workbook {
     }
 
     /// Sets, changes or (with `None` or an empty text) removes the password.
+    /// The data sheets move to a new working file: under a new key with a
+    /// password, a plain one without. On an error nothing has changed.
     pub fn set_password(&mut self, password: Option<Password>) -> Result<()> {
         let password = password.filter(|p| !p.as_str().is_empty());
         if let Some(p) = &password {
             check_password(p.as_str())?;
-            if !self.data.table_names()?.is_empty() {
-                return Err(data_sheets_refused());
-            }
         }
-        self.password = password;
-        Ok(())
+        if password.as_ref().map(Password::as_str) == self.password.as_ref().map(Password::as_str) {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut self.password, password);
+        let moved = self.rehouse_data();
+        if moved.is_err() {
+            self.password = before;
+        }
+        moved
     }
 
     /// Takes over the password of a workbook whose contents this one repeats
     /// (a comparison report, a marked copy), unless it has one already.
-    pub fn keep_password_of(&mut self, password: Option<&Password>) {
-        if self.password.is_none() {
-            self.password = password.cloned();
+    pub fn keep_password_of(&mut self, password: Option<&Password>) -> Result<()> {
+        match password {
+            Some(p) if self.password.is_none() => self.set_password(Some(p.clone())),
+            _ => Ok(()),
         }
     }
 

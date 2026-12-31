@@ -4,11 +4,10 @@
 //! The text protocol is used, so every value comes as the server's own text
 //! (dates as `2026-01-31`, decimals exactly), which the CSV import then types.
 
-use std::path::Path;
 
 use mysql_async::prelude::Queryable;
 
-use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Result, SqlSource, TlsMode};
+use crate::{cancelled_error, check_read_query, err, Cancel, Limits, Output, Result, SqlSource, TlsMode};
 
 pub const SCHEMES: &[&str] = &["mysql", "mariadb"];
 pub const DEFAULT_PORT: u16 = 3306;
@@ -29,10 +28,11 @@ fn tls_options() -> mysql_async::SslOpts {
 }
 
 /// `cancel` stops it: a second connection asks the server to KILL QUERY, and the file goes.
-pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: &Path, limits: Limits, cancel: &Cancel) -> Result<u64> {
+pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &str, out: impl Into<Output<'_>>, limits: Limits, cancel: &Cancel) -> Result<u64> {
+    let mut out = out.into();
     let running = std::sync::Mutex::new(None);
     let result = tokio::select! {
-        result = run(source, password, query, out, limits, &running) => result,
+        result = run(source, password, query, &mut out, limits, &running) => result,
         _ = cancel.cancelled() => {
             let running = running.lock().ok().and_then(|mut r| r.take());
             if let Some((id, opts)) = running {
@@ -48,7 +48,7 @@ pub async fn query_to_csv(source: &SqlSource, password: Option<&str>, query: &st
         }
     };
     if result.is_err() {
-        let _ = std::fs::remove_file(out);
+        out.discard();
     }
     result
 }
@@ -57,7 +57,7 @@ async fn run(
     source: &SqlSource,
     password: Option<&str>,
     query: &str,
-    out: &Path,
+    out: &mut Output<'_>,
     limits: Limits,
     running: &std::sync::Mutex<Option<(u32, mysql_async::OptsBuilder)>>,
 ) -> Result<u64> {
@@ -101,8 +101,7 @@ async fn run(
     if columns.is_empty() {
         return Err(err("조회 결과에 열이 없습니다"));
     }
-    let file = std::fs::File::create(out).map_err(|e| err(format!("임시 파일을 만들 수 없습니다: {e}")))?;
-    let counter = Counting { inner: std::io::BufWriter::with_capacity(1 << 20, file), written: 0 };
+    let counter = Counting { inner: out.open()?, written: 0 };
     let mut writer = csv::Writer::from_writer(counter);
     writer.write_record(&columns).map_err(write_error)?;
     let mut record: Vec<Vec<u8>> = Vec::with_capacity(columns.len());

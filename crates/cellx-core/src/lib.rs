@@ -23,6 +23,8 @@ pub mod datatools;
 pub mod compare;
 pub mod compare_export;
 pub mod crypt;
+mod duck_secure;
+pub mod sealed;
 pub mod custom_lists;
 pub mod entry_assist;
 pub mod error;

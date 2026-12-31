@@ -24,7 +24,7 @@ export function FilePasswordDialog(props: { encrypted: boolean; onDone(password:
         }}
       >
         <div className="hint">{tr("파일을 저장할 때 AES-256으로 암호화합니다. 잊어버린 암호는 복구할 수 없습니다.")}</div>
-        <div className="hint">{tr("xlsx와 데이터 시트가 없는 .cellx에 적용됩니다. CSV·PDF·이미지로 내보낸 파일은 암호화되지 않습니다.")}</div>
+        <div className="hint">{tr("xlsx와 .cellx에 데이터 시트까지 적용됩니다. CSV·PDF·이미지와 데이터 시트 하나만 내보낸 파일은 암호화되지 않습니다.")}</div>
         {props.encrypted && <div className="hint">{tr("지금 암호가 설정되어 있습니다. 비워 두고 확인하면 암호를 제거합니다.")}</div>}
         <label className="shape-fmt-row">
           <span>{tr("암호:")}</span>
